@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 67,
+  ported: 69,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 67,
+  d13Ported: 69,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2412,7 +2412,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-2 (models, mixdom sub-batch) — a `mod tests` in rust/src/engine/mixdom.rs beside mixdom_column_order (engine/mixdom.rs:301). The two fixtures are 3-row/5-row binary-alphabet Stockholms built inline; the order signature is a per-column present-node-NAME set, which Rust can build from `h.node_name`. ★ HIGH VALUE and cheap: this is the…',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/mixdom.rs::psi_decides_where_an_inserted_column_lands_in_the_order,the_column_order_is_invariant_under_internal_node_relabelling,the_child_tie_break_is_by_leaf_name_and_not_by_node_id',
   },
   {
     suite: 'mixdom-d3f1.test.ts',
@@ -3020,7 +3020,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'TWO cargo homes. (1) `rust/src/numerics/matexp.rs` `mod tests` (next to `reversible_exp_cached`, matexp.rs:329): the END-TO-END purity invariant — evaluate a SEQUENCE of same-tree/different-object histories through one thread-local cache and require each value equal the cold-cache value. The existing tests pin `f64_bits_eq` key losslessness but NOTHING asserts the end-to-end purity the TS suite encodes. (2) `rust/src/engine/tests.rs::align_branch_runs_natively` (tests.rs:380) — it already runs w_align_branch=1 for 150 iters and asserts only `log_hr.is_finite()`; ADD `log_hr.abs() < 1e-9` so the Gibbs identity (the thing a corrupted target ratio breaks) is actually asserted',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/numerics/matexp.rs::the_reversible_exp_cache_is_invisible_to_its_callers,a_tiny_difference_in_the_generator_is_a_different_cache_key',
   },
   {
     suite: 'priors-extra-state.test.ts',

@@ -734,3 +734,206 @@ pub fn mixdom_estep_ordered_from_data(
     let (per_domain, domain_mass, _e_d, _en_dom) = mixdom_estep_core(&h, p, &psi, &names, &ObsTable::default());
     (per_domain, domain_mass)
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/mixdom-colorder.test.ts` (`\secref{mixdom-colorder}`).
+//
+// ✔ `engine/mixdom.rs` has **no `#[cfg(test)]` module at all**, and `mixdom_column_order` has zero test
+// callers.  It is the ψ-driven canonical within-gap column order — the thing that makes a MixDom
+// likelihood a function of the HISTORY rather than of how the history happened to be built.
+// ============================================================================
+#[cfg(test)]
+mod column_order_tests {
+    use super::*;
+
+    /// A 3-leaf star `(0,1,2)3` where leaf 0 carries ONE extra residue — so there is a gap whose
+    /// within-gap position is exactly what ψ decides.
+    fn star() -> History {
+        let d = HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.4), (2, 3, 0.5)],
+            seq_len: vec![(0, 3), (1, 2), (2, 2), (3, 2)],
+            seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 1]), (2, vec![1, 1])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 1, hi: 3, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 2, hi: 3, pairs: vec![[0, 0], [1, 1]] },
+            ],
+        };
+        History::from_data(&d)
+    }
+
+    fn names() -> FxHashMap<Node, String> {
+        [(0u32, "A".to_string()), (1, "B".to_string()), (2, "C".to_string())].into_iter().collect()
+    }
+
+    /// ψ for the star, with leaf 0's extra residue placed either LAST or FIRST in its gap.
+    /// ⚠ Stored canonically lo→hi, i.e. leaf→root, so the extra LEAF residue is a `D` in that direction.
+    fn psi(extra_last: bool) -> FxHashMap<BranchKey, Vec<u8>> {
+        let mut m = FxHashMap::default();
+        let p0 = if extra_last {
+            vec![ST_S, ST_M, ST_M, ST_D, ST_E]
+        } else {
+            vec![ST_S, ST_D, ST_M, ST_M, ST_E]
+        };
+        m.insert(make_branch_key(0, 3), p0);
+        m.insert(make_branch_key(1, 3), vec![ST_S, ST_M, ST_M, ST_E]);
+        m.insert(make_branch_key(2, 3), vec![ST_S, ST_M, ST_M, ST_E]);
+        m
+    }
+
+    /// A per-column signature: the set of present node ids, sorted.
+    fn sig(cols: &[Vec<(Node, usize)>]) -> Vec<Vec<Node>> {
+        cols.iter().map(|c| { let mut v: Vec<Node> = c.iter().map(|&(n, _)| n).collect(); v.sort_unstable(); v }).collect()
+    }
+
+    /// **ψ DECIDES the within-gap position — the two placements give different column orders.**
+    ///
+    /// ⛔ This is the property the whole section exists for: a MixDom likelihood reads the columns IN
+    /// ORDER (the domain segmentation is a run-length process along the alignment), so if the order
+    /// were not a function of ψ the same history would score differently depending on nothing.
+    /// Conversely, if ψ did NOT reach the order, the `resampleOrdering` move would be sampling a latent
+    /// that changes no density — a move with no target.
+    #[test]
+    fn psi_decides_where_an_inserted_column_lands_in_the_order() {
+        let h = star();
+        let root = 3u32;
+        let dir = directed_topology(&h.tree, root);
+        let nm = names();
+
+        let last = mixdom_column_order(&h, root, &dir, &psi(true), &nm);
+        let first = mixdom_column_order(&h, root, &dir, &psi(false), &nm);
+
+        // Same columns, different ORDER.
+        assert_eq!(last.len(), 3, "expected 3 columns, got {}", last.len());
+        assert_eq!(first.len(), 3);
+        let (sl, sf) = (sig(&last), sig(&first));
+        assert_ne!(sl, sf, "ψ did not reach the column order: both give {sl:?}");
+        let (mut a, mut b) = (sl.clone(), sf.clone());
+        a.sort(); b.sort();
+        assert_eq!(a, b, "the two orders are not permutations of each other: {sl:?} vs {sf:?}");
+
+        // ⛔ NON-VACUITY: the leaf-0-only column must EXIST, or there is no gap to position.
+        assert!(sl.iter().any(|c| c == &vec![0u32]), "no singleton column for the inserted residue: {sl:?}");
+    }
+
+    /// **The order is invariant under INTERNAL-NODE RELABELLING, because the tie-break is by leaf NAME.**
+    ///
+    /// ⛔ That is the difference from `build_msa`, whose postorder visits children by max node id. A
+    /// node-id-dependent order would make the MixDom likelihood depend on how the history was BUILT —
+    /// the [[canonical-enumeration-ledger-reproducibility]] class, and the reason a save/reload or a
+    /// resume could silently re-score an unchanged history.
+    ///
+    /// ⚠ Pinned on the LEAF-NAME signature, not the node-id one: relabelling moves the ids by
+    /// construction, so an id-keyed comparison could only ever fail.
+    #[test]
+    fn the_column_order_is_invariant_under_internal_node_relabelling() {
+        let root = 3u32;
+        let nm = names();
+        let h = star();
+        let dir = directed_topology(&h.tree, root);
+        let before = mixdom_column_order(&h, root, &dir, &psi(true), &nm);
+
+        // Relabel: leaves 0,1,2 → 7,9,8 (names follow), root 3 → 5. The TREE and the sequences are
+        // unchanged; only the integer labels move.
+        let d2 = HistoryData {
+            edges: vec![[7, 5], [9, 5], [8, 5]],
+            branch_length: vec![(7, 5, 0.3), (9, 5, 0.4), (8, 5, 0.5)],
+            seq_len: vec![(7, 3), (9, 2), (8, 2), (5, 2)],
+            seqs: vec![(7, vec![0, 1, 2]), (9, vec![0, 1]), (8, vec![1, 1])],
+            pairwise: vec![
+                PairwiseData { lo: 5, hi: 7, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 5, hi: 9, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 5, hi: 8, pairs: vec![[0, 0], [1, 1]] },
+            ],
+        };
+        let h2 = History::from_data(&d2);
+        let dir2 = directed_topology(&h2.tree, 5);
+        let nm2: FxHashMap<Node, String> =
+            [(7u32, "A".to_string()), (9, "B".to_string()), (8, "C".to_string())].into_iter().collect();
+        // ψ relabelled the same way. ⚠ `lo`/`hi` flip for these keys (5 < 7/8/9), so the ancestor is now
+        // `lo` and the stored path is root→leaf: the leaf's extra residue is an `I` in that direction.
+        let mut p2: FxHashMap<BranchKey, Vec<u8>> = FxHashMap::default();
+        p2.insert(make_branch_key(5, 7), vec![ST_S, ST_M, ST_M, ST_I, ST_E]);
+        p2.insert(make_branch_key(5, 9), vec![ST_S, ST_M, ST_M, ST_E]);
+        p2.insert(make_branch_key(5, 8), vec![ST_S, ST_M, ST_M, ST_E]);
+        let after = mixdom_column_order(&h2, 5, &dir2, &p2, &nm2);
+
+        let name_sig = |cols: &[Vec<(Node, usize)>], nm: &FxHashMap<Node, String>| -> Vec<Vec<String>> {
+            cols.iter().map(|c| {
+                let mut v: Vec<String> = c.iter()
+                    .map(|&(n, _)| nm.get(&n).cloned().unwrap_or_else(|| "·".to_string()))
+                    .collect();
+                v.sort();
+                v
+            }).collect()
+        };
+        assert_eq!(
+            name_sig(&before, &nm), name_sig(&after, &nm2),
+            "the column order moved under a pure relabelling"
+        );
+        // ⛔ NON-VACUITY: the relabelling must have genuinely MOVED the ids, or this compares a history
+        //    with itself.
+        assert_ne!(sig(&before), sig(&after), "the two histories carry the same node ids");
+    }
+
+    /// **The tie-break reads the NAMES, not the node ids — proven by permuting only the names.**
+    ///
+    /// ⛔ The relabelling test above establishes invariance, but it cannot distinguish "ordered by leaf
+    /// name" from "ordered by node id" on a fixture where the two agree. ✔ MEASURED: replacing the
+    /// name-order sort with `kids.sort_unstable()` (ids) left both of the tests above GREEN. This one
+    /// permutes the NAME map while holding the history, ψ and every node id fixed — so an id-ordered
+    /// implementation cannot move, and a name-ordered one must.
+    #[test]
+    fn the_child_tie_break_is_by_leaf_name_and_not_by_node_id() {
+        // ⚠ A BIFURCATING fixture, and the star above cannot replace it: with one root and three leaf
+        //   children there are no sibling SUBTREES whose relative visit order is observable. ✔ Measured
+        //   — the first version of this test used the star and could not move at all. Here each cherry
+        //   carries its own inserted residue, so which cherry is visited first decides which singleton
+        //   column comes first.
+        let d = HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.3), (1, 4, 0.3), (2, 5, 0.3), (3, 5, 0.3), (4, 6, 0.2), (5, 6, 0.2)],
+            seq_len: vec![(0, 3), (1, 2), (2, 3), (3, 2), (4, 2), (5, 2), (6, 2)],
+            seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 1]), (2, vec![1, 1, 2]), (3, vec![0, 2])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 1, hi: 4, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 2, hi: 5, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 3, hi: 5, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 4, hi: 6, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 5, hi: 6, pairs: vec![[0, 0], [1, 1]] },
+            ],
+        };
+        let h = History::from_data(&d);
+        let root = 6u32;
+        let dir = directed_topology(&h.tree, root);
+        let mut psi_t: FxHashMap<BranchKey, Vec<u8>> = FxHashMap::default();
+        // The two inserted leaf residues (ancestor is the cherry, so leaf→cherry is a `D`).
+        psi_t.insert(make_branch_key(0, 4), vec![ST_S, ST_M, ST_M, ST_D, ST_E]);
+        psi_t.insert(make_branch_key(2, 5), vec![ST_S, ST_M, ST_M, ST_D, ST_E]);
+        for (a, b) in [(1u32, 4u32), (3, 5), (4, 6), (5, 6)] {
+            psi_t.insert(make_branch_key(a, b), vec![ST_S, ST_M, ST_M, ST_E]);
+        }
+
+        // Ascending: name order == id order ⇒ cherry 4 (least "A") before cherry 5 (least "C").
+        let ascending: FxHashMap<Node, String> = [(0u32, "A"), (1, "B"), (2, "C"), (3, "D")]
+            .into_iter().map(|(n, s)| (n, s.to_string())).collect();
+        // Permuted: cherry 4's least leaf is now "C" and cherry 5's is "A" ⇒ the visit order REVERSES,
+        // while every node id is unchanged.
+        let permuted: FxHashMap<Node, String> = [(0u32, "C"), (1, "D"), (2, "A"), (3, "B")]
+            .into_iter().map(|(n, s)| (n, s.to_string())).collect();
+
+        let a = mixdom_column_order(&h, root, &dir, &psi_t, &ascending);
+        let b = mixdom_column_order(&h, root, &dir, &psi_t, &permuted);
+        assert_ne!(
+            sig(&a), sig(&b),
+            "permuting only the NAMES did not move the order — the tie-break is reading node ids"
+        );
+        // ⚠ And they must still be the same COLUMNS: a name permutation reorders, it cannot create or
+        //   destroy a column.
+        let (mut x, mut y) = (sig(&a), sig(&b));
+        x.sort(); y.sort();
+        assert_eq!(x, y, "a name permutation changed the column SET: {x:?} vs {y:?}");
+    }
+}

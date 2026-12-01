@@ -721,4 +721,86 @@ mod tests {
         assert!(near[(0, 0)] > 0.9, "at t=0.01 the chain has already mixed ({})", near[(0, 0)]);
     }
 
+
+    // ========================================================================
+    // ★★ W12 port of the `reversible_exp_cached` half of `prefels-cache-consistency.test.ts`.
+    //
+    // ⛔ The existing tests pin that the cache KEY is lossless (`f64_bits_eq`), but NOTHING asserted
+    // the end-to-end PURITY: that a value read through a warm cache equals the value a cold cache
+    // would have produced. A cache is only legitimate if it is invisible, and this one is an LRU with
+    // move-to-front, so a key collision or an eviction bug returns a plausible matrix for the WRONG
+    // generator — a silent wrong likelihood, not a crash.
+    // ========================================================================
+
+    fn gtr(pi: &[f64], exch: &[f64]) -> (Vec<f64>, Vec<f64>) {
+        (crate::kernels::block_gibbs::build_gtr_q(exch, pi, true), pi.to_vec())
+    }
+
+    /// **A warm cache returns exactly what a cold one would — over an INTERLEAVED sequence.**
+    ///
+    /// ⚠ Interleaved on purpose: evaluating each generator once would never exercise a hit at all, and
+    /// evaluating them in blocks would never exercise an EVICTION-then-reload. The round-robin is what
+    /// makes the LRU actually churn.
+    #[test]
+    fn the_reversible_exp_cache_is_invisible_to_its_callers() {
+        let gens: Vec<(Vec<f64>, Vec<f64>)> = vec![
+            gtr(&[0.3, 0.2, 0.25, 0.25], &[1.0, 2.0, 0.8, 1.3, 0.9, 1.7]),
+            gtr(&[0.25, 0.25, 0.25, 0.25], &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0]),
+            gtr(&[0.1, 0.4, 0.3, 0.2], &[2.0, 0.5, 1.1, 0.4, 3.0, 0.7]),
+        ];
+        // The cold answer for each (computed BEFORE any of them is cached, via the uncached ctor).
+        let cold: Vec<DMatrix<Real>> = gens.iter()
+            .map(|(q, pi)| ReversibleExp::new(&DMatrix::from_row_slice(4, 4, q), pi).log_exp_at(0.37))
+            .collect();
+
+        // ⛔ NON-VACUITY: the three generators must give DIFFERENT answers, or "returned the right one"
+        //    is satisfied by returning any of them.
+        for i in 0..3 {
+            for j in (i + 1)..3 {
+                let d: f64 = cold[i].iter().zip(cold[j].iter()).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+                assert!(d > 1e-3, "generators {i} and {j} agree to {d} — the fixture cannot discriminate");
+            }
+        }
+
+        // Round-robin, long enough to force hits AND to churn the LRU.
+        for k in 0..60usize {
+            let i = k % 3;
+            let (q, pi) = &gens[i];
+            let got = reversible_exp_cached(q, 4, pi).log_exp_at(0.37);
+            for (g, c) in got.iter().zip(cold[i].iter()) {
+                assert_eq!(g.to_bits(), c.to_bits(), "iteration {k}, generator {i}: cache returned {g}, cold gives {c}");
+            }
+        }
+    }
+
+    /// **A generator differing by `1e-15` must NOT share a cache entry — the key is BITS, not a
+    /// tolerance.**
+    ///
+    /// ⛔ Reachable rather than theoretical: the GTR block-Gibbs proposes a fresh `Q` on every accept,
+    /// and consecutive proposals differ by tiny amounts. A key that compared with a tolerance would
+    /// hand the proposal the CURRENT state's transition matrix, so the move would score as if it
+    /// changed nothing — an acceptance computed against the wrong proposal.
+    ///
+    /// ⚠ **THE PERTURBATION SIZE IS MEASURED, not chosen for roundness, and my first attempt at this
+    /// test could not bite.** It nudged by ONE ULP (~2.8e-17), and ✔ measured, a one-ULP input leaves
+    /// `log_exp_at` BIT-IDENTICAL on this generator (0 of 16 entries move at 1e-17 AND at 1e-16; 14 of
+    /// 16 move at 1e-15). So a one-ULP fixture is satisfied by a tolerant key and proves nothing. The
+    /// nudge here is the smallest that is observable at the OUTPUT while still being orders of
+    /// magnitude below any tolerance a "same model" comparison would use.
+    #[test]
+    fn a_tiny_difference_in_the_generator_is_a_different_cache_key() {
+        let (q, pi) = gtr(&[0.3, 0.2, 0.25, 0.25], &[1.0, 2.0, 0.8, 1.3, 0.9, 1.7]);
+        let mut q2 = q.clone();
+        q2[1] += 1e-15; // one OFF-DIAGONAL entry (the diagonal is a derived row-sum)
+
+        let a = reversible_exp_cached(&q, 4, &pi).log_exp_at(0.37);
+        let b = reversible_exp_cached(&q2, 4, &pi).log_exp_at(0.37);
+        let cold_b = ReversibleExp::new(&DMatrix::from_row_slice(4, 4, &q2), &pi).log_exp_at(0.37);
+        for (x, y) in b.iter().zip(cold_b.iter()) {
+            assert_eq!(x.to_bits(), y.to_bits(), "the nudged generator got the cached neighbour's answer");
+        }
+        // ⛔ NON-VACUITY: the nudge must be OBSERVABLE at the output, or a tolerant key would pass.
+        let moved = a.iter().zip(cold_b.iter()).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
+        assert!(moved >= 8, "only {moved}/16 entries moved — the nudge is below the output's resolution");
+    }
 }
