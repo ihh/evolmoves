@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 46,
+  ported: 47,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 46,
+  d13Ported: 47,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3572,7 +3572,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, three named homes. (1) The special-function + Yang-rate half → EXTEND `rust/src/numerics/gamma.rs`\'s existing `mod tests` (already 3 tests from the #194/#196 γ batch, and it holds `reg_lower_inc_gamma`:39, `inv_reg_lower_inc_gamma`:111, `yang_gamma_rates`:145 — note its 2 existing cases already cover monotonicity and small-α, so the port adds the closed-form pins `P(1,x)=1−e^{−x}` / `P(2,x)=1−(1+x)e^{−x}`, the regime-boundary continuity, the inverse round-trip and the input refusals). (2) The block-count fold (K=4 ⇒ 4 components of size A; paired-slot and non-integer-K refusals) → new `mod tests` in `rust/src/engine/submodels/config.rs` over `MixtureCfg`/`SubModel` + `peel_blocks()`. (3) The alphaSlide log-RW Jacobian `log(α\'/α)` and the Exp/lognormal α-prior closed forms → `rust/src/engine/tests.rs` driving arm 13, next to the existing `log_indel_rates_prior_matches_closed_form`:459.',
     size: 'M',
     blockers: 'nothing. One assertion must be re-expressed rather than transliterated: `K=1 ⇒ tkf92ParamsFromState(...) toBe(params)` is OBJECT IDENTITY, a TS-only notion; Rust\'s equivalent is `MixtureCfg::is_trivial()` routing to the single-class peel, which is already pinned as the `engine_log_sub_invariable(p_inv=0) == engine_log_sub` reduction. The two `runMCMC` end-to-end smokes (term-op proposed > 0, logL finite) are subsumed by the existing `engine_move_chain` cargo cases and the native-cli tier — do not port them a third time.',
-    ported: 'no',
+    ported:
+      'rust/src/numerics/gamma.rs::the_regularized_lower_incomplete_gamma_matches_its_closed_forms,the_series_and_continued_fraction_arms_agree_across_the_switchover,the_inverse_round_trips_through_the_forward_incomplete_gamma,yang_gamma_rates_are_strictly_increasing_even_at_small_alpha,yang_gamma_rates_span_the_true_orders_of_magnitude_at_small_alpha,inv_reg_lower_inc_gamma_is_relatively_accurate_at_small_a',
   },
   {
     suite: 'substmodels-gtr.test.ts',

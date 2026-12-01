@@ -243,4 +243,168 @@ mod tests {
         assert!(r[3] < 1e-14, "r[3] = {:e}, true ~2.2e-16", r[3]);
         assert!(r[7] > 1.0, "r[7] = {:e}, true ~7.99", r[7]);
     }
+    // ========================================================================
+    // ★★ W12 port of the INCOMPLETE-GAMMA blocks of `ts/__tests__/substmodels-gamma.test.ts`.
+    //
+    // ✔ MEASURED 2026-12-01: `reg_lower_inc_gamma` — the largest block group in that suite — has
+    // **ZERO direct test callers**, and `log_gamma` has none either. The module's three existing tests
+    // all target the #194 small-α accuracy work and reach the incomplete gamma only THROUGH
+    // `inv_reg_lower_inc_gamma`.
+    //
+    // ⛔ `P(a,x)` is the discretised-Γ machinery's foundation: `yang_gamma_rates` inverts it to place
+    // the K rate-class boundaries. A wrong `P` gives wrong rate classes, which rescales every branch
+    // in every +Γ run — and nothing downstream is non-finite.
+    // ========================================================================
+
+    /// **TS blocks: boundary values, the `a = 2` closed form, the large-x asymptote.**
+    ///
+    /// ★ `P(2, x) = 1 − (1+x)e^{−x}` is an EXACT elementary identity, so it is a reference that shares
+    /// no code with the implementation — unlike the module's existing tests, which compare the
+    /// implementation against an in-test series written in the same style.
+    #[test]
+    fn the_regularized_lower_incomplete_gamma_matches_its_closed_forms() {
+        // Boundaries: P(a, 0) = 0 for every a; P(a, ∞) → 1.
+        for &a in &[0.1f64, 0.5, 1.0, 2.0, 7.5] {
+            assert_eq!(reg_lower_inc_gamma(a, 0.0), 0.0, "P({a}, 0) != 0");
+            let tail = reg_lower_inc_gamma(a, 500.0);
+            assert!((tail - 1.0).abs() < 1e-12, "P({a}, 500) = {tail}, not ≈1");
+        }
+
+        // a = 1 is the exponential CDF: P(1, x) = 1 − e^{−x}.
+        for &x in &[0.01f64, 0.5, 1.0, 3.0, 12.0] {
+            let want = 1.0 - (-x).exp();
+            assert!(
+                (reg_lower_inc_gamma(1.0, x) - want).abs() < 1e-13,
+                "P(1, {x}) = {} , want 1 − e^{{−x}} = {want}",
+                reg_lower_inc_gamma(1.0, x)
+            );
+        }
+        // a = 2: P(2, x) = 1 − (1+x)e^{−x}.
+        for &x in &[0.01f64, 0.5, 1.0, 3.0, 12.0] {
+            let want = 1.0 - (1.0 + x) * (-x).exp();
+            assert!(
+                (reg_lower_inc_gamma(2.0, x) - want).abs() < 1e-13,
+                "P(2, {x}) = {} , want 1 − (1+x)e^{{−x}} = {want}",
+                reg_lower_inc_gamma(2.0, x)
+            );
+        }
+        // a = 3: P(3, x) = 1 − (1 + x + x²/2)e^{−x}.
+        for &x in &[0.2f64, 2.0, 9.0] {
+            let want = 1.0 - (1.0 + x + 0.5 * x * x) * (-x).exp();
+            assert!((reg_lower_inc_gamma(3.0, x) - want).abs() < 1e-13, "P(3, {x}) is wrong");
+        }
+
+        // MONOTONE in x, and a probability throughout.
+        for &a in &[0.3f64, 1.0, 4.0] {
+            let mut prev = 0.0f64;
+            for i in 1..=400 {
+                let x = 0.05 * i as f64;
+                let v = reg_lower_inc_gamma(a, x);
+                assert!(v >= -1e-15 && v <= 1.0 + 1e-15, "P({a}, {x}) = {v} is not a probability");
+                assert!(v >= prev - 1e-14, "P({a}, ·) decreased at x={x}: {prev} then {v}");
+                prev = v;
+            }
+            // ⛔ NON-VACUITY: it must actually RISE across the sweep, not sit at 0 or 1.
+            assert!(prev > 0.99, "P({a}, 20) only reached {prev}");
+        }
+    }
+
+    /// **TS block: "series and continued-fraction regimes agree at the boundary".**
+    ///
+    /// ⛔⛔ The implementation switches algorithm at `x = a + 1` — two entirely different computations
+    /// meeting at a seam. A discontinuity there is invisible to any test that samples only one side,
+    /// and it would put the +Γ rate-class boundaries on the wrong side of a cliff for exactly the α
+    /// values that straddle it.
+    ///
+    /// ⚠ **"The two arms agree" is NOT an absolute-tolerance question, and my first version got that
+    /// wrong.** I compared `P` at `x(1±1e-9)` against a flat `1e-11` bound and it failed at a = 0.2 by
+    /// **6.8e-11** — which is simply `P'(a,x)·Δx`: at that point the density is ≈0.058 and
+    /// `Δx = 1.2e-9`. The function is SUPPOSED to change across the step. ⇒ two instruments instead:
+    ///
+    /// * where a closed form exists (`a` = 1, 2, 3), BOTH arms are checked against IT — strictly
+    ///   stronger than checking them against each other, since two arms could agree and both be wrong;
+    /// * elsewhere, the jump is compared against the finite-difference prediction from the density
+    ///   `p(a,x) = x^{a−1}e^{−x}/Γ(a)`, so a genuine DISCONTINUITY fails while the honest slope does not.
+    ///
+    /// ⚠ **A MEASURED NON-BITE worth knowing, because it is the opposite of the natural fear.** Moving
+    /// the switchover itself — `x < a + 1.0` → `x < a` — leaves every test here GREEN. The two arms are
+    /// each accurate across an OVERLAPPING domain, so the exact cut point is a convergence/stability
+    /// choice (NR picks `a+1` because each arm converges fastest on its own side), not a correctness
+    /// one. ⇒ these tests pin the arms' VALUES, and deliberately do not pin where the cut falls.
+    #[test]
+    fn the_series_and_continued_fraction_arms_agree_across_the_switchover() {
+        // (1) Closed-form arms, at integer `a` where `P` is elementary. The seam `x = a+1` is strictly
+        //     interior for all three, so both arms are genuinely exercised.
+        let closed = |a: usize, x: f64| -> f64 {
+            let mut poly = 0.0f64;
+            let mut term = 1.0f64;
+            for k in 0..a {
+                if k > 0 {
+                    term *= x / k as f64;
+                }
+                poly += term;
+            }
+            1.0 - poly * (-x).exp()
+        };
+        for a in 1..=3usize {
+            let b = a as f64 + 1.0;
+            for &x in &[b * (1.0 - 1e-6), b, b * (1.0 + 1e-6)] {
+                let got = reg_lower_inc_gamma(a as f64, x);
+                let want = closed(a, x);
+                assert!(
+                    (got - want).abs() < 1e-13,
+                    "a={a} x={x} (across the seam at {b}): P = {got}, closed form = {want}"
+                );
+            }
+            let at = reg_lower_inc_gamma(a as f64, b);
+            assert!(at > 0.0 && at < 1.0, "a={a}: P at the seam is {at} — not strictly interior");
+        }
+
+        // (2) Non-integer `a`: no jump beyond what the DENSITY explains.
+        for &a in &[0.2f64, 0.5, 2.7, 11.3] {
+            let b = a + 1.0;
+            let dx = b * 1e-7;
+            let (below, above) = (reg_lower_inc_gamma(a, b - dx), reg_lower_inc_gamma(a, b + dx));
+            // p(a,x) = x^{a-1} e^{-x} / Γ(a)
+            let density = (a - 1.0) * b.ln() - b - log_gamma(a);
+            let expected = density.exp() * 2.0 * dx;
+            let observed = above - below;
+            assert!(
+                (observed - expected).abs() < 1e-3 * expected.max(1e-12) + 1e-14,
+                "a={a}: the change across the seam is {observed}, but the density predicts {expected} — \
+                 the two arms do not meet"
+            );
+            // ⛔ NON-VACUITY: the predicted change must be RESOLVABLE, or "no jump" is a statement
+            //    about two identical numbers.
+            assert!(expected > 1e-12, "a={a}: the predicted change {expected} is below the noise floor");
+            let at = reg_lower_inc_gamma(a, b);
+            assert!(at > 0.0 && at < 1.0, "a={a}: P at the seam is {at}");
+        }
+    }
+
+    /// **TS blocks: the inverse's boundaries and the round-trip.**
+    #[test]
+    fn the_inverse_round_trips_through_the_forward_incomplete_gamma() {
+        for &a in &[0.1f64, 0.5, 1.0, 3.0, 9.0] {
+            assert_eq!(inv_reg_lower_inc_gamma(a, 0.0), 0.0, "P⁻¹({a}, 0) != 0");
+            assert!(inv_reg_lower_inc_gamma(a, 1.0).is_infinite(), "P⁻¹({a}, 1) is finite");
+            assert_eq!(inv_reg_lower_inc_gamma(a, -0.5), 0.0, "P⁻¹ of a negative p is not 0");
+
+            for &p in &[0.01f64, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99] {
+                let x = inv_reg_lower_inc_gamma(a, p);
+                assert!(x > 0.0 && x.is_finite(), "a={a} p={p}: P⁻¹ = {x}");
+                let back = reg_lower_inc_gamma(a, x);
+                assert!(
+                    (back - p).abs() < 1e-9,
+                    "a={a} p={p}: P(P⁻¹(p)) = {back}, not p (Δ {:e})",
+                    back - p
+                );
+            }
+            // ⛔ NON-VACUITY: the inverse must be MONOTONE in p — a round trip is satisfied pointwise
+            //    by a function that jumps around.
+            let xs: Vec<f64> = [0.1f64, 0.3, 0.6, 0.9].iter().map(|&p| inv_reg_lower_inc_gamma(a, p)).collect();
+            assert!(xs.windows(2).all(|w| w[0] < w[1]), "a={a}: P⁻¹ is not increasing in p: {xs:?}");
+        }
+    }
+
 }
