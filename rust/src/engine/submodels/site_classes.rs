@@ -1110,3 +1110,166 @@ mod raser_peel_tests {
         assert!((base - plain).abs() > 1e-3, "ν=0 already equals the single-class peel");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/mutsel-sites.test.ts` — MutSel-CAT (`\secref{mutselsites}`).
+//
+// ✔ MEASURED: `grep -rn 'fn mutsel' rust/src` returns five tests, ALL in `models/codon.rs` and all
+// about the GLOBAL MutSel generator — none touches the per-site mixture.  `mutsel_sites_log_sub_h`,
+// `mutsel_sites_block_sizes` and `mutsel_sites_log_prior` had no test callers at all.
+// ============================================================================
+#[cfg(test)]
+mod mutsel_sites_tests {
+    use super::*;
+    use crate::engine::{HistoryData, PairwiseData};
+
+    /// A 3-leaf codon history over 4 columns (codon indices into the 61 sense codons).
+    fn fixture() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.5), (2, 3, 0.7)],
+            seq_len: vec![(0, 4), (1, 4), (2, 4), (3, 4)],
+            seqs: vec![(0, vec![0, 5, 11, 20]), (1, vec![0, 6, 11, 21]), (2, vec![1, 5, 12, 20])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 3, pairs: ung },
+            ],
+        }
+    }
+
+    /// A length-20 amino-acid scaled-fitness profile with the reference AA pinned at 0.
+    fn profile(seed: f64) -> Vec<f64> {
+        (0..20).map(|i| if i == 0 { 0.0 } else { ((i as f64) * seed).sin() }).collect()
+    }
+
+    const NUC: [f64; 4] = [0.3, 0.2, 0.25, 0.25];
+
+    /// **K = 1 COLLAPSES to the global MutSel generator, BIT-IDENTICALLY.**
+    ///
+    /// ⛔ The reduction is the whole correctness argument for the mixture: with one class there is no
+    /// per-column allocation left to make, so the per-site machinery must be a no-op on the likelihood.
+    /// ⚠ Asserted on the BITS rather than to 9 dp — both paths peel the SAME 61-codon generator in the
+    /// same column order, so any difference at all means they are not peeling the same thing, and a
+    /// tolerance would absorb exactly the ULP-level divergence that signals it (the repo's own
+    /// machine-precision-residual-is-a-canary rule).
+    #[test]
+    fn a_single_class_mutsel_mixture_is_bit_identical_to_the_global_generator() {
+        let d = fixture();
+        let h = History::from_data(&d);
+        let p0 = profile(0.7);
+        let (q, pi) = crate::models::codon::build_mutsel_rate_matrix(&p0, 2.0, &NUC, true)
+            .expect("the global MutSel generator must build");
+        let want = crate::engine::engine_log_sub(&d, &q, &pi, &ObsTable::default());
+        assert!(want.is_finite(), "the ORACLE is not finite — the fixture is degenerate");
+
+        let got = mutsel_sites_log_sub_h(&h, &[p0], 2.0, &NUC, true, None, None, None, &ObsTable::default());
+        assert_eq!(got.to_bits(), want.to_bits(), "K=1 mixture {got} != global MutSel {want}");
+    }
+
+    /// **The per-column allocation BITES: two distinct profiles give different answers per assignment.**
+    ///
+    /// ⛔ The reduction above is satisfied perfectly by an implementation that IGNORES `z_map` and
+    /// always peels class 0 — so this is the test that says the allocation is read at all. Two
+    /// assignments differing in ONE column must differ, and both must differ from the all-class-0 one.
+    #[test]
+    fn the_per_column_class_assignment_changes_the_likelihood() {
+        let d = fixture();
+        let h = History::from_data(&d);
+        let profs = vec![profile(0.7), profile(1.9)];
+        let keys = crate::engine::coord_keys::column_coords_keys_from_data(&d, None);
+        assert_eq!(keys.len(), 4, "the fixture must have 4 columns");
+
+        let all0 = mutsel_sites_log_sub_h(&h, &profs, 2.0, &NUC, true, None, None, None, &ObsTable::default());
+        let mut z: FxHashMap<String, usize> = FxHashMap::default();
+        z.insert(keys[0].clone(), 1);
+        let one_moved = mutsel_sites_log_sub_h(&h, &profs, 2.0, &NUC, true, None, Some(&z), None, &ObsTable::default());
+        z.insert(keys[1].clone(), 1);
+        let two_moved = mutsel_sites_log_sub_h(&h, &profs, 2.0, &NUC, true, None, Some(&z), None, &ObsTable::default());
+
+        assert!(all0.is_finite() && one_moved.is_finite() && two_moved.is_finite());
+        assert!((all0 - one_moved).abs() > 1e-6, "moving column 0 to class 1 changed nothing");
+        assert!((one_moved - two_moved).abs() > 1e-6, "moving column 1 to class 1 changed nothing");
+
+        // ⛔ NON-VACUITY on the FIXTURE: the two profiles must genuinely differ, or every assignment
+        //    trivially agrees and the test above would pass against an allocation that is never read.
+        let (q0, pi0) = crate::models::codon::build_mutsel_rate_matrix(&profs[0], 2.0, &NUC, true).unwrap();
+        let (q1, _) = crate::models::codon::build_mutsel_rate_matrix(&profs[1], 2.0, &NUC, true).unwrap();
+        let spread: f64 = q0.iter().zip(q1.iter()).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        assert!(spread > 1e-3, "the two profiles give near-identical generators (max|ΔQ| = {spread})");
+        assert_eq!(pi0.len(), 61, "the codon generator is not 61-state");
+    }
+
+    /// **`mutsel_sites_block_sizes` counts EVERY column into exactly one class.**
+    ///
+    /// ⛔ The counts are the Dirichlet-multinomial sufficient statistic the weight Gibbs draws from, so
+    /// a column lost or double-counted is a wrong conditional — and an unassigned column must land in
+    /// class 0 (the `absent ⇒ 0` convention), not be dropped.
+    #[test]
+    fn the_block_sizes_assign_every_column_to_exactly_one_class() {
+        let d = fixture();
+        let h = History::from_data(&d);
+        let keys = crate::engine::coord_keys::column_coords_keys_from_data(&d, None);
+        let mut rs = resident(vec![profile(0.7), profile(1.9)]);
+
+        // Nothing assigned ⇒ everything in class 0.
+        assert_eq!(mutsel_sites_block_sizes(&rs, &h), vec![4, 0]);
+        rs.z_map.insert(keys[0].clone(), 1);
+        rs.z_map.insert(keys[3].clone(), 1);
+        let n = mutsel_sites_block_sizes(&rs, &h);
+        assert_eq!(n, vec![2, 2], "block sizes {n:?}");
+        assert_eq!(n.iter().sum::<usize>(), 4, "the counts do not cover all 4 columns");
+    }
+
+    /// **The prior is the Dirichlet on the weights PLUS a Gaussian on every free fitness.**
+    ///
+    /// ⚠ The Gaussian half is what keeps the fitness slide from running away — the profiles are only
+    /// identified up to a shift (the reference AA is pinned at 0), so an unprioritised free coordinate
+    /// has a flat direction. Pinned by requiring the prior to DROP when a profile is pushed far from
+    /// zero, while the weights are held fixed.
+    #[test]
+    fn the_prior_penalises_large_fitnesses_and_reads_the_weight_dirichlet() {
+        let d = fixture();
+        let h = History::from_data(&d);
+        let near = resident(vec![profile(0.7), profile(1.9)]);
+        let lp_near = mutsel_sites_log_prior(&near, &h);
+        assert!(lp_near.is_finite(), "the prior is not finite: {lp_near}");
+
+        let mut far = resident(vec![profile(0.7), profile(1.9)]);
+        for v in far.profiles[1].iter_mut().skip(1) {
+            *v *= 20.0;
+        }
+        let lp_far = mutsel_sites_log_prior(&far, &h);
+        assert!(lp_far < lp_near, "a 20x-inflated profile did not lower the prior: {lp_far} vs {lp_near}");
+
+        // ⛔ The WEIGHT half: a lopsided weight vector must score differently from the uniform one under
+        //    a symmetric Dirichlet, or the Dirichlet term is not being read.
+        let mut skew = resident(vec![profile(0.7), profile(1.9)]);
+        skew.weights = vec![0.9, 0.1];
+        assert!(
+            (mutsel_sites_log_prior(&skew, &h) - lp_near).abs() > 1e-6,
+            "the weight Dirichlet term is inert"
+        );
+    }
+
+    fn resident(profiles: Vec<Vec<f64>>) -> MutSelSitesResident {
+        let k = profiles.len();
+        MutSelSitesResident {
+            profiles,
+            free_indices: (1..20).collect(),
+            kappa: 2.0,
+            nuc_freqs: NUC.to_vec(),
+            normalize: true,
+            z_map: FxHashMap::default(),
+            weights: vec![1.0 / k as f64; k],
+            delta: 1.0,
+            fitness_prior_sd: 1.0,
+            leaf_names: None,
+            sigma_fitness: 0.3,
+            w_reassign: 0.0,
+            w_weight: 0.0,
+            w_fitness: 0.0,
+        }
+    }
+}

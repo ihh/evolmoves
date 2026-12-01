@@ -2724,4 +2724,81 @@ mod tree_prior_density_tests {
             assert!((s7 - s6).abs() < 1e-8, "nudging the tie by {eps} moved S: {s7} vs {s6}");
         }
     }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/yule.test.ts` — the pure-birth prior (`\secref{yuleprior}`).
+    // ========================================================================
+
+    /// **`yule_tree_stats`: leaf count, total tree TIME-length, and the root age.**
+    ///
+    /// ⛔ The length is a sum of `|t_i − t_j|` over EDGES, not of branch-length cache entries — under a
+    /// dated time-tree the two can disagree (an align move rewrites a split edge a few ULP off the
+    /// exact product), and the Yule density is defined on the TIMES. ⚠ The sum is taken in ascending
+    /// BranchKey order, matching the reference's sorted iteration, so the float association is pinned
+    /// by construction rather than by luck.
+    #[test]
+    fn the_yule_tree_statistics_are_the_leaf_count_total_time_and_root_age() {
+        // `((0,1)4,(2,3)5)6` with ages: leaves 0, node 4 at 0.4, node 5 at 0.6, root 6 at 1.0.
+        let mut tree = Tree::default();
+        for (a, b) in [(0u32, 4u32), (1, 4), (2, 5), (3, 5), (4, 6), (5, 6)] {
+            tree.insert(make_branch_key(a, b));
+        }
+        let times: FxHashMap<Node, f64> =
+            [(0u32, 0.0), (1, 0.0), (2, 0.0), (3, 0.0), (4, 0.4), (5, 0.6), (6, 1.0)].into_iter().collect();
+        let (n, len, root_age) = yule_tree_stats(&tree, &times);
+        assert_eq!(n, 4, "leaf count {n}");
+        assert!((root_age - 1.0).abs() < 1e-12, "root age {root_age}");
+        // 0.4 + 0.4 (cherry 4) + 0.6 + 0.6 (cherry 5) + 0.6 (4→6) + 0.4 (5→6) = 3.0
+        assert!((len - 3.0).abs() < 1e-12, "tree length {len}");
+
+        // ⛔ NON-VACUITY: the three statistics must be DISTINCT numbers on this fixture, or a function
+        //    returning the same value three times would pass.
+        assert!((n as f64 - len).abs() > 0.5 && (len - root_age).abs() > 0.5);
+    }
+
+    /// **`yule_log_density` is `(N−2)·ln λ − λ·L`, and refuses an out-of-support λ.**
+    ///
+    /// ⛔ The `N−2` is the crown conditioning, not an off-by-one: it is what makes the density a
+    /// distribution over the RECONSTRUCTED tree given two initial lineages. At `N = 2` the `ln λ` term
+    /// vanishes entirely, which is the cheapest way to catch an `N−1`.
+    #[test]
+    fn the_yule_density_is_the_crown_conditioned_closed_form() {
+        for &(n, len, lam) in &[(4usize, 3.0f64, 1.7f64), (8, 11.5, 0.3), (2, 1.0, 2.0)] {
+            let want = (n as f64 - 2.0) * lam.dln() - lam * len;
+            assert!((yule_log_density(n, len, lam) - want).abs() < 1e-12, "N={n} L={len} λ={lam}");
+        }
+        // At N = 2 the λ term drops out entirely — an `N−1` exponent would leave `ln λ` behind.
+        assert!((yule_log_density(2, 1.0, 2.0) + 2.0).abs() < 1e-12, "the N=2 anchor moved");
+        // Out of support.
+        for bad in [0.0f64, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(yule_log_density(4, 3.0, bad), f64::NEG_INFINITY, "λ={bad} was accepted");
+        }
+        for bad_len in [-1.0f64, f64::NAN, f64::INFINITY] {
+            assert_eq!(yule_log_density(4, bad_len, 1.0), f64::NEG_INFINITY, "L={bad_len} was accepted");
+        }
+    }
+
+    /// **`root_age_log_prior` is `Exp(rate)` in the AGE, and it normalises.**
+    ///
+    /// ⚠ It is what pins the time SCALE: without tip dates or a calibration the Yule's λ and the tree's
+    /// height are confounded along a ridge, and this prior is one of the two things (with the clock
+    /// prior) that makes the posterior proper at all.
+    #[test]
+    fn the_root_age_prior_is_an_exponential_density_in_the_age() {
+        for &rate in &[0.5f64, 1.0, 3.0] {
+            for &age in &[0.0f64, 0.3, 2.5] {
+                let want = rate.dln() - rate * age;
+                assert!((root_age_log_prior(age, rate) - want).abs() < 1e-12, "rate={rate} age={age}");
+            }
+            // Integrates to 1 over the age — midpoint rule out to 60/rate (≈ e^-60 of mass left).
+            let (hi, m) = (60.0 / rate, 200_000);
+            let h = hi / m as f64;
+            let acc: f64 = (0..m).map(|i| root_age_log_prior(h * (i as f64 + 0.5), rate).dexp() * h).sum();
+            assert!((acc - 1.0).abs() < 1e-6, "rate={rate}: ∫ = {acc}");
+        }
+        // A negative or non-finite age is out of support.
+        for bad in [-1.0f64, f64::NAN, f64::INFINITY] {
+            assert_eq!(root_age_log_prior(bad, 1.0), f64::NEG_INFINITY, "age={bad} was accepted");
+        }
+    }
 }

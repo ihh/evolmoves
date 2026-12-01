@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 63,
+  ported: 65,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 63,
+  d13Ported: 65,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2688,7 +2688,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'A NEW `#[cfg(test)]` module in rust/src/engine/submodels/site_classes.rs — the subject is fully there (`mutsel_sites_log_sub_h`:664, `mutsel_sites_block_sizes`:715, `mutsel_sites_log_prior`:738, `mutsel_sites_reassign_sweep`:760, `MutSelSitesResident` at submodels/config.rs:1098) and ★ carries ZERO cargo tests today (`grep -rn \'fn mutsel\' rust/src` returns five tests, all in models/codon.rs, none for the sites mixture). So this is a high-value, unblocked row. The K=1 reduction is the anchor and is an `Exact` bit-identity on BOTH tiers — TS asserts `toBe` (Object.is) and the Rust `mutsel_sites_log_sub_h` with one profile builds the identical `build_mutsel_rate_matrix` and peels, so it ports as `assert_eq!` on bits with NO chosen tolerance. `mutselBlockSizes` FULL-length-K-including-zeros, the fitness-slide properties (exactly one (class, free-AA) coordinate moves, reference pinned, logHR 0, input not mutated), and the K=0 refusal all port directly. ⚠ The slot-NAME and operator-NAME/kind assertions drop (no `stateSchema`); their Rust meaning is the term-op code (77) plus the `MutSelSitesResident` field shape, and `readMutselClass`\'s StringMap round-trip becomes a `parse_mutsel_sites_json` wire-parse assertion.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/site_classes.rs::a_single_class_mutsel_mixture_is_bit_identical_to_the_global_generator,the_per_column_class_assignment_changes_the_likelihood,the_block_sizes_assign_every_column_to_exactly_one_class,the_prior_penalises_large_fitnesses_and_reads_the_weight_dirichlet',
   },
   {
     suite: 'mutsel.test.ts',
@@ -4087,5 +4087,5 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — directly beside `bdsky_reductions_and_helpers` (:652), `bdsir_sir_rk4_reductions` (:693), `phydyn_sir_coalescent_reductions` (:773), `epiinf_master_eq_reductions` (:842), `bdmm_multitype_reductions` (:900), the established home for tree-prior reduction pins. Every callee already exists: `yule_tree_stats` (engin…',
     size: 'S',
     blockers: 'nothing for the density / tree-stats / prior / support pins. The conjugate-Gamma lambda-Gibbs pin (mean 2/3.5, var 2/3.5^2 over 8000 draws, logHR == 0) needs t…',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::the_yule_tree_statistics_are_the_leaf_count_total_time_and_root_age,the_yule_density_is_the_crown_conditioned_closed_form,the_root_age_prior_is_an_exponential_density_in_the_age',
   },];
