@@ -283,3 +283,149 @@ mod tests {
         assert!((ps - 1.0).abs() < 1e-6, "pi sum {ps}");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/lg-matrix-integrity.test.ts`.
+//
+// ⛔ **A corrupted LG08 would silently bias EVERY protein analysis** — LG is the protein auto-pick
+// default — and the TS suite exists because a corrupted copy of these numbers WAS found on another
+// machine. ✔ MEASURED: the only Rust check was `lg_builds_and_normalises`, which asserts rows-sum-zero,
+// unit mean rate and π summing to 1. **Every one of those is satisfied by a WRONG matrix**, as long as
+// it is a valid reversible generator — i.e. the property a corruption preserves. There was no check
+// against the authoritative source at all.
+//
+// The frozen ground truth below is PAML `dat/lg.dat` (190 lower-triangular exchangeabilities + 20
+// equilibrium frequencies, amino-acid order ARNDCQEGHILKMFPSTWYV), transcribed from the TS suite's own
+// frozen copy, which records verification against
+// `https://raw.githubusercontent.com/abacus-gene/paml/master/dat/lg.dat` (maxAbsΔ = 0 on all 210).
+//
+// ⛔ **DO NOT EDIT THESE TO "FIX" A FAILURE.** A failure means the PROJECT copy drifted, not this one.
+//
+// ★ This is STRICTLY STRONGER than the TypeScript it replaces: TS compares the BUILT matrix to a
+// rebuilt reference (machine precision), while Rust stores `LG_S_LOWER`/`LG_PI` as constants, so the
+// transcription itself is compared BITWISE. A one-ULP typo in the table is invisible to the TS form and
+// caught here.
+// ============================================================================
+#[cfg(test)]
+mod lg_integrity_tests {
+    use super::*;
+
+    const LGDAT_EXCH_LOWER: [f64; 190] = [
+        0.425093, 0.276818, 0.751878, 0.395144, 0.123954, 5.076149, 2.489084, 0.534551,
+        0.528768, 0.062556, 0.969894, 2.807908, 1.695752, 0.523386, 0.084808, 1.038545,
+        0.36397, 0.541712, 5.24387, 0.003499, 4.128591, 2.06604, 0.390192, 1.437645,
+        0.844926, 0.569265, 0.267959, 0.348847, 0.358858, 2.426601, 4.509238, 0.927114,
+        0.640543, 4.813505, 0.423881, 0.311484, 0.14983, 0.126991, 0.191503, 0.01069,
+        0.320627, 0.072854, 0.044265, 0.008705, 0.108882, 0.395337, 0.301848, 0.068427,
+        0.015076, 0.594007, 0.582457, 0.069673, 0.044261, 0.366317, 4.145067, 0.536518,
+        6.326067, 2.145078, 0.282959, 0.013266, 3.234294, 1.807177, 0.296636, 0.697264,
+        0.159069, 0.1375, 1.124035, 0.484133, 0.371004, 0.025548, 0.89368, 1.672569,
+        0.173735, 0.139538, 0.442472, 4.273607, 6.312358, 0.656604, 0.253701, 0.052722,
+        0.089525, 0.017416, 1.105251, 0.035855, 0.018811, 0.089586, 0.682139, 1.112727,
+        2.592692, 0.023918, 1.798853, 1.177651, 0.332533, 0.161787, 0.394456, 0.075382,
+        0.624294, 0.419409, 0.196961, 0.508851, 0.078281, 0.24906, 0.390322, 0.099849,
+        0.094464, 4.727182, 0.858151, 4.008358, 1.240275, 2.784478, 1.223828, 0.611973,
+        1.73999, 0.990012, 0.064105, 0.182287, 0.748683, 0.34696, 0.361819, 1.338132,
+        2.139501, 0.578987, 2.000679, 0.42586, 1.14348, 1.080136, 0.604545, 0.129836,
+        0.584262, 1.033739, 0.302936, 1.136863, 2.020366, 0.165001, 0.571468, 6.472279,
+        0.180717, 0.593607, 0.045376, 0.02989, 0.670128, 0.236199, 0.077852, 0.268491,
+        0.597054, 0.11166, 0.619632, 0.049906, 0.696175, 2.457121, 0.095131, 0.248862,
+        0.140825, 0.218959, 0.31444, 0.612025, 0.135107, 1.165532, 0.257336, 0.120037,
+        0.054679, 5.306834, 0.232523, 0.299648, 0.131932, 0.481306, 7.803902, 0.089613,
+        0.400547, 0.245841, 3.151815, 2.54787, 0.170887, 0.083688, 0.037967, 1.959291,
+        0.210332, 0.245034, 0.076701, 0.119013, 10.649107, 1.702745, 0.185202, 1.898718,
+        0.654683, 0.296501, 0.098369, 2.188158, 0.18951, 0.249313,
+    ];
+    const LGDAT_PI: [f64; 20] = [
+        0.079066, 0.055941, 0.041977, 0.053052, 0.012937, 0.040767, 0.071586, 0.057337, 0.022355, 0.062157,
+        0.099081, 0.0646, 0.022951, 0.042302, 0.04404, 0.061197, 0.053287, 0.012066, 0.034155, 0.069147,
+    ];
+
+    /// **TS blocks 1-2: the project's LG constants ARE the authoritative PAML values.**
+    #[test]
+    fn the_lg_constants_are_bitwise_the_authoritative_paml_values() {
+        assert_eq!(LG_S_LOWER.len(), 190);
+        assert_eq!(LG_PI.len(), 20);
+        for (k, (&got, &want)) in LG_S_LOWER.iter().zip(LGDAT_EXCH_LOWER.iter()).enumerate() {
+            assert_eq!(
+                got.to_bits(),
+                want.to_bits(),
+                "LG exchangeability #{k} is {got}, PAML lg.dat says {want} — the PROJECT copy drifted"
+            );
+        }
+        for (k, (&got, &want)) in LG_PI.iter().zip(LGDAT_PI.iter()).enumerate() {
+            assert_eq!(got.to_bits(), want.to_bits(), "LG frequency #{k} is {got}, lg.dat says {want}");
+        }
+        // ⛔ NON-VACUITY: the frozen table must not be all-zero or truncated, or the loops above pass
+        //    against an empty project table too.
+        assert!(LGDAT_EXCH_LOWER.iter().all(|v| *v > 0.0), "a frozen exchangeability is non-positive");
+        assert!((LGDAT_PI.iter().sum::<f64>() - 1.0).abs() < 1e-6, "the frozen frequencies do not sum to 1");
+        assert!(LGDAT_EXCH_LOWER.iter().cloned().fold(0.0f64, f64::max) > 10.0, "frozen table looks truncated");
+    }
+
+    /// **TS block 2 (the generator half): the BUILT `Q` matches `c·S_ij·π_j` from the authoritative
+    /// values, recomputed here independently of `build_q`.**
+    ///
+    /// ⚠ Not redundant with the bitwise check above: that pins the INPUTS, this pins that `build_q`
+    /// assembles them the way the spec says — `Q_ij = S_ij·π_j`, unit-rate-normalised. A builder that
+    /// transposed to `S_ij·π_i` would keep every input byte-perfect and produce a different, still
+    /// row-sum-zero, still unit-rate matrix.
+    #[test]
+    fn the_built_lg_generator_is_s_times_pi_normalised_to_unit_rate() {
+        let (q, pi) = built_in_matrix("lg").unwrap();
+
+        // Independent reference: expand the lower triangle, Q_ij = S_ij·π_j, scale to unit mean rate.
+        let mut sym = vec![vec![0.0f64; 20]; 20];
+        let mut k = 0usize;
+        for r in 1..20 {
+            for c in 0..r {
+                sym[r][c] = LGDAT_EXCH_LOWER[k];
+                sym[c][r] = LGDAT_EXCH_LOWER[k];
+                k += 1;
+            }
+        }
+        assert_eq!(k, 190, "the lower triangle did not consume all 190 values");
+        let mut want = vec![0.0f64; 400];
+        for i in 0..20 {
+            for j in 0..20 {
+                if i != j {
+                    want[i * 20 + j] = sym[i][j] * LGDAT_PI[j];
+                }
+            }
+        }
+        let mean: f64 = (0..20).map(|i| LGDAT_PI[i] * (0..20).filter(|&j| j != i).map(|j| want[i * 20 + j]).sum::<f64>()).sum();
+        let c = 1.0 / mean;
+        for i in 0..20 {
+            let mut row = 0.0f64;
+            for j in 0..20 {
+                if i != j {
+                    want[i * 20 + j] *= c;
+                    row += want[i * 20 + j];
+                }
+            }
+            want[i * 20 + i] = -row;
+        }
+
+        let mut worst = 0.0f64;
+        for idx in 0..400 {
+            worst = worst.max((q[idx] - want[idx]).abs());
+        }
+        assert!(worst < 1e-14, "built LG Q differs from the authoritative S·π by {worst}");
+        for (i, (&g, &w)) in pi.iter().zip(LGDAT_PI.iter()).enumerate() {
+            assert_eq!(g.to_bits(), w.to_bits(), "returned pi[{i}] is not the authoritative value");
+        }
+
+        // ⛔ The TRANSPOSE discriminator, stated as a check rather than a hope: `S_ij·π_i` is a DIFFERENT
+        //    matrix, so `worst` above is measuring something. (It is also still reversible and
+        //    row-sum-zero, which is exactly why the pre-existing structural test could not see it.)
+        let mut transposed_worst = 0.0f64;
+        for i in 0..20 {
+            for j in 0..20 {
+                if i != j {
+                    transposed_worst = transposed_worst.max((sym[i][j] * LGDAT_PI[i] - sym[i][j] * LGDAT_PI[j]).abs());
+                }
+            }
+        }
+        assert!(transposed_worst > 1e-3, "S·π_i and S·π_j are indistinguishable on this table");
+    }
+}

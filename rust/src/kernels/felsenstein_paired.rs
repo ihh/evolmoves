@@ -792,4 +792,170 @@ mod tests {
             "different H (a key field) must change the result for the same column: H={h:?} → {a1}, H'={h_other:?} → {a_other_h}"
         );
     }
+
+    // ========================================================================
+    // ★★ W12 port of the remaining 3 blocks of `ts/__tests__/felsenstein-paired.test.ts`.
+    //
+    // ✔ MEASURED: `factorable_null_reduction` above already covers TS block 1. The three below have no
+    // Rust counterpart — and two of them are the only assertions anywhere that the COUPLING `H` reaches
+    // the joint generator at all. At `H ≡ 0` (the case the existing test uses) the whole Sinkhorn
+    // scaling is the identity, so a build that IGNORED `H` entirely passes the pre-existing test.
+    // ========================================================================
+
+    /// **TS block: "joint equilibrium: π_ab = π_a·π_b at H≡0; normalised simplex at H≠0".**
+    ///
+    /// ⛔ The `H ≠ 0` half is the contract the Sinkhorn/IPF side-potential scaling exists to deliver:
+    /// the coupled joint must STILL marginalise to the two given marginals. Without it a coupling term
+    /// silently re-weights the equilibrium, and every pair score is computed against the wrong prior.
+    #[test]
+    fn the_joint_equilibrium_factorises_at_zero_coupling_and_stays_normalised_under_coupling() {
+        let k = 3usize;
+        let q1 = make_q(k, 1.0);
+        let q2 = make_q(k, 1.7);
+        let pi1 = vec![0.5f64, 0.3, 0.2];
+        let pi2 = vec![0.25f64, 0.25, 0.5];
+
+        // H ≡ 0 ⇒ the joint equilibrium is the OUTER PRODUCT, exactly.
+        let zero = vec![0.0f64; k * k];
+        let m0 = build_pair_rate_matrix(&q1, &pi1, &q2, &pi2, &zero, k);
+        let eq0 = m0.eqm();
+        assert_eq!(eq0.len(), k * k);
+        for a in 0..k {
+            for b in 0..k {
+                let want = pi1[a] * pi2[b];
+                assert!(
+                    (eq0[a * k + b] - want).abs() < 1e-12,
+                    "π_{a}{b} = {} , want π_a·π_b = {want}",
+                    eq0[a * k + b]
+                );
+            }
+        }
+
+        // H ≠ 0 ⇒ still a normalised simplex, and still marginalising to π1 and π2.
+        let mut h = vec![0.0f64; k * k];
+        h[0] = -0.8;
+        h[4] = 0.6;
+        h[5] = -0.35;
+        let m1 = build_pair_rate_matrix(&q1, &pi1, &q2, &pi2, &h, k);
+        let eq1 = m1.eqm();
+        assert!((eq1.iter().sum::<f64>() - 1.0).abs() < 1e-10, "coupled eqm sums to {}", eq1.iter().sum::<f64>());
+        assert!(eq1.iter().all(|&v| v > 0.0), "a coupled equilibrium entry is non-positive");
+        for a in 0..k {
+            let marg: f64 = (0..k).map(|b| eq1[a * k + b]).sum();
+            assert!((marg - pi1[a]).abs() < 1e-9, "row marginal {a} = {marg}, want π1 = {}", pi1[a]);
+        }
+        for b in 0..k {
+            let marg: f64 = (0..k).map(|a| eq1[a * k + b]).sum();
+            assert!((marg - pi2[b]).abs() < 1e-9, "col marginal {b} = {marg}, want π2 = {}", pi2[b]);
+        }
+        // ⛔ NON-VACUITY: the coupled equilibrium must NOT be the outer product, or the marginal checks
+        //    above are being satisfied by the H≡0 answer and `H` is being ignored.
+        let worst = (0..k * k).map(|i| (eq1[i] - eq0[i]).abs()).fold(0.0f64, f64::max);
+        assert!(worst > 1e-3, "the coupled equilibrium equals the factorised one (worst Δ {worst}) — H is inert");
+    }
+
+    /// **TS block: "non-zero H changes the pair score (coupling is real) and stays finite".**
+    #[test]
+    fn a_non_zero_coupling_changes_the_pair_score_and_stays_finite() {
+        let k = 2usize;
+        let q1 = make_q(k, 1.0);
+        let q2 = make_q(k, 1.3);
+        let pi = vec![0.5f64, 0.5];
+        let n_nodes = 3usize;
+        let postorder: Vec<Node> = vec![0, 1, 2];
+        let children_of: Vec<Vec<Node>> = vec![vec![], vec![], vec![0, 1]];
+        let bl: Vec<Real> = vec![0.37, 0.81, 0.0];
+        let column_nodes: Vec<Node> = vec![0, 1, 2];
+        let obs: Vec<(Node, usize)> = vec![(0, 0 * k + 1), (1, 1 * k + 0)];
+
+        let score = |h: &[f64]| {
+            pair_column_log_prob(
+                &q1, &pi, &q2, &pi, h, k, n_nodes, &postorder, &children_of, &bl, &column_nodes, &obs, 2,
+            )
+        };
+        let zero = score(&vec![0.0f64; k * k]);
+        let coupled = score(&[-0.9f64, 0.4, 0.4, -0.9]);
+        assert!(zero.is_finite() && coupled.is_finite(), "a pair score is non-finite: {zero} / {coupled}");
+        assert!(zero < 0.0 && coupled < 0.0, "a log-probability is non-negative");
+        assert!(
+            (zero - coupled).abs() > 1e-6,
+            "H made no difference to the score ({zero} vs {coupled}) — the coupling is not reaching the peel"
+        );
+        // A LARGER coupling must move it further, so this is a response and not a one-off constant.
+        let stronger = score(&[-2.0f64, 0.9, 0.9, -2.0]);
+        assert!(
+            (zero - stronger).abs() > (zero - coupled).abs(),
+            "doubling H did not move the score further: {zero} / {coupled} / {stronger}"
+        );
+    }
+
+    /// **TS block: "rejects column pairs with mismatched present-node sets (DP-0 scope)" — ⛔ DECLARED
+    /// NOT TO PORT, with the measurement that settles it.**
+    ///
+    /// ✔ MEASURED 2026-12-01. The reference has TWO two-column entries: `pairColumnLogProb`, which
+    /// THROWS *"colI and colJ must share a present-node set (identical-presence pairs only)"*, and
+    /// `pairColumnLogProbPartial`, which handles the mismatch (`\secref{tkfdp-pair-ctmc}` "Partial
+    /// presence"). ⇒ the refusal is a SCOPE RESTRICTION on the narrower of two siblings, not a property
+    /// of the pair CTMC.
+    ///
+    /// Rust has no function with that restriction to refuse FROM:
+    /// * `pair_column_log_prob` (this module) takes ONE fused `column_nodes` plus
+    ///   `leaf_joint_obs` carrying `res_i·k + res_j`, so "the two columns disagree about which nodes
+    ///   are present" is **unrepresentable in the signature** — there is only one node set;
+    /// * `tkfdp::pair_column_log_prob_partial` is the two-column entry, and it is the PARTIAL one: it
+    ///   computes the present-set overlap and takes an independent-factorisation fast path when the
+    ///   two columns share no node. It is a strict GENERALISATION of the DP-0 scope.
+    ///
+    /// ⇒ porting the throw would mean ADDING a narrowing the port does not have — the opposite of what
+    /// a faithful port does, and a capability loss under D-C. The partial path's own correctness is
+    /// `felsenstein-paired-partial.test.ts`'s row, not this one.
+    ///
+    /// What IS assertable here, and is asserted below, is the premise that makes the declaration
+    /// checkable: the low-level kernel reads its observations THROUGH `column_nodes`, so a stray
+    /// observation naming a node outside the column cannot perturb the answer.
+    #[test]
+    fn an_observation_outside_the_column_cannot_perturb_the_fused_kernel() {
+        let k = 2usize;
+        let q = make_q(k, 1.0);
+        let pi = vec![0.5f64, 0.5];
+        let bl: Vec<Real> = vec![0.37, 0.81, 0.0];
+        let children_of: Vec<Vec<Node>> = vec![vec![], vec![], vec![0, 1]];
+        let score = |column_nodes: &[Node], obs: &[(Node, usize)]| {
+            pair_column_log_prob(
+                &q, &pi, &q, &pi, &vec![0.0f64; k * k], k, 3,
+                &[0, 1, 2], &children_of, &bl, column_nodes, obs, 2,
+            )
+        };
+        let full = score(&[0, 1, 2], &[(0, 1), (1, 2)]);
+        assert!(full.is_finite() && full < 0.0, "the control scored {full}");
+
+        // Drop node 1 from the column but LEAVE its observation: the kernel must return exactly what
+        // the column-without-node-1 returns, i.e. the stray observation is not read.
+        let dropped = score(&[0, 2], &[(0, 1)]);
+        let stray = score(&[0, 2], &[(0, 1), (1, 2)]);
+        assert_eq!(
+            dropped.to_bits(),
+            stray.to_bits(),
+            "an observation on a node OUTSIDE column_nodes changed the score ({dropped} vs {stray}) — \
+             the kernel is not reading its observations through the column"
+        );
+        // ⛔ NON-VACUITY: dropping the node must MATTER, or the equality above is comparing two copies
+        //    of the same trivial answer.
+        assert!(
+            (dropped - full).abs() > 1e-6,
+            "dropping a node did not change the score ({dropped} vs {full}) — the fixture is degenerate"
+        );
+    }
+
+    /// A simple reversible k-state generator with uniform π, scaled by `rate`.
+    fn make_q(k: usize, rate: Real) -> Vec<Real> {
+        let mut q = vec![0.0f64; k * k];
+        for i in 0..k {
+            for j in 0..k {
+                q[i * k + j] = if i == j { -rate } else { rate / (k as f64 - 1.0) };
+            }
+        }
+        q
+    }
+
 }

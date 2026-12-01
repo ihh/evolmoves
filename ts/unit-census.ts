@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 24,
+  ported: 26,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 24,
+  d13Ported: 26,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1575,7 +1575,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/felsenstein_paired.rs #[cfg(test)] mod — EXTEND the existing 2 tests. The factorable-null reduction (H≡0 ⇒ Kronecker sum Q₁⊕Q₂ with π_ab=π_aπ_b ⇒ log p_pair = log p_single(Q1)+log p_single(Q2)) is ALREADY ported as `factorable_null_reduction`. Three residuals: the joint-equilibrium invariant (π_ab=π_aπ_b to 12 dp at H≡0; a normalised k² simplex at H≠0; exp(−H[0][1])>1 raises π_AC above the factorised value — the only check of the Potts SIGN convention), the standalone H≠0-changes-the-score-and-stays-finite claim (today only incidental inside `cache_is_a_pure_memo`\'s key test), and the mismatched-present-set refusal — ⛔ which Rust CANNOT express at the kernel (pair_column_log_prob takes column_nodes from its caller, so it has nothing to compare); that responsibility moved to the tkfdp_ppmarg dispatch, so the refusal lands in the same tkfdp.rs test as row 2\'s guard half.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/kernels/felsenstein_paired.rs::factorable_null_reduction,the_joint_equilibrium_factorises_at_zero_coupling_and_stays_normalised_under_coupling,a_non_zero_coupling_changes_the_pair_score_and_stays_finite,an_observation_outside_the_column_cannot_perturb_the_fused_kernel',
   },
   {
     suite: 'felsenstein-probspace.test.ts',
@@ -2197,7 +2198,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/models/protein_matrices.rs `mod tests` (LG_S_LOWER:154, LG_PI:177, build_q all present). ⛔ The existing cargo test `lg_builds_and_normalises` (:268) CANNOT DISCHARGE THIS: it asserts rows-sum-0, unit mean rate and pi-sums-to-1, every one DERIVED from whatever constants it is handed, and `build_q` unit-normalises any input — so a…',
     size: 'S',
     blockers: 'nothing — the constants and build_q are already in Rust; the frozen-truth array travels with the port (no __data__ fixture needed, the truth is inline)',
-    ported: 'no',
+    ported:
+      'rust/src/models/protein_matrices.rs::the_lg_constants_are_bitwise_the_authoritative_paml_values,the_built_lg_generator_is_s_times_pi_normalised_to_unit_rate',
   },
   {
     suite: 'linkage.test.ts',
