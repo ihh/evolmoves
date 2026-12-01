@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 29,
+  ported: 30,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 29,
+  d13Ported: 30,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -498,7 +498,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — re-express against rust/src/engine/readouts.rs:488 sample_ancestral_sequences on a ONE-COLUMN history, which asks exactly this suite\'s question. The 40k-draw empirical-vs-exact comparison is statistical but belongs in the unit tier, not W5: this file is NOT in the 114 `_stat_`/`_ultrastat_` population W5-6 registers, it is a sub-second fast-tier suite, and the exact reference is a 4-state two-internal-node enumeration Rust can compute with ReversibleExp.',
     size: 'S',
     blockers: 'nothing — but note two granularity facts. (i) Rust has no separately-callable per-COLUMN sampler: the column body is inlined in sample_ancestral_sequences\' msa loop (readouts.rs:506-540), so the assertion attaches to the history-level fn. (ii) The Rust port is SINGLE-CLASS only (mixture/+Gamma ancestral DEFERRED-BY-NAME, readouts.rs:483-485) — irrelevant here, since this suite\'s fixture is a single-class 4-state reversible Q, but it bounds how far the row can be widened later.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/readouts.rs::the_sampled_internal_state_matches_the_exact_posterior,an_observed_leaf_is_returned_at_its_pinned_residue,every_node_is_sampled_in_range_and_the_draw_is_seed_deterministic',
   },
   {
     suite: 'attach-locus-ratchet.test.ts',

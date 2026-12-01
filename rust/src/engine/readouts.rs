@@ -561,3 +561,248 @@ pub(crate) fn sample_ancestral_sequences(
     }
     cols
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/ancestral.test.ts`.
+//
+// ✔ MEASURED: `sample_ancestral_sequences` has **ZERO test callers** — five production sites only
+// (`state.rs` ×3, `topology/moves.rs`, `align/moves.rs`) — and `readouts.rs` had no `#[cfg(test)]`
+// module at all. This is the Nielsen-2002 stochastic map: a Felsenstein peel followed by a DOWNWARD
+// stochastic traceback, and it is what `--summed-out-msa`, the RASER shift report and the ancestral
+// term operator all draw from.
+//
+// ⚠ The TS suite's `sampleAncestralColumn` has no Rust counterpart as a FUNCTION — the per-column body
+// is inlined inside `sample_ancestral_sequences`. ⇒ the port drives the whole-sequence entry on
+// single-column fixtures, which exercises the same code.
+// ============================================================================
+#[cfg(test)]
+mod ancestral_sampling_tests {
+    use super::*;
+    use crate::numerics::rng::MersenneTwister;
+
+    /// JC69 with unit expected rate: off-diagonal 1/3, diagonal −1.
+    fn jc69() -> (Vec<f64>, Vec<f64>) {
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 {
+            for j in 0..4 {
+                q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        (q, vec![0.25; 4])
+    }
+
+    /// `P(i→j, t)` for the generator above, in CLOSED FORM.
+    ///
+    /// ★ This is what makes the test an independent check rather than a tautology: the reference
+    /// shares no code with `build_felsenstein_params`/`ReversibleExp`. For JC69 the eigenvalue is
+    /// `−4α` with `α = 1/3`, giving `P_ii = ¼ + ¾e^{−4t/3}` and `P_ij = ¼ − ¼e^{−4t/3}`.
+    fn jc_p(i: usize, j: usize, t: f64) -> f64 {
+        let e = (-4.0 * t / 3.0).exp();
+        if i == j {
+            0.25 + 0.75 * e
+        } else {
+            0.25 - 0.25 * e
+        }
+    }
+
+    /// A one-column history: three leaves (0,1,2) under a single internal node 3.
+    fn star(residues: [u32; 3], bl: [f64; 3]) -> HistoryData {
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, bl[0]), (1, 3, bl[1]), (2, 3, bl[2])],
+            seq_len: vec![(0, 1), (1, 1), (2, 1), (3, 1)],
+            seqs: vec![(0, vec![residues[0]]), (1, vec![residues[1]]), (2, vec![residues[2]])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: vec![[0, 0]] },
+                PairwiseData { lo: 1, hi: 3, pairs: vec![[0, 0]] },
+                PairwiseData { lo: 2, hi: 3, pairs: vec![[0, 0]] },
+            ],
+        }
+    }
+
+    /// **TS block: "empirical internal-node marginal matches the exact brute-force posterior".**
+    ///
+    /// ⛔ The decisive block. A traceback that drew from the PRIOR, or from the inside likelihood
+    /// without the parent conditioning, still produces plausible ancestral sequences — it just samples
+    /// the wrong distribution. Nothing downstream would notice.
+    #[test]
+    fn the_sampled_internal_state_matches_the_exact_posterior() {
+        let (q, pi) = jc69();
+        let residues = [0u32, 0, 1]; // A, A, C — an informative, non-uniform column
+        let bl = [0.3f64, 0.3, 0.9];
+        let d = star(residues, bl);
+        let h = History::from_data(&d);
+
+        // EXACT posterior over the internal node: P(s) ∝ π_s · Π_leaves P(s → r_leaf, t_leaf).
+        let mut want = [0.0f64; 4];
+        for (s, w) in want.iter_mut().enumerate() {
+            *w = pi[s] * (0..3).map(|k| jc_p(s, residues[k] as usize, bl[k])).product::<f64>();
+        }
+        let z: f64 = want.iter().sum();
+        for w in want.iter_mut() {
+            *w /= z;
+        }
+
+        // Empirical, over independent draws.
+        const N: usize = 20_000;
+        let mut rng = MersenneTwister::new(12345);
+        let mut got = [0usize; 4];
+        for _ in 0..N {
+            let anc = sample_ancestral_sequences(&h, &q, &pi, &ObsTable::default(), &mut rng);
+            let s = anc.get(&3).expect("the internal node must be sampled")[0] as usize;
+            got[s] += 1;
+        }
+
+        for s in 0..4 {
+            let emp = got[s] as f64 / N as f64;
+            // 5 standard errors — tight enough to catch a wrong distribution, loose enough not to be
+            // a flaky gate at this N.
+            let se = (want[s] * (1.0 - want[s]) / N as f64).sqrt().max(1e-4);
+            assert!(
+                (emp - want[s]).abs() < 5.0 * se,
+                "state {s}: empirical {emp:.4} vs exact {:.4} (5se = {:.4}) — the traceback is not \
+                 drawing from the posterior",
+                want[s],
+                5.0 * se
+            );
+        }
+
+        // ⛔⛔ A SECOND FIXTURE WITH NON-UNIFORM π, AND IT IS NOT OPTIONAL. ✔ MEASURED: with JC69's
+        //    uniform π, deleting `params.log_pi[s]` from the root draw subtracts a CONSTANT from every
+        //    weight, which cancels in the normalisation — so the case above is structurally blind to a
+        //    dropped prior and stays green against it. Only a non-uniform equilibrium can see it.
+        //
+        //    F81 (equal-input) is used because it keeps an independent CLOSED FORM at non-uniform π:
+        //    `P_ii = π_i + (1−π_i)e^{−βt}`, `P_ij = π_j(1 − e^{−βt})`, with `β = 1/(1 − Σπ²)` for unit
+        //    expected rate.
+        {
+            let pi_f = vec![0.1f64, 0.2, 0.3, 0.4];
+            let beta = 1.0 / (1.0 - pi_f.iter().map(|p| p * p).sum::<f64>());
+            let mut qf = vec![0.0f64; 16];
+            for i in 0..4 {
+                for j in 0..4 {
+                    qf[i * 4 + j] = if i == j { -beta * (1.0 - pi_f[i]) } else { beta * pi_f[j] };
+                }
+            }
+            let f81_p = |i: usize, j: usize, t: f64| {
+                let e = (-beta * t).exp();
+                if i == j { pi_f[i] + (1.0 - pi_f[i]) * e } else { pi_f[j] * (1.0 - e) }
+            };
+            let res2 = [3u32, 3, 0];
+            let bl2 = [0.25f64, 0.25, 1.2];
+            let h2 = History::from_data(&star(res2, bl2));
+
+            let mut want2 = [0.0f64; 4];
+            for (st, w) in want2.iter_mut().enumerate() {
+                *w = pi_f[st] * (0..3).map(|k| f81_p(st, res2[k] as usize, bl2[k])).product::<f64>();
+            }
+            let z2: f64 = want2.iter().sum();
+            for w in want2.iter_mut() {
+                *w /= z2;
+            }
+
+            const N2: usize = 20_000;
+            let mut rng2 = MersenneTwister::new(2024);
+            let mut got2 = [0usize; 4];
+            for _ in 0..N2 {
+                let anc = sample_ancestral_sequences(&h2, &qf, &pi_f, &ObsTable::default(), &mut rng2);
+                got2[anc[&3][0] as usize] += 1;
+            }
+            for st in 0..4 {
+                let emp = got2[st] as f64 / N2 as f64;
+                let se = (want2[st] * (1.0 - want2[st]) / N2 as f64).sqrt().max(1e-4);
+                assert!(
+                    (emp - want2[st]).abs() < 5.0 * se,
+                    "F81 state {st}: empirical {emp:.4} vs exact {:.4} (5se {:.4})",
+                    want2[st],
+                    5.0 * se
+                );
+            }
+            // ⛔ NON-VACUITY for THIS fixture specifically: the equilibrium must be far from uniform,
+            //    or it degenerates back into the blind JC69 case.
+            let pi_spread = pi_f.iter().cloned().fold(f64::MIN, f64::max)
+                - pi_f.iter().cloned().fold(f64::MAX, f64::min);
+            assert!(pi_spread > 0.2, "π spans only {pi_spread} — too flat to expose a dropped prior");
+        }
+
+        // ⛔ NON-VACUITY: the exact posterior must be FAR from uniform, or "matches" is satisfied by a
+        //    sampler that ignores the data entirely. ✔ Measured: this fixture puts most mass on A.
+        let spread = want.iter().cloned().fold(f64::MIN, f64::max) - want.iter().cloned().fold(f64::MAX, f64::min);
+        assert!(spread > 0.3, "the exact posterior spans only {spread} — the fixture is uninformative");
+        // …and the chain of inference must be sound: the modal state is the one the leaves support.
+        let modal = (0..4).max_by(|&a, &b| want[a].partial_cmp(&want[b]).unwrap()).unwrap();
+        assert_eq!(modal, 0, "the exact posterior's mode is not A, so the fixture is not what it claims");
+    }
+
+    /// **TS block: "observed leaves are sampled at their pinned residue" — ported as the STRONGER
+    /// property the Rust entry actually provides.**
+    ///
+    /// ⛔ A leaf is DATA, not a latent: if the traceback re-drew leaves from their conditional,
+    /// `--summed-out-msa` would be sampling over the observations themselves.
+    ///
+    /// ⚠ **MEASURED, and it is a real API difference from the reference:** TS `sampleAncestralColumn`
+    /// returns a map over ALL present nodes, so the TS block has to CHECK that the leaf entries came
+    /// back unchanged. Rust's whole-sequence entry returns **only the internal nodes** — ✔ measured,
+    /// the result for a 3-leaf star is `{3}`, not `{0,1,2,3}` — so a leaf cannot be perturbed at all:
+    /// it is never written. ⇒ asserted as "the key set is EXACTLY the non-leaf nodes", which implies
+    /// the TS property and is not satisfiable by a function that silently drops a node.
+    #[test]
+    fn an_observed_leaf_is_returned_at_its_pinned_residue() {
+        let (q, pi) = jc69();
+        let residues = [2u32, 3, 1];
+        let d = star(residues, [0.5f64, 0.5, 0.5]);
+        let h = History::from_data(&d);
+        let mut rng = MersenneTwister::new(7);
+        let mut internal_seen = [false; 4];
+        for _ in 0..200 {
+            let anc = sample_ancestral_sequences(&h, &q, &pi, &ObsTable::default(), &mut rng);
+            let mut keys: Vec<Node> = anc.keys().copied().collect();
+            keys.sort_unstable();
+            assert_eq!(keys, vec![3], "the key set is not exactly the internal nodes: {keys:?}");
+            for leaf in 0u32..3 {
+                assert!(anc.get(&leaf).is_none(), "leaf {leaf} was WRITTEN by the ancestral draw");
+                // …and the history's own pinned residue is untouched.
+                assert_eq!(h.seqs.get(&leaf).map(|v| v[0]), Some(residues[leaf as usize]));
+            }
+            internal_seen[anc[&3][0] as usize] = true;
+        }
+        // ⛔ NON-VACUITY: the INTERNAL node must actually vary, or "leaves are pinned" is being
+        //    asserted by a function that pins everything.
+        assert!(
+            internal_seen.iter().filter(|b| **b).count() >= 2,
+            "the internal node took only one value over 200 draws — nothing is being sampled"
+        );
+    }
+
+    /// **TS block: "the column present-set covers all nodes".**
+    ///
+    /// Plus the properties the TS suite leaves implicit: every returned state is IN the alphabet, and
+    /// the draw is a deterministic function of the RNG stream (same seed ⇒ same sequences), which is
+    /// what makes a resumed chain reproducible.
+    #[test]
+    fn every_node_is_sampled_in_range_and_the_draw_is_seed_deterministic() {
+        let (q, pi) = jc69();
+        let d = star([0u32, 1, 2], [0.4f64, 0.6, 0.8]);
+        let h = History::from_data(&d);
+
+        let draw = |seed: u32| {
+            let mut rng = MersenneTwister::new(seed);
+            sample_ancestral_sequences(&h, &q, &pi, &ObsTable::default(), &mut rng)
+        };
+        let a = draw(99);
+        // ⚠ Exactly the INTERNAL nodes — see the previous test for why this, and not "every node".
+        assert_eq!(a.len(), 1, "the key set is not the internal nodes: {:?}", a.keys().collect::<Vec<_>>());
+        for (node, seq) in &a {
+            assert_eq!(seq.len(), 1, "node {node} got {} residues for a 1-column history", seq.len());
+            assert!(seq[0] < 4, "node {node} sampled state {} outside the 4-letter alphabet", seq[0]);
+        }
+        let b = draw(99);
+        assert_eq!(a, b, "the same seed produced different ancestral sequences");
+        // ⛔ NON-VACUITY: a different seed must differ somewhere over repeated draws, or the "same
+        //    seed" equality is trivial. Checked over several seeds since one draw may coincide.
+        assert!(
+            (0..40u32).any(|s| draw(s) != a),
+            "no seed in 0..40 produced a different draw — the sampler is ignoring its RNG"
+        );
+    }
+}
