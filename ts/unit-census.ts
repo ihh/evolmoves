@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 17,
+  ported: 18,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 17,
+  d13Ported: 18,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1515,7 +1515,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/likelihood.rs `mod tests` (W12-3) — the identity needs the real column peel, so it belongs where `column_log_prob_probspace` and a real `ObsTable::iupac` are both reachable, not in `iupac.rs`. ★ HIGHEST-VALUE ROW IN THE BATCH, and the reason is a measured gap rather than a preference: the MARGINALISATION identity — that the column log-prob of a degenerate observation equals the logSumExp of the column log-probs of its constituent bases, because the likelihood is LINEAR in each leaf\'s observation vector — is asserted NOWHERE in Rust. What Rust has instead is (a) `iupac.rs`\'s three tests, ALL of which are FIXTURE-PARITY against a committed TS-generated dump (`csr_table_parity`, `extended_alphabet_parity`, `decode_residue_parity`), and (b) the `b3_obs_coherence_tests`, which assert STRUCTURAL coherence (aug bounds every derived CSR, re-derivation reproduces the demoted structure-flag build byte-for-byte, `peel_blocks()` matches the PeelSpec). Neither says the expansion is SEMANTICALLY correct. The moment the TS dump stops being regenerated, (a) becomes an assertion against a frozen artifact with no live oracle — so this suite\'s four blocks (\'N\' == Σ over ACGT, \'R\' == Σ over A,G, singleton \'U\' == T, and \'N\' == the leaf being absent) are the only thing that would still check the expansion rather than merely check that it is unchanged',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/engine/likelihood.rs::a_degenerate_tip_equals_the_log_sum_exp_over_the_bases_it_stands_for',
   },
   {
     suite: 'felsenstein-marginals.test.ts',

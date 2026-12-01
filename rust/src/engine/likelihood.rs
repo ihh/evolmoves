@@ -1464,6 +1464,135 @@ pub(crate) fn log_sub_history(h: &(impl HistoryRead + ?Sized), q_row_major: &[f6
 mod b3_obs_coherence_tests {
     use super::*;
 
+    /// ★★ **W12 port of `ts/__tests__/felsenstein-degenerate.test.ts` — the IUPAC MARGINALISATION
+    /// identity, which nothing in Rust asserted.**
+    ///
+    /// A degenerate tip lights a MULTI-one-hot leaf vector: the set of bases it might be. Because the
+    /// column likelihood is LINEAR in each leaf's observation vector, the column log-prob of a
+    /// degenerate observation must equal the **log-sum-exp of the column log-probs of its constituent
+    /// one-hot bases**. That identity is the entire specification of what `ObsTable::iupac` is for.
+    ///
+    /// ⚠ The existing tests in this module check the obs table's SHAPE — that the CSR is well-formed,
+    /// that a base-A table is not fed to an m·A peel. None of them peels a degenerate observation and
+    /// compares it to the marginal it is supposed to equal. A table that expanded `R` to the wrong
+    /// base set, or lit one base instead of two, satisfies every shape check and silently scores the
+    /// wrong likelihood for every ambiguous residue in the input.
+    ///
+    /// ⛔ The generator is deliberately NON-symmetric with NON-uniform π (the reference's own values):
+    /// under JC69 with uniform π several of these identities hold for the wrong reason — `R` and `Y`
+    /// would be interchangeable, and a wrong-but-symmetric expansion would pass.
+    #[test]
+    fn a_degenerate_tip_equals_the_log_sum_exp_over_the_bases_it_stands_for() {
+        use crate::iupac::extended_observed_alphabet;
+        use crate::kernels::felsenstein::{column_log_prob, FelsensteinScratch};
+        use crate::numerics::math::log_sum_exp;
+
+        // 2-leaf tree: leaves 0 and 1 under root 2, branch lengths 0.4 / 0.7.
+        let d = HistoryData {
+            edges: vec![[0, 2], [1, 2]],
+            branch_length: vec![(0, 2, 0.4), (1, 2, 0.7)],
+            seq_len: vec![(0, 1), (1, 1), (2, 1)],
+            seqs: vec![(0, vec![0]), (1, vec![0])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: vec![[0, 0]] },
+                PairwiseData { lo: 1, hi: 2, pairs: vec![[0, 0]] },
+            ],
+        };
+        let h = History::from_data(&d);
+
+        // The reference's generator: non-symmetric off-diagonals, non-uniform equilibrium.
+        let a = 4usize;
+        let rates = [
+            [0.0, 0.3, 1.0, 0.4],
+            [0.5, 0.0, 0.2, 1.1],
+            [0.9, 0.25, 0.0, 0.35],
+            [0.45, 1.2, 0.3, 0.0],
+        ];
+        let pi = vec![0.15f64, 0.30, 0.35, 0.20];
+        // ⚠ `build_felsenstein_params` debug-asserts REVERSIBILITY, so the raw rate table above cannot
+        //    be used directly — it is not reversible w.r.t. this π. Symmetrise into a GTR generator
+        //    `Q_ij = s_ij · π_j` with `s_ij = s_ji`, which keeps the asymmetry of `Q` itself (because
+        //    π differs) while satisfying `π_i Q_ij = π_j Q_ji`. The marginalisation identity is
+        //    linear in the leaf vector and holds for ANY generator; what matters is only that the
+        //    generator is not accidentally symmetric, which would let a wrong expansion pass.
+        let mut q = vec![0.0f64; a * a];
+        for i in 0..a {
+            let mut off = 0.0;
+            for j in 0..a {
+                if i != j {
+                    let sym = 0.5 * (rates[i][j] + rates[j][i]);
+                    q[i * a + j] = sym * pi[j];
+                    off += q[i * a + j];
+                }
+            }
+            q[i * a + i] = -off;
+        }
+
+        let ext = extended_observed_alphabet(&dna());
+        let table = ObsTable::iupac(&dna());
+        let (params, _) = build_felsenstein_params(&h, 2, &q, &pi, &table);
+        let nodes: Vec<Node> = vec![0, 1, 2];
+        // ⚠ A fresh scratch per call rather than one captured by a closure: the closure would hold a
+        //    mutable borrow for its whole lifetime, and these assertions interleave `lp` with a direct
+        //    `column_log_prob` for the leaf-absent case.
+        let lp = |o0: usize, o1: usize| -> f64 {
+            let mut sc = FelsensteinScratch::new(params.n_nodes, params.alphabet_size);
+            column_log_prob(&params, &nodes, &[(0u32, o0 as u8), (1u32, o1 as u8)], 2, &mut sc)
+        };
+
+        let idx = |sym: &str| ext.alphabet.iter().position(|x| x == sym).expect("symbol present");
+
+        // ── 'N' (every base) == logSumExp over A, C, G, T, with leaf 1 held at C.
+        let n_idx = ext.wildcard_index;
+        let degen_n = lp(n_idx, 1);
+        let marg_n = log_sum_exp(&[lp(0, 1), lp(1, 1), lp(2, 1), lp(3, 1)]);
+        assert!(
+            (degen_n - marg_n).abs() < 1e-9,
+            "'N' peeled to {degen_n} but the marginal over A,C,G,T is {marg_n}"
+        );
+
+        // ── 'R' (A or G) == logSumExp over A, G only. ⛔ The sharp one: it pins the EXPANSION SET.
+        //    A table that expanded R to {C,T} — the pyrimidines — would satisfy the 'N' case above
+        //    and fail only here.
+        let degen_r = lp(idx("R"), 2);
+        let marg_r = log_sum_exp(&[lp(0, 2), lp(2, 2)]);
+        assert!(
+            (degen_r - marg_r).abs() < 1e-9,
+            "'R' peeled to {degen_r} but the marginal over A,G is {marg_r}"
+        );
+        // …and R must NOT equal the pyrimidine marginal, or the assertion above is insensitive to the
+        // expansion on this fixture.
+        let marg_y = log_sum_exp(&[lp(1, 2), lp(3, 2)]);
+        assert!(
+            (marg_r - marg_y).abs() > 1e-6,
+            "the purine and pyrimidine marginals coincide ({marg_r}) — this generator cannot \
+             distinguish a wrong expansion set"
+        );
+
+        // ── A SINGLETON degenerate: 'U' is uracil ⇒ thymine, one base, so it must equal plain T.
+        assert!(
+            (lp(idx("U"), 0) - lp(3, 0)).abs() < 1e-12,
+            "'U' must peel exactly as 'T' (a singleton expansion is not a marginalisation)"
+        );
+
+        // ── A fully-degenerate tip is UNINFORMATIVE: its leaf→parent message is all-ones, so the
+        //    column equals one in which that leaf is simply ABSENT.
+        let mut sc2 = FelsensteinScratch::new(params.n_nodes, params.alphabet_size);
+        let only_leaf1 = column_log_prob(&params, &[1u32, 2u32], &[(1u32, 1u8)], 2, &mut sc2);
+        assert!(
+            (degen_n - only_leaf1).abs() < 1e-9,
+            "'N' on leaf 0 scored {degen_n}, but dropping leaf 0 entirely scores {only_leaf1} — a \
+             wildcard must contribute no information"
+        );
+
+        // ⛔ NON-VACUITY: the four base observations must give GENUINELY different column
+        //    log-probs, or every identity above is being checked against a constant.
+        let mut vals: Vec<u64> = (0..4).map(|b| lp(b, 1).to_bits()).collect();
+        vals.sort_unstable();
+        vals.dedup();
+        assert_eq!(vals.len(), 4, "the four bases do not give four distinct column log-probs");
+    }
+
     fn dna() -> Vec<String> {
         ["A", "C", "G", "T"].iter().map(|s| s.to_string()).collect()
     }
