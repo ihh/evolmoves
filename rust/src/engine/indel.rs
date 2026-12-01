@@ -200,3 +200,144 @@ pub fn mixfrag_indel_score_from_data(d: &HistoryData, lambda: f64, mu: f64, exts
     let mix = crate::models::mixfrag::MixFragMixture { exts: exts.to_vec(), weights: weights.to_vec() };
     mixfrag_indel_score(&History::from_data(d), lambda, mu, &mix)
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/_anc_desc_heuristic_bias.test.ts`.
+//
+// ✔ MEASURED: `log_pair_align_gap_prob` has **ZERO test callers** repo-wide — only four production
+// sites (`summed_out.rs`, this file's `engine_log_indel`, and two in `align/kernels.rs`). It is the
+// function that turns a pairwise alignment into its indel log-probability, i.e. half of every
+// `logIndel` the sampler computes.
+//
+// ⚠ **Only TWO of the suite's five blocks assert anything** — the other three are `console.log`
+// quantifications of heuristic bias (hence the `_diag_` prefix), the same assert-nothing shape W5-6
+// catalogued in the statistical tier. Of the two, the first asserts only FINITENESS (its own comment
+// says "the value of Δ is the diagnostic itself"). So the suite's one real property is
+// direction-invariance, and that is what is ported.
+// ============================================================================
+#[cfg(test)]
+mod anc_desc_direction_tests {
+    use super::*;
+    use crate::kernels::tkf92::tkf92_joint_log_transition;
+
+    /// **TS block: "`logPairAlignGapProb` is direction-invariant (by TKF reversibility)".**
+    ///
+    /// ⛔ The indel likelihood must not depend on which endpoint of a branch is called the ancestor.
+    /// The TKF92 joint pair HMM is reversible, so swapping (ancestor, descendant) — which swaps every
+    /// I with every D — must leave the gap probability unchanged. ★ This is what makes the engine's
+    /// ROOT PLACEMENT free: `canonical_root` picks an arbitrary node, and if this invariant failed the
+    /// likelihood would depend on that arbitrary choice.
+    #[test]
+    fn the_pair_alignment_gap_probability_is_invariant_under_swapping_ancestor_and_descendant() {
+        let (lambda, mu, r) = (0.03f64, 0.04f64, 0.45f64);
+        let pairs: Vec<[usize; 2]> = vec![[0, 0], [1, 1]];
+
+        for &t in &[0.05f64, 0.25, 1.0, 3.0] {
+            let logt = tkf92_joint_log_transition(lambda, mu, r, t, 1.0);
+            // Same matched pairs; only the two sequence LENGTHS swap, which turns the 2 unmatched
+            // X-positions into 2 unmatched Y-positions — every D becomes an I.
+            let long_anc = log_pair_align_gap_prob(&logt, &pairs, 4, 2);
+            let short_anc = log_pair_align_gap_prob(&logt, &pairs, 2, 4);
+            assert!(long_anc.is_finite() && short_anc.is_finite(), "non-finite at t={t}");
+            assert!(
+                (long_anc - short_anc).abs() < 1e-10,
+                "direction-SENSITIVE at t={t}: anc=long {long_anc} vs anc=short {short_anc} (Δ {:e}) — \
+                 the indel likelihood would then depend on the arbitrary root placement",
+                long_anc - short_anc
+            );
+        }
+
+        // ⛔ NON-VACUITY: the two orientations must be a REAL swap, not two names for one computation.
+        //    A gap probability that ignored its length arguments would satisfy the loop above
+        //    perfectly, so assert the quantity MOVES when the alignment genuinely changes.
+        let logt = tkf92_joint_log_transition(lambda, mu, r, 0.25, 1.0);
+        let base = log_pair_align_gap_prob(&logt, &pairs, 4, 2);
+        let wider = log_pair_align_gap_prob(&logt, &pairs, 7, 2);
+        let fewer = log_pair_align_gap_prob(&logt, &[[0usize, 0]], 4, 2);
+        assert!((base - wider).abs() > 1e-6, "lengthening the ancestor did not change the gap prob");
+        assert!((base - fewer).abs() > 1e-6, "dropping a matched pair did not change the gap prob");
+        // …and more unmatched residues must be LESS probable, not merely different.
+        assert!(wider < base, "a longer unaligned stretch scored higher ({wider} vs {base})");
+    }
+
+    /// **TS block 1, which asserts only finiteness** — its own comment says *"the value of Δ is the
+    /// diagnostic itself"*. ⛔⛔ **And porting it exposed that the block's TITLE and the obvious
+    /// alternative are BOTH wrong about this matrix. Measured, the truth is more interesting than
+    /// either.**
+    ///
+    /// The title says *"logPathTransProb differs under anc/desc swap on asymmetric I-only vs D-only
+    /// paths"*. I ported that, and it FAILED: the all-D path `S M M D D E` and its all-I mirror score
+    /// **−8.741835999964210 vs −8.741835999964211**, equal to one ULP. So I wrote the opposite — that
+    /// the joint matrix is I/D-SYMMETRIC — and that failed too, by **0.693** at `t = 0.05`.
+    ///
+    /// ✔ WHAT IS ACTUALLY TRUE, entry by entry at λ=0.03, μ=0.04, r=0.45, t=0.05:
+    ///
+    /// | pair | Δ |
+    /// |---|---|
+    /// | `S→I` vs `S→D`, `M→I` vs `M→D`, `I→M` vs `D→M`, `I→E` vs `D→E` | ±0.00075 |
+    /// | `I→I` vs `D→D` | 0 |
+    /// | **`I→D` vs `D→I`** | **0.6928** |
+    ///
+    /// ⇒ the matrix is **not** I/D-symmetric. The small ±0.00075 is the genuine λ≠μ asymmetry; the
+    /// large one is STRUCTURAL — TKF92 does not treat an insert-then-delete run as equivalent to a
+    /// delete-then-insert run, because the two would otherwise double-count the same indel ordering.
+    ///
+    /// ★ And the all-D/all-I agreement is an **exact CANCELLATION specific to that path shape**, not a
+    /// symmetry: `S M M D D E` uses `M→D` (−0.00075 vs its mirror) and `D→E` (+0.00075), with `D→D`
+    /// equal to `I→I`, so the two deltas annihilate. A path that crosses `I→D` does NOT cancel. All
+    /// three facts are asserted below, so neither wrong reading can be re-derived from this file.
+    #[test]
+    fn the_insert_delete_asymmetry_is_structural_and_the_suites_fixture_cancels_it_by_accident() {
+        // SMIDE indices: S=0, M=1, I=2, D=3, E=4.
+        let (lambda, mu, r) = (0.03f64, 0.04f64, 0.45f64);
+        for &t in &[0.05f64, 0.25, 1.0, 3.0] {
+            let logt = tkf92_joint_log_transition(lambda, mu, r, t, 1.0);
+
+            // (1) The STRUCTURAL asymmetry: I→D and D→I are substantially different.
+            let (id, di) = (logt[2][3], logt[3][2]);
+            assert!(id.is_finite() && di.is_finite(), "t={t}: I→D / D→I non-finite");
+            assert!(
+                (id - di).abs() > 0.1,
+                "t={t}: I→D {id} and D→I {di} agree to {} — TKF92 would then be double-counting the \
+                 two orderings of an adjacent insert/delete pair",
+                (id - di).abs()
+            );
+
+            // (2) The SMALL asymmetry everywhere else is the λ≠μ one, not zero.
+            let small = (logt[1][2] - logt[1][3]).abs();
+            assert!(small > 1e-6, "t={t}: M→I and M→D agree exactly — λ≠μ is not reaching the matrix");
+            // ⚠ A RELATIVE bound, not an absolute one: my first version used , derived from
+            //    t = 0.05 alone, and it failed at t = 1 where the λ≠μ effect has grown to 0.0149. The
+            //    claim worth making is that the two asymmetries are on DIFFERENT SCALES, which is
+            //    t-independent; a fixed threshold is just the t = 0.05 value in disguise.
+            assert!(
+                small < 0.1 * (id - di).abs(),
+                "t={t}: the λ≠μ asymmetry ({small}) is no longer an order below the structural one                  ({}) — the two are not separable here",
+                (id - di).abs()
+            );
+            assert!((logt[2][2] - logt[3][3]).abs() < 1e-12, "t={t}: I→I and D→D differ");
+
+            // (3) The suite's fixture: all-D and all-I agree, by cancellation.
+            let d = log_path_trans_prob(&logt, &[0u8, 1, 1, 3, 3, 4]);
+            let i = log_path_trans_prob(&logt, &[0u8, 1, 1, 2, 2, 4]);
+            assert!(d.is_finite() && i.is_finite(), "t={t}: a path density is non-finite: {d} / {i}");
+            assert!((d - i).abs() < 1e-12, "t={t}: all-D {d} vs all-I {i} — the cancellation broke");
+            // …and the cancellation is EXHIBITED, not merely observed: the two deltas that annihilate.
+            let a = logt[1][3] - logt[1][2]; // M→D vs M→I
+            let b = logt[3][4] - logt[2][4]; // D→E vs I→E
+            assert!((a + b).abs() < 1e-12, "t={t}: the M-exit and E-entry deltas no longer cancel ({a} + {b})");
+
+            // (4) ⛔ A path that CROSSES the structural asymmetry does NOT cancel — which is what makes
+            //     the agreement in (3) a property of the fixture rather than of the model.
+            let idp = log_path_trans_prob(&logt, &[0u8, 1, 2, 3, 1, 4]); // S M I D M E
+            let dip = log_path_trans_prob(&logt, &[0u8, 1, 3, 2, 1, 4]); // S M D I M E
+            assert!(idp.is_finite() && dip.is_finite(), "t={t}: mixed path non-finite");
+            assert!(
+                (idp - dip).abs() > 0.1,
+                "t={t}: the I→D and D→I paths agree ({idp} vs {dip}) — then the structural asymmetry in \
+                 (1) is not reaching a path density"
+            );
+        }
+    }
+
+}

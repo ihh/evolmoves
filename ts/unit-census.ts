@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 28,
+  ported: 29,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 28,
+  d13Ported: 29,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -386,7 +386,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/tests.rs`, next to the existing `log_gap_prob_underflow_stays_finite_and_matches_dp` (:137) and `log_gap_prob_moderate_matches_dp` (:149) — re-express the ONE live assertion: `rust/src/engine/indel.rs:87 log_pair_align_gap_prob` is INVARIANT under an anc/desc swap (TKF reversibility), currently `expect(lp_long).toBeCloseTo(lp_short, 10)` at :132. Everything else in the suite drops with its (closed) investigation. Worth keeping because the invariant is what makes the orientation rule safe for the gap term while `log_path_trans_prob` is direction-SENSITIVE, and that asymmetry is exactly what `rust/src/engine/align/kernels.rs:925-926` relies on when it calls `anc(lo,hi,&dir)`/`desc(...)` off the directed topology.',
     size: 'XS',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/engine/indel.rs::the_pair_alignment_gap_probability_is_invariant_under_swapping_ancestor_and_descendant,the_insert_delete_asymmetry_is_structural_and_the_suites_fixture_cancels_it_by_accident',
   },
   {
     suite: '_envelope_reachability_pruning.test.ts',
