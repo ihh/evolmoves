@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 32,
+  ported: 33,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 32,
+  d13Ported: 33,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -398,7 +398,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/kernels/envelope.rs::tests` (the module already exists at :473 with `full_envelope_visits_in_range` / `coord_envelope_d_state_extension`). Directly expressible with no new subject code: `Envelope` is a public trait (`:36`, `visits/lx/ly`), `make_alignment_banded_envelope` (`:167`) returns a `CoordEnvelope`, and `SmideForwardMatrix::new<E: Envelope>` (`rust/src/kernels/smide.rs:55`) is generic over it — so the test\'s local backward-reachability wrapper becomes a `#[cfg(test)] impl Envelope`, run over the same 9 (Lx,Ly,K,seed) cases including the two protein-scale ones (150×150, 300×300).',
     size: 'S',
     blockers: 'nothing. ⚠ Note this suite is PRE-PROPOSAL evidence, not a pin on shipped behaviour — the ~3×-fewer-cells optimisation it justifies has NOT landed on any tier (no production reachability pruning in `rust/src/` or `ts/`), and its header says the evidence "precedes any proposal" because it would touch the spec-defined envelope. Port it as the invariant it is; the spec amendment stays a separate decision.',
-    ported: 'no',
+    ported:
+      'rust/tests/envelope_value_preservation.rs::pruning_the_envelope_to_reachable_cells_leaves_the_forward_value_bit_identical,the_pruning_instrument_removes_exactly_the_cells_it_should',
   },
   {
     suite: '_rng_replay.test.ts',
