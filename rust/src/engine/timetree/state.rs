@@ -2441,3 +2441,90 @@ mod monophyly_tests {
         }
     }
 }
+
+// ============================================================================
+// ★★ W12 port of the PURE-DENSITY half of `ts/__tests__/tip-dates.test.ts` (\secref{tipdateuncertainty}).
+//
+// `leaf_age_log_density` and `leaf_age_family_scale` had ZERO test callers.  The scale is what the
+// axis-34 tip-date slide's proposal WIDTH is built from, and the density is the ADDITIVE prior term
+// that makes an uncertain sampling date a random variable rather than a fixed age.
+// ============================================================================
+#[cfg(test)]
+mod leaf_age_density_tests {
+    use super::*;
+
+    /// **The closed forms, pinned as numbers — and the support, pinned at the CLOSED endpoints.**
+    ///
+    /// ⛔ The endpoints are the content. The guard is `age < lo || age > hi`, so `[lo,hi]` is CLOSED;
+    /// a `<=`/`>=` slip would make the two boundary ages −∞, and a slide that proposed exactly `lo`
+    /// (reachable: the window is `±scale` from a point date that may itself be `lo`) would be rejected
+    /// for being at a perfectly legal date. The chain would still run; the date's posterior would just
+    /// never touch its own stated bounds.
+    #[test]
+    fn the_uniform_leaf_age_density_is_minus_log_width_on_a_closed_interval() {
+        let u = LeafAgeFamily::Uniform { lo: 0.2, hi: 1.0 };
+        let want = -(0.8f64).dln();
+        for age in [0.2, 0.5, 0.999, 1.0] {
+            assert_eq!(leaf_age_log_density(&u, age), want, "inside/at-boundary age {age}");
+        }
+        for age in [0.19999, 1.00001, -1.0, 0.0] {
+            assert_eq!(leaf_age_log_density(&u, age), f64::NEG_INFINITY, "outside age {age} was finite");
+        }
+        // ⚠ Non-finite input: a slide that produced NaN must REFUSE, not score it. `NaN < lo` is false
+        //    and so is `NaN > hi`, so without the explicit `is_finite` gate a NaN age would score as a
+        //    perfectly ordinary interior point — the silent-wrong-answer shape.
+        for age in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(leaf_age_log_density(&u, age), f64::NEG_INFINITY, "non-finite age {age} was finite");
+        }
+        // A degenerate or inverted interval has no density.
+        assert_eq!(leaf_age_log_density(&LeafAgeFamily::Uniform { lo: 0.5, hi: 0.5 }, 0.5), f64::NEG_INFINITY);
+        assert_eq!(leaf_age_log_density(&LeafAgeFamily::Uniform { lo: 1.0, hi: 0.2 }, 0.5), f64::NEG_INFINITY);
+    }
+
+    /// **The Gaussian, against its closed form — and the `sd ≤ 0` refusal.**
+    #[test]
+    fn the_normal_leaf_age_density_is_the_gaussian_log_pdf() {
+        let n = LeafAgeFamily::Normal { mean: 0.5, sd: 0.3 };
+        let log_2pi = (2.0 * std::f64::consts::PI).dln();
+        for age in [0.5, 0.2, 0.8, -1.0, 3.0] {
+            let z: f64 = (age - 0.5) / 0.3;
+            let want = -0.5 * log_2pi - (0.3f64).dln() - 0.5 * z * z;
+            assert!((leaf_age_log_density(&n, age) - want).abs() < 1e-15, "age {age}");
+        }
+        // ⛔ Unbounded support: unlike the uniform, NO finite age is refused. Pinned so a future edit
+        //    cannot quietly add a cutoff and silently truncate a normal date prior.
+        assert!(leaf_age_log_density(&n, 1e6).is_finite(), "a far-out age was refused");
+        // The mode is at the mean, and the density is symmetric about it.
+        let at_mean = leaf_age_log_density(&n, 0.5);
+        assert!(at_mean > leaf_age_log_density(&n, 0.8), "the mean is not the mode");
+        // ⚠ Symmetric to ~1 ULP, not BITWISE — and the asymmetry is in the INPUT, not the function:
+        //   `0.2 - 0.5` is exactly −0.3 while `0.8 - 0.5` is 0.30000000000000004, so the two `z` values
+        //   are not negatives of each other in f64. Pinning bits here would be pinning a decimal-literal
+        //   artifact as if it were a property of the density.
+        let (lo_d, hi_d) = (leaf_age_log_density(&n, 0.2), leaf_age_log_density(&n, 0.8));
+        assert!((lo_d - hi_d).abs() < 1e-14, "not symmetric about the mean: {lo_d} vs {hi_d}");
+        for sd in [0.0, -0.3] {
+            assert_eq!(
+                leaf_age_log_density(&LeafAgeFamily::Normal { mean: 0.5, sd }, 0.5),
+                f64::NEG_INFINITY, "sd {sd} was accepted"
+            );
+        }
+    }
+
+    /// **The proposal-width bases: uniform HALF-width, normal 2σ.**
+    ///
+    /// ⚠ These two conventions are not interchangeable and neither is "the obvious one": a uniform's
+    /// scale is HALF its width (so a full-window proposal is reachable in one step) while a normal's is
+    /// TWICE its sd (≈95% of its mass). Getting either wrong changes only the MIXING, never the law —
+    /// which is exactly why nothing else would ever notice.
+    #[test]
+    fn the_family_scales_are_the_uniform_half_width_and_two_sigma() {
+        assert_eq!(leaf_age_family_scale(&LeafAgeFamily::Uniform { lo: 0.2, hi: 1.0 }), 0.4);
+        assert_eq!(leaf_age_family_scale(&LeafAgeFamily::Normal { mean: 0.5, sd: 0.3 }), 0.6);
+        // ⛔ The two must be DISTINGUISHABLE on a fixture where sd and half-width coincide — otherwise
+        //    a test could pass with the two branches swapped.
+        let w = leaf_age_family_scale(&LeafAgeFamily::Uniform { lo: 0.0, hi: 0.6 }); // half-width 0.3
+        let g = leaf_age_family_scale(&LeafAgeFamily::Normal { mean: 0.0, sd: 0.3 }); // 2σ = 0.6
+        assert_ne!(w, g, "the uniform and normal scale conventions are not distinguished");
+    }
+}

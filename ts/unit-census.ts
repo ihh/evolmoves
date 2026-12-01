@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 51,
+  ported: 53,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 51,
+  d13Ported: 53,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3763,7 +3763,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '★ THE HIGHEST-VALUE ROW IN THIS BATCH. Same new `mod tests` under `rust/src/engine/timetree/` as rows 4/5. The suite exists to pin a FIXED BUG — this repo\'s own record: using the UCLN κ↓ here \'biased the shared-rate marginal MEAN by ~0.75 nat (variance unaffected)\', i.e. a silent wrong stationary law on a shipped flag (`--strict-clock…',
     size: 'S',
     blockers: 'nothing (shares row 4\'s `run_move` plumbing)',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::under_a_strict_clock_every_stored_rate_stays_bit_identically_equal,the_up_down_jacobian_cancels_the_clock_priors_own_and_leaves_an_exponent_free_ratio',
   },
   {
     suite: 'timetree-terms.test.ts',
@@ -3808,7 +3808,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'Two homes. The pure densities → a NEW `mod tests` in `rust/src/engine/timetree/state.rs` (0 tests today) for the exact pins: `−ln(hi−lo)` inside with CLOSED endpoints, `−∞` outside and on NaN, the Gaussian pdf, and the family scales (0.4 for uniform[0.2,1.0], 0.6 for normal sd 0.3) — these are the numbers axis 34\'s proposal width is bui…',
     size: 'S',
     blockers: 'nothing (shares row 4\'s `run_move` plumbing)',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/state.rs::the_uniform_leaf_age_density_is_minus_log_width_on_a_closed_interval,the_normal_leaf_age_density_is_the_gaussian_log_pdf,the_family_scales_are_the_uniform_half_width_and_two_sigma; rust/src/engine/tests.rs::the_tip_date_slide_moves_one_leaf_within_its_prior_and_never_past_its_parent',
   },
   {
     suite: 'tkf-log-matrices.test.ts',

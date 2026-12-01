@@ -2389,3 +2389,223 @@ fn mode2_bl_proposal_restores_verbatim_on_reject() {
         );
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/timetree-strict-clock.test.ts`.
+//
+// ⛔ The subject is a FIXED BUG, which is why the census calls it the highest-value row of its batch.
+// The up-down move (ages ×s, rates ÷s) is the SOLE mover of the shared rate ρ under `--strict-clock`,
+// and its Jacobian exponent counts the DOWN-scaled coordinates. A strict clock has **one** rate scalar
+// — the 2N−2 stored copies are a single degree of freedom — so κ↓ = 1, not the UCLN's κ↓ = 2N−2.
+// Using the UCLN count here "biased the shared-rate marginal MEAN by ~0.75 nat (variance unaffected)":
+// a WRONG STATIONARY LAW on a shipped flag, with no crash and no visibly odd trace.
+//
+// ⚠ Why this needs a CHAIN rather than a unit call: κ↓ is chosen inline in `run_move`'s axis-22 arm,
+// so the only way to observe the choice is to let the arm run.
+// ============================================================================
+#[cfg(test)]
+mod strict_clock_tests {
+    use super::*;
+
+    /// A 4-leaf contemporaneous history, as `HistoryData`.
+    fn dated4() -> HistoryData {
+        serde_json::from_str(
+            r#"{"edges":[[0,4],[1,4],[2,5],[3,5],[4,6],[5,6]],
+                "branch_length":[[0,4,0.3],[1,4,0.4],[2,5,0.5],[3,5,0.6],[4,6,0.25],[5,6,0.2]],
+                "seq_len":[[0,3],[1,3],[2,3],[3,3],[4,3],[5,3],[6,3]],
+                "seqs":[[0,[0,1,2]],[1,[0,1,2]],[2,[0,1,2]],[3,[0,1,2]]],
+                "pairwise":[]}"#,
+        )
+        .unwrap()
+    }
+
+    /// Build the Mode-2 wire for `strict`, then FORCE the weights so **up-down is the only dated move**.
+    /// ⚠ `ucln` is overridable independently of `strict` on purpose — that is what isolates κ↓ below.
+    fn wire(strict: bool, ucln_override: Option<bool>) -> Mode2State {
+        let d = dated4();
+        let w = derive_mode2_wire_from_data(&d, &[], strict, Some(0.0), Some(0.5), Some(1.0), 0.5, serde_json::json!({}))
+            .expect("derive mode2 wire");
+        let mut m: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&w).unwrap();
+        for k in ["w_node_height", "w_times_scaling", "w_root_height", "w_ne_gibbs", "w_clock_rate_slide", "w_clock_rate_swap"] {
+            m.insert(k.to_string(), serde_json::json!(0.0));
+        }
+        m.insert("w_up_down".to_string(), serde_json::json!(1.0));
+        if let Some(u) = ucln_override {
+            m.insert("ucln".to_string(), serde_json::json!(u));
+        }
+        parse_mode2_json(&serde_json::Value::Object(m).to_string()).expect("parse mode2")
+    }
+
+    /// Widen the clock prior until it is effectively flat, so its contribution to Δprior cancels
+    /// between a strict and a UCLN run and the Jacobian exponent is left as the only difference.
+    fn flat_clock(mut m2: Mode2State) -> Mode2State {
+        m2.clock_log_sd = 1e6;
+        // ⚠ The COALESCENT half must be flattened too, and the first attempt forgot it: with the real
+        //   Ne its `−S/Ne` term dominates Δprior, both runs then make the same accept/reject call on
+        //   every draw, and the comparison reports "κ↓ is not read" when in fact it is simply swamped.
+        //   `S/Ne → 0` at a huge Ne, so what is left is the Jacobian.
+        m2.ne = 1e9;
+        m2
+    }
+
+    fn run(m2: Mode2State, seed: u32, n: usize) -> MoveChainOut {
+        let d = dated4();
+        let a = 4usize;
+        let mut q = vec![0.0f64; a * a];
+        for i in 0..a {
+            for j in 0..a {
+                q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let pi = vec![0.25; a];
+        engine_move_chain(
+            &d, &q, &pi, 0.05, 0.06, 0.4, seed, n, 0.0, 0.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0,
+            f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true,
+            f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None,
+            ObsTable::default(), Some(m2), false, None, None, None, None, None, None, None, None,
+            None, None, None, None, None,
+        )
+    }
+
+    /// **The strict invariant: the 2N−2 stored rates are ONE coordinate, so they stay BIT-identical.**
+    ///
+    /// ⛔ Asserted on the BITS, not within a tolerance. The whole κ↓ = 1 argument is that the stored
+    /// copies are a single degree of freedom; if up-down ever divided them by slightly different
+    /// values, they would be 2N−2 coordinates again and κ↓ = 1 would be the WRONG exponent — i.e. the
+    /// very bug this suite exists to pin, arriving by a different route. A tolerance would hide it.
+    #[test]
+    fn under_a_strict_clock_every_stored_rate_stays_bit_identically_equal() {
+        let out = run(wire(true, None), 7, 200);
+        let rates = out.final_clock_rates.expect("a strict run reports clock rates");
+        assert_eq!(rates.len(), 6, "expected one rate per branch, got {}", rates.len());
+        let first = rates[0].2;
+        for &(a, b, r) in &rates {
+            assert_eq!(r.to_bits(), first.to_bits(), "branch ({a},{b}) rate {r} != {first} bitwise");
+        }
+
+        // ⛔ NON-VACUITY, and it is load-bearing twice over: a chain where up-down NEVER ACCEPTED would
+        //    satisfy the equality above trivially (the rates never moved), and it would also make the
+        //    κ↓ discrimination below vacuous.
+        let init = wire(true, None);
+        let r0 = init.clock_rates.values().next().copied().expect("an initial rate");
+        assert_ne!(first.to_bits(), r0.to_bits(), "the shared rate never moved — up-down never accepted");
+        // ⚠ Read the accepts off `trace`, NOT `per_iter_accepted`: the latter is gated on
+        //   `record_per_iter` (x5_json), so with the default config it is EMPTY and a `.filter().count()`
+        //   over it silently reports 0 — a vacuous non-vacuity check.
+        let accepts = out.trace.iter().filter(|t| t.accepted).count();
+        assert!(accepts > 0 && accepts < 200, "{accepts}/200 accepts — up-down never ran, or never rejected");
+
+        // And the ages moved with it — the "up" half of up-down.
+        let times = out.final_node_times.expect("a dated run reports node times");
+        let moved = times.iter().filter(|&&(n, t)| {
+            init.node_times.get(&n).map(|&t0| t0.to_bits() != t.to_bits()).unwrap_or(false)
+        }).count();
+        assert!(moved >= 3, "only {moved} node ages moved — the `up` half did not fire");
+    }
+
+    /// **κ↓ MUST EQUAL THE NUMBER OF RATE COORDINATES THE CLOCK PRIOR TREATS AS FREE — and when it
+    /// does, the two cancel EXACTLY, so strict and UCLN report the same acceptance ratio.**
+    ///
+    /// ⛔ This is the correctness condition itself, not a discrimination proxy, and getting here took
+    /// two wrong attempts worth recording. A lognormal density carries its own `−log ρ` Jacobian, so
+    /// scaling every rate by `1/s` moves the clock prior by `+κ_prior·δ` where `κ_prior` is the number
+    /// of lognormal factors — **one** under a strict clock, **n_rates** under UCLN. The up-down move
+    /// contributes `(k_up − κ↓)·δ`. ⇒ the reported `log_accept = (k_up − κ↓ + κ_prior)·δ` reduces to
+    /// `k_up·δ` — i.e. becomes κ↓-INDEPENDENT — **exactly when κ↓ == κ_prior**, which is the claim
+    /// `\secref{strictclock}`'s `\eqref{eq:scalejacobian}` makes.
+    ///
+    /// ⚠ So flipping `ucln` moves BOTH counts together and the two runs agree. ✔ MEASURED: my first
+    /// two attempts asserted the opposite (that they must DIFFER) and failed against correct code —
+    /// first because the real prior swamped the Jacobian, then because the cancellation above is real.
+    /// The fixed bug is precisely the case where the counts DISAGREE: κ↓ = 2N−2 against a strict
+    /// prior's κ_prior = 1 leaves a residual `(2N−3)·δ`, which is the ~0.75-nat mean bias on record.
+    ///
+    /// ✔ Proven to bite: forcing `k_down = n_rates` unconditionally breaks the strict leg's
+    /// cancellation and the two trajectories diverge immediately.
+    #[test]
+    fn the_up_down_jacobian_cancels_the_clock_priors_own_and_leaves_an_exponent_free_ratio() {
+        let strict = run(flat_clock(wire(true, Some(false))), 7, 200);
+        let as_ucln = run(flat_clock(wire(true, Some(true))), 7, 200);
+
+        // ⚠ Compared to ~1e-12, not bitwise: the lognormal's `z²` term does not cancel, it is merely
+        //   negligible at the widened sd. A bitwise pin would be asserting that the widening is exact.
+        assert_eq!(strict.trace.len(), as_ucln.trace.len());
+        let mut worst = 0.0f64;
+        for (a, b) in strict.trace.iter().zip(as_ucln.trace.iter()) {
+            assert_eq!(a.move_type, 22, "a non-up-down move ran — the isolation failed");
+            assert_eq!(a.move_type, b.move_type);
+            assert_eq!(a.accepted, b.accepted, "the accept decisions diverged ⇒ κ↓ != κ_prior on one leg");
+            worst = worst.max((a.log_hr - b.log_hr).abs());
+        }
+        assert!(worst < 1e-10, "worst |Δ log_accept| = {worst:.3e} — the κ↓/κ_prior cancellation failed");
+
+        // ⛔ NON-VACUITY, three ways. (a) The move must have RUN and both accepted and rejected, or
+        //    "the decisions agree" is a statement about nothing.
+        let acc = strict.trace.iter().filter(|t| t.accepted).count();
+        assert!(acc > 0 && acc < strict.trace.len(), "{acc}/{} accepts", strict.trace.len());
+        // (b) The δ's must be genuinely spread, so the `·δ` coefficient is observable at all.
+        let spread = strict.trace.iter().map(|t| t.log_hr).fold(f64::NEG_INFINITY, f64::max)
+            - strict.trace.iter().map(|t| t.log_hr).fold(f64::INFINITY, f64::min);
+        assert!(spread > 0.5, "log_accept spread only {spread:.3} — δ barely varied");
+        // (c) The two legs must really have differed in κ↓: n_rates (6) != 1 on this fixture.
+        let n_rates = wire(true, None).clock_rates.len();
+        assert_eq!(n_rates, 6, "the fixture must have n_rates != 1 or the two legs are the same run");
+    }
+
+    /// Overlay an uncertain tip-date spec and make `tipDateSlide` (axis 34) the only dated move.
+    fn tip_date_wire(lo: f64, hi: f64) -> Mode2State {
+        let d = dated4();
+        let w = derive_mode2_wire_from_data(&d, &[], true, Some(0.0), Some(0.5), Some(1.0), 0.5, serde_json::json!({}))
+            .expect("derive mode2 wire");
+        let mut m: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&w).unwrap();
+        for k in ["w_node_height", "w_times_scaling", "w_root_height", "w_up_down", "w_ne_gibbs", "w_clock_rate_slide", "w_clock_rate_swap"] {
+            m.insert(k.to_string(), serde_json::json!(0.0));
+        }
+        m.insert("w_tip_date_slide".to_string(), serde_json::json!(1.0));
+        m.insert("tip_date_window_scale".to_string(), serde_json::json!(1.0));
+        m.insert("tip_date_specs".to_string(), serde_json::json!([{ "node": 0, "kind": "uniform", "lo": lo, "hi": hi }]));
+        parse_mode2_json(&serde_json::Value::Object(m).to_string()).expect("parse mode2")
+    }
+
+    /// **The tip-date slide moves ONE leaf's age, stays inside its prior, and NEVER crosses its parent.**
+    ///
+    /// ⛔ The parent guard is the load-bearing one and the fixture is chosen so it actually FIRES: leaf 0's
+    /// parent sits at age 0.4 (`max(0+0.3, 0+0.4)`), and the uniform prior reaches 0.8, so roughly half the
+    /// proposals are out of range. Crossing would give a NEGATIVE pendant length, and `engine_likelihood`
+    /// would then take the log of a negative TKF92 time — a NaN, not a rejection.
+    ///
+    /// ⚠ The guard self-rejects WITHOUT changing state but still consumes the accept draw, so the RNG stays
+    /// in lockstep with TS. That is why the arm spends a draw it does not use; a "tidy" early return would
+    /// desynchronise every later move.
+    #[test]
+    fn the_tip_date_slide_moves_one_leaf_within_its_prior_and_never_past_its_parent() {
+        let init = tip_date_wire(0.0, 0.8);
+        let out = run(init.clone(), 11, 300);
+        let times: FxHashMap<Node, f64> = out.final_node_times.expect("dated run").into_iter().collect();
+
+        for t in out.trace.iter() {
+            assert_eq!(t.move_type, 34, "a non-tip-date move ran — the isolation failed");
+        }
+        let age0 = *times.get(&0).expect("leaf 0 age");
+        assert_ne!(age0.to_bits(), init.node_times[&0].to_bits(), "leaf 0's age never moved");
+        assert!((0.0..=0.8).contains(&age0), "leaf 0 left its uniform prior support: {age0}");
+        assert!(age0 < *times.get(&4).unwrap(), "leaf 0 crossed its parent: {age0} >= {}", times[&4]);
+
+        // ⛔ ONLY the uncertain leaf moved. A wrong `node` pick — indexing the spec list rather than
+        //    reading `spec.node` — would still produce a plausible dated chain, and nothing else here
+        //    could tell.
+        for n in [1u32, 2, 3, 4, 5, 6] {
+            assert_eq!(
+                times[&n].to_bits(), init.node_times[&n].to_bits(),
+                "node {n}'s age moved, but only leaf 0 is uncertain"
+            );
+        }
+
+        // ⛔ NON-VACUITY: both outcomes must occur, and the parent guard must actually have fired —
+        //    otherwise this is a test of an unguarded slide that happened to stay in range.
+        let acc = out.trace.iter().filter(|t| t.accepted).count();
+        assert!(acc > 0 && acc < out.trace.len(), "{acc}/{} accepts", out.trace.len());
+        let guard_fired = out.trace.iter().filter(|t| t.log_hr == f64::NEG_INFINITY).count();
+        assert!(guard_fired > 0, "the t' < t_parent guard never fired — the fixture does not exercise it");
+    }
+}
