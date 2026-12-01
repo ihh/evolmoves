@@ -569,3 +569,119 @@ mod surgery_roundtrip_tests {
         );
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/suppress-degree2.test.ts` — the Mode-1 un-rooting primitive.
+//
+// ⛔ LIVE on the native path (`commands/mcmc.rs`, `commands/marginal_likelihood.rs`): every rooted input
+// Newick is un-rooted through this before the chain starts, so a defect here changes the starting state
+// of every run.  Its contract is that it is INFORMATION-PRESERVING — lengths add, alignments compose —
+// so dropping a degree-2 node must not move the likelihood at all.
+// ============================================================================
+#[cfg(test)]
+mod suppress_degree2_tests {
+    use super::*;
+
+    /// A rooted 4-leaf tree `((0,1)4,(2,3)5)6` — node 6 is the degree-2 root.
+    fn rooted4() -> HistoryData {
+        serde_json::from_str(
+            r#"{"edges":[[0,4],[1,4],[2,5],[3,5],[4,6],[5,6]],
+                "branch_length":[[0,4,0.3],[1,4,0.4],[2,5,0.5],[3,5,0.6],[4,6,0.25],[5,6,0.2]],
+                "seq_len":[[0,3],[1,3],[2,3],[3,3],[4,3],[5,3],[6,3]],
+                "seqs":[[0,[0,1,2]],[1,[0,1,2]],[2,[0,1,2]],[3,[0,1,2]]],
+                "pairwise":[]}"#,
+        )
+        .unwrap()
+    }
+
+    fn deg(n: Node, t: &Tree) -> usize {
+        t.iter().filter(|&&bk| { let (u, v) = parse_branch(bk); u == n || v == n }).count()
+    }
+
+    /// **The degree-2 root is gone, the leaves are untouched, and its two lengths ADD.**
+    ///
+    /// ⛔ The additivity is the information-preservation claim: `ℓ_45 == ℓ_46 + ℓ_56`. If it did not
+    /// hold, un-rooting would silently change the tree's total length — and therefore the likelihood of
+    /// the very first state of every run — while producing a perfectly well-formed tree.
+    #[test]
+    fn suppressing_a_degree_two_root_adds_its_two_lengths_and_leaves_the_leaves_alone() {
+        let out = suppress_degree2_nodes(&rooted4());
+        let tree: Tree = out.edges.iter().map(|e| make_branch_key(e[0], e[1])).collect();
+
+        // No degree-2 node survives anywhere, and every leaf is still degree 1.
+        let nodes = get_tree_nodes(&tree);
+        assert!(!nodes.iter().any(|&n| deg(n, &tree) == 2), "a degree-2 node survived: {:?}", out.edges);
+        for leaf in [0u32, 1, 2, 3] {
+            assert_eq!(deg(leaf, &tree), 1, "leaf {leaf} is no longer degree 1");
+        }
+        // Node 6 is removed; 4 and 5 remain and are now joined directly.
+        assert!(!nodes.contains(&6), "the degree-2 root 6 survived");
+        assert!(tree.contains(&make_branch_key(4, 5)), "4 and 5 were not joined");
+
+        // ★ The additivity, exact: 0.25 + 0.2.
+        let bl: FxHashMap<BranchKey, f64> =
+            out.branch_length.iter().map(|&(a, b, l)| (make_branch_key(a, b), l)).collect();
+        assert!((bl[&make_branch_key(4, 5)] - 0.45).abs() < 1e-12, "ℓ_45 = {}", bl[&make_branch_key(4, 5)]);
+        // Every pendant length is byte-UNCHANGED — only the merged pair may move.
+        for (a, b, want) in [(0u32, 4u32, 0.3f64), (1, 4, 0.4), (2, 5, 0.5), (3, 5, 0.6)] {
+            assert_eq!(bl[&make_branch_key(a, b)].to_bits(), want.to_bits(), "pendant ({a},{b}) moved");
+        }
+
+        // ⛔ NON-VACUITY: the input really did contain a degree-2 node, so this is not a test of a no-op.
+        let before: Tree = rooted4().edges.iter().map(|e| make_branch_key(e[0], e[1])).collect();
+        assert_eq!(deg(6, &before), 2, "the fixture's root is not degree 2");
+        assert_eq!(out.edges.len(), 5, "expected 5 edges after suppression, got {}", out.edges.len());
+    }
+
+    /// **IDEMPOTENT, and inert on a tree that has no degree-2 node.**
+    ///
+    /// ⚠ Inertness is asserted on the BYTES. The function is called unconditionally at the start of a
+    /// native run, so an already-unrooted input must come out identical — if it re-serialised the edge
+    /// list in a different order, every downstream canonical-order argument (and the ledger
+    /// reproducibility it rests on) would depend on whether the user's tree happened to be rooted.
+    #[test]
+    fn suppression_is_idempotent_and_byte_inert_on_an_already_unrooted_tree() {
+        let once = suppress_degree2_nodes(&rooted4());
+        let twice = suppress_degree2_nodes(&once);
+        assert_eq!(twice.edges, once.edges, "the edge list moved on the second pass");
+        assert_eq!(
+            twice.branch_length.iter().map(|&(a, b, l)| (a, b, l.to_bits())).collect::<Vec<_>>(),
+            once.branch_length.iter().map(|&(a, b, l)| (a, b, l.to_bits())).collect::<Vec<_>>(),
+            "a branch length moved on the second pass"
+        );
+        assert_eq!(twice.seq_len, once.seq_len, "a sequence length moved on the second pass");
+    }
+
+    /// **A CHAIN of degree-2 nodes is suppressed all the way, and the lengths accumulate.**
+    ///
+    /// ⛔ The loop is `find one, merge, repeat`, so a single-pass implementation would leave the second
+    /// node in place — and the result would still be a valid tree, just a different one. ⚠ The chain is
+    /// also where the repeated `merge_branches` composition is exercised: each merge composes the
+    /// alignments it joins, so a composition that was not associative would show up here and nowhere in
+    /// the single-node case.
+    #[test]
+    fn a_chain_of_degree_two_nodes_is_fully_suppressed_and_the_lengths_accumulate() {
+        // `0,1` under 4; 4—6—7—5; `2,3` under 5. Nodes 6 AND 7 are both degree 2.
+        let d: HistoryData = serde_json::from_str(
+            r#"{"edges":[[0,4],[1,4],[2,5],[3,5],[4,6],[6,7],[7,5]],
+                "branch_length":[[0,4,0.3],[1,4,0.4],[2,5,0.5],[3,5,0.6],[4,6,0.1],[6,7,0.2],[7,5,0.4]],
+                "seq_len":[[0,3],[1,3],[2,3],[3,3],[4,3],[5,3],[6,3],[7,3]],
+                "seqs":[[0,[0,1,2]],[1,[0,1,2]],[2,[0,1,2]],[3,[0,1,2]]],
+                "pairwise":[]}"#,
+        )
+        .unwrap();
+        let out = suppress_degree2_nodes(&d);
+        let tree: Tree = out.edges.iter().map(|e| make_branch_key(e[0], e[1])).collect();
+        let nodes = get_tree_nodes(&tree);
+        assert!(!nodes.contains(&6) && !nodes.contains(&7), "a chained degree-2 node survived: {:?}", out.edges);
+        assert!(!nodes.iter().any(|&n| deg(n, &tree) == 2), "a degree-2 node survived");
+        let bl: FxHashMap<BranchKey, f64> =
+            out.branch_length.iter().map(|&(a, b, l)| (make_branch_key(a, b), l)).collect();
+        // 0.1 + 0.2 + 0.4 across the whole chain.
+        assert!((bl[&make_branch_key(4, 5)] - 0.7).abs() < 1e-12, "ℓ_45 = {}", bl[&make_branch_key(4, 5)]);
+        // ⛔ TOTAL TREE LENGTH is conserved — the property a chain could break one merge at a time.
+        let before: f64 = d.branch_length.iter().map(|&(_, _, l)| l).sum();
+        let after: f64 = out.branch_length.iter().map(|&(_, _, l)| l).sum();
+        assert!((before - after).abs() < 1e-12, "total length {before} -> {after}");
+    }
+}

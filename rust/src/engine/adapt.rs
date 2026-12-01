@@ -579,3 +579,131 @@ mod class_move_weight_tests {
         assert_eq!(classes.len(), 3, "the three levers do not map to three distinct classes");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/mcmc-adaptive-weights.test.ts` — the §X4a ESJD reweight.
+//
+// ⛔ `reweight_moves_by_esjd_members` is DIMINISHING ADAPTATION: it is allowed to break detailed
+// balance only because the perturbation vanishes, and it is allowed to be aggressive only because an
+// ERGODICITY FLOOR keeps every move reachable.  Both of those are properties of the arithmetic, not of
+// any chain, and nothing tested them.
+// ============================================================================
+#[cfg(test)]
+mod esjd_reweight_tests {
+    use super::*;
+
+    fn run(esjd: &[f64], prop: &[f64], raw0: &[f64], total: f64, gain: f64) -> (Vec<f64>, bool) {
+        let members: Vec<usize> = (0..raw0.len()).collect();
+        let mut raw = raw0.to_vec();
+        let did = reweight_moves_by_esjd_members(&members, &mut raw, esjd, prop, total, gain);
+        (raw, did)
+    }
+
+    /// **The class total is PRESERVED, and the direction is "more ESJD ⇒ more weight".**
+    ///
+    /// ⛔ Preservation is what keeps `--adapt-weights` orthogonal to `--class-weight-*`: the reweight
+    /// is WITHIN a class, so the user's cross-class balance `C_class` must come out untouched.  A
+    /// renormalisation that drifted would silently re-balance alignment against topology — a change the
+    /// user never asked for and would read as the sampler's own behaviour.
+    #[test]
+    fn the_reweight_preserves_the_class_total_and_favours_the_higher_esjd_move() {
+        let (raw, did) = run(&[10.0, 1.0], &[5.0, 5.0], &[1.0, 1.0], 2.0, 1.0);
+        assert!(did, "a well-formed window did not retune");
+        assert!((raw.iter().sum::<f64>() - 2.0).abs() < 1e-12, "total {} != 2.0", raw.iter().sum::<f64>());
+        assert!(raw[0] > raw[1], "the high-ESJD move did not gain weight: {raw:?}");
+    }
+
+    /// **The CLAMP is a closed form, so it is pinned EXACTLY rather than with a tolerance.**
+    ///
+    /// With two members, `clamp_hi = 1.4` / `clamp_lo = 0.7` and a total of 2.0: floor = `0.1·2/2` =
+    /// 0.1 each, reserve = `2 − 2·0.1` = 1.8, shares `1.4 : 0.7` ⇒ `0.1 + 1.8·(1.4/2.1) = 1.3` and
+    /// `0.1 + 1.8·(0.7/2.1) = 0.7`.
+    ///
+    /// ⛔ This is the test that would catch a clamp constant being "tuned".  The constants bound how
+    /// fast the mix can move per window, and that bound is half the diminishing-adaptation argument;
+    /// a looser clamp is not a tuning knob, it is a different sampler.
+    #[test]
+    fn the_clamp_bounds_one_windows_movement_to_an_exact_closed_form() {
+        // A gigantic ESJD ratio ⇒ both factors are driven hard into their clamps.
+        let (raw, _) = run(&[1e9, 1e-9], &[1.0, 1.0], &[1.0, 1.0], 2.0, 1.0);
+        assert!((raw[0] - 1.3).abs() < 1e-12, "clamped-high weight {} != 1.3", raw[0]);
+        assert!((raw[1] - 0.7).abs() < 1e-12, "clamped-low weight {} != 0.7", raw[1]);
+    }
+
+    /// **The ERGODICITY FLOOR survives an unbounded number of one-sided windows.**
+    ///
+    /// ⛔ The floor is what makes adaptation safe: a move whose weight reached zero would become
+    /// unreachable, and the chain would stop being ergodic over the state space the move is responsible
+    /// for.  ⚠ Asserted after 100 SUSTAINED windows all pushing the same way, because a single window
+    /// cannot distinguish a real floor from a merely-small clamp — the floor must be a FIXED POINT, not
+    /// a slow decay.
+    #[test]
+    fn a_sustained_one_sided_window_can_never_drive_a_move_below_the_floor() {
+        let members: Vec<usize> = vec![0, 1];
+        let mut raw = vec![1.0, 1.0];
+        let floor = 0.1 * 2.0 / 2.0;
+        for _ in 0..100 {
+            reweight_moves_by_esjd_members(&members, &mut raw, &[1e6, 1e-6], &[1.0, 1.0], 2.0, 1.0);
+        }
+        assert!(raw[1] >= floor - 1e-12, "the starved move fell to {} (floor {floor})", raw[1]);
+        assert!((raw.iter().sum::<f64>() - 2.0).abs() < 1e-9, "the total drifted over 100 windows");
+
+        // ⚠ CORRECTION, measured: it does NOT settle AT the floor (my first assertion said so and was
+        //   wrong — it lands at 0.1896, well above 0.1).  The per-window clamp caps the starved move's
+        //   shrink at ×0.7 BEFORE the floor+share renormalisation, so the two together have a FIXED
+        //   POINT strictly above the floor.  That is a stronger guarantee than the floor alone, and it
+        //   is the one worth pinning: the floor is a backstop the iteration never actually reaches.
+        let before = raw.clone();
+        reweight_moves_by_esjd_members(&members, &mut raw, &[1e6, 1e-6], &[1.0, 1.0], 2.0, 1.0);
+        assert!(
+            (raw[1] - before[1]).abs() < 1e-12,
+            "not a fixed point: window 101 moved the starved weight {} -> {}", before[1], raw[1]
+        );
+        assert!(raw[1] > floor + 1e-3, "the fixed point sits AT the floor ({}), so the clamp is inert", raw[1]);
+    }
+
+    /// **The three refusals — each returns `false`, i.e. does NOT count as a retune.**
+    ///
+    /// ⚠ `mw_adapt_count` is the diminishing-adaptation clock: the gain decays with it.  Counting a
+    /// window in which NOTHING was learned would make the gain decay on dead windows, so the refusals
+    /// have to be distinguishable from a successful retune — which is exactly what the boolean is for.
+    #[test]
+    fn a_dead_window_is_refused_rather_than_counted_as_a_retune() {
+        // (a) No ESJD at all — nothing moved.
+        let (raw, did) = run(&[0.0, 0.0], &[5.0, 5.0], &[1.0, 1.0], 2.0, 1.0);
+        assert!(!did, "a zero-ESJD window retuned");
+        assert_eq!(raw, vec![1.0, 1.0], "a refused window still changed the weights");
+        // (b) ESJD recorded but NOTHING proposed ⇒ no mean is definable.
+        let (_, did) = run(&[1.0, 1.0], &[0.0, 0.0], &[1.0, 1.0], 2.0, 1.0);
+        assert!(!did, "a no-proposals window retuned");
+        // (c) A non-positive class total.
+        let (_, did) = run(&[1.0, 1.0], &[1.0, 1.0], &[1.0, 1.0], 0.0, 1.0);
+        assert!(!did, "a zero-total class retuned");
+        // (d) An EMPTY class.
+        let mut r: Vec<f64> = vec![];
+        assert!(!reweight_moves_by_esjd_members(&[], &mut r, &[], &[], 1.0, 1.0), "an empty class retuned");
+    }
+
+    /// **A move that was never PROPOSED this window keeps its weight — it is not punished for silence.**
+    ///
+    /// ⛔ The distinction is `prop == 0` (no information) versus `esjd == 0` at `prop > 0` (measured to
+    /// be useless).  Collapsing them would starve a rare-but-valuable move purely because the window
+    /// was short, and the floor would then be the only thing keeping it alive.
+    #[test]
+    fn a_move_that_was_never_proposed_is_not_reweighted() {
+        // Member 1 has no proposals; member 0 carries all the signal.
+        let (raw, did) = run(&[4.0, 0.0], &[2.0, 0.0], &[1.0, 1.0], 2.0, 1.0);
+        assert!(did);
+        // Its RAW weight was untouched by the factor loop; only the final renormalisation moved it, and
+        // with one informative member that renormalisation is the floor+share split.
+        assert!(raw[1] > 0.1 - 1e-12, "the unproposed move fell below the floor: {raw:?}");
+        assert!((raw.iter().sum::<f64>() - 2.0).abs() < 1e-12);
+
+        // ⛔ The SINGLE-member class still returns `true`, and the comment above the function says so
+        //    explicitly: it trivially renormalises to its own total but counts as a retune, because the
+        //    adaptation clock must tick in lockstep with TS.
+        let mut r = vec![3.0];
+        assert!(reweight_moves_by_esjd_members(&[0], &mut r, &[1.0], &[1.0], 3.0, 1.0), "a single-member class refused");
+        assert!((r[0] - 3.0).abs() < 1e-12, "a single-member class did not renorm to its own total: {r:?}");
+    }
+}

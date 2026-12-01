@@ -879,3 +879,100 @@ mod electric_monk_indel_tests {
         assert!((per[0] - per[1]).abs() > 1e-3, "the matched and mismatched states score alike: {per:?}");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of the ANALYTIC half of `ts/__tests__/pendant-multiplier-proposal.test.ts`.
+//
+// ⛔ The pendant multiplier is why reattach DB holds.  `\secref{timingwrapper}`'s source-independent
+// `q(ℓ_mx)` was REPLACED by `ℓ_mx = ℓ_jx·exp(σ·N)` precisely because a run-constant rate baked from the
+// INITIAL branch lengths drifted on resume — and the replacement is correct only because the
+// multiplier's inversion symmetry leaves exactly the `−log ℓ` Jacobian.  That identity is arithmetic,
+// not a chain property, and nothing tested it.
+// ============================================================================
+#[cfg(test)]
+mod pendant_multiplier_tests {
+    use super::*;
+
+    /// **The inversion symmetry: `log q(b|a) − log q(a|b) == −log b + log a`.**
+    ///
+    /// ⛔ THE DB identity, and it is the whole reason the proposal is legal. The Gaussian core is
+    /// symmetric in `log`, so everything cancels except the two `−log target` Jacobians — i.e. the
+    /// Hastings ratio IS exactly the multiplier's Jacobian, with no residual depending on σ or on the
+    /// lengths' scale. A proposal that forgot the `−log target` term would leave a residual here and
+    /// bias every reattach toward shorter (or longer) pendants.
+    #[test]
+    fn the_log_normal_multiplier_hastings_ratio_is_exactly_its_jacobian() {
+        for &sigma in &[0.1f64, 1.0, 3.0] {
+            for &(a, b) in &[(0.1f64, 2.0f64), (1.0, 1.0), (1e-6, 1e3), (7.25, 0.125)] {
+                let fwd = log_normal_multiplier_log_density(b, a, sigma);
+                let rev = log_normal_multiplier_log_density(a, b, sigma);
+                let want = -b.dln() + a.dln();
+                assert!(
+                    (fwd - rev - want).abs() < 1e-12,
+                    "σ={sigma} a={a} b={b}: ratio {} != Jacobian {want}", fwd - rev
+                );
+            }
+        }
+        // ⛔ NON-VACUITY: the identity must not be trivially 0 on the fixtures — `a == b` is the one
+        //    case where it is, and it is kept only as the degenerate anchor.
+        let nz = [(0.1f64, 2.0f64), (1e-6, 1e3), (7.25, 0.125)]
+            .iter().filter(|&&(a, b)| (-b.dln() + a.dln()).abs() > 1.0).count();
+        assert_eq!(nz, 3, "the fixtures do not exercise a non-zero Jacobian");
+    }
+
+    /// **The density integrates to 1 over the TARGET length — it is a density in `ℓ`, not in `log ℓ`.**
+    ///
+    /// ⛔ That is exactly what the `−log target` Jacobian buys, and getting it wrong is invisible to the
+    /// symmetry test above (dropping the Jacobian from BOTH legs cancels there). Integrated in `log`
+    /// space with the change of variables `dℓ = ℓ d(log ℓ)`, so the quadrature does not have to resolve
+    /// the lognormal's sharp left tail.
+    #[test]
+    fn the_log_normal_multiplier_density_normalises_over_the_target_length() {
+        for &(source, sigma) in &[(1.0f64, 0.5f64), (0.3, 1.0), (4.0, 0.25)] {
+            // ∫ q(t|s) dt = ∫ q(t|s)·t d(log t), over ±8σ about log(source).
+            let c = source.dln();
+            let (lo, hi) = (c - 8.0 * sigma, c + 8.0 * sigma);
+            let n = 40_000;
+            let h = (hi - lo) / n as f64;
+            let mut acc = 0.0f64;
+            for i in 0..n {
+                let u = lo + (i as f64 + 0.5) * h;
+                let t = u.dexp();
+                acc += log_normal_multiplier_log_density(t, source, sigma).dexp() * t * h;
+            }
+            assert!((acc - 1.0).abs() < 1e-6, "source={source} σ={sigma}: ∫ = {acc}");
+        }
+    }
+
+    /// **Out of support: a non-positive length on EITHER side is `−∞`.**
+    ///
+    /// ⚠ Both sides matter. A zero-length pendant is reachable — `delete_branch` can leave one — and a
+    /// `log(0)` that produced `−∞` only on the forward leg would give a `(−∞) − (−∞) = NaN` Hastings
+    /// ratio rather than a clean reject.
+    #[test]
+    fn a_non_positive_pendant_length_is_out_of_support_on_both_legs() {
+        for &bad in &[0.0f64, -1.0, -1e-300] {
+            assert_eq!(log_normal_multiplier_log_density(bad, 1.0, 0.5), NEG_INF, "target {bad}");
+            assert_eq!(log_normal_multiplier_log_density(1.0, bad, 0.5), NEG_INF, "source {bad}");
+        }
+        assert!(log_normal_multiplier_log_density(1e-300, 1.0, 0.5).is_finite(), "a tiny POSITIVE length was refused");
+    }
+
+    /// **The sampler and the density agree: `exp(σ·N)` scaling, and σ → 0 is the identity.**
+    #[test]
+    fn the_sampler_scales_the_source_and_degenerates_to_the_identity_at_zero_sigma() {
+        let mut rng = MersenneTwister::new(42);
+        let mut f = || rng.random();
+        // σ = 0 ⇒ exp(0) = 1 exactly ⇒ the source is returned BITWISE.
+        for &src in &[0.25f64, 1.0, 9.5] {
+            assert_eq!(log_normal_multiplier_sample(&mut f, src, 0.0).to_bits(), src.to_bits(), "σ=0 moved {src}");
+        }
+        // At σ > 0 the draws are positive, spread, and centred on the source in LOG space.
+        let draws: Vec<f64> = (0..4000).map(|_| log_normal_multiplier_sample(&mut f, 2.0, 0.5)).collect();
+        assert!(draws.iter().all(|&x| x > 0.0), "a non-positive pendant was sampled");
+        let mean_log = draws.iter().map(|&x| x.dln()).sum::<f64>() / draws.len() as f64;
+        assert!((mean_log - 2.0f64.dln()).abs() < 0.05, "mean log {mean_log} != log 2");
+        let var_log = draws.iter().map(|&x| (x.dln() - mean_log).powi(2)).sum::<f64>() / draws.len() as f64;
+        assert!((var_log - 0.25).abs() < 0.03, "var log {var_log} != σ² = 0.25");
+    }
+}

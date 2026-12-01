@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 53,
+  ported: 56,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 53,
+  d13Ported: 56,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2313,7 +2313,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. (a) The five pure-helper blocks → a NEW `#[cfg(test)] mod tests` in rust/src/engine/adapt.rs (the file has NONE today): direction + active-total preservation, the ergodicity floor holding under 100 sustained one-sided windows, the dead-window (zero total ESJD) no-op returning false, the single-active-move degeneracy, and the clamp arithmetic — which is the highest-value one because it is a CLOSED FORM (floor 0.1 each + reserve 1.8 by share of 1.4:0.7 ⇒ exactly 1.3 / 0.7), i.e. an Exact-bound test with no chosen tolerance. (b) The four runMCMC-integration blocks (OFF ⇒ bit-identical; ON-but-never-fired ⇒ bit-identical, proving the ESJD accumulation has no RNG side-effect; engaged ⇒ re-balanced with total+floor held; only initially-active moves enter the set) → a W3 `mcmc` golden cell pair (--adapt-weights at interval 40 vs the default run, the shape native-cli-adapt-weights.test.ts already uses) PLUS a cargo byte-neutrality assertion that `adapt_json == ""` yields an identical trajectory digest.',
     size: 'S',
     blockers: 'nothing. ⚠ Re-DERIVE, do not transcribe, the floor arithmetic: the Rust fn is PER-CLASS (`members: &[usize]` against a class total) where TS\'s is per-active-set, so the floor is floorFrac·classTotal/nMembers, not …/nActive — a transcribed constant would be wrong for any multi-class config.',
-    ported: 'no',
+    ported: 'rust/src/engine/adapt.rs::the_reweight_preserves_the_class_total_and_favours_the_higher_esjd_move,the_clamp_bounds_one_windows_movement_to_an_exact_closed_form,a_sustained_one_sided_window_can_never_drive_a_move_below_the_floor,a_dead_window_is_refused_rather_than_counted_as_a_retune,a_move_that_was_never_proposed_is_not_reweighted',
   },
   {
     suite: 'mcmc-checkpoint.test.ts',
@@ -2877,7 +2877,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT along the plan\'s own W12/W5 routing rule, and the suite\'s header has pre-made the split for us. (a) The three ANALYTIC assertions — the density integrates to 1 over the target length, the inversion symmetry logq(a,b) - logq(b,a) == -log a + log b (i.e. the Hastings ratio IS exactly the multiplier Jacobian, which is why reattach DB holds), and non-positive length is out of support (-inf) — go to a `mod tests` in rust/src/engine/target.rs, which has ZERO tests today, next to :427 log_normal_multiplier_sample / :434 log_normal_multiplier_log_density (consumed at topology/moves.rs:291-293; also exposed as the wasm value probe engine_log_normal_multiplier at :444). The inversion-symmetry identity is exact algebra -> an `Exact`-bound test, no chosen tolerance. (b) The 4th test — a 200,000-iteration Metropolis chain recovering a Gamma target\'s mean and variance — is a STATISTICAL/DB assertion that merely happens to live in the fast tier, so it routes to a **W5 batch** as an #[ignore]d heavy cell, not to W12',
     size: 'S',
     blockers: 'nothing. Unusually cheap for a statistical cell: mersenneTwisterRNG already has a byte-compatible Rust twin (numerics/rng.rs, to_bits()-identical f64 stream), so even half (b) ports without porting a reference. ⚠ Do not also port the INTEGRATION claim — the header states it is deliberately covered elsewhere (the exact \'inherited\' reduction, Gate 1 of _stat_db_reattach_mtm, plus the flux gate), so this suite is the proposal-MATH half only',
-    ported: 'no',
+    ported: 'rust/src/engine/target.rs::the_log_normal_multiplier_hastings_ratio_is_exactly_its_jacobian,the_log_normal_multiplier_density_normalises_over_the_target_length,a_non_positive_pendant_length_is_out_of_support_on_both_legs,the_sampler_scales_the_source_and_degenerates_to_the_identity_at_zero_sigma',
   },
   {
     suite: 'pga-fast-logsub-parity.test.ts',
@@ -3675,7 +3675,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in `rust/src/engine/surgery.rs` (✔ ZERO tests there today), next to `suppress_degree2_nodes`:198 and `merge_branches`:227. The Rust fn is a complete faithful port taking and returning `HistoryData`, and it is LIVE on the native path (`bin/evolmoves/commands/mcmc.rs:418`, `commands/marginal_likelihood.rs:42`), so all five assertions port almost verbatim over `edges`/`branch_length`/`seqs`: degree-3 internals with no degree-2 node anywhere and leaves degree-1, `ℓ_PQ = ℓ_PR + ℓ_RQ`, leaf sequences unchanged, idempotence, and exactly the merged-out id removed with every survivor preserved. kernel-plugin-unit, not tooling: this is history surgery that every Mode-1 ingest runs and every topology move composes with, and the header is explicit that it asserts STRUCTURE (the likelihood is deliberately not preserved — TKF92 is not Chapman-Kolmogorov).',
     size: 'S',
     blockers: 'nothing. ⚠ TWO findings. (1) `isValidHistory` has NO Rust port — ✔ `grep -rn "fn is_valid_history|validate_history" rust/src` returns nothing — so the \'yields a valid history\' assertion must be re-expressed as the explicit invariants it stands for, or that validator ported (a separate decision, since it is also the leaf⟺degree-1 authority and the FBD-SA degree-2 relaxation site). (2) THE RUST DOC\'S ONE LOAD-BEARING ORDERING CLAIM IS ASSERTED BY NOTHING ON EITHER TIER: `surgery.rs:191-196` states it picks the lowest-id degree-2 node each pass \'so a CHAIN\'s branch-length float-sum reassociates identically to TS (single-root case is order-free)\' — but the TS idempotence fixture `(((A,B)u,(C,D)v)w,(E,F)z)R` has exactly ONE degree-2 node, so no test anywhere contains a degree-2 CHAIN. The port should add that case; it is the only configuration in which the stated ordering rule can be wrong.',
-    ported: 'no',
+    ported: 'rust/src/engine/surgery.rs::suppressing_a_degree_two_root_adds_its_two_lengths_and_leaves_the_leaves_alone,suppression_is_idempotent_and_byte_inert_on_an_already_unrooted_tree,a_chain_of_degree_two_nodes_is_fully_suppressed_and_the_lengths_accumulate',
   },
   {
     suite: 'taxon-names.test.ts',
