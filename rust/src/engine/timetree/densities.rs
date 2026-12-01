@@ -2801,4 +2801,113 @@ mod tree_prior_density_tests {
             assert_eq!(root_age_log_prior(bad, 1.0), f64::NEG_INFINITY, "age={bad} was accepted");
         }
     }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/growth-coalescent.test.ts` (`\secref{growthcoalescent}`).
+    // ========================================================================
+
+    /// A 4-leaf contemporaneous tree `((0,1)4,(2,3)5)6`, and its coalescent interval list.
+    fn growth_fixture() -> (usize, Vec<f64>, Vec<CoalIv>) {
+        let mut tree = Tree::default();
+        for (a, b) in [(0u32, 4u32), (1, 4), (2, 5), (3, 5), (4, 6), (5, 6)] {
+            tree.insert(make_branch_key(a, b));
+        }
+        let times: FxHashMap<Node, f64> =
+            [(0u32, 0.0), (1, 0.0), (2, 0.0), (3, 0.0), (4, 0.4), (5, 0.6), (6, 1.0)].into_iter().collect();
+        let (n, internal, ivs) = coalescent_interval_list(&tree, &times);
+        (n, internal, ivs)
+    }
+
+    /// **g → 0 COLLAPSES the exponential-growth coalescent onto the constant-Ne one, BITWISE.**
+    ///
+    /// ⛔ The reduction is the correctness anchor, and it is the one place a `(e^{gb} − e^{ga})/g`
+    /// written naively would blow up: at `g = 0` that expression is `0/0`. The `GROWTH_G_EPS`
+    /// short-circuit is what makes the limit representable, and asserting the collapse BITWISE is what
+    /// says the short-circuit computes the SAME thing the general arm converges to rather than merely
+    /// something nearby.
+    #[test]
+    fn the_exponential_growth_coalescent_collapses_to_the_constant_one_at_zero_growth() {
+        let (n, internal, ivs) = growth_fixture();
+        let ne0 = 1.7f64;
+        // S = Σ C(k,2)·w over the intervals, i.e. the constant-Ne statistic.
+        let s: f64 = ivs.iter().map(|iv| (iv.k * (iv.k - 1)) as f64 / 2.0 * (iv.b - iv.a)).sum();
+        let flat = coalescent_log_density(n, ne0, s);
+        let grown = growth_coalescent_exp_log_density(&ivs, &internal, n, ne0, 0.0);
+        assert!(flat.is_finite(), "the constant-Ne reference is not finite");
+        assert_eq!(grown.to_bits(), flat.to_bits(), "g=0 growth {grown} != constant {flat}");
+
+        // ⚠ CONTINUITY across the epsilon: a tiny non-zero g must land essentially on the limit, or
+        //   the short-circuit and the general arm are computing different functions and the chain
+        //   would see a discontinuity exactly where the slide spends most of its time.
+        let near = growth_coalescent_exp_log_density(&ivs, &internal, n, ne0, 1e-10);
+        assert!((near - flat).abs() < 1e-7, "g=1e-10 gives {near}, limit {flat}");
+
+        // ⛔ NON-VACUITY: a real growth rate must MOVE the density.
+        let real = growth_coalescent_exp_log_density(&ivs, &internal, n, ne0, 1.5);
+        assert!(real.is_finite() && (real - flat).abs() > 1e-3, "g=1.5 did not move the density");
+    }
+
+    /// **The logistic interval integral against INDEPENDENT quadrature, and its own g → 0 limit.**
+    ///
+    /// ⛔ `∫_a^b dt/Ne(t)` with `Ne(t) = K/(1 + q·e^{−gt})` has an elementary closed form that
+    /// catastrophically cancels as `g → 0` — which is the regime a mean-zero `g` prior visits most. The
+    /// shipped form is written with `expm1` for exactly that reason, so the test compares it against a
+    /// midpoint quadrature of the integrand, which shares no algebra with it.
+    #[test]
+    fn the_logistic_interval_integral_matches_independent_quadrature() {
+        let (n0, k) = (0.8f64, 4.0f64);
+        let q = (k - n0) / n0;
+        for &g in &[2.0f64, 0.5, 0.05, 1e-6, -0.7] {
+            for &(a, b) in &[(0.0f64, 1.0f64), (0.3, 0.9), (1.0, 2.5)] {
+                let got = logistic_interval_integral(a, b, n0, k, g);
+                // ∫ (1 + q·e^{−g t}) / K dt by midpoint rule.
+                let m = 200_000usize;
+                let h = (b - a) / m as f64;
+                let want: f64 = (0..m).map(|i| {
+                    let t = a + (i as f64 + 0.5) * h;
+                    (1.0 + q * (-g * t).exp()) / k * h
+                }).sum();
+                assert!(
+                    (got - want).abs() < 1e-8 * want.abs().max(1.0),
+                    "g={g} [{a},{b}]: closed form {got} vs quadrature {want}"
+                );
+            }
+        }
+        // g = 0 ⇒ Ne is constant at N0 ⇒ the integral is (b−a)/N0 EXACTLY.
+        // ⚠ `(0.9 - 0.3)` is 0.6000000000000001 in f64, not 0.6 — the expected value must be computed
+        //   the same way the function does, or this pins a decimal literal rather than the formula.
+        assert_eq!(logistic_interval_integral(0.3, 0.9, n0, k, 0.0).to_bits(), ((0.9f64 - 0.3f64) / n0).to_bits());
+    }
+
+    /// **The logistic density degenerates to the constant-N0 coalescent at g → 0.**
+    ///
+    /// ⚠ Not bitwise here, and that is a real difference from the exponential case: the logistic's
+    /// `g = 0` short-circuit returns `(b−a)/N0` per interval, which is the constant-Ne statistic
+    /// assembled in a DIFFERENT ORDER from `coalescent_log_density`'s single `S`. Pinning bits would be
+    /// pinning that association; the claim that is owed is the value.
+    #[test]
+    fn the_logistic_growth_coalescent_degenerates_to_the_constant_one_at_zero_growth() {
+        let (n, internal, ivs) = growth_fixture();
+        let n0 = 1.1f64;
+        let s: f64 = ivs.iter().map(|iv| (iv.k * (iv.k - 1)) as f64 / 2.0 * (iv.b - iv.a)).sum();
+        let flat = coalescent_log_density(n, n0, s);
+        // K = N0 ⇒ q = 0 ⇒ Ne ≡ N0 for ANY g — the stronger of the two degeneracies.
+        for &g in &[0.0f64, 1.5, -2.0] {
+            let got = growth_coalescent_logistic_log_density(&ivs, &internal, n0, n0, g);
+            assert!((got - flat).abs() < 1e-9, "K=N0 at g={g}: {got} != {flat}");
+        }
+        // And at g = 0 with K ≠ N0 the carrying capacity is irrelevant too.
+        let got = growth_coalescent_logistic_log_density(&ivs, &internal, n0, 9.0, 0.0);
+        assert!((got - flat).abs() < 1e-9, "g=0 with K=9: {got} != {flat}");
+
+        // ⛔ NON-VACUITY: a genuine logistic must MOVE the density.
+        let real = growth_coalescent_logistic_log_density(&ivs, &internal, n0, 9.0, 1.2);
+        assert!(real.is_finite() && (real - flat).abs() > 1e-3, "a real logistic did not move the density");
+        // Out of support on both sides.
+        for bad in [0.0f64, -1.0] {
+            assert_eq!(growth_coalescent_logistic_log_density(&ivs, &internal, bad, 9.0, 1.0), f64::NEG_INFINITY);
+            assert_eq!(growth_coalescent_logistic_log_density(&ivs, &internal, n0, bad, 1.0), f64::NEG_INFINITY);
+            assert_eq!(growth_coalescent_exp_log_density(&ivs, &internal, n, bad, 1.0), f64::NEG_INFINITY);
+        }
+    }
 }

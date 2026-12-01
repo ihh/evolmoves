@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 77,
+  ported: 78,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 77,
+  d13Ported: 78,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1814,7 +1814,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/timetree/densities.rs `mod tests` — it would be the FIRST test in that file and in the whole directory (MEASURED: 4 files, `densities.rs` 2452 lines, **0 `#[test]`** total). Every subject exists: `:101 coalescent_interval_list`, `:140 coalescent_intervals`, `:232 exp_growth_b`, `:246 growth_coalescent_exp_log_density`, `:282 logistic_interval_integral`, `:294 growth_coalescent_logistic_log_density`, `GROWTH_G_EPS`, `growth_rate_log_prior`. ★ The reduction identities transfer almost verbatim BECAUSE the Rust port\'s own doc comment already CLAIMS them — `exp_growth_b` says "walked in the SAME order as `coalescent_intervals`\'s S ⇒ the g→0 density is bit-identical" — so a `to_bits()` assertion converts a prose claim a reader cannot check into a test (the highest-value kind in this estate). The in-test Simpson quadrature is an ABSOLUTE second implementation and must be ported WITH the assertion, not replaced by a freeze. ⚠ TWO re-expressions needed: `expGrowthIntervalIntegral` has no Rust peer (folded into `exp_growth_b`) ⇒ assert via a single-interval `exp_growth_b`; and the term-WIRING blocks map onto `TreePriorKind::GrowthExp`/`GrowthLogistic` dispatch + the `tree_prior_params` vector layout + the run_move slide arms, not onto slot/operator NAMES.',
     size: 'M',
     blockers: 'nothing (W5 covers the SAMPLER separately; this row is the density + its reductions)',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::the_exponential_growth_coalescent_collapses_to_the_constant_one_at_zero_growth,the_logistic_interval_integral_matches_independent_quadrature,the_logistic_growth_coalescent_degenerates_to_the_constant_one_at_zero_growth',
   },
   {
     suite: 'gtr-pooled.test.ts',
