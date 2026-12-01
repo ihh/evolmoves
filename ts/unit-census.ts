@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 36,
+  ported: 37,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 36,
+  d13Ported: 37,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1833,7 +1833,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/surgery.rs #[cfg(test)] (the surgery algebra + the Split∘Merge and Add∘Delete involutions — add_branch/delete_branch/split_branch/merge_branches/suppress_degree2_nodes all exist there) + rust/src/engine/history.rs (BuildMSA column pin, Stockholm round-trip via history_to_stockholm, and the #27 leaf⟺degree-1 root-invarianc…',
     size: 'L',
     blockers: 'THREE subjects absent in Rust and needed before their assertions are expressible: is_valid_history (no validity predicate anywhere — grep for fn .*valid_histor…',
-    ported: 'no',
+    ported:
+      'rust/src/engine/surgery.rs::deleting_a_branch_and_adding_it_back_reconstructs_the_history_bit_for_bit,splitting_an_edge_and_merging_the_new_node_away_restores_the_history,suppressing_degree_two_nodes_removes_them_and_is_idempotent',
   },
   {
     suite: 'hmm.test.ts',

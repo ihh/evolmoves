@@ -266,3 +266,306 @@ pub(crate) fn compose_smide_state_paths(x_path: &[u8], y_path: &[u8]) -> Vec<u8>
     composed.push(ST_E);
     composed
 }
+
+// ============================================================================
+// ★★ W12 port of the surgery half of `ts/__tests__/history.test.ts`
+// (`DeleteBranch` / `AddBranch` / `SplitBranch` / `MergeBranches`).
+//
+// ✔ MEASURED 2026-12-01: `surgery.rs` has **no `#[cfg(test)]` module at all**, and all four
+// primitives have **ZERO test callers** — every one of their 20+ callers is production
+// (`topology/moves.rs`, `topology/regraft.rs`, `topology/carried_clv.rs`, `align/moves.rs`).
+//
+// ⛔ These are the lowest-level structural operations in the engine: EVERY topology move and every
+// realign move rebuilds its proposed history through them. A corruption here — a dropped pairwise
+// alignment, a mis-oriented pair list, a seq_len left behind on the wrong side — does not crash. It
+// produces a history that still scores, still writes, and is quietly wrong.
+//
+// ★ The tests are ROUND-TRIPS rather than value pins, because that is what these functions actually
+// promise: `delete`+`add` and `split`+`merge` are inverse pairs, and an inverse pair is checkable
+// without a reference implementation. `history_eq_bits` (the carried-CLV overlay guard's own
+// comparator) is the equality, so the check is field-for-field and bit-level, not structural-only.
+// ============================================================================
+#[cfg(test)]
+mod surgery_roundtrip_tests {
+    use super::*;
+
+    /// Field-for-field, BIT-level `History` equality.
+    ///
+    /// ⚠ Written here rather than reusing `topology::history_eq_bits`, which is
+    /// `#[cfg(debug_assertions)]` and so does not exist in a release test build — the build these
+    /// tests run in. ★ An independent comparator is the better choice anyway: reusing the production
+    /// one would make a bug in IT invisible to the round trips below.
+    fn eq_bits(a: &History, b: &History) -> bool {
+        if a.tree != b.tree || a.seq_len != b.seq_len || a.seqs != b.seqs {
+            return false;
+        }
+        if a.branch_length.len() != b.branch_length.len() {
+            return false;
+        }
+        for (k, v) in &a.branch_length {
+            // ⛔ `to_bits`, not `==`: ±0.0 compare equal and NaN compares unequal to itself, so a
+            //    float map compared with `==` is neither reflexive nor sign-aware.
+            match b.branch_length.get(k) {
+                Some(w) if w.to_bits() == v.to_bits() => {}
+                _ => return false,
+            }
+        }
+        if a.pairwise.len() != b.pairwise.len() {
+            return false;
+        }
+        for (k, v) in &a.pairwise {
+            match b.pairwise.get(k) {
+                Some(w) if w == v => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// As [`eq_bits`], but branch lengths may differ by a few ULP — for the split/merge round trip,
+    /// where the restored length is a SUM of the two halves and so cannot be bit-exact in general.
+    /// Everything structural stays bitwise.
+    fn eq_bits_lengths_approx(a: &History, b: &History) -> bool {
+        if a.tree != b.tree || a.seq_len != b.seq_len || a.seqs != b.seqs {
+            return false;
+        }
+        if a.pairwise.len() != b.pairwise.len() {
+            return false;
+        }
+        for (k, v) in &a.pairwise {
+            match b.pairwise.get(k) {
+                Some(w) if w == v => {}
+                _ => return false,
+            }
+        }
+        if a.branch_length.len() != b.branch_length.len() {
+            return false;
+        }
+        for (k, v) in &a.branch_length {
+            match b.branch_length.get(k) {
+                // 8 ULP of the larger magnitude — tight enough that a WRONG length (an average, a
+                // dropped half) is still caught by orders of magnitude.
+                Some(w) if (w - v).abs() <= 8.0 * f64::EPSILON * v.abs().max(w.abs()).max(1e-300) => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// `History` → `HistoryData`, for the entry points that take the serialized form.
+    fn to_data(h: &History) -> HistoryData {
+        let mut edges: Vec<[Node; 2]> = h.tree.iter().map(|&bk| { let (a, b) = parse_branch(bk); [a, b] }).collect();
+        edges.sort_unstable();
+        let mut branch_length: Vec<(Node, Node, f64)> =
+            h.branch_length.iter().map(|(&bk, &l)| { let (a, b) = parse_branch(bk); (a, b, l) }).collect();
+        branch_length.sort_by_key(|&(a, b, _)| (a, b));
+        let mut seq_len: Vec<(Node, usize)> = h.seq_len.iter().map(|(&n, &l)| (n, l)).collect();
+        seq_len.sort_unstable();
+        let mut seqs: Vec<(Node, Vec<u32>)> = h.seqs.iter().map(|(&n, s)| (n, s.clone())).collect();
+        seqs.sort_by_key(|p| p.0);
+        let mut pairwise: Vec<PairwiseData> = h
+            .pairwise
+            .iter()
+            .map(|(&bk, pairs)| { let (lo, hi) = parse_branch(bk); PairwiseData { lo, hi, pairs: pairs.clone() } })
+            .collect();
+        pairwise.sort_by_key(|p| (p.lo, p.hi));
+        HistoryData { edges, branch_length, seq_len, seqs, pairwise }
+    }
+
+    /// A 4-leaf two-cherry history with a REAL gap: leaf 1 is one residue shorter, so the pairwise
+    /// alignments are not all the identity and a dropped/mis-oriented pair list is detectable.
+    ///
+    /// ⛔ Gapped is load-bearing. With every pairwise an identity map, transposing an orientation or
+    /// composing in the wrong order is INVISIBLE — the round trips would pass against a broken
+    /// `oriented_pairs`.
+    fn fixture() -> History {
+        let full = vec![[0usize, 0], [1, 1], [2, 2], [3, 3]];
+        // ⚠ Canonical storage is "[lo_pos, hi_pos]" with lo = 1 (the leaf, 3 residues) and hi = 4
+        //    (4 residues), so the leaf positions must be 0..2 and node 4 position 2 is the unmatched
+        //    one (a deletion on that branch). My first version wrote "[3, 2]", putting the leaf at a
+        //    position it does not have — and the delete/add round trip PASSED on it, because these
+        //    primitives move pair lists without validating their ranges. The split/merge round trip
+        //    is what caught it.
+        let gapped = vec![[0usize, 0], [1, 1], [2, 3]];
+        History::from_data(&HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![
+                (0, 4, 0.31), (1, 4, 0.42), (2, 5, 0.27), (3, 5, 0.55), (4, 6, 0.19), (5, 6, 0.23),
+            ],
+            seq_len: vec![(0, 4), (1, 3), (2, 4), (3, 4), (4, 4), (5, 4), (6, 4)],
+            seqs: vec![
+                (0, vec![0, 1, 2, 3]), (1, vec![0, 1, 3]), (2, vec![1, 1, 2, 3]), (3, vec![0, 2, 2, 3]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: full.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: gapped },
+                PairwiseData { lo: 2, hi: 5, pairs: full.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: full.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: full.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: full },
+            ],
+        })
+    }
+
+    /// **TS blocks: `DeleteBranch` + `AddBranch`.**
+    ///
+    /// ★ `add_branch(delete_branch(h))` must reconstruct `h` BIT-FOR-BIT. That single property
+    /// subsumes the TS pair's separate structural checks: it fails if the split puts a node on the
+    /// wrong side, if a branch length or seq_len is dropped, if a pairwise alignment is lost, or if
+    /// the re-attach stores the pair list in the wrong orientation.
+    #[test]
+    fn deleting_a_branch_and_adding_it_back_reconstructs_the_history_bit_for_bit() {
+        let h = fixture();
+        let mut keys: Vec<BranchKey> = h.tree.iter().copied().collect();
+        keys.sort_unstable(); // canonical enumeration
+
+        let mut checked = 0usize;
+        for bk in keys {
+            let (u, v) = parse_branch(bk);
+            let (hm, hx, ell) = delete_branch(&h, u, v);
+
+            // The split must PARTITION the nodes — no node in both, none lost.
+            let nm: std::collections::BTreeSet<Node> = get_tree_nodes(&hm.tree).into_iter().collect();
+            let nx: std::collections::BTreeSet<Node> = get_tree_nodes(&hx.tree).into_iter().collect();
+            assert!(nm.is_disjoint(&nx), "edge ({u},{v}): a node is on BOTH sides of the split");
+            assert!(nm.contains(&u) || hm.seq_len.contains_key(&u), "edge ({u},{v}): u is not on the u side");
+            assert!(nx.contains(&v) || hx.seq_len.contains_key(&v), "edge ({u},{v}): v is not on the v side");
+            assert!((ell - h.branch_length[&bk]).abs() < 1e-15, "edge ({u},{v}): wrong length returned");
+            // The deleted edge must be gone from BOTH sides.
+            assert!(!hm.tree.contains(&bk) && !hx.tree.contains(&bk), "edge ({u},{v}) survived the delete");
+
+            // …and adding it back must restore the original exactly.
+            let a_uv = oriented_pairs(&h, bk, u); // u→v, the orientation `add_branch` expects
+            let back = add_branch(u, v, &hm, &hx, ell, a_uv);
+            assert!(
+                eq_bits(&back, &h),
+                "edge ({u},{v}): delete-then-add did NOT reconstruct the history — a structural field \
+                 was dropped, mis-oriented or left on the wrong side"
+            );
+            checked += 1;
+        }
+        // ⛔ NON-VACUITY: all six edges must have been exercised, including the gapped one.
+        assert_eq!(checked, 6, "only {checked} edges round-tripped");
+    }
+
+    /// **TS blocks: `SplitBranch` + `MergeBranches`.**
+    ///
+    /// ★ Inserting a degree-2 node on an edge and then merging it away must restore the original —
+    /// the property the Mode-2 `insertBinaryRoot` / `suppressDegree2Nodes` pair relies on, and the one
+    /// that makes `compose_pairwise` the correct inverse of the two-way split.
+    ///
+    /// ⚠ The composed length `tlm + tmn` must equal the original, so the split is taken at a
+    /// non-midpoint fraction — a 0.5/0.5 split would pass against a `merge` that averaged instead of
+    /// summing.
+    #[test]
+    fn splitting_an_edge_and_merging_the_new_node_away_restores_the_history() {
+        let h = fixture();
+        let fresh: Node = 99; // a node id not in the fixture
+        let mut keys: Vec<BranchKey> = h.tree.iter().copied().collect();
+        keys.sort_unstable();
+
+        let mut checked = 0usize;
+        for bk in keys {
+            let (l, n) = parse_branch(bk);
+            let ell = h.branch_length[&bk];
+            let a_ln = oriented_pairs(&h, bk, l); // l→n
+            // The new node carries the SAME residue set as `l`'s side of the alignment, so `l→m` is
+            // the identity on `l`'s positions and `m→n` is the original `l→n` map.
+            let lm_len = h.seq_len[&l];
+            let a_lm: Vec<[usize; 2]> = (0..lm_len).map(|i| [i, i]).collect();
+            // ⚠ A 0.3/0.7 split, NOT 0.5/0.5: an equal split would pass against a merge that averaged.
+            //
+            // ⛔ **The length half of this round trip CANNOT be bit-exact, and that is arithmetic, not
+            //    a defect.** `merge_branches` restores the length as `tlm + tmn`, so bit-equality to
+            //    `ell` would require `0.3·ell + 0.7·ell == ell` in f64 — ✔ measured TRUE for five of
+            //    the six fixture lengths and FALSE for 0.19. I asserted it bitwise first and it failed
+            //    on exactly that edge. ⇒ lengths are compared to within a few ULP, everything else
+            //    (tree, seq_len, seqs, every pairwise list) stays BITWISE.
+            let (tlm, tmn) = (0.3 * ell, 0.7 * ell);
+
+            let split = split_branch(l, fresh, n, &h, tlm, tmn, lm_len, a_lm, a_ln);
+            assert!(split.tree.contains(&make_branch_key(l, fresh)), "edge ({l},{n}): (l,m) missing");
+            assert!(split.tree.contains(&make_branch_key(fresh, n)), "edge ({l},{n}): (m,n) missing");
+            assert!(!split.tree.contains(&bk), "edge ({l},{n}): the original edge survived the split");
+            assert_eq!(degree(fresh, &split.tree), 2, "the inserted node is not degree-2");
+            assert_eq!(split.tree.len(), h.tree.len() + 1, "the split changed the edge count by != 1");
+
+            let merged = merge_branches(l, fresh, n, &split);
+            assert!(
+                eq_bits_lengths_approx(&merged, &h),
+                "edge ({l},{n}): split-then-merge did NOT restore the history — either the lengths did \
+                 not sum or the alignment composition is not the inverse of the split"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 6, "only {checked} edges round-tripped");
+    }
+
+    /// `suppress_degree2_nodes` must be the BULK form of the merge above, and idempotent.
+    ///
+    /// ⛔⛔ **A CORRECTION TO MY OWN FIRST VERSION, and it is the interesting part.** I asserted that
+    /// the fixture "has no degree-2 node" and so must pass through untouched — ✔ FALSE: the fixture is
+    /// two cherries under a ROOT, and that root has exactly two neighbours. **The standard rooted
+    /// binary shape has a degree-2 root**, which is precisely why the `insert_binary_root` /
+    /// `suppress_degree2_nodes` pair exists at all. The function was right and the claim was wrong.
+    ///
+    /// ⇒ asserted as what is true: the fixture has exactly ONE degree-2 node, suppression removes it,
+    /// and a second pass is a no-op.
+    ///
+    /// ⚠ Idempotence is load-bearing beyond this test: `suppress_degree2_nodes` runs on every `mcmc`,
+    /// `marginal-likelihood` and `consensus-alignment` invocation, so a version that kept perturbing
+    /// an already-clean history would move every one of those answers.
+    #[test]
+    fn suppressing_degree_two_nodes_removes_them_and_is_idempotent() {
+        let h = fixture();
+        let deg2: Vec<Node> = {
+            let mut v: Vec<Node> = get_tree_nodes(&h.tree).into_iter().filter(|&n| degree(n, &h.tree) == 2).collect();
+            v.sort_unstable();
+            v
+        };
+        assert_eq!(deg2, vec![6], "the fixture's degree-2 set is {deg2:?}, not the root alone");
+
+        let once = History::from_data(&suppress_degree2_nodes(&to_data(&h)));
+        assert!(
+            get_tree_nodes(&once.tree).into_iter().all(|n| degree(n, &once.tree) != 2),
+            "a degree-2 node survived suppression"
+        );
+        assert!(!get_tree_nodes(&once.tree).contains(&6), "the degree-2 root was not removed");
+        assert_eq!(once.tree.len(), h.tree.len() - 1, "suppression changed the edge count by != 1");
+        // The four leaves and their sequences must be untouched — suppression removes INTERNAL
+        // structure, never data.
+        for leaf in 0u32..4 {
+            assert_eq!(once.seqs.get(&leaf), h.seqs.get(&leaf), "leaf {leaf}'s sequence changed");
+            assert_eq!(once.seq_len.get(&leaf), h.seq_len.get(&leaf), "leaf {leaf}'s length changed");
+        }
+        // The merged length is the SUM of the two it replaced.
+        let joined = *once.branch_length.get(&make_branch_key(4, 5)).expect("the (4,5) join is missing");
+        let want = h.branch_length[&make_branch_key(4, 6)] + h.branch_length[&make_branch_key(5, 6)];
+        assert!((joined - want).abs() < 1e-15, "the joined length is {joined}, want {want}");
+
+        // IDEMPOTENT.
+        let twice = History::from_data(&suppress_degree2_nodes(&to_data(&once)));
+        assert!(eq_bits(&twice, &once), "suppress_degree2_nodes is not idempotent");
+
+        // ★ AND IT AGREES WITH THE EXPLICIT MERGE: inserting a fresh degree-2 node and suppressing
+        //   must give the same answer as suppressing without it — the bulk form IS `merge_branches`.
+        let bk = {
+            let mut k: Vec<BranchKey> = h.tree.iter().copied().collect();
+            k.sort_unstable();
+            k[0]
+        };
+        let (l, n) = parse_branch(bk);
+        let ell = h.branch_length[&bk];
+        let lm_len = h.seq_len[&l];
+        let a_lm: Vec<[usize; 2]> = (0..lm_len).map(|i| [i, i]).collect();
+        let split = split_branch(l, 99, n, &h, 0.3 * ell, 0.7 * ell, lm_len, a_lm, oriented_pairs(&h, bk, l));
+        assert_eq!(degree(99, &split.tree), 2, "the inserted node is not degree-2");
+
+        let via_bulk = History::from_data(&suppress_degree2_nodes(&to_data(&split)));
+        assert!(
+            eq_bits_lengths_approx(&via_bulk, &once),
+            "suppressing a history with an EXTRA degree-2 node did not reproduce the plain suppression \
+             — the bulk form is not the same operation as merge_branches"
+        );
+    }
+}
