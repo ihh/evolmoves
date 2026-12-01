@@ -532,6 +532,68 @@ mod tests {
         }
     }
 
+    /// ★★ **W12 port of `ts/__tests__/envelope.test.ts` — the two CONNECTIVITY regressions.**
+    ///
+    /// ⛔ The connectivity enforcement exists in this file (`params_begin[0] = 0`,
+    /// `params_end[ly] = lx + 1`), with a comment citing the reference lines it came from. ✔ Measured:
+    /// **no test asserted it.** The four tests above cover in-band membership on well-behaved guides;
+    /// none constructs the shapes those two lines were ADDED for, so deleting them would be caught by
+    /// nothing — and the symptom is not a wrong number but a BROKEN TRACEBACK: an unreachable
+    /// `(Lx, Ly)` leaves the Forward DP with no path to `E`.
+    ///
+    /// Both fixtures are the reference's own, and both are real historical bugs rather than invented
+    /// edge cases:
+    ///
+    /// * **a SKEWED trailing region.** When the last guide pair is far from `(Lx, Ly)` and the tail is
+    ///   lopsided (1 insert against 23 deletes), the linear-interpolation curve `f(y)` misses the
+    ///   endpoint and `xend(Ly) < Lx + 1`. This is the long-SBC AlignSubtree traceback failure.
+    /// * **an EMPTY guide with `Ly = 0`.** The `while y < y_next` loop never iterates, so `f` holds
+    ///   only its initial entry, the band stays centred at `x = 0`, and the cells near `(Lx, 0)` fall
+    ///   outside the envelope. The descendant having zero residues is an ordinary state, not a
+    ///   pathological one.
+    #[test]
+    fn the_banded_envelope_stays_connected_on_a_skewed_tail_and_an_empty_guide() {
+        // ── (1) SKEWED TRAILING REGION. Guide [(3,0), (4,1), (5,7)]; Lx=29, Ly=8, bandwidth 20.
+        //        From (5,7) to (29,8) the tail is 1 insert and 23 deletes.
+        let (lx, ly) = (29u32, 8u32);
+        let env = make_alignment_banded_envelope(lx, ly, 5, STATE_D, &[3, 4, 5], &[0, 1, 7], 20);
+        assert!(
+            (0..5u8).any(|s| env.visits(lx, ly, s)),
+            "the alignment endpoint ({lx},{ly}) is unreachable in EVERY state — the Forward DP cannot \
+             reach E, which is the long-SBC traceback failure this fixture reproduces"
+        );
+        // The D-state escape specifically is what walks x to Lx along y = Ly.
+        assert!(
+            env.visits(lx, ly, STATE_D),
+            "the D-state escape must cover ({lx},{ly}) so x can walk out along y=Ly by deletions"
+        );
+
+        // ── (2) EMPTY GUIDE, Ly = 0 — the descendant has no residues at all.
+        let lx0 = 13u32;
+        let env0 = make_alignment_banded_envelope(lx0, 0, 5, STATE_D, &[], &[], 20);
+        assert!(
+            (0..5u8).any(|s| env0.visits(lx0, 0, s)),
+            "the corner ({lx0},0) is unreachable with an empty guide — the band stayed centred at x=0"
+        );
+        // ⛔ And the whole deletion walk must be inside, not just the corner: reaching (Lx,0) is
+        //    useless if the cells leading to it are out of band.
+        for x in 1..=lx0 {
+            assert!(
+                env0.visits(x, 0, STATE_D),
+                "x={x} on the y=0 deletion walk falls outside the envelope"
+            );
+        }
+
+        // ⛔ NON-VACUITY: the envelope must still EXCLUDE something, or "everything is reachable" is
+        //    passing because the band degenerated to the full rectangle — which would make the two
+        //    assertions above meaningless while silently costing O(Lx*Ly) work.
+        let narrow = make_alignment_banded_envelope(20, 20, 5, STATE_D, &[0, 1, 2], &[0, 1, 2], 2);
+        assert!(
+            !narrow.visits(20, 0, STATE_M),
+            "a width-2 band around a diagonal guide must not admit the far off-diagonal corner"
+        );
+    }
+
     #[test]
     fn state_path_envelope_simple_match_path() {
         // Path: M M M (three matches from (0,0) -> (3,3))

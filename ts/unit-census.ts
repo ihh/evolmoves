@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 18,
+  ported: 19,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 18,
+  d13Ported: 19,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1415,7 +1415,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/envelope.rs `mod tests` (W12-3) — EXTEND, do not create. All five kinds are ported (FullEnvelope:44, CoordEnvelope:80, make_alignment_banded_envelope:167, StatePathEnvelope:340, LocalAlignmentEnvelope:415) and 4 cargo tests already exist (full_envelope_visits_in_range, coord_envelope_d_state_extension, banded_envelope_diagonal_alignment, state_path_envelope_simple_match_path). The DELTA is (a) the two connectivity REGRESSIONS — xend(Ly)=Lx+1 under a skewed trailing region, and the empty-guidepair/Ly=0 case — which no Rust test covers although the port DOES carry the fix (`params_begin[0]=0; params_end[ly]=lx+1`, envelope.rs:~228), and (b) LocalAlignmentEnvelope, which has no Rust test at all',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/kernels/envelope.rs::the_banded_envelope_stays_connected_on_a_skewed_tail_and_an_empty_guide,full_envelope_visits_in_range,coord_envelope_d_state_extension,banded_envelope_diagonal_alignment,state_path_envelope_simple_match_path',
   },
   {
     suite: 'epiinf.test.ts',
