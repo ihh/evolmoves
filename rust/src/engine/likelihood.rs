@@ -1937,3 +1937,196 @@ mod b3_profile_space_tests {
         let _ = dna_alph();
     }
 }
+
+// ============================================================================
+// ★★ W12 port of the MIXTURE blocks of `ts/__tests__/felsenstein.test.ts`.
+//
+// ✔ MEASURED 2026-12-01: no test anywhere asserts the DEFINING property of the rate mixture — that a
+// mixture column likelihood is `logSumExp_c (log w_c + per-class column log-prob)`. The existing
+// coverage compares the mixture against ITSELF in other forms (probspace vs log-space, carried vs
+// from-scratch), never against an independently built per-class decomposition.
+//
+// ⛔⛔ **AND THE MIXING LEVEL IS THE TRAP.** The mixture is per-COLUMN: each site independently draws
+// its rate class, so the likelihood is `Σ_cols logSumExp_c (log w_c + L_c(col))`. An implementation
+// that mixed at the HISTORY level — `logSumExp_c (log w_c + Σ_cols L_c(col))` — is a DIFFERENT model
+// (one rate class for the whole alignment) and **agrees exactly on a single-column history**. The test
+// below pins the per-column form and asserts that the two levels genuinely differ on a multi-column
+// one, so the discrimination is not accidental.
+// ============================================================================
+#[cfg(test)]
+mod mixture_decomposition_tests {
+    use super::*;
+    use crate::engine::{HistoryData, PairwiseData};
+
+    fn jc() -> (Vec<f64>, Vec<f64>) {
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 {
+            for j in 0..4 {
+                q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        (q, vec![0.25; 4])
+    }
+
+    /// `Q` with off-diagonals scaled by `s` and the diagonal recomputed — one rate class.
+    fn scaled(q: &[f64], a: usize, s: f64) -> Vec<f64> {
+        let mut out = vec![0.0f64; a * a];
+        for i in 0..a {
+            let mut row = 0.0f64;
+            for j in 0..a {
+                if i != j {
+                    out[i * a + j] = s * q[i * a + j];
+                    row += out[i * a + j];
+                }
+            }
+            out[i * a + i] = -row;
+        }
+        out
+    }
+
+    /// `n_cols` ungapped columns over 3 leaves, with per-column residues from `cols`.
+    fn fixture(cols: &[[u32; 3]]) -> HistoryData {
+        let n = cols.len();
+        let ung: Vec<[usize; 2]> = (0..n).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.55), (2, 3, 0.8)],
+            seq_len: vec![(0, n), (1, n), (2, n), (3, n)],
+            seqs: (0..3u32).map(|k| (k, cols.iter().map(|c| c[k as usize]).collect())).collect(),
+            pairwise: (0..3u32)
+                .map(|k| PairwiseData { lo: k, hi: 3, pairs: ung.clone() })
+                .collect(),
+        }
+    }
+
+    /// **TS block: "ColumnLogProb equals the weighted per-class mixture".**
+    #[test]
+    fn the_rate_mixture_is_the_per_column_weighted_sum_of_independently_built_class_peels() {
+        let (q, pi) = jc();
+        let (k, alpha) = (4usize, 0.7f64);
+        let rates = crate::numerics::gamma::yang_gamma_rates(k, alpha);
+        let log_w = (1.0f64 / k as f64).ln();
+
+        let cols = [[0u32, 1, 2], [3, 3, 3], [1, 2, 1], [0, 0, 3], [2, 2, 2]];
+        let d = fixture(&cols);
+        let h = History::from_data(&d);
+
+        let mixed = log_sub_history_mix(
+            &h,
+            &q,
+            &pi,
+            MixtureCfg { p_inv: 0.0, gamma_alpha: alpha, gamma_k: k, t_sub: 1.0, t_indel: 1.0 },
+            &ObsTable::default(),
+        );
+
+        // INDEPENDENT reference: per-COLUMN logSumExp over classes, summed over columns. Each class's
+        // per-column likelihood is computed from its OWN single-class peel over a one-column history.
+        let per_column: f64 = cols
+            .iter()
+            .map(|c| {
+                let one = fixture(std::slice::from_ref(c));
+                let terms: Vec<f64> = rates
+                    .iter()
+                    .map(|&r| log_w + engine_log_sub(&one, &scaled(&q, 4, r), &pi, &ObsTable::default()))
+                    .collect();
+                crate::numerics::math::log_sum_exp(&terms)
+            })
+            .sum();
+        assert!(
+            (mixed - per_column).abs() < 1e-9,
+            "the mixture {mixed} != the per-column weighted sum {per_column} (Δ {:e})",
+            mixed - per_column
+        );
+
+        // ⛔⛔ THE DISCRIMINATOR: the HISTORY-level mixture is a different model, and must DIFFER.
+        let history_level = {
+            let terms: Vec<f64> = rates
+                .iter()
+                .map(|&r| log_w + engine_log_sub(&d, &scaled(&q, 4, r), &pi, &ObsTable::default()))
+                .collect();
+            crate::numerics::math::log_sum_exp(&terms)
+        };
+        assert!(
+            (mixed - history_level).abs() > 1e-3,
+            "the per-column and per-HISTORY mixtures agree ({mixed} vs {history_level}) — this fixture \
+             cannot tell the two models apart, so the equality above proves nothing about mixing level"
+        );
+
+        // ⛔ NON-VACUITY: on a SINGLE column the two levels COINCIDE by construction — asserted so the
+        //    discrimination above is understood as a property of the fixture's width, not luck.
+        let one = fixture(std::slice::from_ref(&cols[0]));
+        let h1 = History::from_data(&one);
+        let mixed1 = log_sub_history_mix(
+            &h1,
+            &q,
+            &pi,
+            MixtureCfg { p_inv: 0.0, gamma_alpha: alpha, gamma_k: k, t_sub: 1.0, t_indel: 1.0 },
+            &ObsTable::default(),
+        );
+        let level1 = {
+            let terms: Vec<f64> = rates
+                .iter()
+                .map(|&r| log_w + engine_log_sub(&one, &scaled(&q, 4, r), &pi, &ObsTable::default()))
+                .collect();
+            crate::numerics::math::log_sum_exp(&terms)
+        };
+        assert!((mixed1 - level1).abs() < 1e-9, "on ONE column the two mixing levels disagree");
+    }
+
+    /// **TS block: "+I invariant class survives the log-space Felsenstein peel".**
+    ///
+    /// ⛔ The invariable class is `exp(0·t) = I`, so a column contributes `π_x` when every observed
+    /// residue is the SAME `x`, and ZERO otherwise. That is a closed form, which makes it checkable
+    /// without a reference peel — and it is the class a generic eigensolve cannot handle (the
+    /// zero-matrix decomposition is degenerate), so it is the one most likely to be wrong.
+    #[test]
+    fn the_invariable_class_contributes_exactly_the_equilibrium_on_a_constant_column() {
+        let (q, pi) = jc();
+        let p_inv = 0.3f64;
+
+        // A CONSTANT column (all leaves at residue 2) and a VARIABLE one.
+        for (col, constant) in [([2u32, 2, 2], true), ([0u32, 1, 2], false)] {
+            let d = fixture(&[col]);
+            let h = History::from_data(&d);
+            let with_inv = log_sub_history_mix(
+                &h,
+                &q,
+                &pi,
+                MixtureCfg { p_inv, gamma_alpha: 1.0, gamma_k: 1, t_sub: 1.0, t_indel: 1.0 },
+                &ObsTable::default(),
+            );
+            // Reference: p_inv·[constant ? π_x : 0] + (1−p_inv)·L_variable, built independently.
+            // ⚠ At gamma_k = 1 the variable class runs at rate 1/(1−p_inv) so the MEAN rate stays 1 —
+            //    which is what `yang_gamma_rates` + the p_inv fold do, and getting it wrong is a
+            //    silent rescaling of every branch.
+            let variable = engine_log_sub(&d, &scaled(&q, 4, 1.0 / (1.0 - p_inv)), &pi, &ObsTable::default());
+            let inv_term = if constant { p_inv.ln() + pi[col[0] as usize].ln() } else { f64::NEG_INFINITY };
+            let want = crate::numerics::math::log_sum_exp(&[inv_term, (1.0 - p_inv).ln() + variable]);
+            assert!(
+                (with_inv - want).abs() < 1e-9,
+                "column {col:?} (constant={constant}): +I peel {with_inv} != {want} (Δ {:e})",
+                with_inv - want
+            );
+        }
+
+        // ⛔ NON-VACUITY: the invariable class must MATTER — a constant column must score higher with
+        //    +I than without, and a variable column must be unaffected by it except through the
+        //    rescaling.
+        let const_with = {
+            let d = fixture(&[[2u32, 2, 2]]);
+            log_sub_history_mix(
+                &History::from_data(&d),
+                &q,
+                &pi,
+                MixtureCfg { p_inv, gamma_alpha: 1.0, gamma_k: 1, t_sub: 1.0, t_indel: 1.0 },
+                &ObsTable::default(),
+            )
+        };
+        let const_without = engine_log_sub(&fixture(&[[2u32, 2, 2]]), &q, &pi, &ObsTable::default());
+        assert!(
+            const_with > const_without,
+            "+I did not raise a constant column's likelihood ({const_with} vs {const_without}) — the \
+             invariable class is contributing nothing"
+        );
+    }
+}

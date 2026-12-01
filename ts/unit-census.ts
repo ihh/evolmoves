@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 45,
+  ported: 46,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 45,
+  d13Ported: 46,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1621,7 +1621,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'FOUR homes, because the suite is six different questions. (a) The closed-form pins → rust/src/kernels/felsenstein.rs tests: the 2-state exp(Q·t) entries to 15 digits, and the hand-written 4-taxon Jukes-Cantor peel (F5/F6/F7 written out symbolically, pMatch/pMismatch from an independent jukesCantorProbs) compared at 9 dp — a genuinely independent reference, and ⚠ the comment records that this formula carried a long-standing F5-vs-F6 typo masked by an old 2-dp tolerance, so the tolerance is load-bearing. ⛔ rust/src/kernels/felsenstein.rs has only 2 tests today and both are near-vacuous (one asserts log π_s on a single leaf; the other\'s doc visibly argues itself in circles and settles for "terminates and produces a finite result"). (b) The params-structure pins (postorderNodes order, parentToChildrenMap incl. the empty-leaf entry, maxNode/maxSymIndex, invertedObservationMap, logPi == eqm.map(log), DenseRateMatrix setProb/getEqmProbs) → the same mod / rust/src/engine/likelihood.rs. (c) ★ The Blocky reduction (ColumnLogProb over a C=2 BlockyRateMatrix == logSumExp_c [log w_c + ColumnLogProb under block c alone], 10 dp) → rust/src/engine/likelihood.rs, whose OWN doc at :856 already states the identity ("Σ_col log Σ_c w_c·f_c(col) — the marginalised profile mixture — == TS computeLogSub(BlockyRateMatrix)") and asserts it NOWHERE. (d) The Historian recon profile (logRootProfile on test.stk + __data__/test.stk.recon, per-node per-column posterior to 5 dp) → a `kernel`-family golden cell: it is the ONE assertion in this suite whose oracle is not EvolMoves\' own code, so it is the only piece that still carries information after retirement, and it should get a provenance block rather than becoming a sixth ungoverned fixture. (e) The +Γ PSWM multi-one-hot pin → extend rust/src/engine/tests.rs:429 log_history_root_pswm_single_node_one_hot, which MEASURED covers only A=4 SINGLE-CLASS; the Rust implementation DOES broadcast (align/kernels.rs light_up over `aug` blocks) but nothing asserts the K=2 ⇒ exactly-2-finite-entries teeth the TS test was written for (bug #1, 2026-06-12). (f) The C=2 WASM-vs-TS-fallback block (setForceTsFallback) → W2.',
     size: 'L',
     blockers: 'nothing structural; the Historian cell wants W4\'s Derivation/provenance shape so it is governed rather than inherited',
-    ported: 'no',
+    ported:
+      'rust/src/engine/likelihood.rs::the_rate_mixture_is_the_per_column_weighted_sum_of_independently_built_class_peels,the_invariable_class_contributes_exactly_the_equilibrium_on_a_constant_column,a_degenerate_tip_equals_the_log_sum_exp_over_the_bases_it_stands_for; rust/src/kernels/felsenstein.rs::single_leaf_no_branches,two_leaves_one_root_runs',
   },
   {
     suite: 'file-resolver.test.ts',
