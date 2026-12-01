@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 38,
+  ported: 39,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 38,
+  d13Ported: 39,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2695,7 +2695,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'EXTEND the EXISTING `mod tests` in rust/src/models/codon.rs:437-547 — five of this suite\'s identities are ALREADY re-expressed there (`mutsel_fixation_term_branches`:465, `mutsel_aa_equals_codon_broadcast`:474, `mutsel_flat_fitness_is_pure_mutation`:485, `mutsel_nuc_freqs_from_codon_eqm`:512, `mutsel_reversible`:533) against `fixation_term`:259 / `build_mutsel_rate_matrix_codon`:303 / `build_mutsel_rate_matrix`:391. So this is a GAP-FILL, not a port. The measured gaps: multi-nucleotide changes instantaneously forbidden; the three input-validation refusals (wrong-length fitness, wrong-length nucFreqs, negative kappa) and the wrong-length codon-fitness refusal; CODON-level reversibility with SYNONYMOUS-DIFFERING fitness (the Rust reversibility test uses an AA vector only, so it cannot see a codon-level asymmetry); the "synonymous CAN differ" directional check; and the unit-rate `-Σ π_i Q_ii = 1` pin. The plugin half routes separately: the Gaussian-prior closed form to `mutsel_scalar_prior` (engine/submodels/config.rs:590) and the fitnessSlide / kappaSlide `logHR = log(κ\'/κ)` properties to the code-63/64 arms in engine/state.rs:2079-2082.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/models/codon.rs::the_fixation_term_is_continuous_through_zero_and_has_the_right_sign_behaviour,the_mutsel_generator_is_61_states_unit_rate_and_forbids_multi_nucleotide_changes,flat_fitness_reproduces_the_pure_mutation_process_after_normalisation,codon_level_fitness_stays_reversible_and_lets_synonymous_codons_differ,mutsel_fixation_term_branches,mutsel_aa_equals_codon_broadcast,mutsel_flat_fitness_is_pure_mutation,mutsel_nuc_freqs_from_codon_eqm,mutsel_reversible',
   },
   {
     suite: 'nn-features-invariance.test.ts',

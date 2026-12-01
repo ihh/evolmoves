@@ -1088,7 +1088,6 @@ mod raser_peel_tests {
         let d = fixture();
         let m = 4usize;
         let base = compound_log_sub(&d, &q, &pi, m, 0.0, 0.5);
-        let mut prev = base;
         for &nu in &[0.1f64, 0.5, 2.0, 8.0] {
             let v = compound_log_sub(&d, &q, &pi, m, nu, 0.5);
             assert!(v.is_finite(), "ν={nu} scored {v}");
@@ -1097,9 +1096,7 @@ mod raser_peel_tests {
                 "ν={nu} scores the same as ν=0 ({v} vs {base}) — the switch rate is not reaching the \
                  generator, and RASER degenerates to +Γ"
             );
-            prev = v;
         }
-        let _ = prev;
         // ⛔ And the LIMIT has content: as ν → ∞ the classes mix so fast that every site sees the MEAN
         //    rate, so the likelihood must approach the single-class peel at rate 1.
         let plain = crate::engine::engine_log_sub(&d, &q, &pi, &ObsTable::default());

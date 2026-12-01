@@ -633,6 +633,265 @@ mod tests {
         assert!(build_gy94_rate_matrix(0.4, 2.0, &ok, true).is_ok());
     }
 
+    // ========================================================================
+    // ★★ W12 port of the uncovered blocks of `ts/__tests__/mutsel.test.ts`.
+    //
+    // ✔ MEASURED: the five pre-existing `mutsel_*` tests here cover the fixation-term branches at two
+    // points, the AA/codon broadcast equality, flat fitness at `normalize=false` only, the nucleotide
+    // frequency helper, and AA-level reversibility. Ten TS blocks have no counterpart, including every
+    // one of the NORMALISED flat-fitness comparisons and the whole codon-level half.
+    // ========================================================================
+
+    /// **TS blocks: `S` is continuous through 0, and its SIGN behaviour.**
+    ///
+    /// ⛔ `S(d) = d/(1−e^{−d})` has a removable singularity at 0 that the implementation handles with a
+    /// Taylor branch. ✔ The existing test checks `S(0) == 1` and one Taylor point; what is NOT checked
+    /// is that the two arms AGREE across the switchover — a branch threshold in the wrong place gives a
+    /// discontinuous fixation probability, which is a silently wrong selection coefficient rather than
+    /// a crash.
+    #[test]
+    fn the_fixation_term_is_continuous_through_zero_and_has_the_right_sign_behaviour() {
+        // Straddle the Taylor/exact switchover densely from both sides.
+        let mut prev: Option<(f64, f64)> = None;
+        for i in 0..=400 {
+            let d = -2.0 + 0.01 * i as f64;
+            let s = fixation_term(d);
+            assert!(s.is_finite() && s > 0.0, "S({d}) = {s} is not a positive finite rate multiplier");
+            if let Some((pd, ps)) = prev {
+                // Monotone increasing in d, and continuous: no jump larger than the step can justify.
+                assert!(s >= ps - 1e-12, "S is not monotone: S({pd})={ps} > S({d})={s}");
+                assert!((s - ps).abs() < 0.05, "S jumps from {ps} to {s} between d={pd} and d={d}");
+            }
+            prev = Some((d, s));
+        }
+        // The exact form, away from the singularity.
+        for &d in &[-3.0f64, -0.5, 0.5, 3.0, 10.0] {
+            let want = d / (1.0 - (-d).exp());
+            assert!((fixation_term(d) - want).abs() < 1e-12, "S({d}) != d/(1−e^{{−d}})");
+        }
+        // **TS block: beneficial d>0 ⇒ S>1; deleterious d<0 ⇒ 0<S<1.**
+        // ⛔ This is the model's whole MEANING — a sign error here inverts selection.
+        for &d in &[0.1f64, 1.0, 5.0] {
+            assert!(fixation_term(d) > 1.0, "a BENEFICIAL change d={d} does not enhance (S={})", fixation_term(d));
+        }
+        for &d in &[-0.1f64, -1.0, -5.0] {
+            let s = fixation_term(d);
+            assert!(s > 0.0 && s < 1.0, "a DELETERIOUS change d={d} does not suppress (S={s})");
+        }
+        assert!((fixation_term(0.0) - 1.0).abs() < 1e-15, "a synonymous change is not neutral");
+    }
+
+    /// **TS blocks: the MutSel generator's structure — 61 states, multi-nt forbidden, unit rate.**
+    ///
+    /// ⚠ Asserted for the MUTSEL builder specifically. The GY94 equivalents are pinned above, but these
+    /// are two different functions: MutSel multiplies a mutation rate by a FIXATION term where GY94
+    /// multiplies by ω, and only the connectivity table is shared.
+    #[test]
+    fn the_mutsel_generator_is_61_states_unit_rate_and_forbids_multi_nucleotide_changes() {
+        let n = N_SENSE_CODONS;
+        let fitness: Vec<f64> = (0..20).map(|i| 0.3 * ((i % 5) as f64) - 0.4).collect();
+        let nuc = vec![0.2f64, 0.3, 0.25, 0.25];
+        let (q, pi) = build_mutsel_rate_matrix(&fitness, 2.5, &nuc, true).unwrap();
+        assert_eq!(q.len(), n * n);
+        assert_eq!(pi.len(), n);
+
+        let conn = codon_connectivity();
+        let (mut forbidden, mut allowed_nonzero) = (0usize, 0usize);
+        for i in 0..n {
+            for j in 0..n {
+                if i == j {
+                    continue;
+                }
+                if conn[i * n + j].connected {
+                    if q[i * n + j] > 0.0 {
+                        allowed_nonzero += 1;
+                    }
+                } else {
+                    forbidden += 1;
+                    assert_eq!(q[i * n + j], 0.0, "multi-nt {i}->{j} has rate {}", q[i * n + j]);
+                }
+            }
+        }
+        assert!(forbidden > 3000 && allowed_nonzero > 400, "degenerate: {forbidden} / {allowed_nonzero}");
+
+        // Unit expected rate.
+        let mean: f64 = (0..n).map(|i| -pi[i] * q[i * n + i]).sum();
+        assert!((mean - 1.0).abs() < 1e-12, "mean rate {mean}");
+        // …and WITHOUT normalisation it must NOT be 1, or the flag does nothing.
+        let (q_raw, pi_raw) = build_mutsel_rate_matrix(&fitness, 2.5, &nuc, false).unwrap();
+        let mean_raw: f64 = (0..n).map(|i| -pi_raw[i] * q_raw[i * n + i]).sum();
+        assert!((mean_raw - 1.0).abs() > 1e-6, "the un-normalised mean rate is already 1 ({mean_raw})");
+    }
+
+    /// **TS blocks: flat fitness ⇒ the pure nucleotide-mutation process, NORMALISED.**
+    ///
+    /// ⛔ The existing `mutsel_flat_fitness_is_pure_mutation` checks `normalize=false` only, and
+    /// compares a single π entry. ✔ The NORMALISED case is the one every run uses, and it is where a
+    /// wrong normaliser hides: the un-normalised comparison is insensitive to it by construction.
+    /// Compared here against an INDEPENDENT reference over all 3721 entries and all 61 frequencies.
+    #[test]
+    fn flat_fitness_reproduces_the_pure_mutation_process_after_normalisation() {
+        let n = N_SENSE_CODONS;
+        let conn = codon_connectivity();
+        for (kappa, nuc) in
+            [(2.0f64, vec![0.25f64; 4]), (3.3, vec![0.32, 0.18, 0.22, 0.28])]
+        {
+            let (q, pi) = build_mutsel_rate_matrix(&vec![0.0f64; 20], kappa, &nuc, true).unwrap();
+
+            // INDEPENDENT reference: π^mut over sense codons, then Q_ij = φ_b·(ts?κ:1), unit-rate scaled.
+            let codons = STANDARD_CODON_ORDER;
+            // ⛔ **ACGT order, NOT the TCAG codon-order convention** — `nuc_freqs` is indexed
+            //    `A,C,G,T` (the builder's own error text says "4 nucleotide frequencies (ACGT)"),
+            //    while `STANDARD_CODON_ORDER` enumerates codons in TCAG order. ✔ I wrote TCAG here
+            //    first: the uniform-frequency case PASSED (every index gives 0.25) and only the
+            //    non-uniform one failed, by 0.231. A uniform fixture cannot see an index permutation —
+            //    the same blindness class as the nice-π one this repo already records.
+            let idx = |c: u8| match c {
+                b'A' => 0usize,
+                b'C' => 1,
+                b'G' => 2,
+                b'T' => 3,
+                _ => unreachable!(),
+            };
+            let pimut: Vec<f64> = codons
+                .iter()
+                .map(|c| c.as_bytes().iter().map(|&b| nuc[idx(b)]).product::<f64>())
+                .collect();
+            let z: f64 = pimut.iter().sum();
+            let want_pi: Vec<f64> = pimut.iter().map(|v| v / z).collect();
+
+            let mut want = vec![0.0f64; n * n];
+            for i in 0..n {
+                for j in 0..n {
+                    if i == j || !conn[i * n + j].connected {
+                        continue;
+                    }
+                    // The single differing position's TARGET base.
+                    let (a, b) = (codons[i].as_bytes(), codons[j].as_bytes());
+                    let p = (0..3).find(|&p| a[p] != b[p]).expect("connected ⇒ one differing position");
+                    want[i * n + j] = nuc[idx(b[p])] * if conn[i * n + j].transition { kappa } else { 1.0 };
+                }
+            }
+            let raw_mean: f64 = (0..n)
+                .map(|i| want_pi[i] * (0..n).filter(|&j| j != i).map(|j| want[i * n + j]).sum::<f64>())
+                .sum();
+            let c = 1.0 / raw_mean;
+            for i in 0..n {
+                let mut row = 0.0f64;
+                for j in 0..n {
+                    if i != j {
+                        want[i * n + j] *= c;
+                        row += want[i * n + j];
+                    }
+                }
+                want[i * n + i] = -row;
+            }
+
+            let worst_q = (0..n * n).map(|k| (q[k] - want[k]).abs()).fold(0.0f64, f64::max);
+            let worst_pi = (0..n).map(|k| (pi[k] - want_pi[k]).abs()).fold(0.0f64, f64::max);
+            assert!(worst_q < 1e-13, "κ={kappa}: normalised flat-fitness Q differs by {worst_q}");
+            assert!(worst_pi < 1e-15, "κ={kappa}: flat-fitness π is not π^mut (worst {worst_pi})");
+        }
+
+        // **TS block: a non-flat fitness vector genuinely DIFFERS from the neutral process.**
+        let flat = build_mutsel_rate_matrix(&vec![0.0f64; 20], 2.0, &vec![0.25f64; 4], true).unwrap();
+        let mut sel = vec![0.0f64; 20];
+        sel[3] = 1.5;
+        sel[7] = -1.2;
+        let selected = build_mutsel_rate_matrix(&sel, 2.0, &vec![0.25f64; 4], true).unwrap();
+        let moved = (0..n * n).map(|k| (flat.0[k] - selected.0[k]).abs()).fold(0.0f64, f64::max);
+        assert!(moved > 1e-3, "a non-flat fitness vector did not change the generator (worst Δ {moved})");
+    }
+
+    /// **TS blocks: the codon-LEVEL half — reversibility with SYNONYMOUS-DIFFERING fitness, and that
+    /// synonymous codons CAN then differ.**
+    ///
+    /// ⛔ The existing reversibility test is AA-level only, where synonymous codons share a fitness by
+    /// construction. Codon-level fitness is the case the reversibility proof has to survive, and it is
+    /// also the only case where the model expresses CODON USAGE bias — the feature the codon mode
+    /// exists for.
+    #[test]
+    fn codon_level_fitness_stays_reversible_and_lets_synonymous_codons_differ() {
+        let n = N_SENSE_CODONS;
+        let nuc = vec![0.22f64, 0.28, 0.26, 0.24];
+        // A fitness that DIFFERS between synonymous codons.
+        let aa_of = codon_aa_index();
+        let fit: Vec<f64> = (0..n).map(|i| 0.2 * (aa_of[i] as f64 % 4.0) + 0.37 * ((i % 3) as f64)).collect();
+        let (q, pi) = build_mutsel_rate_matrix_codon(&fit, 2.1, &nuc, true).unwrap();
+
+        let mut worst = 0.0f64;
+        for i in 0..n {
+            for j in 0..n {
+                if i != j {
+                    worst = worst.max((pi[i] * q[i * n + j] - pi[j] * q[j * n + i]).abs());
+                }
+            }
+        }
+        assert!(worst < 1e-15, "codon-level reversibility fails by {worst}");
+        assert!((pi.iter().sum::<f64>() - 1.0).abs() < 1e-12, "π does not sum to 1");
+
+        // ⛔ NON-VACUITY: the fitness must genuinely differ WITHIN at least one amino acid, or this is
+        //    the AA-level case wearing a different name.
+        let mut synonymous_differ = 0usize;
+        for i in 0..n {
+            for j in (i + 1)..n {
+                if aa_of[i] == aa_of[j] && (fit[i] - fit[j]).abs() > 1e-9 {
+                    synonymous_differ += 1;
+                }
+            }
+        }
+        assert!(synonymous_differ > 10, "only {synonymous_differ} synonymous pairs differ in fitness");
+
+        // ⛔⛔ **THE DISCRIMINATING CHECK, and my first version did not have it.** I asserted that the
+        //    equilibrium differs between synonymous codons — ✔ MEASURED INSUFFICIENT: collapsing every
+        //    synonymous fitness to its amino acid's first value leaves that assertion GREEN, because
+        //    synonymous codons already differ in π through π^mut (their nucleotide composition). The
+        //    property that actually requires codon-level fitness is that the generator DIFFERS from the
+        //    one the collapsed (AA-level) fitness would produce.
+        let collapsed: Vec<f64> = {
+            let mut firsts: [Option<f64>; 20] = [None; 20];
+            for i in 0..n {
+                if firsts[aa_of[i]].is_none() {
+                    firsts[aa_of[i]] = Some(fit[i]);
+                }
+            }
+            (0..n).map(|i| firsts[aa_of[i]].unwrap()).collect()
+        };
+        let (q_flat, pi_flat) = build_mutsel_rate_matrix_codon(&collapsed, 2.1, &nuc, true).unwrap();
+        let moved_q = (0..n * n).map(|k| (q[k] - q_flat[k]).abs()).fold(0.0f64, f64::max);
+        let moved_pi = (0..n).map(|k| (pi[k] - pi_flat[k]).abs()).fold(0.0f64, f64::max);
+        assert!(
+            moved_q > 1e-3,
+            "collapsing synonymous fitnesses to their amino acid's value left the generator unchanged \
+             (worst Δ {moved_q}) — codon-level fitness is not reaching the rates, so the codon mode \
+             cannot express codon-usage selection"
+        );
+        assert!(moved_pi > 1e-6, "the equilibrium did not move either (worst Δ {moved_pi})");
+
+        // …and the equilibrium DOES differ between synonymous codons (necessary, though not by itself
+        // sufficient — see above).
+        let biased = (0..n)
+            .flat_map(|i| ((i + 1)..n).map(move |j| (i, j)))
+            .any(|(i, j)| aa_of[i] == aa_of[j] && (pi[i] - pi[j]).abs() > 1e-6);
+        assert!(biased, "no two synonymous codons have different equilibrium frequencies");
+
+        // The AA-level builder CANNOT express that: broadcasting an AA fitness makes synonymous codons
+        // differ only through π^mut, never through selection.
+        let aa_fit: Vec<f64> = (0..20).map(|i| 0.2 * (i as f64 % 4.0)).collect();
+        let bcast = codon_fitness_from_aa(&aa_fit);
+        for i in 0..n {
+            assert!((bcast[i] - aa_fit[aa_of[i]]).abs() < 1e-15, "the AA broadcast is wrong at codon {i}");
+        }
+
+        // **TS block: rejects a wrong-length codon fitness vector.**
+        assert!(build_mutsel_rate_matrix_codon(&vec![0.0f64; 60], 2.0, &nuc, true).is_err());
+        assert!(build_mutsel_rate_matrix_codon(&vec![0.0f64; 62], 2.0, &nuc, true).is_err());
+        assert!(build_mutsel_rate_matrix(&vec![0.0f64; 19], 2.0, &nuc, true).is_err());
+        assert!(build_mutsel_rate_matrix(&fit[..20].to_vec(), -1.0, &nuc, true).is_err(), "negative κ accepted");
+        // ⛔ NON-VACUITY: the valid calls must succeed.
+        assert!(build_mutsel_rate_matrix_codon(&fit, 2.0, &nuc, true).is_ok());
+    }
+
     #[test]
     fn mutsel_fixation_term_branches() {
         assert_eq!(fixation_term(0.0), 1.0);              // exact 1 at d=0
