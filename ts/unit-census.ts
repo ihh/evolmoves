@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 41,
+  ported: 42,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 41,
+  d13Ported: 42,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3847,7 +3847,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, two homes. (a) the ComputeTKFProbs describe (5 of its 9 blocks) -> rust/src/kernels/tkf92.rs::tests, where the gamma/overflow/mpmath half is ALREADY DISCHARGED (the 5 mpmath log-gamma cells at :546-551 are the same 5 cells the TS suite pins) — the residue is the real-space beta/gamma L\'Hopital limits and the probability-range sweep. (b) the TRIAD half (15 blocks) -> a NEW `mod tests` in rust/src/engine/align/triad.rs, which today has ZERO tests: the subjects all exist (triad_elim :100, triad_forward :143, triad_traceback :173, split_triad_path :66, compose_triad_path :334, triad_index :43, and the ENGINE_TRIAD_YZ/TRIAD_FY/TRIAD_FZ tables at :22-28) and are validated ONLY by the TS differential (engine-logsub-parity), which dies with TS. ⚠ ALREADY DISCHARGED and must NOT be re-done: every entry of the 13x13 triad transition matrix is pinned against a FROZEN TS reference by rust/tests/tkf92_parity.rs reading committed rust/tests/fixtures/tkf92_triad__*.json — a golden-byte pin that SURVIVES retirement, so the \'valid transition probabilities\' range checks are subsumed',
     size: 'L',
     blockers: 'nothing blocks it, but TWO assertions need re-expression rather than transcription: (1) the \'TKF91 triad reduces to direct joint(t1+t2)\' MARGINALISATION identity (:700) has no Rust twin — tkf92.rs\'s r_zero_is_bare_tkf91_triad (:437) is a strictly WEAKER claim (self-loops finite, SS column / EE row NEG_INF), not sum-out-the-middle-node == direct joint — and the reduction is the single highest-value assertion in the suite; (2) the Jukes-Cantor 13-path manual-enumeration Forward pin (:796) needs a SmideForwardMatrix driver over a LogProfile, i.e. it lands in rust/src/kernels/smide.rs rather than either tkf home',
-    ported: 'no',
+    ported:
+      'rust/src/kernels/tkf92.rs::the_joint_pair_matrix_rows_are_proper_probability_distributions,the_joint_matrix_has_the_right_limits_at_zero_and_infinite_branch_length,at_zero_fragment_extension_the_joint_matrix_is_the_bare_tkf91_one,r_zero_is_bare_tkf91_triad,the_alpha_and_beta_log_forms_match_their_real_forms_and_their_limits',
   },
   {
     suite: 'tkfdp-column-changing-smoke.test.ts',

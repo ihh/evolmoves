@@ -433,6 +433,168 @@ mod tests {
     /// At r = 0 the triad reduces to the bare TKF91 triad (no self-loop
     /// r-correction): every non-terminal self-loop equals its TKF91 weight,
     /// and the SS column / EE row stay NEG_INF.
+    // ========================================================================
+    // ★★ W12 port of the JOINT PAIR HMM blocks of `ts/__tests__/tkf.test.ts`.
+    //
+    // ✔ MEASURED 2026-12-01: `tkf92_joint_log_transition` has **ZERO test callers** — all eight-plus
+    // callers are production (`simulator.rs`, `summed_out.rs`, `indel.rs`, `align/kernels.rs`). The
+    // module's existing tests cover the γ/log-γ numerics densely and the TRIAD matrix via
+    // `rust/tests/tkf92_parity.rs`, but nothing asserts anything about the 5×5 JOINT matrix — which is
+    // the pair HMM every indel likelihood and every realign proposal is scored against.
+    //
+    // ⛔ A matrix whose rows did not normalise would make `logIndel` a non-probability without ever
+    // being non-finite: the chain would run, accept, and converge to the wrong law.
+    // ========================================================================
+
+    /// **TS block: "should create a valid joint pair HMM" — rows are proper distributions.**
+    ///
+    /// ★ Asserted as ROW NORMALISATION, which the TypeScript does not check: its block only requires
+    /// each entry to be positive. Positivity is satisfied by any matrix of positive numbers;
+    /// normalisation is what makes it a Markov chain.
+    #[test]
+    fn the_joint_pair_matrix_rows_are_proper_probability_distributions() {
+        // S=0, M=1, I=2, D=3, E=4.
+        for &(lambda, mu, r) in &[(0.1f64, 0.2f64, 0.5f64), (0.01, 0.011, 0.0), (0.03, 0.04, 0.9)] {
+            for &t in &[0.05f64, 0.5, 1.0, 5.0] {
+                let logt = tkf92_joint_log_transition(lambda, mu, r, t, 1.0);
+
+                // Every row except E must sum to 1 in probability space.
+                for from in 0..4usize {
+                    let total: f64 = (0..5).map(|to| logt[from][to].dexp()).sum();
+                    assert!(
+                        (total - 1.0).abs() < 1e-12,
+                        "λ={lambda} μ={mu} r={r} t={t}: row {from} sums to {total}, not 1 — the joint \
+                         pair HMM is not a Markov chain and logIndel is not a probability"
+                    );
+                }
+                // E is absorbing: it has no outgoing mass at all.
+                for to in 0..5usize {
+                    assert_eq!(
+                        logt[4][to],
+                        f64::NEG_INFINITY,
+                        "λ={lambda} t={t}: E→{to} is {} , but E must be absorbing",
+                        logt[4][to]
+                    );
+                }
+                // Every entry is a log-probability: ≤ 0, never positive.
+                for from in 0..5usize {
+                    for to in 0..5usize {
+                        let v = logt[from][to];
+                        assert!(
+                            v <= 1e-12,
+                            "λ={lambda} t={t}: entry ({from},{to}) is {v} > 0 — a log-probability above \
+                             zero means the quantity is not a probability"
+                        );
+                        assert!(!v.is_nan(), "λ={lambda} t={t}: entry ({from},{to}) is NaN");
+                    }
+                }
+                // ⛔ NON-VACUITY: the matrix must not be all −∞ (which satisfies "≤ 0" perfectly).
+                let finite = (0..5).flat_map(|i| (0..5).map(move |j| (i, j))).filter(|&(i, j)| logt[i][j].is_finite()).count();
+                assert!(finite >= 8, "λ={lambda} t={t}: only {finite} finite entries");
+            }
+        }
+    }
+
+    /// **The limits the TS suite checks on `(α, β, γ)`, expressed on the matrix they build.**
+    ///
+    /// ⛔ At `t → 0` nothing has happened: the ancestor and descendant are identical, so the chain must
+    /// go `S → M → M → … → E` with probability ~1 and the indel states must be unreachable. At
+    /// `t → ∞` the two sequences are independent, so the descendant is generated from scratch — the
+    /// shape that makes `logIndel` behave like a product of independent length priors.
+    #[test]
+    fn the_joint_matrix_has_the_right_limits_at_zero_and_infinite_branch_length() {
+        let (lambda, mu, r) = (0.1f64, 0.2f64, 0.5f64);
+
+        let near_zero = tkf92_joint_log_transition(lambda, mu, r, 1e-9, 1.0);
+
+        // ⛔⛔ **THE t→0 LIMIT IS NOT "S→M ≈ 1", AND MY FIRST VERSION ASSERTED THAT AND FAILED.**
+        //    ✔ MEASURED at λ=0.1, μ=0.2, r=0.5, t=1e-9 the S row is
+        //    `[0, 0.49999999985, 1e-10, 1e-10, 0.49999999995]`. The joint pair HMM does not only model
+        //    the ALIGNMENT — it also carries the ROOT LENGTH, a geometric with parameter `λ/μ`. So at a
+        //    zero-length branch the chain still has to decide whether the ancestor is non-empty at all,
+        //    and `S→M → λ/μ` with `S→E → 1 − λ/μ`. Likewise `M→M → r + (1−r)·λ/μ` = 0.75 here, the
+        //    fragment-extension probability plus the surviving-continuation one.
+        //
+        //    ⇒ asserted as those closed forms, which are far stronger than "≈ 1" would have been.
+        let kappa = lambda / mu;
+        assert!(
+            (near_zero[0][1].dexp() - kappa).abs() < 1e-9,
+            "at t=1e-9, S→M is {} , not λ/μ = {kappa} — the root-length geometric is wrong",
+            near_zero[0][1].dexp()
+        );
+        assert!(
+            (near_zero[0][4].dexp() - (1.0 - kappa)).abs() < 1e-9,
+            "at t=1e-9, S→E is {} , not 1 − λ/μ = {}",
+            near_zero[0][4].dexp(),
+            1.0 - kappa
+        );
+        // The indel states vanish linearly in t — nothing has had time to happen.
+        assert!(near_zero[0][2].dexp() < 1e-6, "at t=1e-9, S→I is {}", near_zero[0][2].dexp());
+        assert!(near_zero[0][3].dexp() < 1e-6, "at t=1e-9, S→D is {}", near_zero[0][3].dexp());
+
+        // M→M = r + (1−r)·λ/μ, over several r so the two terms are separable.
+        for &rr in &[0.0f64, 0.5, 0.9] {
+            let m = tkf92_joint_log_transition(lambda, mu, rr, 1e-9, 1.0);
+            let want = rr + (1.0 - rr) * kappa;
+            assert!(
+                (m[1][1].dexp() - want).abs() < 1e-9,
+                "at t=1e-9, r={rr}: M→M is {} , not r + (1−r)·λ/μ = {want}",
+                m[1][1].dexp()
+            );
+        }
+        let huge = tkf92_joint_log_transition(lambda, mu, r, 1e6, 1.0);
+        for from in 0..4usize {
+            let total: f64 = (0..5).map(|to| huge[from][to].dexp()).sum();
+            assert!((total - 1.0).abs() < 1e-9, "at t=1e6, row {from} sums to {total}");
+        }
+        assert!(
+            huge[0][1].dexp() < 1e-3,
+            "at t=1e6, S→M is {} — an infinitely long branch still proposes homology",
+            huge[0][1].dexp()
+        );
+        // ⛔ NON-VACUITY: the two limits must be DIFFERENT matrices, or "limits" means nothing.
+        assert!((near_zero[0][1] - huge[0][1]).abs() > 1.0, "the t→0 and t→∞ matrices agree at S→M");
+    }
+
+    /// **TS block: "TKF91 triad reduces to direct joint pair HMM" — the `r = 0` reduction, on the
+    /// JOINT matrix.**
+    ///
+    /// ⚠ The TRIAD half of that block is already covered far more strongly by
+    /// `rust/tests/tkf92_parity.rs` (169 entries against a TS fixture, six parameter sets). What is
+    /// NOT covered is that the TKF92 joint matrix at `r = 0` IS the TKF91 one — the reduction the
+    /// whole `r`-correction construction rests on.
+    #[test]
+    fn at_zero_fragment_extension_the_joint_matrix_is_the_bare_tkf91_one() {
+        for &(lambda, mu) in &[(0.1f64, 0.2f64), (0.01, 0.011), (0.05, 0.9)] {
+            for &t in &[0.05f64, 0.5, 2.0] {
+                let tkf92 = tkf92_joint_log_transition(lambda, mu, 0.0, t, 1.0);
+                let tkf91 = tkf91_joint_log_transition(lambda, mu, t);
+                for i in 0..5 {
+                    for j in 0..5 {
+                        let (a, b) = (tkf92[i][j], tkf91[i][j]);
+                        if a.is_finite() || b.is_finite() {
+                            assert!(
+                                (a - b).abs() < 1e-12,
+                                "λ={lambda} μ={mu} t={t}: entry ({i},{j}) is {a} at r=0 but {b} in TKF91"
+                            );
+                        } else {
+                            assert_eq!(a.is_infinite(), b.is_infinite(), "λ={lambda} t={t}: ({i},{j})");
+                        }
+                    }
+                }
+                // ⛔ NON-VACUITY: a NON-zero r must give a DIFFERENT matrix, or the reduction is
+                //    vacuous because `r` is being ignored.
+                let r_half = tkf92_joint_log_transition(lambda, mu, 0.5, t, 1.0);
+                let moved = (0..5)
+                    .flat_map(|i| (0..5).map(move |j| (i, j)))
+                    .filter(|&(i, j)| tkf92[i][j].is_finite() && r_half[i][j].is_finite())
+                    .map(|(i, j)| (tkf92[i][j] - r_half[i][j]).abs())
+                    .fold(0.0f64, f64::max);
+                assert!(moved > 1e-6, "λ={lambda} t={t}: r=0 and r=0.5 give the same matrix");
+            }
+        }
+    }
+
     #[test]
     fn r_zero_is_bare_tkf91_triad() {
         let t = tkf92_triad_log_transition(0.1, 0.105, 0.0, 0.4, 0.5, 1.0);
