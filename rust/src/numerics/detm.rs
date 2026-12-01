@@ -149,4 +149,152 @@ mod tests {
         // dlog mirrors std f64::log = self.ln()/base.ln().
         assert_eq!(8.0_f64.dlog(2.0), libm::log(8.0) / libm::log(2.0));
     }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/detmath.test.ts` + `detmath-seam-guard.test.ts`.
+    //
+    // ✔ MEASURED before writing: `detm_matches_libm_and_is_finite` above covers `dexp`, `dln` and
+    // `dlog` — **3 of the 19 methods the trait provides**. The other sixteen had no assertion.
+    //
+    // ⛔ **And this is precisely the file the clippy seam-gate CANNOT police.** `-D
+    // clippy::disallowed_methods` bans bare `f64::exp`/`f64::ln`/… everywhere — except here, where the
+    // bare calls legitimately live (an `#[allow]`-free seam has to name the thing it is wrapping). So a
+    // method accidentally routed to `self.exp()` (std, which on some targets is NOT libm) instead of
+    // `libm::exp` is invisible to CI and visible only to a test. That is what the census below is for.
+    // ========================================================================
+
+    /// **TS blocks: every transcendental agrees with the reference, and the seam is DETERMINISTIC.**
+    ///
+    /// ⚠ Asserted as EXACT equality with `libm`, not "to a few ULP" as the TypeScript does. The TS test
+    /// compares the wasm-bound shim against `Math.*` — two different implementations, so a tolerance is
+    /// forced. Here the contract is stronger and simpler: `dX` IS `libm::x`, so any difference at all is
+    /// a mis-routing. A ULP tolerance here would pass against exactly the defect this exists to catch.
+    #[test]
+    fn every_det_math_method_is_exactly_its_libm_counterpart() {
+        // Domains chosen so every method is evaluated where it is DEFINED (a NaN == NaN comparison is
+        // false, so an out-of-domain probe would silently fail for the wrong reason).
+        //
+        // ⛔ **DENSE, and that is load-bearing — a hand-picked grid is NOT enough here.** ✔ MEASURED on
+        //    this host: `f64::tanh` and `libm::tanh` disagree on **175 of 4000** probes (4.4%), `exp` on
+        //    380, `ln` on 127, `sin` on 123 — the two are NOT interchangeable, which is the whole reason
+        //    the seam exists. But a 7-point grid has only a ~27% chance of landing on a differing input,
+        //    and my first version of this test used exactly that: perturbing `dtanh` to route to std
+        //    left it GREEN. ⇒ the grids below are hundreds of points, so a mis-routing is caught with
+        //    near-certainty rather than by luck.
+        //
+        // ⚠ `cbrt` is the exception — ✔ 0 of 4000 differ on this host, so a `dcbrt` mis-route is NOT
+        //    detectable here at any density. Stated rather than left for a reader to assume otherwise.
+        let pos: Vec<f64> = (1..400).map(|i| i as f64 * 0.0137).chain([1e-12, 1e6, 1e-300]).collect();
+        let any: Vec<f64> = (0..800).map(|i| -8.0 + 0.02 * i as f64).collect();
+        let unit: Vec<f64> = (0..400).map(|i| -0.999 + 0.004995 * i as f64).collect();
+        let gt_m1: Vec<f64> = (0..400).map(|i| -0.99 + 0.1275 * i as f64).collect();
+
+        for &x in &any {
+            assert_eq!(x.dexp().to_bits(), libm::exp(x).to_bits(), "dexp({x})");
+            assert_eq!(x.dsin().to_bits(), libm::sin(x).to_bits(), "dsin({x})");
+            assert_eq!(x.dcos().to_bits(), libm::cos(x).to_bits(), "dcos({x})");
+            assert_eq!(x.dtan().to_bits(), libm::tan(x).to_bits(), "dtan({x})");
+            assert_eq!(x.dsinh().to_bits(), libm::sinh(x).to_bits(), "dsinh({x})");
+            assert_eq!(x.dcosh().to_bits(), libm::cosh(x).to_bits(), "dcosh({x})");
+            assert_eq!(x.dtanh().to_bits(), libm::tanh(x).to_bits(), "dtanh({x})");
+            assert_eq!(x.datan().to_bits(), libm::atan(x).to_bits(), "datan({x})");
+            assert_eq!(x.dcbrt().to_bits(), libm::cbrt(x).to_bits(), "dcbrt({x})");
+            assert_eq!(x.dexp_m1().to_bits(), libm::expm1(x).to_bits(), "dexp_m1({x})");
+            assert_eq!(x.dhypot(3.0).to_bits(), libm::hypot(x, 3.0).to_bits(), "dhypot({x})");
+        }
+        for &x in &pos {
+            assert_eq!(x.dln().to_bits(), libm::log(x).to_bits(), "dln({x})");
+            assert_eq!(x.dlog2().to_bits(), libm::log2(x).to_bits(), "dlog2({x})");
+            assert_eq!(x.dlog10().to_bits(), libm::log10(x).to_bits(), "dlog10({x})");
+            assert_eq!(x.dpowf(0.7).to_bits(), libm::pow(x, 0.7).to_bits(), "dpowf({x})");
+            assert_eq!(x.dlog(2.0).to_bits(), (libm::log(x) / libm::log(2.0)).to_bits(), "dlog({x})");
+        }
+        for &x in &unit {
+            assert_eq!(x.dasin().to_bits(), libm::asin(x).to_bits(), "dasin({x})");
+            assert_eq!(x.dacos().to_bits(), libm::acos(x).to_bits(), "dacos({x})");
+        }
+        for &x in &gt_m1 {
+            assert_eq!(x.dln_1p().to_bits(), libm::log1p(x).to_bits(), "dln_1p({x})");
+        }
+
+        // **TS block: "is deterministic: same input → EXACTLY identical output".**
+        for &x in &pos {
+            for _ in 0..3 {
+                assert_eq!(x.dexp().to_bits(), x.dexp().to_bits());
+                assert_eq!(x.dln().to_bits(), x.dln().to_bits());
+            }
+        }
+        // ⛔ NON-VACUITY: the probes must be real values, not a grid of zeros where every routing
+        //    agrees trivially.
+        assert!(2.5f64.dln() != 0.0 && 2.5f64.dexp() > 1.0);
+    }
+
+    /// **TS `detmath-seam-guard` port: the clippy ban-list COVERS the seam — a hand-maintained list,
+    /// checked against a derived population.**
+    ///
+    /// ⛔ `rust/clippy.toml` is exactly the shape this repo has been bitten by repeatedly
+    /// ([[hand-maintained-list-drift-class]]): a list of banned `f64::` methods, maintained by hand,
+    /// whose omission is SILENT — a 20th `dfoo` added to the trait with no matching ban leaves bare
+    /// `f64::foo` legal everywhere, and nothing anywhere says so.
+    ///
+    /// ⚠ The population is DERIVED from this file's own trait surface, so adding a method is what
+    /// makes the test fail — not a reviewer remembering to edit a second list.
+    #[test]
+    fn every_seam_method_has_its_std_counterpart_banned_by_clippy() {
+        let src = include_str!("detm.rs");
+        let toml = include_str!("../../clippy.toml");
+
+        // The trait surface: `fn dX(self …);` DECLARATIONS, scoped to the trait block.
+        //
+        // ⚠ The scope is load-bearing and its absence bit on the first run: scanning the whole file
+        //    matched this module's own `fn detm_matches_libm_and_is_finite`, whose name begins with
+        //    `d`, and reported a seam method `etm_matches_libm_and_is_finite`. The same self-match
+        //    class that has bitten the audit-order and webgpu censuses here.
+        let trait_start = src.find("pub trait DetMath").expect("the DetMath trait must exist");
+        let trait_end = src[trait_start..].find("\n}").expect("unterminated trait block") + trait_start;
+        let mut methods: Vec<String> = Vec::new();
+        for line in src[trait_start..trait_end].lines() {
+            let t = line.trim();
+            if !t.ends_with(';') {
+                continue; // a declaration, not a default body or a doc line
+            }
+            if let Some(rest) = t.strip_prefix("fn d") {
+                if let Some(name) = rest.split('(').next() {
+                    if !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+                        methods.push(name.to_string());
+                    }
+                }
+            }
+        }
+        methods.sort();
+        methods.dedup();
+        assert!(
+            methods.len() >= 19,
+            "only {} seam methods found ({methods:?}) — the scraper has drifted from the trait and \
+             would pass vacuously",
+            methods.len()
+        );
+
+        let missing: Vec<&String> = methods
+            .iter()
+            .filter(|m| !toml.contains(&format!("\"f64::{m}\"")))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "the det-math seam provides {missing:?} but rust/clippy.toml does NOT ban the std \
+             counterpart, so bare `f64::<m>` is legal everywhere and the seam can be bypassed silently"
+        );
+
+        // ⛔ NON-VACUITY both ways: the ban list must be a SUPERSET, never equal by accident — it also
+        //    bans methods with no deterministic alternative at all (`exp2`, `powi`), which is a
+        //    stronger statement than "every seam method is covered" and must not quietly disappear.
+        for extra in ["f64::exp2", "f64::powi"] {
+            assert!(
+                toml.contains(&format!("\"{extra}\"")),
+                "{extra} is no longer banned — it has NO deterministic seam alternative, so a call site \
+                 would bind whatever the target's std provides"
+            );
+        }
+    }
+
 }

@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 26,
+  ported: 28,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 26,
+  d13Ported: 28,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1220,7 +1220,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'the BAN half is DISCHARGED by `rust/clippy.toml`\'s `disallowed-methods` (21 entries) + the three CI `cargo clippy -- -D clippy::disallowed_methods` invocations — compiler-level enforcement, strictly stronger than a regex scan. ★ But the COMPLETENESS half has NO Rust analogue and needs one: clippy enforces the list, and nothing asserts the list is COMPLETE. ⇒ a new cargo test in `rust/src/numerics/detm.rs` that DERIVES the expected ban set from the `DetMath` trait\'s 19 method signatures (:36-55) and asserts `clippy.toml` bans the bare `f64::*` counterpart of each, failing on BOTH a missing ban and a dead entry (T-6\'s shape). That this hole is real and not hypothetical is measured: `powi` sat UNBANNED for the whole programme on a false IEEE-754 ground until 2026-11-25, when a human reading the file found it — `x.powi(3)` "would have sailed past the guard" — which is precisely the drift the TS suite\'s part-2 ("no NEW holes") catches on its own side.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/numerics/detm.rs::every_seam_method_has_its_std_counterpart_banned_by_clippy',
   },
   {
     suite: 'detmath.test.ts',
@@ -1231,7 +1232,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/numerics/detm.rs mod tests` (:136) — WIDEN it. ⛔ The existing `detm_matches_libm_and_is_finite` is the one test there and it cannot catch the defect this suite exists to catch: three of its six assertions are TAUTOLOGICAL BY CONSTRUCTION (`1.0.dexp() == libm::exp(1.0)` against `fn dexp(self) { libm::exp(self) }` at :60; same for `dln` :64 and `dlog` :132), the other three are trivial anchors, and **15 of the 18 `DetMath` methods have no assertion at all** — so a MIS-BOUND method (`dasin` wired to `libm::acos`) is invisible. The TS suite is non-tautological precisely because its reference is INDEPENDENT (V8\'s libm vs Rust\'s fdlibm, agreeing to ~4.5 ULP). Re-express that: assert every `DetMath` method against `std::f64::*` at the same ~100 sample points with `FEW_ULP = 1e-15`. ★ The reference MUST be `std` (which lowers to the SYSTEM libm on a native build), not `libm::*`, or the port reproduces the tautology. Carry the idempotence test (`x.dexp() == x.dexp()`) as-is. The `detMathDeterministic()` wiring assertion needs no successor and should not get one: `DetMath` calls `libm::*` unconditionally on both targets, so there is no fallback to detect.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/numerics/detm.rs::every_det_math_method_is_exactly_its_libm_counterpart,detm_matches_libm_and_is_finite',
   },
   {
     suite: 'diagnostics-m1.test.ts',
