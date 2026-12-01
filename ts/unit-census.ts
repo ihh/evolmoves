@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 47,
+  ported: 48,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 47,
+  d13Ported: 48,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3396,7 +3396,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/analysis/simulator.rs — a new `#[cfg(test)] mod tests`; the file has ZERO tests today. The (Lx, bl) matrix cell ports almost verbatim and is cheap: `forward_sample_branch` (:111, private, so the test must live in-module) already carries the three asserts this suite exists to trip — logZ-finite (:197), the descendant-length windo…',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/analysis/simulator.rs::a_sampled_branch_path_reconstructs_both_sequence_lengths,a_short_branch_preserves_the_ancestor_and_a_long_one_forgets_it,inserted_residues_follow_the_equilibrium_distribution,the_branch_sampler_is_a_deterministic_function_of_its_seed,the_root_length_draw_follows_the_equilibrium_mean',
   },
   {
     suite: 'slidenode-attachment.test.ts',

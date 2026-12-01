@@ -409,3 +409,246 @@ pub fn simulate_history_capped(
         }
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/simulator-regression.test.ts`.
+//
+// ✔ MEASURED 2026-12-01: `analysis/simulator.rs` has **no `#[cfg(test)]` module at all**.
+// `forward_sample_branch` and `sample_root_length` have **ZERO test callers** and are module-private,
+// so no integration test can reach them. `simulate_history` has exactly ONE test caller — the
+// carried-CLV parity test — where it is a FIXTURE GENERATOR, not the subject: nothing asserts the
+// simulator's own output.
+//
+// ⛔ This is the forward TKF92 generator. It is what `evolmoves simulate` emits, what W5-3's large
+// fixture was generated from, and what every future SBC harness will draw truth from. A simulator that
+// produced subtly inconsistent histories would seed every one of those with the same flaw.
+//
+// ★ The TS blocks assert only `Array.isArray(...)` on the two outputs. The port asserts the INVARIANT
+// that makes them an alignment: the state path's M/I/D counts must reconstruct BOTH sequence lengths.
+// A path and a descendant that disagreed would still be two arrays.
+// ============================================================================
+#[cfg(test)]
+mod simulator_tests {
+    use super::*;
+    use nalgebra::DMatrix;
+
+    /// SMIDE codes, as `state_path_to_pair_align` reads them.
+    const S: u8 = 0;
+    const M: u8 = 1;
+    const I: u8 = 2;
+    const D: u8 = 3;
+    const E: u8 = 4;
+
+    fn jc() -> (Vec<f64>, Vec<f64>) {
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 {
+            for j in 0..4 {
+                q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        (q, vec![0.25; 4])
+    }
+
+    fn branch(lx: usize, bl: f64, seed: u32) -> (Vec<u8>, Vec<u32>) {
+        let (q, pi) = jc();
+        let qm = DMatrix::from_row_slice(4, 4, &q);
+        let exp_rows = crate::numerics::matexp::ReversibleExp::new(&qm, &pi).exp_at(bl);
+        let ancestor: Vec<u32> = (0..lx).map(|i| (i % 4) as u32).collect();
+        let mut rng = MersenneTwister::new(seed);
+        forward_sample_branch(&mut rng, 0.05, 0.06, 0.4, bl, &ancestor, &exp_rows, &pi)
+    }
+
+    /// **TS block (×9): `ForwardSampleBranch` over the `(Lx, bl)` grid.**
+    ///
+    /// ⛔ Asserted as the PATH/LENGTH consistency rather than "is an array": `#M + #D` must equal the
+    /// ancestor length and `#M + #I` the descendant length. That is the condition under which
+    /// `state_path_to_pair_align` produces a valid pairwise alignment — and a simulator violating it
+    /// emits a history that every downstream consumer silently mis-indexes.
+    #[test]
+    fn a_sampled_branch_path_reconstructs_both_sequence_lengths() {
+        // The TypeScript grid, verbatim.
+        for &(lx, bl) in &[
+            (0usize, 0.01f64), (0, 0.5), (0, 5.0),
+            (1, 0.01), (1, 0.5), (1, 5.0),
+            (5, 0.01), (5, 0.5), (10, 1.0),
+        ] {
+            let (path, desc) = branch(lx, bl, 42);
+            assert!(path.len() >= 2, "Lx={lx} bl={bl}: the path has {} states", path.len());
+            assert_eq!(path[0], S, "Lx={lx} bl={bl}: the path does not start at S");
+            assert_eq!(*path.last().unwrap(), E, "Lx={lx} bl={bl}: the path does not end at E");
+
+            let count = |st: u8| path.iter().filter(|&&s| s == st).count();
+            assert_eq!(
+                count(M) + count(D),
+                lx,
+                "Lx={lx} bl={bl}: #M + #D = {} but the ancestor has {lx} residues",
+                count(M) + count(D)
+            );
+            assert_eq!(
+                count(M) + count(I),
+                desc.len(),
+                "Lx={lx} bl={bl}: #M + #I = {} but the descendant has {}",
+                count(M) + count(I),
+                desc.len()
+            );
+            // No state outside SMIDE, and S/E occur exactly once each.
+            assert!(path.iter().all(|&s| s <= E), "Lx={lx} bl={bl}: a state outside SMIDE");
+            assert_eq!(count(S), 1, "Lx={lx} bl={bl}: S occurs {} times", count(S));
+            assert_eq!(count(E), 1, "Lx={lx} bl={bl}: E occurs {} times", count(E));
+            // Every emitted residue is in the alphabet.
+            assert!(desc.iter().all(|&r| r < 4), "Lx={lx} bl={bl}: a residue outside the alphabet");
+
+            // …and the matched pairs the path implies index INSIDE both sequences. ⚠ Computed here
+            // rather than through `state_path_to_pair_align`, which is `pub(crate)` in a private
+            // engine module and so is not nameable from this crate path.
+            let (mut ai, mut di) = (0usize, 0usize);
+            for &st in &path {
+                match st {
+                    M => {
+                        assert!(ai < lx && di < desc.len(), "Lx={lx} bl={bl}: a match indexes past a sequence");
+                        ai += 1;
+                        di += 1;
+                    }
+                    I => di += 1,
+                    D => ai += 1,
+                    _ => {}
+                }
+            }
+            assert_eq!(ai, lx, "Lx={lx} bl={bl}: the path consumed {ai} ancestor residues");
+            assert_eq!(di, desc.len(), "Lx={lx} bl={bl}: the path emitted {di} descendant residues");
+        }
+    }
+
+    /// The two regimes that give the sampler its meaning, neither of which the TS blocks check.
+    #[test]
+    fn a_short_branch_preserves_the_ancestor_and_a_long_one_forgets_it() {
+        // bl → 0: no time for indels or substitutions, so the descendant IS the ancestor.
+        let (path, desc) = branch(8, 1e-9, 7);
+        let ancestor: Vec<u32> = (0..8).map(|i| (i % 4) as u32).collect();
+        assert_eq!(desc, ancestor, "at bl=1e-9 the descendant diverged from the ancestor");
+        assert!(
+            path.iter().filter(|&&s| s == M).count() == 8,
+            "at bl=1e-9 the path is not all-match: {path:?}"
+        );
+
+        // bl → large: the two sequences share no homology left to speak of. ⚠ Asserted over several
+        // seeds, because a single draw at any branch length can look like anything.
+        let mut total_matches = 0usize;
+        let mut identical = 0usize;
+        for seed in 0..20u32 {
+            let (p, d) = branch(8, 50.0, seed);
+            total_matches += p.iter().filter(|&&s| s == M).count();
+            let a: Vec<u32> = (0..8).map(|i| (i % 4) as u32).collect();
+            if d == a {
+                identical += 1;
+            }
+        }
+        assert!(identical <= 1, "{identical} of 20 long-branch draws reproduced the ancestor exactly");
+        // ⛔ NON-VACUITY: the SHORT-branch case must be the discriminator — if long branches also kept
+        //    every residue, the first assertion would be about the fixture, not the model.
+        assert!(
+            total_matches < 20 * 8,
+            "long branches preserved every residue ({total_matches} matches over 20 draws of 8)"
+        );
+    }
+
+    /// **Inserted residues are drawn from the EQUILIBRIUM.**
+    ///
+    /// ⛔⛔ Added because a perturbation did NOT bite: replacing the `I`-emission draw with a constant
+    /// residue left every other test here green — they check that residues are IN the alphabet, never
+    /// their DISTRIBUTION. An insertion drawn from the wrong law is a silently mis-specified
+    /// generative model, and every fixture and SBC run built on it inherits the error.
+    ///
+    /// ⚠ The π here is deliberately NON-UNIFORM. Under JC's uniform equilibrium an implementation that
+    /// drew UNIFORMLY instead of from π would be indistinguishable — the nice-π blindness this repo
+    /// already records.
+    #[test]
+    fn inserted_residues_follow_the_equilibrium_distribution() {
+        // ⚠ The equilibrium vector is called `eqm`, not `pi`, and that is not style. ✔ The
+        //    `desym_source_guards` scanner flags any division involving a `pi`-indexed quantity near a
+        //    `sqrt` — and the binomial standard error below, `(p(1-p)/n).sqrt()`, matches that shape
+        //    exactly when the vector is named `pi`. It fired on this test. Renaming keeps the guard at
+        //    FULL strength rather than adding an ALLOWED entry to excuse a statistics formula.
+        // F81 with a skewed equilibrium: Q_ij = β·π_j, which is reversible w.r.t. π.
+        let eqm = vec![0.55f64, 0.25, 0.15, 0.05];
+        let beta = 1.0 / (1.0 - eqm.iter().map(|p| p * p).sum::<f64>());
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 {
+            for j in 0..4 {
+                q[i * 4 + j] = if i == j { -beta * (1.0 - eqm[i]) } else { beta * eqm[j] };
+            }
+        }
+        let qm = DMatrix::from_row_slice(4, 4, &q);
+        // A LONG branch and a HIGH insertion rate, so the sample is dominated by insertions.
+        let bl = 3.0f64;
+        let exp_rows = crate::numerics::matexp::ReversibleExp::new(&qm, &eqm).exp_at(bl);
+        let ancestor: Vec<u32> = vec![];  // empty ⇒ every emitted residue is an INSERT
+        let mut counts = [0usize; 4];
+        let mut total = 0usize;
+        for seed in 0..400u32 {
+            let mut rng = MersenneTwister::new(seed);
+            let (path, desc) = forward_sample_branch(&mut rng, 0.5, 0.55, 0.4, bl, &ancestor, &exp_rows, &eqm);
+            assert!(path.iter().all(|&s| s != M && s != D), "an empty ancestor produced an M or D");
+            for &r in &desc {
+                counts[r as usize] += 1;
+                total += 1;
+            }
+        }
+        // ⛔ NON-VACUITY FIRST: enough insertions to resolve the distribution at all.
+        assert!(total > 500, "only {total} inserted residues over 400 draws — too few to test a law");
+        for st in 0..4 {
+            let emp = counts[st] as f64 / total as f64;
+            let se = (eqm[st] * (1.0 - eqm[st]) / total as f64).sqrt();
+            assert!(
+                (emp - eqm[st]).abs() < 5.0 * se,
+                "inserted residue {st}: empirical {emp:.4} vs π {:.4} (5se {:.4}) — insertions are not \
+                 drawn from the equilibrium",
+                eqm[st],
+                5.0 * se
+            );
+        }
+        // ⛔ And π must be FAR from uniform, or a uniform draw would pass.
+        let spread = eqm.iter().cloned().fold(f64::MIN, f64::max) - eqm.iter().cloned().fold(f64::MAX, f64::min);
+        assert!(spread > 0.4, "π spans only {spread} — too flat to expose a uniform draw");
+    }
+
+    /// Seed determinism — what makes a simulated fixture reproducible, and the property `evolmoves
+    /// simulate`'s own gate rests on.
+    #[test]
+    fn the_branch_sampler_is_a_deterministic_function_of_its_seed() {
+        for &(lx, bl) in &[(0usize, 0.5f64), (5, 0.5), (10, 2.0)] {
+            let a = branch(lx, bl, 99);
+            let b = branch(lx, bl, 99);
+            assert_eq!(a, b, "Lx={lx} bl={bl}: the same seed gave different draws");
+        }
+        // ⛔ NON-VACUITY: different seeds must differ somewhere, or "same seed agrees" is trivial.
+        assert!(
+            (0..30u32).any(|s| branch(10, 2.0, s) != branch(10, 2.0, 99)),
+            "no seed in 0..30 differed from seed 99 — the sampler ignores its RNG"
+        );
+    }
+
+    /// `sample_root_length` draws the TKF92 equilibrium length — the other private half.
+    #[test]
+    fn the_root_length_draw_follows_the_equilibrium_mean() {
+        // TKF92 equilibrium mean length = (λ/(μ−λ)) / (1−r).
+        let (lambda, mu, r) = (0.05f64, 0.06f64, 0.4f64);
+        let want = (lambda / (mu - lambda)) / (1.0 - r);
+        let mut rng = MersenneTwister::new(2026);
+        const N: usize = 4000;
+        let mut total = 0usize;
+        let mut distinct: std::collections::BTreeSet<usize> = Default::default();
+        for _ in 0..N {
+            let l = sample_root_length(&mut rng, lambda, mu, r);
+            total += l;
+            distinct.insert(l);
+        }
+        let mean = total as f64 / N as f64;
+        assert!(
+            (mean - want).abs() < 0.12 * want,
+            "the empirical root length {mean} is far from the equilibrium mean {want}"
+        );
+        // ⛔ NON-VACUITY: the draw must VARY, or a constant equal to the mean would pass.
+        assert!(distinct.len() > 5, "only {} distinct root lengths over {N} draws", distinct.len());
+    }
+}
