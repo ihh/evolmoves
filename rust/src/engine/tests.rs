@@ -995,6 +995,95 @@ fn epiinf_master_eq_reductions() {
     assert_eq!(epiinf_log_density(re, -1.0, s, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
 }
 
+/// ★★ **W12 port of `ts/__tests__/timetree-topology.test.ts` — the WIDTHS and the EMPTY-SET case.**
+///
+/// `time_valid_edges_and_bfs` covers the window endpoints and the surviving-edge counts. Two things
+/// it does not:
+///
+/// ⛔ **(1) `TimeValidEdge.width` is never read by any test.** It carries `#[allow(dead_code)]`, and
+/// ✔ measured, it has **zero production consumers** in the Rust tree. An unasserted computed field on
+/// the tier becoming the executable spec is a value nobody can check — and `width` is the quantity
+/// the attachment density is defined in terms of, so if it is going to exist it should be right.
+///
+/// ⛔ **(2) The EMPTY valid-edge set.** The existing test probes `x_age` 0.15 and 0.6 against a root
+/// at 0.8, so the "pruned subtree older than the root ⇒ nothing is attachable" branch is never taken.
+/// That is the degenerate case the dated mover's own `if fwd_set.is_empty() { return NEG_INF }` early
+/// exit exists for.
+///
+/// # ⚠ Why the reference's other three cells are NOT ported
+///
+/// The suite also covers `timeValidAttachmentLogDensity` and `sampleTimeValidAttachment`. ✔ MEASURED:
+/// **both are dead code ON BOTH TIERS.** `ts/mcmc-runner.ts:37` imports `timeValidEdges` and nothing
+/// else from that module; a repo-wide grep finds no production caller of either function on the
+/// TypeScript side, and the Rust dated mover draws its attachment age through the MTM `dated_wrapper`
+/// (a Box-Muller proposal on `t_m` and the clock rates) rather than uniformly over an edge-window.
+/// ⇒ porting them would port dead code, and `width` is unconsumed in Rust for exactly the same reason
+/// it is unconsumed in TypeScript production: those two functions would have been its only readers.
+#[test]
+fn time_valid_edge_widths_and_the_empty_set() {
+    // The reference's own fixture: ((A,B)X,(C,D)Y)R — leaves 0..3 at age 0, X=4 @0.3, Y=5 @0.5, R=6 @1.0.
+    let mut tree = Tree::default();
+    for (a, b) in [(0u32, 4u32), (1, 4), (2, 5), (3, 5), (4, 6), (5, 6)] {
+        tree.insert(make_branch_key(a, b));
+    }
+    let mut nt = FxHashMap::default();
+    for (n, t) in [(0u32, 0.0f64), (1, 0.0), (2, 0.0), (3, 0.0), (4, 0.3), (5, 0.5), (6, 1.0)] {
+        nt.insert(n, t);
+    }
+    let root: Node = 6;
+
+    // ── x_age = 0.2: every edge survives, and each width is hand-checked.
+    let edges = time_valid_edges(&tree, &nt, root, 0.2);
+    assert_eq!(edges.len(), 6, "a subtree younger than every node can attach anywhere");
+    let w = |a: u32, b: u32| {
+        edges
+            .iter()
+            .find(|e| e.edge == make_branch_key(a, b))
+            .unwrap_or_else(|| panic!("edge ({a},{b}) missing"))
+            .width
+    };
+    // window = [max(x_age, t_child), t_parent] ⇒ width = t_parent − max(x_age, t_child).
+    assert!((w(0, 4) - 0.1).abs() < 1e-12, "(0,4): (0.2, 0.3) ⇒ 0.1, got {}", w(0, 4));
+    assert!((w(1, 4) - 0.1).abs() < 1e-12);
+    assert!((w(2, 5) - 0.3).abs() < 1e-12, "(2,5): (0.2, 0.5) ⇒ 0.3, got {}", w(2, 5));
+    assert!((w(3, 5) - 0.3).abs() < 1e-12);
+    // ⛔ These two are the ones that pin `max(x_age, t_child)` rather than a bare `t_parent − x_age`:
+    //    the child is OLDER than x here, so the lower end is the child's age, not x's.
+    assert!((w(4, 6) - 0.7).abs() < 1e-12, "(4,6): (max(0.2,0.3)=0.3, 1.0) ⇒ 0.7, got {}", w(4, 6));
+    assert!((w(5, 6) - 0.5).abs() < 1e-12, "(5,6): (max(0.2,0.5)=0.5, 1.0) ⇒ 0.5, got {}", w(5, 6));
+    let total: f64 = edges.iter().map(|e| e.width).sum();
+    assert!((total - 2.0).abs() < 1e-12, "total attachable time must be 2.0, got {total}");
+
+    // ── x_age = 0.4: the cherry edges under X (t_parent 0.3) drop out.
+    let e4 = time_valid_edges(&tree, &nt, root, 0.4);
+    assert_eq!(e4.len(), 4, "two cherry edges must drop out at x_age=0.4");
+    let keys: Vec<_> = e4.iter().map(|e| e.edge).collect();
+    assert!(!keys.contains(&make_branch_key(0, 4)), "(0,4) has t_parent 0.3 < 0.4");
+    assert!(!keys.contains(&make_branch_key(1, 4)));
+    let w25 = e4.iter().find(|e| e.edge == make_branch_key(2, 5)).expect("(2,5) survives").width;
+    assert!((w25 - 0.1).abs() < 1e-12, "(2,5) at x_age=0.4: (0.4, 0.5) ⇒ 0.1, got {w25}");
+
+    // ── ⛔ THE EMPTY SET: a subtree older than the root has nowhere to go.
+    assert!(
+        time_valid_edges(&tree, &nt, root, 1.5).is_empty(),
+        "x_age above the root age must yield NO valid edge — the branch the dated mover's \
+         `fwd_set.is_empty()` early exit exists for"
+    );
+    // …and the boundary just below it still yields some, so the test above is not passing because
+    // the enumeration is simply broken.
+    assert!(
+        !time_valid_edges(&tree, &nt, root, 0.99).is_empty(),
+        "x_age just under the root must still find an edge"
+    );
+
+    // ⛔ NON-VACUITY on the widths: they must not all be equal, or the six assertions above would be
+    //    satisfied by any implementation returning one constant.
+    let mut distinct: Vec<u64> = edges.iter().map(|e| e.width.to_bits()).collect();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert!(distinct.len() >= 3, "the widths collapse to {} distinct values", distinct.len());
+}
+
 /// ★★ **W12 port of `ts/__tests__/calibration-hd.test.ts` — the ARITY guards and the correction
 /// ALGEBRA, neither of which had a cargo test.**
 ///

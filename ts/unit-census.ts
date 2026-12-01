@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 15,
+  ported: 16,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 15,
+  d13Ported: 16,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3755,7 +3755,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⚠ MEASURED 2026-11-30 — PARTIAL. The ENUMERATION half is partly covered by time_valid_edges_and_bfs (window_lo/window_hi, counts, plus a canonical-order property TS lacks). ⛔ But `TimeValidEdge.width` carries #[allow(dead_code)] and ✔ NO TEST READS `.width` — the quantity the attachment density consumes is unasserted on the tier becoming the executable spec. Also missing: the Sigma-width == 2.0 total, and the EMPTY-SET case (x_age older than the root ⇒ zero valid edges; Rust only tries 0.15 and 0.6 against a root at 0.8). ⛔ And the DENSITY/SAMPLING half (3 of 7 cells) has NO RUST SUBJECT: grep time_valid_attachment returns ZERO hits, so the per-candidate -log(width) term is either folded into topology/moves.rs:736/819 or absent, and either way asserted by nothing. ⚠ The line citation below is stale. ORIGINAL ROUTING: The ENUMERATION half is largely DISCHARGED: `rust/src/engine/tests.rs:982 time_valid_edges_and_bfs` already pins ascending-BranchKey order, two `window_lo`/`window_hi` pairs and the older-subtree exclusion case. ⇒ ADD the missing cells there rather than opening a new file: the six hand-checked widths, the `Σ width == 2.0` total, the `win…',
     size: 'S',
     blockers: 'locate the Rust home of the per-candidate dated attachment WIDTH term (is it folded into `engine/topology/moves.rs:794`\'s count-only ratio, or into `dated_wra…',
-    ported: 'no',
+    ported:
+      'rust/src/engine/tests.rs::time_valid_edges_and_bfs,time_valid_edge_widths_and_the_empty_set',
   },
   {
     suite: 'tip-dates-wiring.test.ts',

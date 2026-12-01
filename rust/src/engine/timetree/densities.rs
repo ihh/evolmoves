@@ -1595,7 +1595,22 @@ pub(crate) struct TimeValidEdge {
     pub(crate) child: Node,
     pub(crate) window_lo: f64,
     pub(crate) window_hi: f64,
-    #[allow(dead_code)]
+    /// The attachable time on this edge: `t_parent - max(x_age, t_child)`.
+    ///
+    /// ⚠ No PRODUCTION consumer — the dated mover draws its attachment age through the MTM
+    /// `dated_wrapper`, not uniformly over this window. ✔ The reference is the same: its
+    /// `timeValidAttachmentLogDensity` / `sampleTimeValidAttachment`, which would be this field's
+    /// only readers, have zero production callers there either (`ts/mcmc-runner.ts:37` imports
+    /// `timeValidEdges` alone). Kept — and now ASSERTED by
+    /// `engine::tests::time_valid_edge_widths_and_the_empty_set` — because it is the quantity the
+    /// attachment density is defined in terms of, and an unchecked computed field is one nobody can
+    /// verify. The `#[allow(dead_code)]` it used to carry is therefore gone.
+    ///
+    /// ⚠ ALL THREE window fields are unread in production — the dated mover reads only
+    /// `edge`/`parent`/`child`, relying on `time_valid_edges` having already FILTERED to valid edges.
+    /// ✔ `window_lo`/`window_hi` already warned at HEAD; `width` was the one being suppressed, so
+    /// removing the `allow` makes the situation uniform and visible rather than hiding one of three.
+    /// All three are now asserted by tests even though none is consumed by the sampler.
     pub(crate) width: f64,
 }
 
