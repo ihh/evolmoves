@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 61,
+  ported: 63,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 61,
+  d13Ported: 63,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1050,7 +1050,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW #[cfg(test)] mod tests in rust/src/engine/submodels/tkfdp.rs. WHY there and not a freeze: the load-bearing cell is a REDUCTION IDENTITY — at the all-singleton partition the cap-2 override must equal the ordinary folded logSub to 9 dp, i.e. \'installing the term is a no-op on the likelihood\'. A golden cell freezes whatever tkfdp_sub_…',
     size: 'S',
     blockers: 'nothing. tkfdp.rs\'s own header declares the C>=1 CMixtureResident base supported, so the C=1 cell is expressible at the library level; whether the native CLI…',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/tkfdp.rs::the_cap2_override_is_a_no_op_on_the_likelihood_at_the_all_singleton_partition,a_declared_pair_at_zero_coupling_factorises_and_at_non_zero_coupling_does_not,the_block_sizes_count_every_column_and_report_singletons_as_one,the_tkfdp_prior_is_finite_and_responds_to_both_quantities_the_operators_move',
   },
   {
     suite: 'column-dynfield.test.ts',
@@ -2832,7 +2832,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a NEW `mod tests` in rust/src/engine/submodels/tkfdp.rs — which has ZERO tests today — next to tkfdp_ppmarg (:212, an explicit port of pPmarg) and the p_smarg folds (:385, :534), over kernels/felsenstein_paired.rs:471 pair_column_log_prob. ★ The routing fact that matters: the two kernel-LEVEL analogues ALREADY exist one layer down — felsenstein_paired.rs `factorable_null_reduction` (:655, the DP-0 gate: joint pair log-prob at H==0 equals the sum of the two single-site column log-probs) and `cache_is_a_pure_memo` (:733) — so what is genuinely MISSING is the MIXTURE-MARGINAL level: gate 1 (p_smarg == logSumExp_c [log w_c + p_single(c; Q^(c))] over a BlockyRateMatrix) and gate 2 at the marginal level (the K_c^2 pair sum factorises into two K_c singleton sums at H==0). Those two are the suite\'s real content and have no Rust peer at any layer',
     size: 'S',
     blockers: 'nothing. One re-expression note: the injectable-cache hit/miss COUNT test (misses==4 then hits==4, i.e. K_c^2 fresh pair-Felsensteins) does not port — Rust memoises a DIFFERENT layer (the column-independent PairBranchMatrices in a thread-local LRU inside pair_column_log_prob, felsenstein_paired.rs:188) and it is not injectable. Re-express as the property Rust\'s own doc already claims and `cache_is_a_pure_memo` already pins: a cache HIT is bit-identical to a fresh build',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/tkfdp.rs::a_declared_pair_at_zero_coupling_factorises_and_at_non_zero_coupling_does_not,the_cap2_override_is_a_no_op_on_the_likelihood_at_the_all_singleton_partition',
   },
   {
     suite: 'pairalign.test.ts',

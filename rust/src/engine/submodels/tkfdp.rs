@@ -920,4 +920,161 @@ mod tkfdp_prior_tests {
         //    be what the assertions above are measuring.
         assert!(base.abs() > 1e-9, "the fixture's prior is 0.0 — the empty-tree early return fired");
     }
+
+    /// A single-class C-mixture over a reversible DNA Q — so the profile-mixture peel inside
+    /// `tkfdp_sub_logl` has exactly ONE class and must collapse onto the ordinary folded logSub.
+    fn one_class_cmix() -> (CMixtureResident, Vec<f64>, Vec<f64>) {
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+        let rs = CMixtureResident {
+            weights: vec![1.0],
+            frequencies: vec![pi.clone()],
+            exchangeabilities: exch,
+            normalize: true,
+            a: 4,
+            alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
+            w_weight: 0.0, w_profile: 0.0, w_exch: 0.0,
+            profile_k: 1, profile_s: 8.0, profile_n_adapt: 0, profile_last_tput: 0.0, profile_k_dir: 1,
+            exch_k: 1,
+            profile_win: (0, 0), exch_win: (0, 0),
+            class_q_raw: Vec::new(),
+        };
+        (rs, q, pi)
+    }
+
+    /// The MSA column coord-keys of `fixture()`, in msa order — the keys a partition is written over.
+    fn col_keys() -> Vec<String> {
+        crate::engine::coord_keys::column_coords_keys_from_data(&fixture(), None)
+    }
+
+    /// **THE REDUCTION: at the all-singleton partition, installing the cap-2 term is a NO-OP on the
+    /// likelihood.**
+    ///
+    /// ⛔ This is the load-bearing cell, and it is why a golden freeze would not do: a frozen cell
+    /// records whatever `tkfdp_sub_logl` currently says, whereas this says what it MUST say. With every
+    /// column its own cluster there is no pair, so `f_coup` is empty and the result is the ordinary
+    /// per-column Felsenstein sum — which at ONE class is exactly `engine_log_sub`.
+    ///
+    /// ⚠ The single-class collapse is the half that makes the comparison possible at all: the override
+    /// peels over the `C × A` augmented alphabet, and only at `C = 1` is that the same question the
+    /// plain peel asks.
+    #[test]
+    fn the_cap2_override_is_a_no_op_on_the_likelihood_at_the_all_singleton_partition() {
+        let d = fixture();
+        let h = History::from_data(&d);
+        let (rs, q, pi) = one_class_cmix();
+        let keys = col_keys();
+        assert_eq!(keys.len(), 4, "the fixture must have 4 columns, got {}", keys.len());
+
+        // An EMPTY partition map ⇒ every key maps to itself ⇒ all singletons.
+        let empty_part: FxHashMap<String, String> = FxHashMap::default();
+        let h_slot = vec![0.0f64; 4 * 5 / 2];
+        let got = tkfdp_sub_logl(&h, &rs, &empty_part, &h_slot, None);
+        let want = crate::engine::engine_log_sub(&d, &q, &pi, &ObsTable::default());
+        assert!(want.is_finite(), "the ORACLE is not finite — the fixture is degenerate");
+        assert!((got - want).abs() < 1e-9, "all-singleton override {got} != folded logSub {want}");
+
+        // An EXPLICIT all-singleton map (key → itself) must agree with the empty one bit-for-bit — the
+        // two spellings of "no clusters" reach different branches of the `cid == h_key` test.
+        let explicit: FxHashMap<String, String> = keys.iter().map(|k| (k.clone(), k.clone())).collect();
+        let got2 = tkfdp_sub_logl(&h, &rs, &explicit, &h_slot, None);
+        assert_eq!(got2.to_bits(), got.to_bits(), "the explicit singleton map disagreed with the empty one");
+    }
+
+    /// **ZERO COUPLING FACTORISES: a declared cap-2 pair with `H ≡ 0` must leave the likelihood
+    /// UNCHANGED.**
+    ///
+    /// ⛔ The sharpest available identity, and it tests the pair-marginal kernel rather than the
+    /// bookkeeping around it: the excess `pPmarg − pSmarg_i − pSmarg_j` is zero exactly when the two
+    /// columns are independent, which is what `H ≡ 0` means. A pair kernel that double-counted a
+    /// column, or peeled the pair against the wrong generator, would break this while still returning a
+    /// finite, plausible number — and the all-singleton test above could never see it, because it never
+    /// enters the pair branch at all.
+    ///
+    /// ★ And with a NON-zero coupling the value must MOVE, which is what makes the zero case evidence
+    /// rather than a statement about an inert code path.
+    #[test]
+    fn a_declared_pair_at_zero_coupling_factorises_and_at_non_zero_coupling_does_not() {
+        let d = fixture();
+        let h = History::from_data(&d);
+        let (rs, _q, _pi) = one_class_cmix();
+        let keys = col_keys();
+
+        // Cluster columns 0 and 1 as a cap-2 pair. The cluster id is the SORTED key pair, joined the
+        // way `tkfdp_block_members` splits it.
+        let (a, b) = if keys[0] <= keys[1] { (&keys[0], &keys[1]) } else { (&keys[1], &keys[0]) };
+        let cid = format!("{a}:{b}");
+        assert_eq!(tkfdp_block_members(&cid), vec![a.as_str(), b.as_str()], "the cluster-id encoding is not what block_members splits");
+        let mut part: FxHashMap<String, String> = FxHashMap::default();
+        part.insert(keys[0].clone(), cid.clone());
+        part.insert(keys[1].clone(), cid);
+
+        let singles = tkfdp_sub_logl(&h, &rs, &FxHashMap::default(), &vec![0.0f64; 10], None);
+        let paired_zero = tkfdp_sub_logl(&h, &rs, &part, &vec![0.0f64; 10], None);
+        assert!(
+            (paired_zero - singles).abs() < 1e-9,
+            "zero coupling did not factorise: paired {paired_zero} vs singles {singles}"
+        );
+
+        // ⛔ NON-VACUITY: with a real coupling the pair branch must CHANGE the answer, or the test above
+        //    is proving that an unreachable branch is harmless.
+        let mut slot = vec![0.0f64; 10];
+        slot[0] = 2.5;
+        let paired_coupled = tkfdp_sub_logl(&h, &rs, &part, &slot, None);
+        assert!(
+            (paired_coupled - singles).abs() > 1e-6,
+            "a coupling of 2.5 moved nothing — the pair branch is inert"
+        );
+    }
+
+    /// **`tkfdp_block_sizes` is the CRP's input, in msa-first-encounter order — and it is DUPLICATED.**
+    ///
+    /// ⛔⛔ FOUND BY PERTURBING: `tkfdp_log_prior` does NOT call `tkfdp_block_sizes`. It carries its own
+    /// verbatim copy of the same derivation (the two `block_sizes.push(members.len())` sites), so the
+    /// prior scores sizes this function never produced. ✔ Measured: a perturbation to one leaves the
+    /// other green — the [[hand-maintained-list-drift-class]] shape applied to a DERIVATION rather than
+    /// a list. ⇒ the last assertion below turns the duplication into a CHECKED fact: the prior's CRP
+    /// term must equal `crp_log_density` over THIS function's sizes. Merging the two is a
+    /// behaviour-risk refactor and is deliberately NOT done here.
+    ///
+    /// ⛔ The sizes ARE the CRP density's argument, so a wrong count is a wrong prior — and the ORDER
+    /// matters because the Ewens density is written over the first-encounter sequence. Singletons must
+    /// report 1 rather than being omitted, since the CRP normalises over every column.
+    #[test]
+    fn the_block_sizes_count_every_column_and_report_singletons_as_one() {
+        let d = fixture();
+        let h = History::from_data(&d);
+        let keys = col_keys();
+
+        let all_singleton = tkfdp_block_sizes(&h, &FxHashMap::default(), None);
+        assert_eq!(all_singleton, vec![1, 1, 1, 1], "all-singleton sizes {all_singleton:?}");
+
+        let (a, b) = if keys[0] <= keys[1] { (&keys[0], &keys[1]) } else { (&keys[1], &keys[0]) };
+        let cid = format!("{a}:{b}");
+        let mut part: FxHashMap<String, String> = FxHashMap::default();
+        part.insert(keys[0].clone(), cid.clone());
+        part.insert(keys[1].clone(), cid);
+        let paired = tkfdp_block_sizes(&h, &part, None);
+        assert_eq!(paired.iter().sum::<usize>(), 4, "the sizes do not account for all 4 columns: {paired:?}");
+        assert_eq!(paired.iter().filter(|&&x| x == 2).count(), 1, "expected exactly one pair: {paired:?}");
+        assert_eq!(paired.iter().filter(|&&x| x == 1).count(), 2, "expected two singletons: {paired:?}");
+
+        // ★ The DUPLICATION pin. `tkfdp_log_prior`'s CRP term is the only part of it that depends on
+        //   the partition (the Potts slot and the α_z gamma are held fixed), so the DIFFERENCE between
+        //   two partitions' priors must be exactly the difference of the CRP densities over the sizes
+        //   THIS function reports. A drift between the two copies breaks it.
+        let (alpha_z, sigma_h) = (1.3f64, 0.7f64);
+        let slot = vec![0.0f64; 10];
+        let p_single = tkfdp_log_prior(&h, &FxHashMap::default(), &slot, alpha_z, sigma_h, 0.0, 1.0, 1.0, None);
+        let p_paired = tkfdp_log_prior(&h, &part, &slot, alpha_z, sigma_h, 0.0, 1.0, 1.0, None);
+        let want = crate::engine::submodels::cat::crp_log_density(&paired, alpha_z)
+            - crate::engine::submodels::cat::crp_log_density(&all_singleton, alpha_z);
+        assert!(
+            (p_paired - p_single - want).abs() < 1e-9,
+            "the prior's CRP term disagrees with tkfdp_block_sizes: Δprior {} vs Δcrp {want}", p_paired - p_single
+        );
+        // ⛔ NON-VACUITY: the two partitions must give DIFFERENT CRP densities, or the pin is 0 == 0.
+        assert!(want.abs() > 1e-6, "the two partitions have the same CRP density ({want}) — nothing is pinned");
+    }
 }
