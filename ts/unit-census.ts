@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 33,
+  ported: 34,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 33,
+  d13Ported: 34,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -879,7 +879,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'MERGE INTO the carried-clv-external-hprime row\'s module as its midpoint case; do NOT port as a second test. ✔ MEASURED SUBSUMPTION, read off the source: ts/mcmc.ts:2929-2942 shows pruneGraftCarriedLogSub is *literally* `buildCarriedHPrime(i,j,x,l,n,h,l_em,l_mx)` followed by `makeTKFLogLikelihoodComponents(params)(h_prime).logSub`, with…',
     size: 'XS',
     blockers: 'nothing — depends only on the carried-clv-external-hprime port landing first',
-    ported: 'no',
+    ported:
+      'rust/src/engine/topology/carried_clv.rs::the_fast_carried_scorer_matches_the_from_scratch_peel_on_gapped_histories',
   },
   {
     suite: 'cat-informed-profile.test.ts',
