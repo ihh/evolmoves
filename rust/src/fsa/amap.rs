@@ -477,4 +477,157 @@ mod tests {
         });
         assert_eq!(res.n_cols, 6);
     }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/fsa-amap.test.ts` — the structural half the existing three cannot
+    // reach.
+    //
+    // ⛔ The three tests above feed HAND-MADE posteriors (hard 1.0 on a diagonal, or none at all), so
+    // they exercise the merge bookkeeping on inputs where the answer is obvious. What they cannot see
+    // is whether the annealer produces a VALID ALIGNMENT from REAL, soft, conflicting Forward-Backward
+    // marginals — which is the only input it ever gets in production, since this is the `--aligner fsa`
+    // warm start (`\secref{warmstart-profile-nj}`).
+    // ========================================================================
+
+    /// Pairwise Forward-Backward posteriors at PFAM-like indel rates, for three real sequences.
+    fn real_posteriors() -> (Vec<usize>, FxHashMap<(u32, u32), PairPosterior>) {
+        use crate::fsa::pair_fb::{build_pair_hmm_params, forward_backward};
+        let pi = vec![0.27, 0.23, 0.28, 0.22];
+        let a = pi.len();
+        let mut q_rows = vec![vec![0.0; a]; a];
+        for ai in 0..a {
+            let mut row_sum = 0.0;
+            for bi in 0..a {
+                if ai != bi { q_rows[ai][bi] = pi[bi]; row_sum += pi[bi]; }
+            }
+            q_rows[ai][ai] = -row_sum;
+        }
+        // PFAM-ish rates (the TS suite's λ/μ), a moderate branch length.
+        let params = build_pair_hmm_params(0.0297, 0.0300, 0.5, 0.6, &q_rows, &pi);
+        let seqs: Vec<Vec<u32>> = vec![
+            vec![0, 1, 2, 3, 0, 1, 2],
+            vec![0, 1, 3, 0, 1, 2],
+            vec![0, 2, 2, 3, 0, 1, 2, 1],
+        ];
+        let mut pp: FxHashMap<(u32, u32), PairPosterior> = FxHashMap::default();
+        for i in 0..seqs.len() {
+            for j in (i + 1)..seqs.len() {
+                let r = forward_backward(&seqs[i], &seqs[j], &params, 0.01, None);
+                pp.insert((i as u32, j as u32), PairPosterior {
+                    li: seqs[i].len(), lj: seqs[j].len(), matches: r.match_post,
+                });
+            }
+        }
+        (seqs.iter().map(|s| s.len()).collect(), pp)
+    }
+
+    /// **From REAL soft posteriors, the annealer must still produce a VALID alignment.**
+    ///
+    /// ⛔ Two structural invariants, and neither is observable on the hard-diagonal fixtures above
+    /// because there every merge is unambiguous:
+    /// (1) **No column may hold two residues from the SAME sequence.** That is the defining constraint
+    ///     of an alignment, and it is exactly what a greedy merge can violate once the posteriors
+    ///     CONFLICT — which real marginals routinely do (residue i of X can have mass on two different
+    ///     residues of Y).
+    /// (2) **Column indices must be strictly INCREASING along each sequence.** A merge that reordered
+    ///     two columns would produce a "crossing" alignment: still a partition, no longer an alignment.
+    ///
+    /// ⚠ The warm start feeds the MCMC's initial history, so a violation here is not a bad alignment —
+    /// it is an input the kernel's own validators would reject (or worse, silently mis-peel).
+    #[test]
+    fn real_forward_backward_posteriors_anneal_to_a_valid_alignment() {
+        let (lens, pp) = real_posteriors();
+        let res = sequence_annealing(AnnealingArgs {
+            seq_lengths: &lens,
+            pair_posteriors: &pp,
+            gap_factor: 1.0,
+            edge_weight_threshold: 0.0,
+            match_prob_threshold: 0.01,
+        });
+
+        // Each sequence reports one column per residue.
+        for (s, &l) in lens.iter().enumerate() {
+            assert_eq!(res.col_assignments[s].len(), l, "sequence {s} has {} assignments for {l} residues", res.col_assignments[s].len());
+        }
+        // (2) STRICTLY INCREASING along each sequence.
+        for (s, cols) in res.col_assignments.iter().enumerate() {
+            for w in cols.windows(2) {
+                assert!(w[0] < w[1], "sequence {s} crosses: {cols:?}");
+            }
+        }
+        // (1) NO column holds two residues of the same sequence — implied by (2) for a single sequence,
+        //     so it is asserted as the explicit per-column count that a future non-monotone merge rule
+        //     would break first.
+        for (s, cols) in res.col_assignments.iter().enumerate() {
+            let mut seen: FxHashMap<u32, usize> = FxHashMap::default();
+            for &c in cols {
+                *seen.entry(c).or_insert(0) += 1;
+            }
+            if let Some((&c, &n)) = seen.iter().find(|(_, &n)| n > 1) {
+                panic!("sequence {s} has {n} residues in column {c}");
+            }
+            assert!(cols.iter().all(|&c| c < res.n_cols), "sequence {s} indexes past n_cols = {}", res.n_cols);
+        }
+
+        // ⛔ NON-VACUITY, two ways. The annealer must have MERGED something (otherwise `n_cols` is the
+        //    total residue count and this is the no-matches case under another name), and it must not
+        //    have collapsed everything (`n_cols` cannot be below the longest sequence).
+        let total: usize = lens.iter().sum();
+        let longest = *lens.iter().max().unwrap();
+        assert!((res.n_cols as usize) < total, "nothing merged: n_cols = {} = total residues", res.n_cols);
+        assert!(res.n_cols as usize >= longest, "n_cols = {} is below the longest sequence ({longest})", res.n_cols);
+        // And the posteriors must genuinely be SOFT — a hard diagonal would make this the first test
+        // over again.
+        let soft = pp.values().flat_map(|p| p.matches.values()).filter(|&&v| v > 0.01 && v < 0.99).count();
+        assert!(soft > 0, "every real posterior is 0 or 1 — the fixture is not soft");
+    }
+
+    /// **A TRANSITIVE same-sequence conflict must be REFUSED, not merged.**
+    ///
+    /// ⛔ The conflict is the one a greedy annealer cannot avoid by ordering: residue 1 of sequence 0
+    /// has mass on BOTH residue 1 and residue 2 of sequence 1. Merging both would put two residues of
+    /// sequence 1 in one column — not a bad alignment, but not an alignment at all.
+    ///
+    /// ⚠⚠ **DECLARED NON-ASSERTION, MEASURED — neither guard is individually load-bearing on any input
+    /// I could construct.** Deleting the same-sequence check, deleting the cycle check, and deleting
+    /// BOTH each leave every test in this module green. ✔ On this fixture only ONE merge survives
+    /// anyway (`n_cols = 3`, with seq 0's residue 1 joining seq 1's residue 2 and the 0.9 edge NOT
+    /// taken), so the greedy edge ordering declines the second merge before either guard is consulted.
+    /// ⇒ what is asserted here is the OUTCOME — the alignment invariant — not the mechanism that
+    /// produces it. Reaching the guards needs an input where two conflicting merges are both top-ranked
+    /// at the moment they are offered, which is a fixture-construction problem this row does not
+    /// solve.
+    #[test]
+    fn a_transitive_same_sequence_conflict_is_refused() {
+        // Seq 0 (2 residues) vs seq 1 (2 residues): residue 1 of seq 0 is strongly tied to BOTH of
+        // seq 1's residues. Only one of the two merges can survive.
+        let mut m01: FxHashMap<(usize, usize), Real> = FxHashMap::default();
+        m01.insert((1, 1), 0.9);
+        m01.insert((1, 2), 0.85);
+        m01.insert((2, 2), 0.5);
+        let mut pp = FxHashMap::default();
+        pp.insert((0u32, 1u32), PairPosterior { li: 2, lj: 2, matches: m01 });
+
+        let res = sequence_annealing(AnnealingArgs {
+            seq_lengths: &[2, 2],
+            pair_posteriors: &pp,
+            gap_factor: 1.0,
+            edge_weight_threshold: 0.0,
+            match_prob_threshold: 0.01,
+        });
+
+        // No column may hold both residues of sequence 1.
+        let c1 = &res.col_assignments[1];
+        assert_ne!(c1[0], c1[1], "both residues of sequence 1 landed in column {}", c1[0]);
+        // Still strictly increasing in both sequences.
+        for (s, cols) in res.col_assignments.iter().enumerate() {
+            for w in cols.windows(2) {
+                assert!(w[0] < w[1], "sequence {s} crosses: {cols:?}");
+            }
+        }
+        // ⛔ NON-VACUITY: the conflict must have been REACHED — i.e. at least one merge happened, so
+        //    the annealer really did get as far as proposing the second one.
+        assert!(res.n_cols < 4, "nothing merged at all (n_cols = {}) — the conflict was never reached", res.n_cols);
+        assert!(res.n_cols >= 2, "n_cols = {} is below the longest sequence", res.n_cols);
+    }
 }

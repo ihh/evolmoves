@@ -818,4 +818,104 @@ mod tests {
             });
         assert_fb_results_close(&dense, &linsp, 1e-12);
     }
+
+    // ========================================================================
+    // ★★ W12 port of the blocks `ts/__tests__/fsa-pair-fb.test.ts` has and this module does not.
+    //
+    // ✔ The four tests above cover the dense/linear-space AGREEMENT. What they do not assert is that
+    // either one computes a PROBABILITY: nothing pins `logZ ≤ 0`, nothing pins the expected-count
+    // conservation, and nothing pins the posteriors' range. Agreement between two implementations of
+    // the same wrong formula is exactly the blindness a differential test cannot see.
+    // ========================================================================
+
+    /// **`logZ` is a log-PROBABILITY, and the expected counts conserve what they count.**
+    ///
+    /// ⛔ `logZ ≤ 0` is the cheapest statement that the Forward is normalised at all — an unnormalised
+    /// emission or a double-counted transition shows up here and nowhere in a dense-vs-linear
+    /// comparison, because both arms would carry it.
+    ///
+    /// ★ The transition-count conservation is the stronger half: `Σ_{src,dst} N[src][dst]` is the
+    /// expected PATH LENGTH, so it must be at least `max(Lx, Ly) + 1` (every residue needs a step, plus
+    /// the terminal) and finite. A count matrix that leaked mass into an unreachable state pair would
+    /// still look like a plausible 5×5 table.
+    #[test]
+    fn the_forward_backward_returns_a_normalised_probability_and_conserving_counts() {
+        let (p, x, y) = build_params();
+
+        // ★ THE TIGHT ANCHOR, and the reason the `logZ ≤ 0` bound below is not the whole claim.
+        //   For the EMPTY/EMPTY pair the only path is S→E, so `logZ == ln χ[S][E]` EXACTLY.
+        //   ⚠ MEASURED: `logZ ≤ 0` alone is weak — adding 0.5 to every returned `logZ` leaves it green,
+        //   because a real pair's `logZ` is comfortably negative. This point pin is what makes the
+        //   normalisation checkable rather than merely bounded.
+        let empty = forward_backward(&[], &[], &p, 1e-6, None);
+        let want = p.chi[0][4].ln();
+        assert!((empty.log_z - want).abs() < 1e-12, "empty/empty logZ = {} != ln χ[S][E] = {want}", empty.log_z);
+        for (xs, ys) in [(x.clone(), y.clone()), (x.clone(), x.clone()), (vec![], y.clone()), (x.clone(), vec![])] {
+            let r = forward_backward(&xs, &ys, &p, 1e-6, None);
+            assert!(r.log_z.is_finite(), "logZ is not finite for {}x{}", xs.len(), ys.len());
+            assert!(r.log_z <= 1e-12, "logZ = {} > 0 for {}x{}", r.log_z, xs.len(), ys.len());
+
+            // Every expected count is non-negative and finite.
+            for (si, row) in r.n.iter().enumerate() {
+                for (di, &v) in row.iter().enumerate() {
+                    assert!(v.is_finite() && v >= -1e-12, "N[{si}][{di}] = {v}");
+                }
+            }
+            let total: Real = r.n.iter().flat_map(|row| row.iter()).sum();
+            let floor = xs.len().max(ys.len()) as Real + 1.0;
+            assert!(total >= floor - 1e-9, "expected path length {total} < {floor} for {}x{}", xs.len(), ys.len());
+
+            // The match-emission counts are non-negative, and their total cannot exceed the shorter
+            // sequence (you cannot match more residues than one side has).
+            let wsum: Real = r.w.iter().flat_map(|row| row.iter()).sum();
+            assert!(wsum >= -1e-12, "negative emission mass {wsum}");
+            assert!(
+                wsum <= xs.len().min(ys.len()) as Real + 1e-9,
+                "expected matches {wsum} exceed min(Lx,Ly) = {}", xs.len().min(ys.len())
+            );
+
+            // Posteriors are probabilities, and each residue's total posterior is at most 1.
+            for (&(i, j), &v) in r.match_post.iter() {
+                assert!((0.0..=1.0 + 1e-9).contains(&v), "P({i}~{j}) = {v}");
+            }
+            for i in 1..=xs.len() {
+                let row: Real = r.match_post.iter().filter(|(&(a, _), _)| a == i).map(|(_, &v)| v).sum();
+                assert!(row <= 1.0 + 1e-9, "row {i} posteriors sum to {row}");
+            }
+        }
+    }
+
+    /// **The `threshold` and `top_k` filters SHRINK the posterior set and change nothing else.**
+    ///
+    /// ⛔ They are reporting filters, not model parameters: `logZ` and the expected counts are sums over
+    /// the FULL lattice and must be bit-identical under any filter. A filter that fed back into the
+    /// accumulation would make the sufficient statistics depend on a display setting.
+    #[test]
+    fn the_posterior_filters_shrink_the_report_without_touching_the_statistics() {
+        let (p, x, y) = build_params();
+        let all = forward_backward(&x, &y, &p, 0.0, None);
+        let thresholded = forward_backward(&x, &y, &p, 0.5, None);
+        let topk = forward_backward(&x, &y, &p, 0.0, Some(1));
+
+        for (name, r) in [("threshold", &thresholded), ("top_k", &topk)] {
+            assert_eq!(r.log_z.to_bits(), all.log_z.to_bits(), "{name} moved logZ");
+            for si in 0..5 {
+                for di in 0..5 {
+                    assert_eq!(r.n[si][di].to_bits(), all.n[si][di].to_bits(), "{name} moved N[{si}][{di}]");
+                }
+            }
+        }
+        // The filtered sets are SUBSETS, and every surviving value is unchanged.
+        for (name, r) in [("threshold", &thresholded), ("top_k", &topk)] {
+            assert!(r.match_post.len() <= all.match_post.len(), "{name} GREW the posterior set");
+            for (k, v) in r.match_post.iter() {
+                assert_eq!(all.match_post.get(k).map(|x| x.to_bits()), Some(v.to_bits()), "{name} changed P{k:?}");
+            }
+        }
+        assert!(thresholded.match_post.values().all(|&v| v >= 0.5), "a sub-threshold posterior survived");
+        // ⛔ NON-VACUITY: the filters must actually REMOVE something, or this is a test of two
+        //    identical calls.
+        assert!(thresholded.match_post.len() < all.match_post.len(), "the 0.5 threshold removed nothing");
+        assert!(topk.match_post.len() < all.match_post.len(), "top_k = 1 removed nothing");
+    }
 }

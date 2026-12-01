@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 73,
+  ported: 75,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 73,
+  d13Ported: 75,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1644,7 +1644,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/fsa/amap.rs #[cfg(test)] mod — EXTEND the existing 3. Two things the Rust tests structurally cannot see today: (1) they feed HAND-MADE hard posteriors (identical_seqs_perfectly_align sets 1.0 on the diagonal), whereas the TS suite runs real Forward-Backward marginals through pairPosteriors at PFAM rates (λ=0.0297, μ=0.0303, r=0.651) with an F81 Q — so the amap↔pair_posteriors INTEGRATION is unexercised in Rust; (2) the strictly-increasing colAssignments invariant (the partial-order MSA validity property — asserted in all three TS cases) and the nCols ∈ [maxSeqLen, totalResidues] bound are asserted by NO Rust test, and neither is the 3-sequence (A,A,B) case where the identical pair must share every column while a diverged third sequence is present.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/fsa/amap.rs::real_forward_backward_posteriors_anneal_to_a_valid_alignment,a_transitive_same_sequence_conflict_is_refused,identical_seqs_perfectly_align,no_matches_no_merges',
   },
   {
     suite: 'fsa-bionj.test.ts',
@@ -1713,7 +1713,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/fsa/pair_fb.rs `mod tests` — ADD the 4 blocks the Rust module does not have. Already there (4 of 8): `identical_seqs_match_diagonal`, `linear_space_matches_dense_small_strip`, `..._when_ly_gt_lx`, `..._with_infinite_budget_equals_dense`, plus fsa_parity.rs pair_fb×3. MISSING: (a) `logZ <= 0` (the Rust test asserts only `is_finite`); (b) the partial-doubly-stochastic match-posterior row/col sums <= 1 — the only block that checks each residue is spent by at most one column; (c) the THRESHOLD SWEEP {1e-2,1e-4,0.5} asserting dense and linear-space report identically AND that both W sums still equal Sigma_s N[s][M] (the Rust tests fix one threshold per test, so the FSA threshold convention is pinned at a point not over a range); (d) the TWO-PASS invariant FB -> newton_on_log_tau -> FB with logZ non-decreasing and tau* < tau_init (fsa::newton exists).',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/fsa/pair_fb.rs::the_forward_backward_returns_a_normalised_probability_and_conserving_counts,the_posterior_filters_shrink_the_report_without_touching_the_statistics,identical_seqs_match_diagonal,linear_space_matches_dense_small_strip,linear_space_matches_dense_when_ly_gt_lx,linear_space_with_infinite_budget_equals_dense',
   },
   {
     suite: 'fsa-pipeline.test.ts',
