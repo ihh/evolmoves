@@ -2177,3 +2177,267 @@ pub fn tree_prior_overlay(kind: &str, p: &TreePriorCliParams) -> serde_json::Val
         _ => serde_json::Value::Null, // coalescent (default) — the common wire already carries fixed-Ne fields
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/tree-mrca-monophyly.test.ts` + `monophyly.test.ts`.
+//
+// ✔ MEASURED 2026-12-01: `engine/timetree/state.rs` has **no `#[cfg(test)]` module at all**.
+// `is_monophyletic_clade` and `pruned_leaf_set` have **ZERO test callers**, and `mrca_of`'s only two
+// callers are production (`is_monophyletic_clade` itself and the dated dispatch).
+//
+// ⛔ These gate the F3.3 monophyly CONSTRAINT, and the constraint is applied through Extension I's
+// candidate filter — which is DB-preserving only because the SAME predicate runs on the forward and
+// reverse candidate sets. A predicate that was merely *usually* right would restrict the support
+// asymmetrically, which is a wrong stationary law rather than a rejected proposal.
+//
+// ⚠ And the TS history here is a warning: `isMonophyletic` was written against a `Leaves(n, T, root)`
+// that returned ALL the tree's leaves — a bug fixed when F3.3 shipped. The failure mode is a
+// constraint that silently never binds.
+// ============================================================================
+#[cfg(test)]
+mod monophyly_tests {
+    use super::*;
+
+    /// `((0,1)5, (2,3)6)7` with leaf 4 hanging off 7 — a 5-leaf tree with two real clades.
+    fn tree5() -> (Tree, Directed) {
+        let mut t = Tree::default();
+        for (a, b) in [(0u32, 5u32), (1, 5), (2, 6), (3, 6), (5, 7), (6, 7), (4, 7)] {
+            t.insert(make_branch_key(a, b));
+        }
+        let dir = directed_topology(&t, 7);
+        (t, dir)
+    }
+
+    /// **The START-INDEPENDENCE the doc comment CLAIMS and nothing checked.**
+    ///
+    /// ⛔ `mrca_of` climbs from `taxa[0]`, and its doc asserts the result is start-independent — which
+    /// is what makes it safe to feed a `Vec` whose order came from a hash set or a user's CLI string.
+    /// If it were order-dependent, the same `--constraint` would resolve to different nodes on
+    /// different runs: the ledger-reproducibility class.
+    #[test]
+    fn the_mrca_is_independent_of_which_taxon_the_climb_starts_from() {
+        let (_t, dir) = tree5();
+        for taxa in [vec![0u32, 1], vec![2, 3], vec![0, 1, 2, 3], vec![0, 1, 2, 3, 4], vec![0, 2]] {
+            let want = mrca_of(&taxa, &dir);
+            // Every rotation, and the reversal.
+            for k in 0..taxa.len() {
+                let mut rot = taxa.clone();
+                rot.rotate_left(k);
+                assert_eq!(mrca_of(&rot, &dir), want, "taxa {taxa:?}: rotation by {k} gave a different MRCA");
+            }
+            let mut rev = taxa.clone();
+            rev.reverse();
+            assert_eq!(mrca_of(&rev, &dir), want, "taxa {taxa:?}: reversal gave a different MRCA");
+        }
+
+        // The closed cases: a single taxon is its own MRCA; all leaves give the root.
+        for leaf in 0u32..5 {
+            assert_eq!(mrca_of(&[leaf], &dir), leaf, "the MRCA of one leaf is not itself");
+        }
+        assert_eq!(mrca_of(&[0, 1], &dir), 5, "the MRCA of the first cherry is not node 5");
+        assert_eq!(mrca_of(&[2, 3], &dir), 6, "the MRCA of the second cherry is not node 6");
+        assert_eq!(mrca_of(&[0, 2], &dir), 7, "the MRCA across the two cherries is not the root");
+        assert_eq!(mrca_of(&[0, 1, 2, 3, 4], &dir), 7, "the MRCA of every leaf is not the root");
+    }
+
+    /// **`is_monophyletic_clade`: a clade is exactly its MRCA's leaf set.**
+    ///
+    /// ⛔ The NEGATIVE cases carry the content. "Is monophyletic" is trivially true for a predicate
+    /// that always says yes — which is exactly what the TS `Leaves(n,T,root)` bug produced for the
+    /// whole-tree case, and what a constraint that never binds looks like.
+    #[test]
+    fn a_clade_is_monophyletic_exactly_when_it_is_its_mrcas_full_leaf_set() {
+        let (t, dir) = tree5();
+
+        // TRUE: the two cherries, every singleton, and the whole leaf set.
+        for taxa in [vec![0u32, 1], vec![2, 3], vec![0, 1, 2, 3, 4], vec![0], vec![4]] {
+            assert!(is_monophyletic_clade(&taxa, &dir, &t), "{taxa:?} should be monophyletic");
+        }
+
+        // FALSE: a pair straddling the two cherries, a cherry plus an outsider, and a PROPER SUBSET of
+        // a clade's leaves (whose MRCA pulls in the missing one).
+        for taxa in [vec![0u32, 2], vec![0, 1, 4], vec![0, 1, 2], vec![2, 4], vec![0, 1, 2, 3]] {
+            assert!(!is_monophyletic_clade(&taxa, &dir, &t), "{taxa:?} should NOT be monophyletic");
+        }
+        // ⛔ `[0,1,2,3]` is the subtle one: its MRCA is the ROOT, whose leaf set also contains 4.
+        assert_eq!(mrca_of(&[0, 1, 2, 3], &dir), 7, "the four-taxon set's MRCA is not the root");
+
+        // The empty set is monophyletic by convention (the early return) — pinned so a future edit
+        // cannot change it silently, since an empty `--constraint` must not refuse every tree.
+        assert!(is_monophyletic_clade(&[], &dir, &t), "the empty taxon set is not monophyletic");
+
+        // ⛔ NON-VACUITY: the predicate must DISCRIMINATE — some sets true and some false above.
+        //    Asserted as counts so neither branch can quietly become unreachable.
+        let n_true = [vec![0u32, 1], vec![2, 3], vec![0]]
+            .iter()
+            .filter(|s| is_monophyletic_clade(s, &dir, &t))
+            .count();
+        let n_false = [vec![0u32, 2], vec![0, 1, 4]]
+            .iter()
+            .filter(|s| !is_monophyletic_clade(s, &dir, &t))
+            .count();
+        assert_eq!((n_true, n_false), (3, 2), "the predicate stopped discriminating");
+    }
+
+    /// **`pruned_leaf_set`: the leaves on `x`'s side once `(anc, x)` is cut.**
+    ///
+    /// ⛔ The Extension-I candidate filter asks "would this regraft keep the constrained clade
+    /// together?", and this is how it learns what is being moved. Crossing back to the ancestor side
+    /// would make the pruned set the WHOLE tree, and the filter would then accept everything — the
+    /// same silently-never-binds failure as above.
+    #[test]
+    fn the_pruned_leaf_set_is_the_cut_sides_leaves_and_never_crosses_back() {
+        let (t, _dir) = tree5();
+        // Cutting (7,5) leaves {0,1} on node 5's side.
+        let s = pruned_leaf_set(5, 7, &t);
+        assert_eq!(s, [0u32, 1].into_iter().collect::<FxHashSet<_>>(), "cut (7,5) gave {s:?}");
+        // Cutting (7,6) leaves {2,3}.
+        assert_eq!(pruned_leaf_set(6, 7, &t), [2u32, 3].into_iter().collect::<FxHashSet<_>>());
+        // Cutting (7,4) leaves the single leaf {4}.
+        assert_eq!(pruned_leaf_set(4, 7, &t), [4u32].into_iter().collect::<FxHashSet<_>>());
+        // ⛔ The OTHER side: cutting (5,7) — i.e. keeping the root's side — must give the complement.
+        assert_eq!(
+            pruned_leaf_set(7, 5, &t),
+            [2u32, 3, 4].into_iter().collect::<FxHashSet<_>>(),
+            "the complementary cut did not give the complementary leaves"
+        );
+        // ⛔ NON-VACUITY: the two sides must PARTITION the leaf set — no leaf in both, none lost.
+        let a = pruned_leaf_set(5, 7, &t);
+        let b = pruned_leaf_set(7, 5, &t);
+        assert!(a.is_disjoint(&b), "the two sides of a cut share a leaf");
+        assert_eq!(a.len() + b.len(), 5, "the two sides hold {} leaves, not 5", a.len() + b.len());
+    }
+
+    /// **The empty taxon set: TS THROWS (`/empty/`), Rust PANICS on `taxa[0]`.**
+    ///
+    /// ⚠ Recorded as a MEASURED difference rather than smoothed over. Both tiers refuse; the SHAPE
+    /// differs (a named throw vs an index panic), and there is no value `mrca_of(&[])` could honestly
+    /// return, so a guard would only move the refusal.
+    ///
+    /// ⛔ What actually keeps it off the CLI is an ARITY check one level up — `resolve`'s
+    /// `if v.len() < 2 { die(too_few) }` in `bin/evolmoves/commands/mcmc.rs`, the guard Tranche 0's
+    /// mechanism 5 added after a single-taxon `--calibrate` scored the density at the "MRCA" of a
+    /// one-element set and FROZE the chain. ⇒ deleting that check does not merely re-open a frozen
+    /// chain, it makes an empty `--calibrate` crash the binary.
+    ///
+    /// ⚠ `is_monophyletic_clade` short-circuits empty to `true` BEFORE calling `mrca_of`, so the
+    /// panic is reachable only through a direct `mrca_of` call — which is what the two dated call
+    /// sites do, after their own monophyly test.
+    #[test]
+    #[should_panic]
+    fn the_mrca_of_an_empty_taxon_set_panics_and_the_cli_arity_check_is_what_prevents_it() {
+        let (_t, dir) = tree5();
+        // The guarded wrapper is fine with it; the bare primitive is not.
+        assert!(is_monophyletic_clade(&[], &dir, &_t));
+        let _ = mrca_of(&[], &dir);
+    }
+
+    /// `((1,2)5,(3,4)6)` rooted at 6 — the CONTRACTED tree, i.e. what is left once the subtree
+    /// rooted at `x` has been pruned away.
+    fn contracted4() -> Tree {
+        let mut t = Tree::default();
+        for (a, b) in [(1u32, 5u32), (2, 5), (5, 6), (3, 6), (4, 6)] {
+            t.insert(make_branch_key(a, b));
+        }
+        t
+    }
+
+    /// **`graft_keeps_clades` — the Extension-I candidate filter, which had ZERO tests.**
+    ///
+    /// ⛔ This is the DB-critical one. The filter is applied to the forward AND reverse candidate sets
+    /// (`engine/topology/moves.rs`), and the support-restriction lemma makes that DB-preserving **only
+    /// because it is the SAME pure function of the invariant attachment on both sides**. A filter that
+    /// accepted too much would not merely mix badly — it would let the chain leave the constrained
+    /// space, and the "constraint" would be decoration.
+    ///
+    /// ⚠ The reverse error is just as bad and much quieter: a filter that accepted too LITTLE is still
+    /// symmetric, so DB survives and the only symptom is a clade that can never be reached.
+    #[test]
+    fn grafting_preserves_a_clade_exactly_when_the_candidate_edge_reconstitutes_it() {
+        let t = contracted4();
+        let x = 0u32; // the pruned subtree's root, a super-leaf in the candidate tree
+        let x_leaves: FxHashSet<Node> = [0u32].into_iter().collect();
+        let clade = vec![vec![0u32, 1]];
+
+        // TRUE: grafting onto leaf 1's own pendant edge makes {0,1} a cherry again.
+        assert!(graft_keeps_clades(&t, 6, x, &x_leaves, 1, 5, &clade), "the reconstituting edge was rejected");
+
+        // FALSE: every other edge leaves 2 (or more) inside {0,1}'s MRCA.
+        for (l, n) in [(2u32, 5u32), (3, 6), (4, 6), (5, 6)] {
+            assert!(
+                !graft_keeps_clades(&t, 6, x, &x_leaves, l, n, &clade),
+                "edge ({l},{n}) was accepted but does not reconstitute {{0,1}}"
+            );
+        }
+
+        // The `C ⊆ X` branch: a clade wholly INSIDE the moved subtree travels with it, so EVERY
+        // candidate edge is feasible.
+        //
+        // ⚠⚠ DECLARED NON-ASSERTION, MEASURED: deleting the `if all_in_x { continue }` short-circuit
+        //    leaves all six tests GREEN, and that is not a gap in the fixture — the branch is
+        //    SEMANTICALLY REDUNDANT. With `C ⊆ X` the collapse pushes nothing and then appends the
+        //    super-leaf, so `collapsed == [x]`; `x` is attached to `cand` as a DEGREE-1 node, so a
+        //    one-element clade over it is monophyletic unconditionally. (For `C` empty it degrades to
+        //    `collapsed == []`, which the empty short-circuit also calls monophyletic.) ⇒ the branch
+        //    buys a skipped `directed_topology` walk, not a different answer.
+        //
+        // ⛔ So what is pinned instead is the PREMISE that makes it redundant — `x` is a super-leaf of
+        //    the candidate tree. If a future edit attached the pruned subtree by its internal structure
+        //    rather than as a collapsed node, `collapsed == [x]` would stop being trivially a clade and
+        //    the short-circuit would become load-bearing; this assertion is what fails first.
+        let inside = vec![vec![0u32]];
+        for (l, n) in [(1u32, 5u32), (2, 5), (3, 6), (4, 6), (5, 6)] {
+            assert!(graft_keeps_clades(&t, 6, x, &x_leaves, l, n, &inside), "C ⊆ X was refused at ({l},{n})");
+        }
+        // The premise pin. ⚠ This REPLICATES the documented candidate-tree construction (split `(l,n)`
+        // at a fresh `j`, attach `x`) — deliberately, because `cand` is local to the function and the
+        // claim being pinned is about its SHAPE.
+        {
+            let mut cand = t.clone();
+            let j = 11u32; // > every id in `t` and > x
+            cand.remove(&make_branch_key(2, 5));
+            cand.insert(make_branch_key(2, j));
+            cand.insert(make_branch_key(j, 5));
+            cand.insert(make_branch_key(j, x));
+            assert_eq!(degree(x, &cand), 1, "x is no longer a super-leaf — the `all_in_x` branch is now load-bearing");
+        }
+
+        // No clades at all ⇒ unconstrained ⇒ every edge feasible (the early return).
+        assert!(graft_keeps_clades(&t, 6, x, &x_leaves, 2, 5, &[]), "an unconstrained regraft was refused");
+
+        // ⛔ NON-VACUITY: the filter must DISCRIMINATE on this fixture — exactly 1 of the 5 edges
+        //    feasible for {0,1}, and all 5 for the inside-clade. A filter stuck at either constant
+        //    passes one of these and fails the other.
+        let feasible = [(1u32, 5u32), (2, 5), (3, 6), (4, 6), (5, 6)]
+            .iter()
+            .filter(|&&(l, n)| graft_keeps_clades(&t, 6, x, &x_leaves, l, n, &clade))
+            .count();
+        assert_eq!(feasible, 1, "{feasible} of 5 edges feasible for {{0,1}}, expected exactly 1");
+    }
+
+    /// **`X ⊂ C`: a clade STRADDLING the cut — the collapse step.**
+    ///
+    /// ⛔ The members of `C` that were pruned are replaced by the single super-leaf `x`. Measured on a
+    /// two-leaf pruned subtree, because with a ONE-leaf subtree `x_leaves = {x}` and the collapse is
+    /// the identity — the fixture could not tell a correct collapse from no collapse at all.
+    #[test]
+    fn a_clade_straddling_the_cut_collapses_its_pruned_members_to_the_super_leaf() {
+        let t = contracted4();
+        let x = 0u32;
+        // The pruned subtree holds leaves 0 and 10 — so `x_leaves != {x}` and the collapse is observable.
+        let x_leaves: FxHashSet<Node> = [0u32, 10].into_iter().collect();
+
+        // {10,1} straddles: 10 is inside X, 1 is not ⇒ collapsed to [1, x].
+        let straddle = vec![vec![10u32, 1]];
+        assert!(graft_keeps_clades(&t, 6, x, &x_leaves, 1, 5, &straddle), "the straddling clade was refused at its reconstituting edge");
+        assert!(!graft_keeps_clades(&t, 6, x, &x_leaves, 3, 6, &straddle), "the straddling clade was accepted at a non-reconstituting edge");
+
+        // {0,10} is wholly inside X ⇒ feasible everywhere, even though neither member survives the
+        // collapse (both map to x, leaving `collapsed` EMPTY — which `is_monophyletic_clade` would call
+        // monophyletic for the wrong reason if the `all_in_x` short-circuit were removed).
+        let both_inside = vec![vec![0u32, 10]];
+        for (l, n) in [(1u32, 5u32), (3, 6), (5, 6)] {
+            assert!(graft_keeps_clades(&t, 6, x, &x_leaves, l, n, &both_inside), "C ⊆ X refused at ({l},{n})");
+        }
+    }
+}

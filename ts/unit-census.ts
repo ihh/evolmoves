@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 49,
+  ported: 51,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 49,
+  d13Ported: 51,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2500,7 +2500,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in rust/src/engine/timetree/state.rs (that file has ZERO test modules today) beside its own `graft_keeps_clades` (:531) / `is_monophyletic_clade` (:490) / `pruned_leaf_set` (:506) — the brute-force oracle is `is_monophyletic_clade` on the FULL regraft, which Rust already has, so the strongest assertion re-expresses with no new machinery. The 0/−∞ indicator half → rust/src/engine/tests.rs beside `hd_clade_dp_marginal_matches_closed_form`. The two REFUSALS (unknown taxon at commands/mcmc.rs:1772; non-conforming start tree at :1936) → W3.A refusal cells, now expressible via W1-1\'s `expect_exit`.',
     size: 'S',
     blockers: 'nothing — the whole subject is ported (graft_keeps_clades is called symmetrically fwd+rev at engine/topology/moves.rs:705/782) and completely untested on the Rust side',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/state.rs::grafting_preserves_a_clade_exactly_when_the_candidate_edge_reconstitutes_it,a_clade_straddling_the_cut_collapses_its_pruned_members_to_the_super_leaf,the_pruned_leaf_set_is_the_cut_sides_leaves_and_never_crosses_back',
   },
   {
     suite: 'move-contract.test.ts',
@@ -3953,7 +3953,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/timetree/state.rs, a NEW `mod tests` (the file has ZERO tests today) — mrca_of (:464) and is_monophyletic_clade (:488) both exist and are in-crate reachable, and rust/src/tree.rs:72 directed_topology(&tree, root) builds the Directed the pair needs, so both fixtures (balanced + caterpillar) transcribe with no new scaffolding. ★ Why this is worth more than its 78 lines: these primitives are the DB argument for Extension I — the candidate filter is DB-preserving only because it is a pure function of the invariant attachment applied symmetrically forward and reverse — and they are consumed at three live sites (timetree/dispatch.rs:947/981 for calibration+constraint, timetree/state.rs:566 inside graft_keeps_clades, and commands/mcmc.rs:1936 for the start-of-run conformity check). Nothing unit-tests them on either tier except this suite; the caterpillar fixture\'s NESTED-clade cases ({0,1} and {0,1,2} both clades, {2,3} and {1,2} not) are the ones a naive leaf-set-size check passes and a correct implementation needs',
     size: 'XS',
     blockers: 'nothing. ONE honest difference to record rather than smooth over: TS mrca THROWS on an empty set (asserted, /empty/), whereas Rust mrca_of indexes taxa[0] unguarded and would PANIC; the empty case is pre-guarded one level up inside is_monophyletic_clade (:489). Port the assertion as a should_panic or add the explicit guard — do not silently drop the row, since the native --calibrate arity defect (Tranche 0 mechanism 5) was exactly a single-element taxon set reaching an MRCA computation',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/state.rs::the_mrca_is_independent_of_which_taxon_the_climb_starts_from,a_clade_is_monophyletic_exactly_when_it_is_its_mrcas_full_leaf_set,the_mrca_of_an_empty_taxon_set_panics_and_the_cli_arity_check_is_what_prevents_it',
   },
   {
     suite: 'tree-prior-ownership.test.ts',
