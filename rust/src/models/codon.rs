@@ -461,6 +461,178 @@ mod tests {
         }
     }
 
+    // ========================================================================
+    // ★★ W12 port of the GY94 MATRIX blocks of `ts/__tests__/goldman-yang.test.ts`.
+    //
+    // ✔ MEASURED before writing: `gy94_reversible_and_unit_rate` above already covers three of the
+    // eight matrix blocks (reversibility, unit rate, rows-sum-zero). The five below are the ones with
+    // NO Rust counterpart — and four of them are the only assertions anywhere that `omega` and `kappa`
+    // reach the matrix at all. A generator that ignored both parameters passes every pre-existing test
+    // in this file.
+    // ========================================================================
+
+    /// **TS blocks: "is a 61-state matrix" + "multi-nucleotide changes are instantaneously forbidden".**
+    ///
+    /// ⛔ The second is the structural heart of a codon model — it is what makes GY94 a *codon* process
+    /// rather than a 61-state soup. Asserted over ALL 3721 entries rather than the three spot-checks
+    /// `connectivity_examples` makes, because that test checks the connectivity TABLE while this checks
+    /// that the MATRIX BUILDER consults it.
+    #[test]
+    fn gy94_is_61_states_and_forbids_multi_nucleotide_changes() {
+        let n = N_SENSE_CODONS;
+        assert_eq!(n, 61);
+        let freqs: Vec<f64> = (0..n).map(|i| 0.5 + (i % 7) as f64).collect(); // non-uniform π
+        let (q, _pi) = build_gy94_rate_matrix(0.4, 3.0, &freqs, true).unwrap();
+        assert_eq!(q.len(), n * n);
+
+        let conn = codon_connectivity();
+        let (mut forbidden, mut allowed_nonzero) = (0usize, 0usize);
+        for i in 0..n {
+            for j in 0..n {
+                if i == j {
+                    continue;
+                }
+                let c = conn[i * n + j];
+                if c.connected {
+                    if q[i * n + j] > 0.0 {
+                        allowed_nonzero += 1;
+                    }
+                } else {
+                    forbidden += 1;
+                    assert_eq!(
+                        q[i * n + j], 0.0,
+                        "a multi-nucleotide change {}→{} has instantaneous rate {}",
+                        STANDARD_CODON_ORDER[i], STANDARD_CODON_ORDER[j], q[i * n + j]
+                    );
+                }
+            }
+        }
+        // ⛔ NON-VACUITY both ways: an all-zero matrix satisfies the loop above, and a fully connected
+        //    one would make it assert nothing.
+        assert!(forbidden > 3000, "only {forbidden} forbidden pairs — the loop barely asserts anything");
+        assert!(allowed_nonzero > 400, "only {allowed_nonzero} positive allowed rates — matrix is empty");
+    }
+
+    /// **TS block: "κ scales transitions but not transversions".**
+    ///
+    /// Measured as a RATIO between two builds, so it holds regardless of normalisation: doubling κ must
+    /// scale every transition rate by exactly 2 relative to its transversion siblings.
+    #[test]
+    fn gy94_kappa_scales_transitions_only() {
+        let n = N_SENSE_CODONS;
+        let freqs = vec![1.0f64 / 61.0; n];
+        // normalize=false so the comparison is of raw rates, not of rates divided by a κ-dependent μ̄.
+        let (q1, _) = build_gy94_rate_matrix(0.4, 1.0, &freqs, false).unwrap();
+        let (q2, _) = build_gy94_rate_matrix(0.4, 2.0, &freqs, false).unwrap();
+        let conn = codon_connectivity();
+        let (mut ts, mut tv) = (0usize, 0usize);
+        for i in 0..n {
+            for j in 0..n {
+                let c = conn[i * n + j];
+                if i == j || !c.connected {
+                    continue;
+                }
+                let (a, b) = (q1[i * n + j], q2[i * n + j]);
+                if c.transition {
+                    ts += 1;
+                    assert!((b - 2.0 * a).abs() < 1e-15, "transition {i}->{j}: {b} != 2*{a}");
+                } else {
+                    tv += 1;
+                    assert_eq!(a.to_bits(), b.to_bits(), "transversion {i}->{j} moved with kappa");
+                }
+            }
+        }
+        assert!(ts > 50 && tv > 50, "degenerate split ts={ts} tv={tv} — one branch asserts nothing");
+    }
+
+    /// **TS block: "ω scales non-synonymous but not synonymous changes".**
+    ///
+    /// ⛔ This is the parameter the whole model exists to estimate (dN/dS); nothing else here would
+    /// notice if it were dropped on the floor or applied to the wrong half of the pairs.
+    #[test]
+    fn gy94_omega_scales_non_synonymous_only() {
+        let n = N_SENSE_CODONS;
+        let freqs = vec![1.0f64 / 61.0; n];
+        let (q1, _) = build_gy94_rate_matrix(0.5, 2.0, &freqs, false).unwrap();
+        let (q2, _) = build_gy94_rate_matrix(1.5, 2.0, &freqs, false).unwrap();
+        let conn = codon_connectivity();
+        let (mut syn, mut non) = (0usize, 0usize);
+        for i in 0..n {
+            for j in 0..n {
+                let c = conn[i * n + j];
+                if i == j || !c.connected {
+                    continue;
+                }
+                let (a, b) = (q1[i * n + j], q2[i * n + j]);
+                if c.synonymous {
+                    syn += 1;
+                    assert_eq!(a.to_bits(), b.to_bits(), "synonymous {i}->{j} moved with omega");
+                } else {
+                    non += 1;
+                    assert!((b - 3.0 * a).abs() < 1e-15, "non-synonymous {i}->{j}: {b} != 3*{a}");
+                }
+            }
+        }
+        assert!(syn > 50 && non > 50, "degenerate split syn={syn} non={non}");
+    }
+
+    /// **TS block: "ω=1, κ=1, uniform π, normalize=false ⇒ every single-change rate is 1/61".**
+    ///
+    /// ★ The closed-form anchor of the whole family: with every multiplier at 1 the rate reduces to π_j
+    /// alone, so one number pins the π factor, the κ factor and the ω factor simultaneously.
+    #[test]
+    fn gy94_all_multipliers_at_one_gives_the_bare_equilibrium_rate() {
+        let n = N_SENSE_CODONS;
+        let freqs = vec![1.0f64 / 61.0; n];
+        let (q, pi) = build_gy94_rate_matrix(1.0, 1.0, &freqs, false).unwrap();
+        let conn = codon_connectivity();
+        let mut checked = 0usize;
+        for i in 0..n {
+            for j in 0..n {
+                if i != j && conn[i * n + j].connected {
+                    checked += 1;
+                    assert!(
+                        (q[i * n + j] - 1.0 / 61.0).abs() < 1e-16,
+                        "rate {i}->{j} = {} , want 1/61",
+                        q[i * n + j]
+                    );
+                }
+            }
+        }
+        assert!(checked > 400, "only {checked} connected pairs checked");
+        assert!(pi.iter().all(|&p| (p - 1.0 / 61.0).abs() < 1e-16), "pi is not uniform");
+    }
+
+    /// **TS block: "rejects wrong-length frequencies and negative parameters".**
+    ///
+    /// ⚠ Pinned on the MESSAGE, not just on `is_err()` — an exit/`Err` alone cannot say WHICH guard
+    /// fired, and three different guards live in this function. The NaN cases are the ones worth having:
+    /// the predicate is written `!(omega >= 0.0)` precisely so NaN rejects, and the obvious-looking
+    /// `omega < 0.0` would silently accept it.
+    #[test]
+    fn gy94_refuses_bad_frequencies_and_parameters() {
+        let ok = vec![1.0f64 / 61.0; N_SENSE_CODONS];
+        let e = |r: Result<(Vec<f64>, Vec<f64>), String>| r.unwrap_err();
+
+        assert!(e(build_gy94_rate_matrix(1.0, 1.0, &[0.5; 60], true)).contains("expected 61"));
+        assert!(e(build_gy94_rate_matrix(1.0, 1.0, &[0.5; 62], true)).contains("expected 61"));
+        for bad in [-0.5f64, f64::NAN] {
+            assert!(
+                e(build_gy94_rate_matrix(bad, 1.0, &ok, true)).contains("omega and kappa must be >= 0"),
+                "omega={bad} was not refused by the parameter guard"
+            );
+            assert!(
+                e(build_gy94_rate_matrix(1.0, bad, &ok, true)).contains("omega and kappa must be >= 0"),
+                "kappa={bad} was not refused by the parameter guard"
+            );
+        }
+        assert!(e(build_gy94_rate_matrix(1.0, 1.0, &[0.0; 61], true)).contains("non-positive value"));
+
+        // ⛔ NON-VACUITY: the valid call must SUCCEED, or every assertion above is satisfied by a
+        //    function that refuses everything.
+        assert!(build_gy94_rate_matrix(0.4, 2.0, &ok, true).is_ok());
+    }
+
     #[test]
     fn mutsel_fixation_term_branches() {
         assert_eq!(fixation_term(0.0), 1.0);              // exact 1 at d=0

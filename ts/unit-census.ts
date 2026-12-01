@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 20,
+  ported: 22,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 20,
+  d13Ported: 22,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -996,7 +996,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/submodels/site_classes.rs — the M0 REDUCTION (a 1-cell grid + all-class-0 ⇒ `site_omega_log_sub_h` (:34) == `log_sub_history` over `build_gy94_rate_matrix`) is an EXACT-bound cargo test with both sides already in the lib, and `omega_block_sizes` (:368) carries the full-length-G / sums-to-#columns invariant. ⚠ `default_ome…',
     size: 'S',
     blockers: 'nothing. The slot/operator-name wiring block (two slots, two gibbs operators) re-expresses as the `term_axes` push order for the site-omega arms rather than a…',
-    ported: 'no',
+    ported:
+      'rust/src/engine/submodels/site_classes.rs::a_single_cell_grid_reduces_bitwise_to_the_plain_gy94_peel,a_column_assigned_to_a_second_cell_changes_the_likelihood,omega_block_sizes_is_full_length_g_and_sums_to_the_column_count; rust/src/bin/evolmoves/model.rs::the_default_grid_spans_purifying_rates_plus_one_positive_selection_cell',
   },
   {
     suite: 'column-crp-moves.test.ts',
@@ -1774,7 +1775,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/models/codon.rs `mod tests` (the Q maths) + a sibling test next to engine/submodels/config.rs:406 `gy94_full_prior` (the prior + the omegaSlide HR). ALREADY in Rust: `gy94_reversible_and_unit_rate` (reversibility, unit-rate, row sums), `genetic_code_spot_checks`, `connectivity_examples`. ★ MISSING, and these are the highest-value ones: (a) the TWO SELECTIVITY REDUCTIONS — kappa scales TRANSITIONS only, omega scales NON-SYNONYMOUS only (ratio pins at 2.0 and 0.5 with normalize=false) — the assertions that distinguish GY94 from any other reversible codon Q and the exact things a mis-wired `is_transition`/`amino_acid_of` breaks; (b) the closed-form pin omega=1,kappa=1,uniform pi,normalize=false ⇒ every single-change rate is EXACTLY 1/61; (c) ALL THREE refusal branches of `build_gy94_rate_matrix` — it returns `Result<_,String>` with wrong-length freqs, `!(omega>=0)||!(kappa>=0)` (NaN-rejecting), AND a freq-sum guard TS does not have, and NOT ONE is tested; (d) `log_gamma_pdf`\'s Exp(1)=Gamma(1,1) ⇒ `-x` pin and its non-positive-support behaviour; (e) the omegaSlide multiplicative HR == ln(omega\'/omega) and no-mutation-of-input, re-expressed against the run_move arm. The TS wiring block (slotName list, sampleInitial keys) maps onto `Gy94Model`\'s readable fields + `Gy94ModelWire`, not onto slot names.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/models/codon.rs::gy94_is_61_states_and_forbids_multi_nucleotide_changes,gy94_kappa_scales_transitions_only,gy94_omega_scales_non_synonymous_only,gy94_all_multipliers_at_one_gives_the_bare_equilibrium_rate,gy94_refuses_bad_frequencies_and_parameters; rust/src/kernels/block_gibbs.rs::gamma_one_one_is_the_unit_exponential,the_gamma_density_integrates_to_one,only_the_guarded_density_refuses_non_positive_support,the_two_spellings_are_bit_identical_on_positive_support',
   },
   {
     suite: 'gpu-policy.test.ts',

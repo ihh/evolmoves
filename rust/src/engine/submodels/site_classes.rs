@@ -149,11 +149,17 @@ pub(crate) fn branch_omega_log_sub_h(
 /// ASCENDING).  MUST be computed as the FULL sum (not a single-class Δ): the runner's reported logHR is
 /// `sumPrior(proposed) − currentPrior` = a difference of two full Σ_c sums, so a single-class `gd(ω'_c)−gd(ω_c)`
 /// leaves the other classes' `gd` un-cancelled in FP (a ~2e-16 trace residual) — a full-sum difference cancels
-/// it bit-exactly.  `log_gamma_pdf` is the GTR-validated `block_gibbs` routine (== TS `logGammaDensity`).
+/// it bit-exactly.
+///
+/// ⚠ **CORRECTED 2026-11-30:** this line used to read *"`log_gamma_pdf` is the GTR-validated
+/// `block_gibbs` routine (== TS `logGammaDensity`)"* — ✔ measured FALSE, and the claim is what hid the
+/// divergence. `logGammaDensity` carries an `x <= 0` guard that `log_gamma_pdf` does not; the reference
+/// has two copies of the density and this site's counterpart (`branch-omega.ts:221`) takes the GUARDED
+/// one. Now routed to [`crate::kernels::block_gibbs::log_gamma_density`], whose doc carries the census.
 pub(crate) fn branch_omega_log_prior(rs: &BranchOmegaResident) -> f64 {
     let mut lp = 0.0f64;
     for &w in &rs.grid_omegas {
-        lp += crate::kernels::block_gibbs::log_gamma_pdf(w, rs.omega_shape, rs.omega_rate);
+        lp += crate::kernels::block_gibbs::log_gamma_density(w, rs.omega_shape, rs.omega_rate);
     }
     lp
 }
@@ -304,8 +310,8 @@ pub(crate) fn branch_site_omega_log_prior(rs: &BranchSiteOmegaResident, h: &Hist
             lp += n[k] as f64 * rs.weights[k].dln();
         }
     }
-    lp += crate::kernels::block_gibbs::log_gamma_pdf(rs.omega0, rs.omega0_shape, rs.omega0_rate);
-    lp += crate::kernels::block_gibbs::log_gamma_pdf(rs.omega2, rs.omega2_shape, rs.omega2_rate);
+    lp += crate::kernels::block_gibbs::log_gamma_density(rs.omega0, rs.omega0_shape, rs.omega0_rate);
+    lp += crate::kernels::block_gibbs::log_gamma_density(rs.omega2, rs.omega2_shape, rs.omega2_rate);
     lp
 }
 
@@ -799,5 +805,147 @@ pub(crate) fn mutsel_sites_reassign_sweep(h: &History, rs: &mut MutSelSitesResid
         }
         let cell = draw_categorical_log(&log_w, rng);
         rs.z_map.insert(column_coords_key(col, &canon), cell);
+    }
+}
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/codon-site-omega.test.ts` (5 blocks).
+//
+// ✔ MEASURED before writing: `site_classes.rs` had NO `#[cfg(test)]` module at all, so the whole
+// codon-site-ω / branch-site-ω surface — `site_omega_log_sub_h`, `omega_block_sizes`,
+// `branch_omega_log_sub_h` — was reachable only through the wasm value-gate entries and a live chain.
+//
+// ⚠ The two TS blocks about SLOT OWNERSHIP and `sampleInitial` do not port as written: Rust has no slot
+// registry, the equivalent being `SiteOmegaResident`'s fields, which the type system already makes
+// non-optional. What ports is the behaviour they guard, and that is what is below.
+// ============================================================================
+#[cfg(test)]
+mod site_omega_tests {
+    use super::*;
+    use crate::engine::{HistoryData, PairwiseData};
+
+    /// Uniform 61-codon frequencies.
+    fn freqs() -> Vec<f64> {
+        vec![1.0f64 / 61.0; 61]
+    }
+
+    /// A 3-leaf codon history, 4 columns, residues are indices into `STANDARD_CODON_ORDER`.
+    fn codon_history() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.55), (2, 3, 0.8)],
+            seq_len: vec![(0, 4), (1, 4), (2, 4), (3, 4)],
+            seqs: vec![
+                (0, vec![0, 5, 17, 40]),
+                (1, vec![0, 6, 17, 41]),
+                (2, vec![1, 5, 19, 40]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 3, pairs: ung },
+            ],
+        }
+    }
+
+    /// **TS block: "single-cell grid + all-class-0 ⇒ override == computeLogSub(GY94 Q)".**
+    ///
+    /// ★ The REDUCTION ANCHOR of the whole mixture: with one grid cell the per-column dispatch has
+    /// nothing to dispatch on, so the mixture must collapse EXACTLY onto the ordinary single-matrix
+    /// peel. Asserted BITWISE — it is the same arithmetic in the same order, not an approximation, and
+    /// a tolerance here would hide a per-column cell-lookup that quietly picked a different generator.
+    #[test]
+    fn a_single_cell_grid_reduces_bitwise_to_the_plain_gy94_peel() {
+        let d = codon_history();
+        let (om, ka) = (0.37f64, 2.5f64);
+        let mix = site_omega_logsub_from_data(&d, &[om], ka, &freqs(), true, &[0, 0, 0, 0]);
+        let (q, pi) = crate::models::codon::build_gy94_rate_matrix(om, ka, &freqs(), true).unwrap();
+        let plain = crate::engine::likelihood::log_sub_history(
+            &History::from_data(&d),
+            &q,
+            &pi,
+            &ObsTable::default(),
+        );
+        assert_eq!(
+            mix.to_bits(),
+            plain.to_bits(),
+            "single-cell ω-mixture = {mix}, plain GY94 peel = {plain}"
+        );
+        // ⛔ NON-VACUITY: a function returning 0.0 (the empty-tree early return) satisfies the equality.
+        assert!(mix.is_finite() && mix < -1.0, "the fixture scored {mix} — not a real likelihood");
+    }
+
+    /// **TS block: "a two-cell grid with a column assigned to cell 1 differs from all-cell-0".**
+    ///
+    /// ⚠ Without this, the test above is satisfied by an implementation that IGNORES `z` entirely and
+    /// always peels cell 0 — which is precisely the failure the per-column dispatch exists to avoid.
+    #[test]
+    fn a_column_assigned_to_a_second_cell_changes_the_likelihood() {
+        let d = codon_history();
+        let grid = [0.2f64, 2.0];
+        let all0 = site_omega_logsub_from_data(&d, &grid, 2.5, &freqs(), true, &[0, 0, 0, 0]);
+        let one1 = site_omega_logsub_from_data(&d, &grid, 2.5, &freqs(), true, &[0, 1, 0, 0]);
+        assert!(all0.is_finite() && one1.is_finite());
+        assert_ne!(all0.to_bits(), one1.to_bits(), "z is not reaching the peel: both scored {all0}");
+        // And an all-cell-1 assignment must differ from both — otherwise only one cell is ever read.
+        let all1 = site_omega_logsub_from_data(&d, &grid, 2.5, &freqs(), true, &[1, 1, 1, 1]);
+        assert_ne!(all1.to_bits(), all0.to_bits());
+        assert_ne!(all1.to_bits(), one1.to_bits());
+        // ⛔ And the degenerate grid must behave: two IDENTICAL cells cannot change anything.
+        let flat0 = site_omega_logsub_from_data(&d, &[0.2, 0.2], 2.5, &freqs(), true, &[0, 0, 0, 0]);
+        let flat1 = site_omega_logsub_from_data(&d, &[0.2, 0.2], 2.5, &freqs(), true, &[0, 1, 1, 0]);
+        assert_eq!(flat0.to_bits(), flat1.to_bits(), "identical grid cells scored differently");
+    }
+
+    /// **TS block: "omegaBlockSizes is FULL length-G (including zero-count cells) and sums to #columns".**
+    ///
+    /// ⛔ The full length is LOAD-BEARING and is the whole reason this block exists: the counts feed
+    /// `w | z ~ Dir(δ + n)`, so a vector that silently dropped its zero-count cells would hand the
+    /// Dirichlet a SHORTER concentration vector and re-index every weight — a wrong posterior, not a
+    /// crash.
+    #[test]
+    fn omega_block_sizes_is_full_length_g_and_sums_to_the_column_count() {
+        let d = codon_history();
+        let h = History::from_data(&d);
+        let grid = vec![0.1f64, 0.4, 0.8, 2.0];
+        let mut rs = crate::engine::submodels::config::SiteOmegaResident {
+            grid_omegas: grid.clone(),
+            kappa: 2.0,
+            codon_freqs: freqs(),
+            normalize: true,
+            z_map: FxHashMap::default(),
+            weights: vec![0.25; 4],
+            delta: 1.0,
+            leaf_names: None,
+            w_reassign: 1.0,
+            w_weight: 1.0,
+            subsample: 1.0,
+        };
+
+        // Empty z-map ⇒ every column falls to cell 0.
+        let n = omega_block_sizes(&rs, &h);
+        assert_eq!(n.len(), grid.len(), "block sizes must be FULL length-G, got {}", n.len());
+        assert_eq!(n.iter().sum::<usize>(), 4, "counts must sum to the column count");
+        assert_eq!(n, vec![4, 0, 0, 0]);
+
+        // Move one column to the last cell: the interior zeros must SURVIVE.
+        let root = canonical_root(&h.tree);
+        let dir = directed_topology(&h.tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
+        let msa = build_msa(&h, root, &dir, &post);
+        let canon = canonicalize_tree(&h.tree, root, None);
+        let key = column_coords_key(&msa[1], &canon);
+        rs.z_map.insert(key, 3);
+        let n2 = omega_block_sizes(&rs, &h);
+        assert_eq!(n2, vec![3, 0, 0, 1], "a zero-count interior cell was dropped: {n2:?}");
+        assert_eq!(n2.iter().sum::<usize>(), 4);
+
+        // ⛔ The out-of-range guard: a stale cell index must be DROPPED, not panic and not wrap.
+        let key2 = column_coords_key(&msa[2], &canon);
+        rs.z_map.insert(key2, 99);
+        let n3 = omega_block_sizes(&rs, &h);
+        assert_eq!(n3.iter().sum::<usize>(), 3, "an out-of-range cell was counted somewhere: {n3:?}");
+        assert_eq!(n3.len(), grid.len());
     }
 }

@@ -608,3 +608,46 @@ pub(crate) fn jc69_dna() -> (Vec<f64>, Vec<f64>) {
     }
     (q, vec![0.25f64; a])
 }
+
+/// ★★ W12 port of `codon-site-omega.test.ts`'s "defaultOmegaGrid spans (0,1] plus a positive-selection
+/// cell at 2.0" block.  ✔ Measured: `default_omega_grid` had no test caller.
+///
+/// ⛔ The 2.0 cell is the one that carries the model's purpose: without an ω > 1 cell the mixture cannot
+/// express positive selection at ANY site, so a grid quietly truncated to (0,1] would run, score, and
+/// report "no positive selection" on every alignment ever given to it.
+#[cfg(test)]
+mod default_omega_grid_tests {
+    use super::default_omega_grid;
+
+    #[test]
+    fn the_default_grid_spans_purifying_rates_plus_one_positive_selection_cell() {
+        for g in 2..=8usize {
+            let grid = default_omega_grid(g);
+            assert_eq!(grid.len(), g, "G={g} produced {} cells", grid.len());
+            assert_eq!(*grid.last().unwrap(), 2.0, "G={g}: the positive-selection cell is not 2.0");
+            for &w in &grid[..g - 1] {
+                assert!(w > 0.0 && w <= 1.0, "G={g}: purifying cell {w} is outside (0, 1]");
+            }
+            // Strictly increasing ⇒ no duplicate cells (a duplicate is a wasted mixture component, and
+            // makes the per-site posterior unidentifiable between the two copies).
+            assert!(grid.windows(2).all(|w| w[0] < w[1]), "G={g}: grid is not strictly increasing");
+        }
+        // ⚠ **A MEASURED CORRECTION TO THE TS TEST'S OWN WORDING.** Its title says the grid "spans
+        //    (0,1]", and I first wrote `grid[G-2] == 1.0` from that description — ✔ FALSE: the cells are
+        //    `0.1 + 0.9·i/(G−1)` for `i ≤ G−2`, so the top purifying cell is
+        //    `0.1 + 0.9·(G−2)/(G−1)`, which approaches 1.0 only as G → ∞ and is **0.82** at G = 6.
+        //    (0,1] is the range the cells are CONFINED to, not the range they ATTAIN. Pinned by the
+        //    formula, so a reader does not re-derive the wrong endpoint from the prose as I did.
+        for g in [2usize, 3, 6, 10] {
+            let grid = default_omega_grid(g);
+            let top = 0.1 + 0.9 * (g - 2) as f64 / (g - 1) as f64;
+            assert!((grid[0] - 0.1).abs() < 1e-15, "G={g}: first cell {} != 0.1", grid[0]);
+            assert!((grid[g - 2] - top).abs() < 1e-15, "G={g}: top purifying cell {} != {top}", grid[g - 2]);
+            assert!(grid[g - 2] < 1.0, "G={g}: a purifying cell reached 1.0 (neutral), not < 1");
+        }
+        // ⚠ G <= 1 is the neutral degenerate case — ONE cell at ω = 1, not an empty grid (an empty grid
+        //    makes `site_omega_log_sub_h` return 0.0, i.e. a silently likelihood-free run).
+        assert_eq!(default_omega_grid(1), vec![1.0]);
+        assert_eq!(default_omega_grid(0), vec![1.0]);
+    }
+}

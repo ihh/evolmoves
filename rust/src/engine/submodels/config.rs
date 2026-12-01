@@ -404,9 +404,9 @@ pub(crate) type Gy94PriorArgs = Option<(f64, f64, f64, f64, f64, f64, bool)>;
 /// [`crate::kernels::block_gibbs::log_gamma_pdf`], which is byte-identical to the TS `logGammaDensity` (same
 /// Lanczos `logGamma`, same `sh·ln(rt) − logΓ(sh) + (sh−1)·ln(x) − rt·x` form).
 pub(crate) fn gy94_full_prior(omega: f64, kappa: f64, o_sh: f64, o_rt: f64, k_sh: f64, k_rt: f64, sample_kappa: bool) -> f64 {
-    let mut lp = crate::kernels::block_gibbs::log_gamma_pdf(omega, o_sh, o_rt);
+    let mut lp = crate::kernels::block_gibbs::log_gamma_density(omega, o_sh, o_rt);
     if sample_kappa {
-        lp += crate::kernels::block_gibbs::log_gamma_pdf(kappa, k_sh, k_rt);
+        lp += crate::kernels::block_gibbs::log_gamma_density(kappa, k_sh, k_rt);
     }
     lp
 }
@@ -496,9 +496,9 @@ impl RaserModel {
 /// sample_alpha]`, in ν-then-α order EXACTLY as TS `raserPrior.logProb`.  Reuses
 /// [`crate::kernels::block_gibbs::log_gamma_pdf`] (byte-identical to the TS `logGammaDensity`).
 pub(crate) fn raser_scalar_prior(nu: f64, alpha: f64, nu_sh: f64, nu_rt: f64, a_sh: f64, a_rt: f64, sample_alpha: bool) -> f64 {
-    let mut lp = crate::kernels::block_gibbs::log_gamma_pdf(nu, nu_sh, nu_rt);
+    let mut lp = crate::kernels::block_gibbs::log_gamma_density(nu, nu_sh, nu_rt);
     if sample_alpha {
-        lp += crate::kernels::block_gibbs::log_gamma_pdf(alpha, a_sh, a_rt);
+        lp += crate::kernels::block_gibbs::log_gamma_density(alpha, a_sh, a_rt);
     }
     lp
 }
@@ -593,7 +593,7 @@ pub(crate) fn mutsel_scalar_prior(fitness: &[f64], free_indices: &[usize], sd: f
         lp += mutsel_log_normal_zero_mean(fitness[k], sd);
     }
     if sample_kappa {
-        lp += crate::kernels::block_gibbs::log_gamma_pdf(kappa, k_sh, k_rt);
+        lp += crate::kernels::block_gibbs::log_gamma_density(kappa, k_sh, k_rt);
     }
     lp
 }

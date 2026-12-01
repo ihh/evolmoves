@@ -312,7 +312,7 @@ pub(crate) fn cat_log_prior(rs: &CatResident, h: &History) -> f64 {
         let pi: &[f64] = rs.profiles.get(cid).map(|p| p.as_slice()).unwrap_or(&rs.base_eqm);
         lp += crate::kernels::block_gibbs::log_dirichlet_density(pi, &a_vec);
     }
-    lp += crate::kernels::block_gibbs::log_gamma_pdf(rs.alpha_z, rs.alpha_shape, rs.alpha_rate);
+    lp += crate::kernels::block_gibbs::log_gamma_density(rs.alpha_z, rs.alpha_shape, rs.alpha_rate);
     if let Some(rho) = rs.rho.as_ref() {
         let n_exch = a * (a - 1) / 2;
         lp += crate::kernels::block_gibbs::log_dirichlet_density(&cat_normalise_simplex(rho), &vec![rs.a_rho; n_exch]);

@@ -109,8 +109,59 @@ pub fn log_dirichlet_density(x: &[f64], alpha: &[f64]) -> f64 {
 }
 
 /// `log Gamma(x | shape, rate)` (rate parameterisation) — port of `ts/substmodels/block-gibbs.ts logGammaPdf`.
+///
+/// ⛔ **UNGUARDED at `x ≤ 0`, FAITHFULLY so — see [`log_gamma_density`] for the guarded sibling and do
+/// NOT merge them.** The reference has TWO copies of this density that disagree exactly there, and each
+/// Rust call site must route to the copy ITS TypeScript counterpart uses.
 pub fn log_gamma_pdf(x: f64, sh: f64, rt: f64) -> f64 {
     sh * rt.dln() - log_gamma(sh) + (sh - 1.0) * x.dln() - rt * x
+}
+
+/// `log Gamma(x | shape, rate)` with the **non-positive-support guard** — port of
+/// `ts/substmodels/goldman-yang.ts logGammaDensity`, whose body opens `if (x <= 0) return -Infinity;`.
+///
+/// # ⛔ Why this exists rather than a guard added to [`log_gamma_pdf`]
+///
+/// ✔ MEASURED 2026-11-30: **the reference carries two copies of this density and they disagree on the
+/// `x ≤ 0` branch.** `block-gibbs.ts logGammaPdf` has no guard; `goldman-yang.ts logGammaDensity` does.
+/// The split is clean and deliberate-looking on the TS side — **nine** call sites take the guarded copy
+/// (goldman-yang ω and κ, branch-omega, nucleotide κ, branch-site ω₀ and ω₂, mutsel, raser ν, cat α_Z)
+/// and eleven take the unguarded one (gtr-blockgibbs, cmixture, mixdom-train, dynfield ×5, column-crp,
+/// trait-ctmc, block-gibbs' own vector sum).
+///
+/// Rust had routed **all twenty** through the unguarded form, so those nine were divergent. Adding a
+/// guard to `log_gamma_pdf` instead would have fixed those nine by breaking the other eleven — each of
+/// which is currently faithful to its own reference. Two spellings, two call-site sets; merging them is
+/// a re-baseline of one half whichever way it is done.
+///
+/// # What actually differed, and how reachable it is
+///
+/// ✔ MEASURED at `rate = 1`, against the reference's `-inf` in every cell:
+///
+/// | shape | `x = 0`  | `x < 0` |
+/// |-------|----------|---------|
+/// | 0.5   | **+inf** | NaN     |
+/// | 1.0   | NaN      | NaN     |
+/// | 2.0   | -inf ✔   | NaN     |
+///
+/// ⛔ The `shape < 1, x = 0` cell is the one that matters: **a log-prior of `+∞` accepts any proposal
+/// with probability 1**, which is a wrong stationary law rather than a crash. `(sh-1)·ln(0)` is
+/// `negative × −∞ = +∞`; at `sh == 1` the `0 × −∞` gives NaN instead.
+///
+/// ⚠ **Reachability stated honestly: not demonstrated live.** All nine quantities are strictly positive
+/// by construction (multiplicative log-slides — products of positives — and config-supplied
+/// concentrations). The reachable path is an UNDERFLOW of such a product to exactly `0.0`, which needs
+/// ~745 nats of accumulated drift; no chain here has been shown to get there. This is fixed because the
+/// reference guards it and the port did not, which is a faithfulness defect whether or not a chain
+/// reaches it — not on a claim that it bites today.
+///
+/// ⚠ **BYTE-NEUTRAL by construction** for every run: the two bodies are identical for `x > 0`, and the
+/// nine re-pointed sites only ever see `x > 0` today.
+pub fn log_gamma_density(x: f64, sh: f64, rt: f64) -> f64 {
+    if x <= 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    log_gamma_pdf(x, sh, rt)
 }
 
 /// `Beta(a, b)` via two UNCLAMPED Gammas (`G(a,1)/(G(a,1)+G(b,1))`) — port of `ts/substmodels/mixdom-train.ts
@@ -327,4 +378,106 @@ pub fn build_gtr_q(exch: &[f64], freq: &[f64], normalize: bool) -> Vec<f64> {
         q[i * k + i] = diag;
     }
     q
+}
+
+// ============================================================================
+// ★★ W12 port of the Gamma-prior blocks of `ts/__tests__/goldman-yang.test.ts`.
+//
+// Three TS blocks ("Exponential(1) = Gamma(1,1): log p(x) = -x", "integrates to 1 over a fine grid",
+// "returns -Infinity at non-positive support") plus the pin for the two-copy split those blocks
+// exposed.  ✔ MEASURED before writing: `log_gamma_pdf` had ZERO test callers repo-wide, and the third
+// block is the one that found a live faithfulness divergence (see `log_gamma_density`'s doc).
+// ============================================================================
+#[cfg(test)]
+mod gamma_density_tests {
+    use super::*;
+
+    /// **TS block: `Exponential(1) = Gamma(1,1)` ⇒ `log p(x) = -x`.**
+    ///
+    /// A closed-form anchor that needs no reference implementation: at `shape = rate = 1` the
+    /// normaliser is exactly 1, so the density collapses to `e^{-x}`. ⚠ It also pins `log_gamma(1) == 0`
+    /// — a Lanczos series evaluated at an integer, which is where that approximation is weakest.
+    #[test]
+    fn gamma_one_one_is_the_unit_exponential() {
+        for &x in &[0.25f64, 1.0, 2.5, 7.0] {
+            for f in [log_gamma_pdf, log_gamma_density] {
+                let v = f(x, 1.0, 1.0);
+                assert!((v + x).abs() < 1e-12, "log Gamma({x}|1,1) = {v}, want {}", -x);
+            }
+        }
+    }
+
+    /// **TS block: "integrates to 1 over a fine grid (proper normalisation)".**
+    ///
+    /// ⛔ The normaliser is the half nobody checks — a prior missing `shape·ln(rate) − lnΓ(shape)` still
+    /// gives a *correct sampler* (the constant cancels in every accept ratio) and a *wrong* marginal
+    /// likelihood. This is the only assertion here that can see it.
+    #[test]
+    fn the_gamma_density_integrates_to_one() {
+        for &(sh, rt) in &[(1.0f64, 1.0f64), (2.0, 1.0), (0.5, 2.0), (5.0, 3.0)] {
+            // ⚠ Integrated in `x = e^t`, NOT on a uniform x-grid. For `shape < 1` the density has an
+            //    integrable `x^{shape-1}` singularity at 0, and a uniform midpoint rule resolves it so
+            //    poorly that it reports ∫ = 0.992 for Gamma(0.5, 2) against correct code — a quadrature
+            //    artefact that reads exactly like a wrong normaliser. In t-space the integrand carries a
+            //    factor `e^{shape·t}` and decays smoothly to 0 at both ends.
+            let (lo, hi, n) = (-80.0f64, 5.0f64, 200_000usize);
+            let dt = (hi - lo) / n as f64;
+            let mut acc = 0.0f64;
+            for k in 0..n {
+                let t = lo + (k as f64 + 0.5) * dt;
+                let x = t.dexp();
+                acc += log_gamma_density(x, sh, rt).dexp() * x * dt;
+            }
+            assert!(
+                (acc - 1.0).abs() < 2e-4,
+                "∫ Gamma(x|{sh},{rt}) dx = {acc}, want 1 — the normaliser is wrong"
+            );
+        }
+    }
+
+    /// **TS block: "returns -Infinity at non-positive support" — and the divergence it found.**
+    ///
+    /// ⛔ This is the assertion that must NOT be written as "both functions return -inf": ✔ measured,
+    /// `log_gamma_pdf` returns **+inf** at `shape < 1, x = 0` and NaN at `shape == 1`, faithfully
+    /// mirroring the reference's own unguarded copy. The two behaviours are pinned SEPARATELY so a
+    /// future tidy that "unifies" them fails here rather than silently re-baselining one call-site set.
+    #[test]
+    fn only_the_guarded_density_refuses_non_positive_support() {
+        for &sh in &[0.5f64, 1.0, 2.0] {
+            for &x in &[0.0f64, -1.0, -1e-300] {
+                assert_eq!(
+                    log_gamma_density(x, sh, 1.0),
+                    f64::NEG_INFINITY,
+                    "log_gamma_density({x}|{sh},1) must be -inf (TS logGammaDensity guards x <= 0)"
+                );
+            }
+        }
+        // ⛔ NON-VACUITY, and the do-not-merge pin: the UNGUARDED copy must keep its measured, faithful
+        //    behaviour. If this ever starts agreeing with the guarded one, the split has been collapsed
+        //    and eleven call sites have been re-baselined against their own reference.
+        assert!(
+            log_gamma_pdf(0.0, 0.5, 1.0).is_infinite() && log_gamma_pdf(0.0, 0.5, 1.0) > 0.0,
+            "log_gamma_pdf(0 | shape<1) is no longer +inf — the unguarded copy has been changed, which \
+             re-baselines every call site whose TypeScript counterpart is `block-gibbs.ts logGammaPdf`"
+        );
+        assert!(log_gamma_pdf(0.0, 1.0, 1.0).is_nan(), "log_gamma_pdf(0 | shape==1) is no longer NaN");
+        assert!(log_gamma_pdf(-1.0, 2.0, 1.0).is_nan(), "log_gamma_pdf(x<0) is no longer NaN");
+    }
+
+    /// The two spellings agree EXACTLY on the whole support they share, so re-pointing the nine
+    /// divergent call sites is byte-neutral for every run — asserted rather than argued.
+    #[test]
+    fn the_two_spellings_are_bit_identical_on_positive_support() {
+        for &sh in &[0.25f64, 1.0, 3.0, 11.5] {
+            for &rt in &[0.1f64, 1.0, 4.0] {
+                for &x in &[1e-9f64, 0.3, 1.0, 9.0, 1e6] {
+                    assert_eq!(
+                        log_gamma_pdf(x, sh, rt).to_bits(),
+                        log_gamma_density(x, sh, rt).to_bits(),
+                        "spellings differ at x={x} sh={sh} rt={rt}"
+                    );
+                }
+            }
+        }
+    }
 }
