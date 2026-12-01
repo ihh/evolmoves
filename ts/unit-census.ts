@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 42,
+  ported: 43,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 42,
+  d13Ported: 43,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2841,7 +2841,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-1 (primitives). Rust has the DATA and the two operations but no TYPE: the canonical (lo,hi) pairwise map is HistoryData.pairwise (engine/history.rs:15-21, whose doc says it stores exactly what TS PairwiseAlignmentMap stores, lo<hi, sorted by loPos), transpose is open-coded at engine/history.rs:355-361 (swap then re-sort by the new x, with a comment citing PairwiseAlignment.transpose() + the constructor\'s sort-by-x), and compose is engine/surgery.rs:154 compose_pairwise (+ transpose_pairs) — surgery.rs has ZERO tests. Home: a `mod tests` in engine/surgery.rs for composition/transpose-involution, plus the orientation invariant next to the History::pairwise accessor. Decide explicitly whether to introduce a Rust PairwiseAlignment newtype or state the invariants on the existing Vec<[usize;2]> — the latter is cheaper and keeps the no-new-abstraction posture',
     size: 'S',
     blockers: 'nothing to port, but TWO assertions have no Rust subject and are this suite\'s partial drop: the `insert` order-and-uniqueness REFUSALS (y-clash, order violation) — Rust never builds a pairwise alignment by incremental insertion, so a validating mutable API would have to be INVENTED to host them, which is new work rather than translation. Also the expected composition comes from the committed fixture ts/__tests__/__data__/pairalign_test_data.json (367 bytes), which must travel into rust/tests/ before W10-2\'s `grep -rn \'__tests__/__data__\'` can come back empty',
-    ported: 'no',
+    ported:
+      'rust/src/engine/tests.rs::transposing_is_an_involution_on_both_pairwise_alignments_and_state_paths,composition_is_transitive_and_respects_identities,state_path_to_pair_align_roundtrips',
   },
   {
     suite: 'partition-rate.test.ts',

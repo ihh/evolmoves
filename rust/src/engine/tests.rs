@@ -423,6 +423,126 @@ fn state_path_to_pair_align_roundtrips() {
     assert_eq!(pairs, vec![[0, 0], [1, 2], [3, 3]]);
 }
 
+// ============================================================================
+// ★★ W12 port of the ALGEBRA blocks of `ts/__tests__/pairalign.test.ts` and
+// `ts/__tests__/smide.test.ts` (ComposeSmideStatePaths / TransposeSmideStatePath).
+//
+// ✔ MEASURED 2026-12-01: `compose_pairwise`, `transpose_pairs`, `compose_smide_state_paths` and
+// `transpose_smide_state_path` each have **ZERO test callers** repo-wide. `transpose_pairs`'s module
+// (`topology/regraft.rs`) and `transpose_smide_state_path`'s (`topology/attach.rs`) have **no
+// `#[cfg(test)]` module at all**.
+//
+// ⛔ These four are the alignment ALGEBRA the whole move set rests on: every realign composes state
+// paths, every history-surgery step composes or transposes pairwise alignments, and every
+// branch-orientation flip transposes a SMIDE path. They are also exactly the functions whose errors do
+// not crash — a transposed-the-wrong-way alignment is still a valid alignment of something.
+//
+// ★ Tested as ALGEBRAIC LAWS (involution, associativity, identity, length conservation) rather than
+// value pins, because that is what they promise and it needs no reference implementation.
+// ============================================================================
+
+/// **TS blocks: "Transpose should swap x and y values" + "should be its own inverse".**
+#[test]
+fn transposing_is_an_involution_on_both_pairwise_alignments_and_state_paths() {
+    // Pairwise: a gapped alignment, so the swap is observable.
+    let pairs: Vec<[usize; 2]> = vec![[0, 0], [1, 2], [3, 3], [4, 7]];
+    let t = transpose_pairs(&pairs);
+    assert_eq!(t, vec![[0, 0], [2, 1], [3, 3], [7, 4]], "transpose did not swap the coordinates");
+    assert_eq!(transpose_pairs(&t), pairs, "transpose is not its own inverse");
+
+    // State paths: I and D swap, S/M/E are fixed.
+    let path = vec![ST_S, ST_M, ST_I, ST_I, ST_M, ST_D, ST_M, ST_E];
+    let tp = transpose_smide_state_path(&path);
+    assert_eq!(
+        tp,
+        vec![ST_S, ST_M, ST_D, ST_D, ST_M, ST_I, ST_M, ST_E],
+        "the state-path transpose did not exchange I and D"
+    );
+    assert_eq!(transpose_smide_state_path(&tp), path, "the state-path transpose is not an involution");
+
+    // ⛔ NON-VACUITY: a path with no I or D would be fixed by the transpose, making the involution
+    //    trivially true. The fixture must contain both.
+    assert!(path.contains(&ST_I) && path.contains(&ST_D), "the fixture has no indel to exchange");
+    assert_ne!(tp, path, "the transpose left the path unchanged");
+
+    // ★ And the two transposes AGREE: transposing a path then converting must equal converting then
+    //   transposing the pairs. This is what makes a branch-orientation flip consistent between the
+    //   path representation and the pairwise one — the two are used interchangeably across the move
+    //   set, and a disagreement would be invisible until the two met.
+    let via_path = state_path_to_pair_align(&transpose_smide_state_path(&path));
+    let mut via_pairs = transpose_pairs(&state_path_to_pair_align(&path));
+    via_pairs.sort_unstable();
+    let mut via_path_sorted = via_path.clone();
+    via_path_sorted.sort_unstable();
+    assert_eq!(
+        via_path_sorted, via_pairs,
+        "transposing the PATH and transposing the PAIRS give different alignments"
+    );
+}
+
+/// **TS blocks: "Composition should align transitive pairs correctly" + the four
+/// ComposeSmideStatePaths blocks.**
+///
+/// ⛔ Composition is what `merge_branches` uses to join `(l,m)` and `(m,n)` into `(l,n)`, and what
+/// every realign uses to carry a path through an inserted node. The IDENTITY law is the one with
+/// teeth: composing with an identity alignment must be a no-op, and it is the case a composition that
+/// silently dropped unmatched positions would still pass... unless the other operand has gaps.
+#[test]
+fn composition_is_transitive_and_respects_identities() {
+    // x→y and y→z, with gaps on both sides.
+    let a_xy: Vec<[usize; 2]> = vec![[0, 0], [1, 1], [3, 2]]; // x2 unmatched
+    let a_yz: Vec<[usize; 2]> = vec![[0, 0], [1, 2], [2, 3]]; // z1 unmatched
+    let a_xz = compose_pairwise(&a_xy, &a_yz);
+    // x0→y0→z0, x1→y1→z2, x3→y2→z3.
+    assert_eq!(a_xz, vec![[0, 0], [1, 2], [3, 3]], "the composition is not transitive");
+
+    // IDENTITY on the left and on the right.
+    let id = |n: usize| -> Vec<[usize; 2]> { (0..n).map(|i| [i, i]).collect() };
+    assert_eq!(compose_pairwise(&id(4), &a_xy), a_xy, "left identity is not a no-op");
+    assert_eq!(compose_pairwise(&a_xy, &id(3)), a_xy, "right identity is not a no-op");
+
+    // ⛔ A pair survives the composition ONLY if its middle coordinate is matched on both sides —
+    //    so composing with a sparser alignment must DROP pairs, not invent them.
+    let sparse: Vec<[usize; 2]> = vec![[0, 0]];
+    assert_eq!(compose_pairwise(&a_xy, &sparse), vec![[0, 0]], "composition invented or kept a pair");
+    assert!(
+        compose_pairwise(&sparse, &a_yz).len() <= sparse.len(),
+        "composing with a sparser alignment grew the result"
+    );
+
+    // ASSOCIATIVE: (a∘b)∘c == a∘(b∘c).
+    let a_zw: Vec<[usize; 2]> = vec![[0, 1], [2, 2], [3, 5]];
+    let left = compose_pairwise(&compose_pairwise(&a_xy, &a_yz), &a_zw);
+    let right = compose_pairwise(&a_xy, &compose_pairwise(&a_yz, &a_zw));
+    assert_eq!(left, right, "composition is not associative");
+    // ⛔ NON-VACUITY: the triple composition must be non-empty, or associativity is a statement about
+    //    two empty vectors.
+    assert!(!left.is_empty(), "the triple composition is empty");
+
+    // --- State-path composition: X→Y ∘ Y→Z → X→Z ---
+    // Two pure-match paths compose to a pure-match path of the same length.
+    let m3 = vec![ST_S, ST_M, ST_M, ST_M, ST_E];
+    assert_eq!(compose_smide_state_paths(&m3, &m3), m3, "M∘M is not M");
+
+    // ★ THE INVARIANT THAT TIES THE TWO REPRESENTATIONS: composing paths must agree with composing
+    //   the pairwise alignments they denote. `merge_branches` relies on exactly this.
+    let p_xy = vec![ST_S, ST_M, ST_I, ST_M, ST_D, ST_M, ST_E];
+    let p_yz = vec![ST_S, ST_M, ST_M, ST_D, ST_M, ST_E];
+    let composed_path = compose_smide_state_paths(&p_xy, &p_yz);
+    let via_paths = state_path_to_pair_align(&composed_path);
+    let via_pairs = compose_pairwise(&state_path_to_pair_align(&p_xy), &state_path_to_pair_align(&p_yz));
+    assert_eq!(
+        via_paths, via_pairs,
+        "composing the PATHS and composing the PAIRS give different x→z alignments — the two \
+         representations have drifted apart"
+    );
+    // ⛔ NON-VACUITY: the fixture must have real indels on both sides, or the agreement is about two
+    //    identity maps.
+    assert!(p_xy.contains(&ST_I) && p_xy.contains(&ST_D), "p_xy has no indel");
+    assert!(p_yz.contains(&ST_D), "p_yz has no indel");
+    assert!(!via_paths.is_empty(), "the composed alignment is empty");
+}
+
 /// `log_history_root_pswm` single-node case (empty tree, root in seqs) is a one-hot
 /// per residue: `row[sym]=0`, else `−∞` — the leaf-after-DeleteBranch profile.
 #[test]
