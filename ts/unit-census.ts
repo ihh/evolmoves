@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 35,
+  ported: 36,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 35,
+  d13Ported: 36,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1664,7 +1664,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW #[cfg(test)] mod in rust/src/analysis/consensus_alignment.rs — ⛔ MEASURED: `grep -c \'#\\[test\\]\'` on that file is ZERO, yet it hosts decode_mea (:376), fsa_consensus_from_trace (:458) AND render_baliphy_map (:515), all three reachable from the shipped `consensus-alignment` subcommand (rust/src/bin/evolmoves/commands/consensus_alignment.rs:11). So the whole decoder has no unit coverage on the Rust side today, independent of retirement. The three assertions port cleanly and are all spec-faithfulness: a peaked trace (every sample agrees) must anneal to the agreed alignment with residue k of leaf 0 sharing a column with residue k of leaf 1; the output must be a VALID MSA on a DISAGREEING trace (each leaf\'s positions exactly [0..L-1] ascending — the property that fails if annealing double-places or drops a residue); and the decode must be deterministic for a fixed trace. Also pin columnReliabilities.length == consensus.length.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/tests/consensus_decode.rs::a_peaked_trace_anneals_to_the_agreed_alignment,a_disagreeing_trace_still_yields_a_valid_alignment,the_fsa_consensus_is_deterministic',
   },
   {
     suite: 'fsa-derivatives.test.ts',

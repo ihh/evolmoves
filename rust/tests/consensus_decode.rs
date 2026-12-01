@@ -299,3 +299,133 @@ fn a_peaked_posterior_is_decoded_exactly_and_at_full_reliability() {
         "tcs and sps scored identically ({tcs}) — the objective argument is being ignored"
     );
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/fsa-consensus.test.ts`.
+//
+// ✔ MEASURED 2026-12-01: `fsa_consensus_from_trace` has **ZERO test callers** — its only caller in the
+// whole tree is the production CLI (`commands/consensus_alignment.rs:114`). It is the `--method fsa`
+// half of `evolmoves consensus-alignment`: instead of the MEA column-DAG decode above, it runs FSA
+// SEQUENCE ANNEALING on the pairwise residue co-alignment marginals the trace implies.
+//
+// ⚠ **A MEASURED NON-BITE, recorded rather than left for a reader to assume coverage.** Replacing the
+// marginal normalisation `count / n_samples` with the raw COUNT leaves all three tests green: scaling
+// every marginal by the same constant does not reorder the greedy merge queue, and the counts stay
+// above `match_prob_threshold = 0.01` either way. ⇒ these tests pin the marginals' SHAPE — the
+// 1-indexed key, which DOES bite, failing all three — but not their SCALE.
+//
+// ⚠ The TS defaults are passed explicitly here (`gap_factor = 1.0`, `match_prob_threshold = 0.01`) —
+// the Rust signature takes them positionally where TypeScript has an options object with those
+// defaults, so a port that invented different values would be testing a configuration no user runs.
+// ✔ Confirmed against both sides: `ts/fsa-consensus.ts:68-69` and the CLI's `unwrap_or`.
+// ============================================================================
+
+/// The TS helper: the positions of `leaf` across the consensus, in column order.
+fn pos_per_leaf(res: &ConsensusResult, leaf: u32) -> Vec<usize> {
+    res.consensus
+        .iter()
+        .filter_map(|c| c.iter().find(|&&(n, _)| n == leaf).map(|&(_, p)| p))
+        .collect()
+}
+
+fn fsa(samples: &[Vec<Column>], seq_lengths: &[usize]) -> ConsensusResult {
+    evolmoves::analysis::consensus_alignment::fsa_consensus_from_trace(samples, seq_lengths, 1.0, 0.01)
+}
+
+/// **TS block: "peaked 2-seq trace (all samples agree) anneals to the aligned consensus".**
+///
+/// ⛔ With every marginal at P = 1 the annealer has no ambiguity to resolve, so residue `k` of leaf 0
+/// must share a column with residue `k` of leaf 1. A mis-indexed marginal (the 1-indexed/0-indexed
+/// boundary the Rust doc warns about) would still produce a VALID MSA — just the wrong one — so the
+/// pairing check is what separates the two.
+#[test]
+fn a_peaked_trace_anneals_to_the_agreed_alignment() {
+    let aligned: Vec<Column> = (0..3).map(|j| vec![(0u32, j), (1u32, j)]).collect();
+    let samples = vec![aligned.clone(), aligned.clone(), aligned];
+    let res = fsa(&samples, &[3, 3]);
+
+    assert_eq!(pos_per_leaf(&res, 0), vec![0, 1, 2], "leaf 0 is not placed once, ascending");
+    assert_eq!(pos_per_leaf(&res, 1), vec![0, 1, 2], "leaf 1 is not placed once, ascending");
+    for k in 0..3usize {
+        let c = res
+            .consensus
+            .iter()
+            .find(|c| c.iter().any(|&(n, p)| n == 0 && p == k))
+            .unwrap_or_else(|| panic!("leaf 0 residue {k} is in no column"));
+        assert_eq!(
+            c.iter().find(|&&(n, _)| n == 1).map(|&(_, p)| p),
+            Some(k),
+            "residue {k} of leaf 0 did not anneal onto residue {k} of leaf 1 under P=1 marginals"
+        );
+    }
+    assert_eq!(res.column_reliabilities.len(), res.consensus.len());
+    // ⛔ NON-VACUITY: a 3-column answer is the only right one here, and an annealer that merged
+    //    nothing would give 6 singleton columns.
+    assert_eq!(res.consensus.len(), 3, "the peaked trace did not anneal to 3 columns");
+}
+
+/// **TS block: "output is a valid MSA on a mixed (disagreeing) trace".**
+///
+/// Three mutually inconsistent alignments of the same four sequences: fully aligned, fully
+/// unaligned, and aligned in two disjoint pairs. ⛔ The annealer must still place every residue
+/// exactly once in ascending order — the property that makes its output an ALIGNMENT at all, and the
+/// one a greedy merge can break when the marginals conflict.
+#[test]
+fn a_disagreeing_trace_still_yields_a_valid_alignment() {
+    let (n, l) = (4usize, 5usize);
+    let s1: Vec<Column> = (0..l).map(|j| (0..n).map(|i| (i as u32, j)).collect()).collect();
+    let s2: Vec<Column> = (0..n).flat_map(|i| (0..l).map(move |j| vec![(i as u32, j)])).collect();
+    let s3: Vec<Column> = (0..l)
+        .map(|j| vec![(0u32, j), (1u32, j)])
+        .chain((0..l).map(|j| vec![(2u32, j), (3u32, j)]))
+        .collect();
+    let res = fsa(&[s1, s2, s3], &vec![l; n]);
+
+    for i in 0..n {
+        assert_eq!(
+            pos_per_leaf(&res, i as u32),
+            (0..l).collect::<Vec<_>>(),
+            "leaf {i} is not placed once each, ascending"
+        );
+    }
+    // ⛔ NON-VACUITY on the FIXTURE: the three samples must genuinely disagree, or this is the peaked
+    //    case again. The fully-unaligned sample alone has 20 columns against the aligned one's 5.
+    assert_eq!(res.column_reliabilities.len(), res.consensus.len());
+    assert!(
+        res.consensus.len() >= l,
+        "only {} columns for {l} positions — residues were lost",
+        res.consensus.len()
+    );
+}
+
+/// **TS block: "deterministic (same trace → identical consensus)".**
+///
+/// ⛔ The annealer is a greedy merge over a candidate-pair queue, so a tie broken by hash order would
+/// make the published consensus differ run to run on the same trace
+/// ([[canonical-enumeration-ledger-reproducibility]]). The Rust doc claims the lookup is
+/// "iteration-order-robust"; this is the check of that claim.
+#[test]
+fn the_fsa_consensus_is_deterministic() {
+    let m: Vec<Column> = vec![vec![(0u32, 0), (1u32, 0)], vec![(0u32, 1)], vec![(1u32, 1)]];
+    let key = |r: &ConsensusResult| -> String {
+        r.consensus
+            .iter()
+            .map(|c| {
+                let mut e: Vec<(u32, usize)> = c.clone();
+                e.sort_unstable();
+                e.iter().map(|(n, p)| format!("{n}:{p}")).collect::<Vec<_>>().join("|")
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let a = fsa(&[m.clone(), m.clone()], &[2, 2]);
+    let b = fsa(&[m.clone(), m.clone()], &[2, 2]);
+    assert_eq!(key(&a), key(&b), "two identical traces gave different consensus alignments");
+    for (i, (x, y)) in a.column_reliabilities.iter().zip(b.column_reliabilities.iter()).enumerate() {
+        assert_eq!(x.to_bits(), y.to_bits(), "reliability {i} differs: {x} vs {y}");
+    }
+    // ⛔ NON-VACUITY: a decoder returning nothing is trivially deterministic.
+    assert!(!a.consensus.is_empty(), "the consensus is empty");
+    assert_eq!(pos_per_leaf(&a, 0), vec![0, 1]);
+    assert_eq!(pos_per_leaf(&a, 1), vec![0, 1]);
+}
