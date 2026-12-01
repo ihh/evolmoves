@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 43,
+  ported: 45,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 43,
+  d13Ported: 45,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2554,7 +2554,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in rust/src/engine/history.rs (ZERO test modules today) for the `build_msa` / `build_msa_columns` column pins (:317/:328) and the empty-input reduction; the no-alphabet-char row filter → io/mod.rs\'s EXISTING test module. ⚠ GetPair/AlignedPos/ColumnNodes/ColumnResidues have NO named Rust peers — the Rust peel consumes `Vec<Vec<(Node, usize)>>` columns directly — so their transpose-symmetry / inverse-pair invariants must be re-expressed over the column representation, not translated. ⚠ The FOUR `isValidNodeNameMap` cells are DROPPED-BECAUSE UNREPRESENTABLE in the engine path: Rust carries `node_names: Vec<String>` indexed BY node id (io/mod.rs:54), so a forward/reverse disagreement cannot exist. (A bidirectional `NodeNameMaps{node_to_name,name_to_node}` does exist, but only in fsa/bionj.rs:25 — a consistency test there is the surviving sliver if wanted.)',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/engine/tests.rs::build_msa_columns_places_every_residue_exactly_once_in_order,get_pair_and_aligned_pos_read_the_columns_they_are_given',
   },
   {
     suite: 'multichain-mcmc.test.ts',
@@ -3982,7 +3983,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-1. Two homes: (a) rust/src/tree.rs::tests — extend the existing `pack_canonical` / `degree_basic` with the Children/Parent (via `Directed.children`/`.parent`), Anc/Desc and postorder pins (`postorder` on the 5-node chain must give [2,5,4,3,1] — Rust pins no postorder ORDER anywhere today, only that it is a valid one); (b) rust/src/io…',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/tree.rs::anc_and_desc_name_the_two_ends_of_a_branch_and_are_root_relative,directed_topology_orders_children_by_node_id_not_by_set_iteration,pack_canonical,degree_basic',
   },
   {
     suite: 'unit-census.test.ts',

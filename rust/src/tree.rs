@@ -166,6 +166,59 @@ mod tests {
         assert_eq!(degree(0, &t), 1);
     }
 
+    /// ★★ **W12 port of `ts/__tests__/tree.test.ts`'s "Anc and Desc of branch" block.**
+    ///
+    /// ✔ MEASURED 2026-12-01: `anc` and `desc` have **ZERO test callers** — sixteen production call
+    /// sites across `state.rs`, `mixdom.rs`, `topology/regraft.rs`, `align/kernels.rs` and
+    /// `history.rs`, and no test anywhere.
+    ///
+    /// ⛔ They decide which END of a branch is the parent, which is what every pairwise alignment is
+    /// ORIENTED by. Getting one backwards does not crash: it produces an alignment read in the wrong
+    /// direction, i.e. every insert scored as a delete.
+    #[test]
+    fn anc_and_desc_name_the_two_ends_of_a_branch_and_are_root_relative() {
+        // ((0,1)4, (2,3)5)6 — root 6.
+        let mut t = Tree::default();
+        for (a, b) in [(0u32, 4u32), (1, 4), (2, 5), (3, 5), (4, 6), (5, 6)] {
+            t.insert(make_branch_key(a, b));
+        }
+        let dir = directed_topology(&t, 6);
+
+        // Every branch: anc is the PARENT of desc, and the two together are the branch's endpoints.
+        let mut keys: Vec<BranchKey> = t.iter().copied().collect();
+        keys.sort_unstable();
+        for bk in keys {
+            let (i, j) = parse_branch(bk);
+            let (a, d) = (anc(i, j, &dir), desc(i, j, &dir));
+            assert_ne!(a, d, "branch ({i},{j}): anc and desc are the same node");
+            assert!(
+                (a == i && d == j) || (a == j && d == i),
+                "branch ({i},{j}): anc/desc ({a},{d}) are not its endpoints"
+            );
+            assert_eq!(dir.parent.get(&d), Some(&a), "branch ({i},{j}): anc {a} is not the parent of {d}");
+            // ⛔ ARGUMENT-ORDER INVARIANT: the answer must not depend on which way the caller passes
+            //    the endpoints — every call site packs a canonical BranchKey and unpacks it in
+            //    (lo, hi) order, but the helpers also take raw pairs.
+            assert_eq!(anc(j, i, &dir), a, "branch ({i},{j}): anc depends on argument order");
+            assert_eq!(desc(j, i, &dir), d, "branch ({i},{j}): desc depends on argument order");
+        }
+
+        // ★ ROOT-RELATIVE: re-rooting must FLIP the orientation of the branches on the path to the
+        //   new root. This is the property that makes `anc`/`desc` meaningless without a `Directed`,
+        //   and it is why they take one.
+        let dir2 = directed_topology(&t, 0);
+        assert_eq!(anc(4, 6, &dir), 6, "under root 6, node 6 is the ancestor of 4");
+        assert_eq!(anc(4, 6, &dir2), 4, "under root 0, the (4,6) orientation did not flip");
+        assert_eq!(desc(4, 6, &dir2), 6, "under root 0, node 6 is not the descendant of 4");
+        // ⛔ NON-VACUITY: at least one branch must be UNAFFECTED by the re-rooting, or "root-relative"
+        //    is indistinguishable from "reversed".
+        let unchanged = [(2u32, 5u32), (3, 5)]
+            .iter()
+            .filter(|&&(i, j)| anc(i, j, &dir) == anc(i, j, &dir2))
+            .count();
+        assert!(unchanged > 0, "every branch flipped — the re-rooting is a global reversal, not a re-root");
+    }
+
     /// ★★ **W12 port of `felsenstein-order-invariance.test.ts` (issue #65 / task #12) — the pin that
     /// fix shipped without.**
     ///

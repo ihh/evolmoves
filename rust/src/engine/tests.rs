@@ -424,6 +424,111 @@ fn state_path_to_pair_align_roundtrips() {
 }
 
 // ============================================================================
+// ★★ W12 port of `ts/__tests__/msa.test.ts`'s accessor blocks.
+//
+// ✔ MEASURED 2026-12-01: `build_msa_columns`, `get_pair`, `aligned_pos`, `col_has` and `col_get` each
+// have **ZERO test callers**. `build_msa` has three, but all use it as fixture SETUP for something
+// else — no test anywhere asserts the MSA it produces.
+//
+// ⛔ `build_msa` is the function that turns a history's per-branch pairwise alignments into COLUMNS —
+// the representation every likelihood, every readout and every consensus consumes. A column set that
+// was subtly wrong (a residue in two columns, a missing node, columns out of order) would score, write
+// and report without complaint.
+// ============================================================================
+
+/// **TS blocks: `BuildMSA` on ungapped input, and on empty input.**
+#[test]
+fn build_msa_columns_places_every_residue_exactly_once_in_order() {
+    let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+    let d = HistoryData {
+        edges: vec![[0, 2], [1, 2]],
+        branch_length: vec![(0, 2, 0.3), (1, 2, 0.4)],
+        seq_len: vec![(0, 4), (1, 4), (2, 4)],
+        seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![0, 1, 2, 3])],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 2, pairs: ung.clone() },
+            PairwiseData { lo: 1, hi: 2, pairs: ung },
+        ],
+    };
+    let msa = build_msa_columns(&d);
+    // Fully ungapped ⇒ one column per position, each holding all three nodes.
+    assert_eq!(msa.len(), 4, "an ungapped 4-position alignment gave {} columns", msa.len());
+    for (c, col) in msa.iter().enumerate() {
+        let mut nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        nodes.sort_unstable();
+        assert_eq!(nodes, vec![0, 1, 2], "column {c} does not hold all three nodes: {col:?}");
+        for &(n, p) in col {
+            assert_eq!(p, c, "node {n} is at position {p} in column {c}");
+        }
+    }
+
+    // ⛔ Every residue of every node appears EXACTLY once, in increasing order — the property that
+    //    makes the output an alignment rather than a bag of columns.
+    for node in 0u32..3 {
+        let positions: Vec<usize> =
+            msa.iter().filter_map(|c| c.iter().find(|&&(n, _)| n == node).map(|&(_, p)| p)).collect();
+        assert_eq!(positions, vec![0, 1, 2, 3], "node {node}'s positions are {positions:?}");
+    }
+
+    // **TS block: empty input ⇒ empty MSA.**
+    let empty = HistoryData {
+        edges: vec![],
+        branch_length: vec![],
+        seq_len: vec![],
+        seqs: vec![],
+        pairwise: vec![],
+    };
+    assert!(build_msa_columns(&empty).is_empty(), "an empty history produced columns");
+}
+
+/// **TS blocks: `GetPair`, `AlignedPos`, and the missing-column cases.**
+///
+/// ⚠ A GAPPED fixture, deliberately: with every node in every column, `get_pair` returns the identity
+/// for any pair and `aligned_pos` can never return `None` — the two branches that matter are both
+/// unreachable.
+#[test]
+fn get_pair_and_aligned_pos_read_the_columns_they_are_given() {
+    // Three nodes; node 1 is absent from column 2 (a gap on its branch).
+    let msa: Vec<Vec<(Node, usize)>> = vec![
+        vec![(0, 0), (1, 0), (2, 0)],
+        vec![(0, 1), (1, 1), (2, 1)],
+        vec![(0, 2), (2, 2)], // node 1 missing
+        vec![(0, 3), (1, 2), (2, 3)],
+    ];
+
+    // GetPair(0, 1): only the columns holding BOTH.
+    let p01 = get_pair(&msa, 0, 1);
+    assert_eq!(p01, vec![[0, 0], [1, 1], [3, 2]], "get_pair(0,1) = {p01:?}");
+    // …and it is ORIENTED: get_pair(1, 0) is the transpose.
+    let p10 = get_pair(&msa, 1, 0);
+    let mut want: Vec<[usize; 2]> = p01.iter().map(|&[a, b]| [b, a]).collect();
+    want.sort_unstable();
+    let mut got = p10.clone();
+    got.sort_unstable();
+    assert_eq!(got, want, "get_pair(1,0) is not the transpose of get_pair(0,1)");
+    // A pair with no shared column is EMPTY, not a panic and not an identity.
+    assert!(get_pair(&msa, 0, 99).is_empty(), "get_pair with an absent node invented pairs");
+
+    // AlignedPos: node 0 at position 3 sits with node 1 at position 2.
+    assert_eq!(aligned_pos(&msa, 0, 1, 3), Some(2));
+    assert_eq!(aligned_pos(&msa, 0, 2, 2), Some(2));
+    // ⛔ The MISSING case — node 0 at position 2 is in a column node 1 is absent from.
+    assert_eq!(aligned_pos(&msa, 0, 1, 2), None, "aligned_pos found node 1 in a column it is absent from");
+    assert_eq!(aligned_pos(&msa, 0, 1, 99), None, "aligned_pos resolved a position that does not exist");
+
+    // col_has / col_get on the gapped column.
+    assert!(col_has(&msa[2], 0) && col_has(&msa[2], 2));
+    assert!(!col_has(&msa[2], 1), "col_has found node 1 in the gapped column");
+    assert_eq!(col_get(&msa[2], 2), Some(2));
+    assert_eq!(col_get(&msa[2], 1), None);
+
+    // ⛔ NON-VACUITY: the fixture must actually be gapped, or the None branches above are unreachable
+    //    and this test asserts only the easy half.
+    let n_gapped = msa.iter().filter(|c| c.len() < 3).count();
+    assert_eq!(n_gapped, 1, "the fixture has {n_gapped} gapped columns, not 1");
+}
+
+// ============================================================================
 // ★★ W12 port of the ALGEBRA blocks of `ts/__tests__/pairalign.test.ts` and
 // `ts/__tests__/smide.test.ts` (ComposeSmideStatePaths / TransposeSmideStatePath).
 //
