@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 16,
+  ported: 17,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 16,
+  d13Ported: 17,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3590,7 +3590,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⚠ MEASURED 2026-11-30 — PARTIAL (the row is accurate: the prior block is done, the OPERATOR block is not). ✔ grep indel_axis_step returns exactly TWO hits — the definition (target.rs:460) and its one caller (state.rs:2953) — so there is NO direct unit test, and the three exact Jacobians plus the held-coordinate invariants (mu,r held / r held / lambda,mu held) are unasserted per-axis. ⚠ The numerics/math.rs kappa tests cover the HR FUNCTION in isolation, not that arm 2 holds mu and r, and not arms 3-4 at all. ⚠ The row UNDERSTATES by two: the lambda=mu BOUNDARY (kappa=1) and r<0 members of the support test are also missing (Rust tests only kappa=1.2 and r=1.5, both strictly outside). ORIGINAL ROUTING: `rust/src/engine/tests.rs` — and this row is the cheapest in the batch because HALF OF IT IS ALREADY DONE: `log_indel_rates_prior_matches_closed_form`:459 already pins `log h − hλ + log λ − 2 log μ`, the −∞ support cases (κ∉(0,κ_max), r>1) and `None ⇒ 0`, i.e. the suite\'s entire \'prior log-density\' describe plus more (Rust additionally pins the `--indel-kappa-max` extension TS has no counterpart for). What is NOT ported is the OPERATOR-JACOBIAN describe: three cargo tests driving arms indelKappaSlide(2)/indelRateScale(3)/indelRSlide(4) in `engine/state.rs`, each asserting the two held coordinates plus the exact Jacobian (logit-κ, s², logit-r), and the sampleInitial validity/λ≥μ-throw cases.',
     size: 'S',
     blockers: 'nothing. The `tkf92ParamsFromState` indel-fold describe is also already covered — Rust threads λ/μ/r as resident scalars rather than through a slot fold, so \'no slot ⇒ base params by identity\' has no Rust analogue and should be dropped rather than simulated.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/tests.rs::the_three_indel_axes_hold_their_own_coordinates_and_carry_exact_jacobians,log_indel_rates_prior_matches_closed_form',
   },
   {
     suite: 'substmodels-invariable.test.ts',

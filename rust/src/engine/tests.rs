@@ -470,6 +470,46 @@ fn log_indel_rates_prior_matches_closed_form() {
     assert!((log_indel_rates_prior(kl, km, r, Some((h, 0.9)))
         - (h.dln() - h * kl + kl.dln() - 2.0 * km.dln() - 0.9_f64.dln())).abs() < 1e-15);
     assert_eq!(log_indel_rates_prior(kl, km, r, Some((h, 0.75))), f64::NEG_INFINITY); // κ≈0.8 ≥ 0.75
+
+    // ★★ W12: the two support members the cases above miss, both BOUNDARIES rather than interiors.
+    //
+    // ⚠ Everything tested so far is strictly OUTSIDE support (κ=1.2, r=1.5). A guard written `>` where
+    //    it should be `>=` — or `<` where it should be `<=` — passes every one of them and fails only
+    //    exactly AT the boundary. These are the two places that can happen.
+    //
+    // ⛔ κ = 1 (λ = μ) is the one that matters in practice: at κ = 1 the TKF92 equilibrium length
+    //    diverges, so an accepted λ = μ is not a slightly-wrong model but an unnormalisable one.
+    assert_eq!(
+        log_indel_rates_prior(0.10, 0.10, r, Some((h, 1.0))),
+        f64::NEG_INFINITY,
+        "kappa EXACTLY 1 (lambda == mu) must be out of support, not merely kappa > 1"
+    );
+    // r at and below 0 — the other side of the probability interval from the r > 1 case above.
+    //
+    // ⚠⚠ **r = 0.0 EXACTLY is the load-bearing one, and my first version omitted it** — it asserted
+    //    only `r = -0.1`, which is strictly outside and therefore rejected by `r > 0.0` and `r >= 0.0`
+    //    alike. ✔ Measured: relaxing the guard to `r >= 0.0` left that assertion GREEN. Testing a
+    //    point strictly outside a boundary does not test the boundary — the same mistake this block
+    //    was added to fix, made one level down.
+    assert_eq!(
+        log_indel_rates_prior(lam, mu, 0.0, Some((h, 1.0))),
+        f64::NEG_INFINITY,
+        "r EXACTLY 0 must be out of support (r=0 is TKF91, not a TKF92 fragment model)"
+    );
+    assert_eq!(
+        log_indel_rates_prior(lam, mu, -0.1, Some((h, 1.0))),
+        f64::NEG_INFINITY,
+        "a NEGATIVE fragment-extension probability must be out of support"
+    );
+    assert_eq!(
+        log_indel_rates_prior(lam, mu, 1.0, Some((h, 1.0))),
+        f64::NEG_INFINITY,
+        "r EXACTLY 1 must be out of support (an infinitely extending fragment)"
+    );
+    // ⛔ NON-VACUITY for both: the adjacent INTERIOR points must still be IN support, or these two
+    //    assertions would be satisfied by a guard that rejects everything near the edge.
+    assert!(log_indel_rates_prior(0.0999, 0.10, r, Some((h, 1.0))).is_finite(), "kappa just under 1");
+    assert!(log_indel_rates_prior(lam, mu, 1e-6, Some((h, 1.0))).is_finite(), "r just above 0");
 }
 
 /// `log_bl_prior` matches the closed form `Σ_b [ln(rate) − rate·ℓ_b]` and rejects
@@ -993,6 +1033,104 @@ fn epiinf_master_eq_reductions() {
     assert_eq!(epiinf_log_density(re, delta, 0.0, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
     assert_eq!(epiinf_log_density(re, delta, 1.0, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
     assert_eq!(epiinf_log_density(re, -1.0, s, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
+}
+
+/// ★★ **W12 port of `ts/__tests__/substmodels-indel-rates.test.ts` — the three per-axis Jacobians.**
+///
+/// ⛔ ✔ MEASURED: `indel_axis_step` had exactly TWO references in the whole repo — its definition
+/// (`engine/target.rs`) and its one caller (`engine/state.rs`). No direct unit test. The chain-level
+/// `engine_indel_move_runs_natively` asserts that all three axes fire and that the final triple is
+/// still in support; it asserts **nothing** about the Jacobians and nothing about which coordinates
+/// each axis HOLDS.
+///
+/// ⚠ `numerics::math`'s κ tests cover the HR FUNCTION in isolation. They do not cover that axis 2
+/// holds μ and r, and they do not touch axes 3 or 4 at all.
+///
+/// Each axis has a different held set and a different exact Jacobian, so a copy-paste between arms
+/// would be invisible to any test that only checks "the parameters moved":
+///
+/// | axis | moves | HOLDS | log-HR |
+/// |---|---|---|---|
+/// | 2 `indelKappaSlide` | κ = λ/μ, via λ | **μ and r exactly** | the logit-κ Jacobian |
+/// | 3 `indelRateScale` | λ and μ by the SAME factor | **r, and κ = λ/μ** | `2·log s` |
+/// | 4 `indelRSlide` | r | **λ and μ exactly** | the logit-r Jacobian |
+#[test]
+fn the_three_indel_axes_hold_their_own_coordinates_and_carry_exact_jacobians() {
+    use crate::engine::target::indel_axis_step;
+
+    let (lam, mu, r) = (0.01f64, 0.011f64, 0.4f64);
+    let sigma = 0.3f64;
+    let logit = |x: f64| (x / (1.0 - x)).ln();
+    let expit = |y: f64| 1.0 / (1.0 + (-y).exp());
+
+    for &z in &[-2.1f64, -0.7, 0.0, 0.45, 1.9] {
+        // ── AXIS 2: the κ slide. μ and r must be EXACTLY untouched (bit-equal, not merely close:
+        //    they are copied, so anything else is a real change).
+        let (p2, hr2) = indel_axis_step(2, lam, mu, r, z, sigma);
+        assert_eq!(p2[1].to_bits(), mu.to_bits(), "z={z}: kappa slide must hold mu EXACTLY");
+        assert_eq!(p2[2].to_bits(), r.to_bits(), "z={z}: kappa slide must hold r EXACTLY");
+        let kappa_new = p2[0] / p2[1];
+        let want_kappa = expit(logit(lam / mu) + sigma * z);
+        assert!(
+            (kappa_new - want_kappa).abs() < 1e-12,
+            "z={z}: kappa moved to {kappa_new}, expected {want_kappa}"
+        );
+        // ⛔ λ′ < μ is the SUPPORT condition (κ < 1); the logit parameterisation makes it structural,
+        //    and this is what makes the slide proposable at all.
+        assert!(p2[0] < p2[1], "z={z}: kappa slide produced lambda >= mu ({} vs {})", p2[0], p2[1]);
+        // The Jacobian: d(logit κ) ⇒ log[κ′(1−κ′) / (κ(1−κ))].
+        let k0 = lam / mu;
+        let want_hr2 = ((kappa_new * (1.0 - kappa_new)) / (k0 * (1.0 - k0))).ln();
+        assert!(
+            (hr2 - want_hr2).abs() < 1e-9,
+            "z={z}: kappa logHR {hr2} vs the logit Jacobian {want_hr2}"
+        );
+
+        // ── AXIS 3: the rate scale. r held EXACTLY, and κ PRESERVED — both rates move by one factor.
+        let (p3, hr3) = indel_axis_step(3, lam, mu, r, z, sigma);
+        assert_eq!(p3[2].to_bits(), r.to_bits(), "z={z}: rate scale must hold r EXACTLY");
+        let s = (sigma * z).exp();
+        assert!((p3[0] - lam * s).abs() < 1e-15, "z={z}: lambda scaled wrongly");
+        assert!((p3[1] - mu * s).abs() < 1e-15, "z={z}: mu scaled wrongly");
+        // ⛔ κ-PRESERVATION is the point of this axis: it moves the indel TIMESCALE without moving the
+        //    insertion/deletion balance. Scaling only one rate would still "move the parameters".
+        assert!(
+            ((p3[0] / p3[1]) - (lam / mu)).abs() < 1e-12,
+            "z={z}: the rate scale changed kappa ({} vs {})",
+            p3[0] / p3[1],
+            lam / mu
+        );
+        assert!((hr3 - 2.0 * s.ln()).abs() < 1e-12, "z={z}: rate-scale logHR {hr3} vs 2*log(s)");
+
+        // ── AXIS 4: the r slide. λ and μ held EXACTLY; r stays a probability.
+        let (p4, hr4) = indel_axis_step(4, lam, mu, r, z, sigma);
+        assert_eq!(p4[0].to_bits(), lam.to_bits(), "z={z}: r slide must hold lambda EXACTLY");
+        assert_eq!(p4[1].to_bits(), mu.to_bits(), "z={z}: r slide must hold mu EXACTLY");
+        let rn = p4[2];
+        assert!(rn > 0.0 && rn < 1.0, "z={z}: r left (0,1): {rn}");
+        assert!((rn - expit(logit(r) + sigma * z)).abs() < 1e-12, "z={z}: r moved wrongly");
+        let want_hr4 = ((rn * (1.0 - rn)) / (r * (1.0 - r))).ln();
+        assert!((hr4 - want_hr4).abs() < 1e-12, "z={z}: r logHR {hr4} vs {want_hr4}");
+    }
+
+    // ⛔ NON-VACUITY: at z = 0 every axis is the IDENTITY with logHR exactly 0. Without this the loop
+    //    above could be satisfied by an implementation that ignored z, since each assertion compares
+    //    against a formula also evaluated at that z.
+    for axis in [2u8, 3, 4] {
+        let (p, hr) = indel_axis_step(axis, lam, mu, r, 0.0, sigma);
+        assert_eq!(hr, 0.0, "axis {axis}: an identity proposal must have EXACTLY zero logHR");
+        for (k, (got, want)) in p.iter().zip([lam, mu, r]).enumerate() {
+            assert!((got - want).abs() < 1e-15, "axis {axis}: coordinate {k} moved at z=0");
+        }
+    }
+    // …and a nonzero z must actually MOVE each axis, or "holds its coordinates" is trivially true.
+    for axis in [2u8, 3, 4] {
+        let (p, _) = indel_axis_step(axis, lam, mu, r, 1.5, sigma);
+        assert!(
+            (p[0] - lam).abs() > 1e-9 || (p[1] - mu).abs() > 1e-9 || (p[2] - r).abs() > 1e-9,
+            "axis {axis}: nothing moved at z=1.5"
+        );
+    }
 }
 
 /// ★★ **W12 port of `ts/__tests__/timetree-topology.test.ts` — the WIDTHS and the EMPTY-SET case.**
