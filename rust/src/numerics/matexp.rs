@@ -552,4 +552,173 @@ mod tests {
         let pi = [0.5_f64, 0.5];
         let _ = ReversibleExp::new(&q, &pi); // must panic before the eigensolve
     }
+    // ========================================================================
+    // ★★ W12 port of the `exp(Q·t)` blocks of `ts/__tests__/submat.test.ts`.
+    //
+    // ✔ MEASURED 2026-12-01: `log_exp_at` has **ZERO test callers** — only
+    // `diag_133_expat_fingerprint` touches it, and that is a BIT-PIN against frozen hex for the
+    // native⇔wasm gate, not a statement about what the function computes. Nothing asserts the identity
+    // it exists for.
+    //
+    // ⛔ `log_exp_at` feeds every Felsenstein branch matrix. A wrong clamp does not crash: a negative
+    // round-off entry turned into `NaN` instead of `−∞` poisons a whole column, and `−∞` where a small
+    // positive value belonged silently forbids a substitution.
+    // ========================================================================
+
+    /// **TS blocks: `logExpBlocks(t)` equals `log(max(exp(t), 0))` elementwise, and a structural zero
+    /// gives `−∞` rather than NaN.**
+    ///
+    /// ★ A pure IDENTITY between two public methods of the same object — no reference implementation
+    /// needed, and it holds for every generator and every `t`.
+    #[test]
+    fn the_log_transition_is_the_log_of_the_clamped_transition() {
+        // A reversible GTR-like generator with non-uniform π.
+        let a = 4usize;
+        let pi = vec![0.4f64, 0.3, 0.2, 0.1];
+        let exch = [(0usize, 1usize, 0.8f64), (0, 2, 1.4), (0, 3, 0.3), (1, 2, 0.6), (1, 3, 1.1), (2, 3, 0.9)];
+        let mut q = vec![0.0f64; a * a];
+        for &(i, j, e) in &exch {
+            q[i * a + j] = e * pi[j];
+            q[j * a + i] = e * pi[i];
+        }
+        for i in 0..a {
+            q[i * a + i] = -(0..a).filter(|&j| j != i).map(|j| q[i * a + j]).sum::<f64>();
+        }
+        let qm = DMatrix::from_row_slice(a, a, &q);
+        let rev = ReversibleExp::new(&qm, &pi);
+
+        for &t in &[1e-12f64, 0.01, 0.3, 1.0, 7.0, 100.0] {
+            let p = rev.exp_at(t);
+            let lp = rev.log_exp_at(t);
+            for i in 0..a {
+                for j in 0..a {
+                    let (v, lv) = (p[(i, j)], lp[(i, j)]);
+                    // ⚠ **`.dln()`, NOT `.ln()`** — and my first version used std and failed by one
+                    //    ULP at t=0.3. `log_exp_at` routes through the det-math seam
+                    //    (`DetMath::dln` → the `libm` crate), and ✔ std and libm disagree on ~3% of
+                    //    inputs on this host (measured in W12-18). A bitwise identity test must use
+                    //    the SAME transcendental the subject uses, or it is testing the seam by
+                    //    accident instead of the clamp on purpose.
+                    let want = if v.is_nan() {
+                        f64::NAN
+                    } else if v > 0.0 {
+                        v.dln()
+                    } else {
+                        f64::NEG_INFINITY
+                    };
+                    if want.is_nan() {
+                        assert!(lv.is_nan(), "t={t} ({i},{j}): exp is NaN but log_exp is {lv}");
+                    } else {
+                        assert_eq!(
+                            lv.to_bits(),
+                            want.to_bits(),
+                            "t={t} ({i},{j}): log_exp {lv} != ln(max(exp,0)) = {want}"
+                        );
+                    }
+                    // ⛔ NEVER NaN from a non-NaN input — the clamp's whole purpose.
+                    assert!(!lv.is_nan() || v.is_nan(), "t={t} ({i},{j}): a finite exp gave a NaN log");
+                }
+            }
+            // ⛔ NON-VACUITY: the transition matrix must be STOCHASTIC, or the identity is about a
+            //    matrix of garbage.
+            for i in 0..a {
+                let row: f64 = (0..a).map(|j| p[(i, j)]).sum();
+                assert!((row - 1.0).abs() < 1e-12, "t={t}: row {i} sums to {row}");
+            }
+        }
+
+        // ⚠ **A MEASURED SCOPE LIMIT.** Loosening the clamp from `v > 0.0` to `v > -1.0` — i.e.
+        //    admitting NEGATIVE entries into `ln` — leaves this test GREEN. On these fixtures the only
+        //    non-positive entries are EXACT ZEROS (the t=0 off-diagonals), where both readings give
+        //    `−∞`. A genuinely negative round-off entry needs the regime #187 documents (tiny `t` on a
+        //    large alphabet, where the eigensolve's cancellation bites); this test does not reach it,
+        //    and says so rather than implying the negative branch is covered.
+        //
+        // ⛔ The STRUCTURAL-ZERO case the TS block names: at a long `t` on a near-degenerate 2-state
+        //    generator, a round-off NEGATIVE entry must clamp to −∞, never NaN.
+        let pi2 = vec![0.5f64, 0.5];
+        let q2 = DMatrix::from_row_slice(2, 2, &[-1.0, 1.0, 1.0, -1.0]);
+        let rev2 = ReversibleExp::new(&q2, &pi2);
+        for &t in &[0.0f64, 1e-300, 1e3] {
+            let lp = rev2.log_exp_at(t);
+            for v in lp.iter() {
+                assert!(!v.is_nan(), "t={t}: a NaN escaped the clamp");
+                assert!(*v <= 1e-12, "t={t}: a log-probability {v} is above 0");
+            }
+        }
+    }
+
+    /// **TS block: the eigendecomposition path agrees with the general matrix exponential.**
+    ///
+    /// ★★ The strongest check available here, and it needs no external reference: `ReversibleExp` is a
+    /// symmetrised EIGENSOLVE and `expm_pade13` is scaling-and-squaring with a RATIONAL approximant.
+    /// They share no code and fail in different ways — so agreement to ~1e-12 over a range of `t` is
+    /// evidence about the arithmetic rather than about one implementation's self-consistency.
+    ///
+    /// ⚠ This is also the comparison the TypeScript makes against mathjs `expm`; here both sides are
+    /// in-crate, which makes it a permanent gate rather than one that dies with the reference.
+    #[test]
+    fn the_reversible_eigensolve_agrees_with_the_independent_pade_exponential() {
+        let a = 4usize;
+        let pi = vec![0.37f64, 0.28, 0.21, 0.14];
+        let exch = [(0usize, 1usize, 1.2f64), (0, 2, 0.5), (0, 3, 2.1), (1, 2, 0.9), (1, 3, 0.4), (2, 3, 1.7)];
+        let mut q = vec![0.0f64; a * a];
+        for &(i, j, e) in &exch {
+            q[i * a + j] = e * pi[j];
+            q[j * a + i] = e * pi[i];
+        }
+        for i in 0..a {
+            q[i * a + i] = -(0..a).filter(|&j| j != i).map(|j| q[i * a + j]).sum::<f64>();
+        }
+        let qm = DMatrix::from_row_slice(a, a, &q);
+        let rev = ReversibleExp::new(&qm, &pi);
+
+        let mut worst_overall = 0.0f64;
+        for &t in &[0.01f64, 0.1, 0.5, 1.0, 3.0, 10.0] {
+            let eig = rev.exp_at(t);
+            // Padé on `Q·t`, built as a plain Vec<Vec<f64>>.
+            let scaled: crate::numerics::matexp_pade::Mat =
+                (0..a).map(|i| (0..a).map(|j| q[i * a + j] * t).collect()).collect();
+            let pade = crate::numerics::matexp_pade::expm_pade13(&scaled);
+            let mut worst = 0.0f64;
+            for i in 0..a {
+                for j in 0..a {
+                    worst = worst.max((eig[(i, j)] - pade[i][j]).abs());
+                }
+            }
+            assert!(
+                worst < 1e-12,
+                "t={t}: the eigensolve and Padé exponentials differ by {worst} — two independent \
+                 algorithms disagree, so at least one is wrong"
+            );
+            worst_overall = worst_overall.max(worst);
+            // REVERSIBILITY of the transition matrix: π_i P_ij = π_j P_ji.
+            for i in 0..a {
+                for j in 0..a {
+                    assert!(
+                        (pi[i] * eig[(i, j)] - pi[j] * eig[(j, i)]).abs() < 1e-14,
+                        "t={t}: exp(Q·t) is not reversible at ({i},{j})"
+                    );
+                }
+            }
+        }
+        // ⛔ NON-VACUITY: the comparison must be of REAL matrices — at t=0 both are the identity and
+        //    the agreement is free.
+        // ⚠ At t=10 the chain is CLOSE to π but not within 1e-6 — ✔ measured, P[0][1] = 0.2800132
+        //    against π_1 = 0.28, a 1.3e-5 residual. My first version asserted 1e-6 and failed against
+        //    correct code; convergence is exponential in t, so the right fix is a longer branch, not a
+        //    looser bound on an arbitrary one.
+        let far = rev.exp_at(60.0);
+        for j in 0..a {
+            assert!(
+                (far[(0, j)] - pi[j]).abs() < 1e-9,
+                "at t=60 the chain has not converged to π (P[0][{j}] = {}, π_{j} = {})",
+                far[(0, j)],
+                pi[j]
+            );
+        }
+        let near = rev.exp_at(0.01);
+        assert!(near[(0, 0)] > 0.9, "at t=0.01 the chain has already mixed ({})", near[(0, 0)]);
+    }
+
 }

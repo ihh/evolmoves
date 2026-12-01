@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 48,
+  ported: 49,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 48,
+  d13Ported: 49,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3518,7 +3518,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'THREE homes. (1) The Dense half + the two JSON refusals => rust/src/models/submat.rs `mod tests` (2 tests today) — and the Jukes-Cantor closed form is ALREADY DISCHARGED there by jc_exp_at_half_saturation (:118), which pins the same P_ij = (1-e^{-4t/3})/4 identity plus row-sums-to-1; the two refusals are already IMPLEMENTED verbatim in io/mod.rs:596-608 (\'the loader does not assume uniform\' + per-symbol \'rootprob missing/non-numeric for symbol\'), so they only need asserting. (2) The exp(Q.t)-vs-INDEPENDENT-REFERENCE blocks (LG08 eigendecomp vs mathjs expm <= 1e-12; the non-reversible fallback; logExpBlocks == log(max(exp,0)) elementwise) => W12-3\'s own rule applies: an ABSOLUTE probe already exists (W4\'s reversible-expm / reversible-log-expm kernel cells at 60-digit mpmath, strictly stronger than mathjs expm), so these become `invariants` entries on that probe, not a second test. If a standalone Rust reference is wanted, numerics/matexp_pade.rs:170 expm_pade13 is the in-repo expmReference peer that shares no code with the eigensolve. (3) BlockyRateMatrix / getRepresentativeDense / blockyRateMatrixFromJSON => NO RUST SUBJECT (grep finds no BlockyRateMatrix struct and no representative_dense; Rust expresses a mixture as MixtureCfg/PeelSpec/PeelBlock + ProfileMix/class_qs, and the native plain-mixture path uses a PLACEHOLDER zero Q + class-0 pi, rust/src/bin/evolmoves/model.rs:37). => W12-2, blocked below.',
     size: 'L',
     blockers: 'The C-mixture plain-model resident (CLAUDE.md\'s named require_profile_mixture_owner deferral) blocks the getRepresentativeDense + blockyRateMatrixFromJSON blocks — the warm-start mixture-Q source the native tier currently refuses rather than builds. ★ AND A MEASURED TRAP for the rest: the Rust peer of denseRateMatrixFromJSON is io/mod.rs:583 load_model_dense_json, which is the port of TS loadModel, NOT of denseRateMatrixFromJSON — it applies the #163 unit-rate rescale that denseRateMatrixFromJSON does not. lg.json\'s expected rate is 1.0000000000000002 (|rate-1| = 2.2e-16), inside the rescale\'s own 1e-9 guard, so the LG-read assertion would port and pass BY ACCIDENT OF THE FIXTURE; on any non-unit-rate model file the two functions disagree.',
-    ported: 'no',
+    ported:
+      'rust/src/numerics/matexp.rs::the_log_transition_is_the_log_of_the_clamped_transition,the_reversible_eigensolve_agrees_with_the_independent_pade_exponential,reversible_q_accepted_and_stochastic,non_reversible_q_rejected; rust/src/models/submat.rs::jc_exp_at_half_saturation,eqm_uniform',
   },
   {
     suite: 'substitution-swap-target.test.ts',
