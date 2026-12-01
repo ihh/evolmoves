@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 22,
+  ported: 24,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 22,
+  d13Ported: 24,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -676,7 +676,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a NEW #[test] fn birth_death_reductions_and_helpers in rust/src/engine/tests.rs, sited next to bdsky_reductions_and_helpers:652. ★ MEASURED AND THIS IS THE FINDING: there is NO Rust test for crBD, Yule, FBD, the coalescent, the growth coalescent, MASCO or node calibration ANYWHERE — engine/tests.rs\'s tree-prior coverage is exactly bdsky / bdsir / phydyn / epiinf / bdmm (the five hardest), while the five SIMPLEST priors, whose subject functions are all present and whose closed forms are all exact, are untested. So this is a from-scratch port, not an extension, and the suite\'s highest-value assertion — the Yule-reduction bit-check (mu=0, rho=1 => (N-1)*ln(lambda) - lambda*L, which is what pins the p_1 accountancy and the 2*t_1 + sum(t_i>=2) = L identity) — has no Rust analogue today. Everything in the suite is expressible: p_0/p_1 closed forms, p_1 = e^{-rt}(1-p_0)^2, p_0(0)=0/p_1(0)=1, p_0 -> mu/lambda, the survival-conditioning delta, the (d,eps)<->(lambda,mu) round-trip, eps=0 => the pure-birth point, and the five -inf guards',
     size: 'S',
     blockers: 'nothing. _stat_bd_db.test.ts + _stat_bd_sbc.test.ts are the W5 rows. ⚠ the one block that is structurally unrepresentable is \'term logProb throws without Mode-2 node times\': Rust\'s Mode2State is a required struct, not an optional extra-slot lookup, so the error cannot occur — that is a PER-BLOCK drop with a written reason, not a suite drop',
-    ported: 'no',
+    ported:
+      'rust/src/engine/timetree/densities.rs::bd_process_functions_match_their_closed_forms_and_limits,the_birth_death_density_reduces_to_the_pure_birth_one_at_zero_extinction,the_birth_death_density_assembles_and_refuses_out_of_range_parameters,the_diversification_turnover_reparameterisation_round_trips',
   },
   {
     suite: 'bmtr-batched-forward-wiring.test.ts',
@@ -974,7 +975,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/timetree/densities.rs — a new `mod tests`; `coalescent_intervals` (:140) and `coalescent_log_density` (:151) are line-for-line ports of the two subjects and the WHOLE FILE has ZERO tests today. All six hand-computed S values (2.0, 1.4, the shifted-Kingman, the translation invariance, and the k=1 zero-contribution interval…',
     size: 'XS',
     blockers: 'nothing, but one reference is lost: Rust has no internal-ages-form `coalescentLogDensity`, so the \'matches the contemporaneous density\' block has no independ…',
-    ported: 'no',
+    ported:
+      'rust/src/engine/timetree/densities.rs::the_serial_coalescent_interval_statistic_matches_its_closed_forms',
   },
   {
     suite: 'codon-model.test.ts',

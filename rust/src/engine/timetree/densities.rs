@@ -2468,3 +2468,260 @@ pub(crate) fn seir_phydyn_log_density(
     };
     seir_structured_coalescent_log_density(tree, node_times, deme_of, k, inv_ne_at, mig_offdiag, feasible_at, nsub)
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/birth-death.test.ts` + `coalescent-heterochronous.test.ts`.
+//
+// ✔ MEASURED before writing: `densities.rs` had NO `#[cfg(test)]` module, and `bd_p0`, `bd_log_p1`,
+// `birth_death_log_density`, `yule_log_density` and `yule_tree_stats` had ZERO test callers repo-wide.
+// `coalescent_intervals` had three, all incidental — inside a MASCO reduction test, which uses it as a
+// reference rather than asserting anything about it.
+//
+// ⇒ the crBD and Yule tree priors — two of the twelve the CLI exposes — had no Rust-side correctness
+// assertion of any kind.
+// ============================================================================
+#[cfg(test)]
+mod tree_prior_density_tests {
+    use super::*;
+
+    /// A 3-leaf tree `((A,B)P, C)R` with explicit ages — the fixture both suites use.
+    fn three_leaf(d_c: f64, t_p: f64, t_r: f64) -> (Tree, FxHashMap<Node, f64>) {
+        let (a, b, c, pp, r) = (0u32, 1u32, 2u32, 3u32, 4u32);
+        let mut tree = Tree::default();
+        tree.insert(make_branch_key(a, pp));
+        tree.insert(make_branch_key(b, pp));
+        tree.insert(make_branch_key(pp, r));
+        tree.insert(make_branch_key(c, r));
+        let mut m = FxHashMap::default();
+        m.insert(a, 0.0);
+        m.insert(b, 0.0);
+        m.insert(c, d_c);
+        m.insert(pp, t_p);
+        m.insert(r, t_r);
+        (tree, m)
+    }
+
+    // ------------------------------------------------------------------ crBD
+
+    /// **TS blocks: the `p_0` / `p_1` closed forms, their boundary values, and the `t → ∞` limit.**
+    ///
+    /// ★ `p_0(t) → μ/λ` is the one with real content: it is the probability a lineage leaves no
+    /// sampled descendant EVER, which must equal the extinction probability of a critical-or-subcritical
+    /// branching process. A sign error or a swapped `λ`/`μ` reproduces every other value here.
+    #[test]
+    fn bd_process_functions_match_their_closed_forms_and_limits() {
+        let (lambda, mu, rho) = (1.3f64, 0.4f64, 1.0f64);
+        let r = lambda - mu;
+
+        // p_0(0) = 0 (no time to go extinct); p_1(0) = 1 ⇒ log p_1(0) = 0.
+        assert!(bd_p0(0.0, lambda, mu, rho).abs() < 1e-15);
+        assert!(bd_log_p1(0.0, lambda, mu, rho).abs() < 1e-14);
+
+        // The closed forms, recomputed here independently of `bd_denominator`.
+        for &t in &[0.1f64, 0.7, 2.0, 5.0] {
+            let den = lambda - mu * (-r * t).exp(); // ρ = 1 ⇒ D(t) = λ − μ·e^{−rt}
+            let want_p0 = mu * (1.0 - (-r * t).exp()) / den;
+            assert!((bd_p0(t, lambda, mu, rho) - want_p0).abs() < 1e-14, "p0 at t={t}");
+            let want_log_p1 = 2.0 * r.ln() - r * t - 2.0 * den.ln();
+            assert!((bd_log_p1(t, lambda, mu, rho) - want_log_p1).abs() < 1e-14, "log p1 at t={t}");
+        }
+
+        // **TS block: the SECOND equality `p_1(t) = e^{−rt}(1 − p_0(t))²` at ρ=1.**
+        // ⚠ Pinned in LOG form, because that is the form the port computes — a test written on the
+        //    linear `p_1` would be comparing against a quantity this module never produces.
+        for &t in &[0.05f64, 0.5, 1.5, 4.0] {
+            let lhs = bd_log_p1(t, lambda, mu, rho);
+            let rhs = -r * t + 2.0 * (1.0 - bd_p0(t, lambda, mu, rho)).ln();
+            assert!((lhs - rhs).abs() < 1e-13, "the p1/(1−p0)² identity fails at t={t}: {lhs} vs {rhs}");
+        }
+
+        // `p_0(t) → μ/λ` as `t → ∞`.
+        let tail = bd_p0(400.0, lambda, mu, rho);
+        assert!((tail - mu / lambda).abs() < 1e-9, "p0(∞) = {tail}, want μ/λ = {}", mu / lambda);
+        // ⛔ NON-VACUITY: μ/λ must not be a value `p_0` already has at ordinary t, or the limit is
+        //    being "confirmed" by a constant function.
+        assert!((bd_p0(0.7, lambda, mu, rho) - mu / lambda).abs() > 0.05);
+    }
+
+    /// **TS block: "Yule-reduction bit-check: μ=0, ρ=1, origin conditioning ⇒ (N-1) logλ − λL".**
+    ///
+    /// ★ THE ANCHOR of the crBD family: with no extinction the birth-death density must collapse onto
+    /// the pure-birth one, and it does so EXACTLY (`r = λ`, `D ≡ λ`, so every `log p_1` is `−λt` and
+    /// the whole sum telescopes). Asserted to 1e-13 rather than bitwise only because the reference
+    /// expression sums in a different order.
+    ///
+    /// ⛔ **And it pins a trap: the reduction is NOT to `yule_log_density`.** That function is the
+    /// CROWN-conditioned form `(N−2)·lnλ − λL`, while this reduction is the ORIGIN-conditioned
+    /// `(N−1)·lnλ − λL` — they differ by exactly `lnλ`, asserted below so the two conditionings cannot
+    /// be silently conflated.
+    #[test]
+    fn the_birth_death_density_reduces_to_the_pure_birth_one_at_zero_extinction() {
+        for (d_c, t_p, t_r) in [(0.0f64, 0.5f64, 1.0f64), (0.3, 0.5, 1.0), (0.9, 1.1, 1.6)] {
+            let (tree, times) = three_leaf(d_c, t_p, t_r);
+            let (n, tree_len, root_age) = yule_tree_stats(&tree, &times);
+            assert_eq!(n, 3);
+            assert!((root_age - t_r).abs() < 1e-15);
+
+            // ⚠ `tree_len` must equal `Σ_internal t + t_root` for the identity to hold at all — a
+            //    property of the tree, asserted here so a failure upstream is located rather than
+            //    showing up as a mysterious density mismatch.
+            let internal: Vec<f64> = { let mut v = vec![t_p, t_r]; v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v };
+            if d_c == 0.0 {
+                let want_len = internal.iter().sum::<f64>() + t_r;
+                assert!((tree_len - want_len).abs() < 1e-14, "treeLen {tree_len} != Σ_internal + root {want_len}");
+            }
+
+            for &lambda in &[0.7f64, 2.1] {
+                let bd = birth_death_log_density(&internal, n, lambda, 0.0, 1.0, false);
+                let want = (n as f64 - 1.0) * lambda.ln() - lambda * (internal.iter().sum::<f64>() + t_r);
+                assert!(
+                    (bd - want).abs() < 1e-13,
+                    "μ=0 crBD = {bd}, pure-birth origin form = {want} (λ={lambda}, d_c={d_c})"
+                );
+                // The crown/origin distinction, pinned: exactly one ln λ apart on the SAME treeLen.
+                let crown = yule_log_density(n, internal.iter().sum::<f64>() + t_r, lambda);
+                assert!(
+                    (bd - crown - lambda.ln()).abs() < 1e-13,
+                    "origin − crown = {} , want ln λ = {}",
+                    bd - crown,
+                    lambda.ln()
+                );
+            }
+        }
+    }
+
+    /// **TS blocks: the density assembly, survival conditioning, and the out-of-range −∞ guards.**
+    #[test]
+    fn the_birth_death_density_assembles_and_refuses_out_of_range_parameters() {
+        let internal = [0.5f64, 1.0];
+        let (n, lambda, mu, rho) = (3usize, 1.3f64, 0.4f64, 0.8f64);
+
+        // Assembly: N·lnρ + (N−1)·lnλ + Σ_j log p1(t_j) + log p1(root).
+        let got = birth_death_log_density(&internal, n, lambda, mu, rho, false);
+        let want = (n as f64) * rho.ln()
+            + (n as f64 - 1.0) * lambda.ln()
+            + internal.iter().map(|&t| bd_log_p1(t, lambda, mu, rho)).sum::<f64>()
+            + bd_log_p1(1.0, lambda, mu, rho);
+        assert!((got - want).abs() < 1e-13, "assembly: {got} vs {want}");
+
+        // Survival conditioning subtracts exactly 2·ln(1 − p_0(rootAge)).
+        let cond = birth_death_log_density(&internal, n, lambda, mu, rho, true);
+        let delta = 2.0 * (1.0 - bd_p0(1.0, lambda, mu, rho)).ln();
+        assert!((cond - (got - delta)).abs() < 1e-13, "survival conditioning: {cond} vs {}", got - delta);
+        // ⛔ NON-VACUITY: the correction must be non-zero, or "it subtracts the term" is unfalsifiable.
+        assert!(delta.abs() > 1e-3, "the survival correction is {delta} — too small to discriminate");
+
+        // The guards, each exercised ALONE so a single over-broad predicate cannot cover for the rest.
+        let neg = f64::NEG_INFINITY;
+        assert_eq!(birth_death_log_density(&internal, n, 0.4, 0.4, rho, false), neg, "μ ≥ λ accepted");
+        assert_eq!(birth_death_log_density(&internal, n, 0.4, 0.9, rho, false), neg, "μ > λ accepted");
+        assert_eq!(birth_death_log_density(&internal, n, 0.0, 0.0, rho, false), neg, "λ ≤ 0 accepted");
+        assert_eq!(birth_death_log_density(&internal, n, lambda, -0.1, rho, false), neg, "μ < 0 accepted");
+        assert_eq!(birth_death_log_density(&internal, n, lambda, mu, 0.0, false), neg, "ρ = 0 accepted");
+        assert_eq!(birth_death_log_density(&internal, n, lambda, mu, 1.5, false), neg, "ρ > 1 accepted");
+        assert_eq!(birth_death_log_density(&[], n, lambda, mu, rho, false), neg, "empty ages accepted");
+        assert_eq!(birth_death_log_density(&internal, 1, lambda, mu, rho, false), neg, "N < 2 accepted");
+        assert_eq!(birth_death_log_density(&[-0.5, 1.0], n, lambda, mu, rho, false), neg, "negative age accepted");
+        assert_eq!(birth_death_log_density(&internal, n, f64::NAN, mu, rho, false), neg, "NaN λ accepted");
+        // ⛔ NON-VACUITY for the whole block: the in-range call must be FINITE.
+        assert!(got.is_finite(), "the valid parameter set scored {got}");
+    }
+
+    /// **TS blocks: the `(d, ε)` reparameterisation round-trip and the `ε = 0` pure-birth point.**
+    ///
+    /// ⚠ This is the parameterisation the SAMPLER moves in (`d` multiplicatively, `ε` on a logit), so
+    /// an error here is not a reporting bug — it is a chain exploring the wrong surface.
+    #[test]
+    fn the_diversification_turnover_reparameterisation_round_trips() {
+        for &(d, eps) in &[(0.9f64, 0.0f64), (0.9, 0.3), (2.5, 0.75), (0.1, 0.99)] {
+            let (lambda, mu) = lambda_mu_from_diversification_turnover(d, eps);
+            assert!((lambda - mu - d).abs() < 1e-12, "r = λ−μ = {} , want d = {d}", lambda - mu);
+            if lambda > 0.0 {
+                assert!((mu / lambda - eps).abs() < 1e-12, "μ/λ = {} , want ε = {eps}", mu / lambda);
+            }
+        }
+        // ε = 0 is exactly the pure-birth point: μ = 0, λ = d.
+        let (lambda, mu) = lambda_mu_from_diversification_turnover(1.7, 0.0);
+        assert_eq!(mu, 0.0);
+        assert!((lambda - 1.7).abs() < 1e-15);
+    }
+
+    // ----------------------------------------------------- serial coalescent
+
+    /// **TS blocks: the heterochronous `S` statistic — the closed-form values, the Kingman reduction,
+    /// the single-sampling-time shift, translation invariance, and lineage-count ordering.**
+    ///
+    /// ⛔ `S = Σ_i C(k_i,2)·w_i` over the MERGED sampling+coalescence timeline is the entire difference
+    /// between the serial coalescent and Kingman's: the density `−S/Ne − (N−1)·lnNe` reads it and
+    /// nothing else. A dated tip that failed to raise `k` would give a plausible, finite, WRONG density.
+    #[test]
+    fn the_serial_coalescent_interval_statistic_matches_its_closed_forms() {
+        // CONTEMPORANEOUS: ((A,B)P@0.5, C)R@1.0 — k=3 over [0,0.5], k=2 over [0.5,1.0].
+        //   S = C(3,2)·0.5 + C(2,2)·0.5 = 3·0.5 + 1·0.5 = 2.0
+        let (tree, times) = three_leaf(0.0, 0.5, 1.0);
+        let (n, s) = coalescent_intervals(&tree, &times);
+        assert_eq!(n, 3);
+        assert!((s - 2.0).abs() < 1e-14, "contemporaneous S = {s}, want 2.0");
+
+        // DATED tip C at 0.3 — the merged timeline is
+        //   [0,0.3] k=2 (A,B only), [0.3,0.5] k=3 (C enters), [0.5,1.0] k=2 (A,B coalesce)
+        //   S = C(2,2)·0.3 + C(3,2)·0.2 + C(2,2)·0.5 = 0.3 + 0.6 + 0.5 = 1.4
+        let (tree2, times2) = three_leaf(0.3, 0.5, 1.0);
+        let (_, s2) = coalescent_intervals(&tree2, &times2);
+        assert!((s2 - 1.4).abs() < 1e-14, "dated S = {s2}, want 1.4");
+        // ⛔ The discriminator: a walk that IGNORED the sampling event would report the contemporaneous
+        //    2.0 here. These two numbers are what separate the two implementations.
+        assert!((s2 - s).abs() > 0.5);
+
+        // SINGLE SAMPLING TIME: every leaf at the SAME age `a` ⇒ Kingman shifted by `a`, so S is
+        // unchanged from the contemporaneous tree with the same INTERVAL widths.
+        let a = 0.4f64;
+        let (tree3, mut times3) = three_leaf(0.0, 0.5 + a, 1.0 + a);
+        for node in [0u32, 1, 2] {
+            times3.insert(node, a);
+        }
+        let (_, s3) = coalescent_intervals(&tree3, &times3);
+        assert!((s3 - 2.0).abs() < 1e-14, "single-sampling-time S = {s3}, want the Kingman 2.0");
+
+        // TRANSLATION INVARIANCE: shifting ALL ages by a constant leaves S unchanged.
+        let shift = 3.7f64;
+        let (tree4, times4) = three_leaf(0.3, 0.5, 1.0);
+        let shifted: FxHashMap<Node, f64> = times4.iter().map(|(&k, &v)| (k, v + shift)).collect();
+        let (_, s4) = coalescent_intervals(&tree4, &shifted);
+        assert!((s4 - s2).abs() < 1e-13, "S moved under a global shift: {s4} vs {s2}");
+
+        // A dated tip OLDER than a coalescence: C at 0.8 enters AFTER A,B have merged (going back), so
+        //   [0,0.5] k=2, [0.5,0.8] k=1 (no pair ⇒ C(1,2)=0), [0.8,1.0] k=2
+        //   S = 1·0.5 + 0 + 1·0.2 = 0.7
+        let (tree5, times5) = three_leaf(0.8, 0.5, 1.0);
+        let (_, s5) = coalescent_intervals(&tree5, &times5);
+        assert!((s5 - 0.7).abs() < 1e-14, "older-than-a-coalescence S = {s5}, want 0.7");
+
+        // And the density reads S the way the spec says.
+        let ne = 1.9f64;
+        let want = -s2 / ne - (3.0 - 1.0) * ne.ln();
+        assert!((coalescent_log_density(3, ne, s2) - want).abs() < 1e-13);
+
+        // ⚠ **A DECLARED NON-ASSERTION, measured rather than assumed.** `coalescent_interval_list`
+        //    sorts ties `+1 before −1` ("stable, matching JS `Array.sort`"), and I perturbed that
+        //    convention expecting a red test. ✔ It stays GREEN, and the reason is structural rather
+        //    than a fixture gap: at a tie the two events share an age, so `age > prev` is false and NO
+        //    interval is emitted between them — the only thing the order changes is `k` across a
+        //    ZERO-WIDTH interval, which contributes `C(k,2)·0 = 0` to `S` whichever way it goes.
+        //    ⇒ the tie convention is UNOBSERVABLE in `S`, so no test here can pin it, and a reader
+        //    must not infer from this suite's coverage that it is pinned. What IS assertable is the
+        //    invariance itself, which is below: a tie must not perturb `S`.
+        let (tree6, times6) = three_leaf(0.5, 0.5, 1.0); // dated tip C exactly AT the P coalescence
+        let (_, s6) = coalescent_intervals(&tree6, &times6);
+        //   [0,0.5] k=2 (A,B), [0.5,1.0] k=2 (C in, A+B out — net unchanged)
+        //   S = 1·0.5 + 1·0.5 = 1.0
+        assert!((s6 - 1.0).abs() < 1e-14, "tie-age S = {s6}, want 1.0");
+        // Nudging the tie apart in EITHER direction converges back to it, which is what "the order of
+        // simultaneous events does not matter" means operationally.
+        for eps in [1e-9f64, -1e-9] {
+            let (t7, m7) = three_leaf(0.5 + eps, 0.5, 1.0);
+            let (_, s7) = coalescent_intervals(&t7, &m7);
+            assert!((s7 - s6).abs() < 1e-8, "nudging the tie by {eps} moved S: {s7} vs {s6}");
+        }
+    }
+}
