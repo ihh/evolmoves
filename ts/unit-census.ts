@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 40,
+  ported: 41,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 40,
+  d13Ported: 41,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -891,7 +891,8 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/submodels/cat.rs — a new `mod tests` next to `cat_profile_informed_occupancy` (:106); the registration half belongs in rust/src/engine/state.rs where arm 117 is pushed only `if w_profile_informed_cat > 0.0` (:2515). The OFF-trajectory reduction is already STRUCTURAL in Rust (the axis is absent from `term_axes`, so no RNG…',
     size: 'S',
     blockers: 'nothing. Shares one fixture builder (a CatResident with hand-set z-map + profiles) with cat-repair and cat; build it once.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/submodels/cat.rs::the_occupancy_is_bitwise_deterministic_which_is_what_makes_the_move_db_exact,the_occupancy_mass_is_exactly_one_vote_per_observed_leaf_plus_one_root_posterior,the_occupancy_reads_both_the_columns_and_the_equilibrium',
   },
   {
     suite: 'cat-repair.test.ts',

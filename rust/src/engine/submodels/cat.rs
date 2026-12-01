@@ -644,3 +644,173 @@ pub(crate) fn cat_reassign_sweep(h: &History, rs: &mut CatResident, rng: &mut Me
     rs.z_map = new_z;
     rs.profiles = new_profiles;
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/cat-informed-profile.test.ts`.
+//
+// ✔ MEASURED 2026-12-01: `submodels/cat.rs` has **no `#[cfg(test)]` module at all**, and
+// `cat_profile_informed_occupancy` has **ZERO test callers** — its only two callers are the forward
+// and reverse halves of move arm 117 in `state.rs`. No test anywhere references that move code.
+//
+// ⛔ **THE PROPERTY THAT MAKES THE MOVE DB-EXACT IS DETERMINISM, and it is the one with no obvious
+// symptom.** The data-informed profile move proposes `π' ~ Dir(n(π))` and corrects with
+// `logDir(π; n(π')) − logDir(π'; n(π))` — the REVERSE E-step. That correction is only a valid Hastings
+// ratio if `n(·)` is a deterministic function of its arguments. If it drifted (an rng draw, a
+// hash-order-dependent sum, a cached value from a previous call), the move would still produce
+// plausible profiles and a plausible acceptance rate, while sampling the wrong stationary law.
+//
+// ⚠ SCOPE: the move ARM itself (arm 117, its rng budget and accept bookkeeping) is an inline `match`
+// arm reachable only by driving a chain, and is NOT covered here. What is covered is the occupancy
+// kernel the arm calls twice — forward and reverse — which is where the firewall lives.
+// ============================================================================
+#[cfg(test)]
+mod cat_informed_occupancy_tests {
+    use super::*;
+    use crate::engine::{HistoryData, PairwiseData};
+
+    /// A 3-leaf, 4-column DNA history. Column 0 is all-`A`, column 3 is all-`T` — two columns whose
+    /// occupancy must be visibly different, so "responds to the data" is checkable.
+    fn fixture() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.2), (1, 3, 0.3), (2, 3, 0.25)],
+            seq_len: vec![(0, 4), (1, 4), (2, 4), (3, 4)],
+            seqs: vec![
+                (0, vec![0, 1, 2, 3]),
+                (1, vec![0, 2, 1, 3]),
+                (2, vec![0, 1, 2, 3]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 3, pairs: ung },
+            ],
+        }
+    }
+
+    fn occupancy(pi: &[f64], cols: &[usize], delta: f64) -> Vec<f64> {
+        let d = fixture();
+        let h = History::from_data(&d);
+        let root = canonical_root(&h.tree);
+        let dir = directed_topology(&h.tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
+        let msa = build_msa(&h, root, &dir, &post);
+        cat_profile_informed_occupancy(&h, root, &msa, cols, pi, None, true, delta, &ObsTable::default())
+    }
+
+    /// **The firewall's premise: the occupancy is a DETERMINISTIC function of its arguments.**
+    ///
+    /// ⛔ Asserted BITWISE and across repeated calls. The Hastings correction recomputes the SAME
+    /// E-step at the proposed profile, so a single differing bit between two evaluations at the same π
+    /// would make the ratio wrong — silently, and in a way no acceptance-rate check would reveal.
+    #[test]
+    fn the_occupancy_is_bitwise_deterministic_which_is_what_makes_the_move_db_exact() {
+        let pi = vec![0.3f64, 0.2, 0.25, 0.25];
+        let cols = vec![0usize, 1, 2, 3];
+        let first = occupancy(&pi, &cols, 1.0);
+        for _ in 0..5 {
+            let again = occupancy(&pi, &cols, 1.0);
+            assert_eq!(first.len(), again.len());
+            for (i, (a, b)) in first.iter().zip(again.iter()).enumerate() {
+                assert_eq!(a.to_bits(), b.to_bits(), "occupancy[{i}] drifted between calls: {a} vs {b}");
+            }
+        }
+        // ⛔ NON-VACUITY: the occupancy must be a REAL statistic, not a constant vector — otherwise
+        //    "deterministic" is a statement about `vec![delta; a]`.
+        assert_eq!(first.len(), 4);
+        assert!(first.iter().all(|v| v.is_finite() && *v >= 1.0), "an entry is below the δ floor: {first:?}");
+        // ⚠ The spread is measured on a SINGLE informative column, not on all four. ✔ Measured: over
+        //    the fixture's four columns (A / C-G-C / G-C-G / T) the occupancy averages out to a spread
+        //    of 0.031 — correctly, since those columns support different states. I asserted the
+        //    pooled spread first and it failed against correct code. A non-vacuity check has to be
+        //    taken where the quantity is actually informative.
+        let one_col = occupancy(&pi, &[0], 1.0); // column 0 is all-A
+        let spread = one_col.iter().cloned().fold(f64::MIN, f64::max)
+            - one_col.iter().cloned().fold(f64::MAX, f64::min);
+        assert!(spread > 0.1, "a single all-A column's occupancy is nearly flat ({spread}) — the data is not read");
+    }
+
+    /// **The MASS DECOMPOSITION — the assertion that separates the occupancy's two contributions.**
+    ///
+    /// ⛔⛔ Added because a perturbation did NOT bite: dropping the LEAF-OBSERVATION VOTES left both
+    /// other tests green. The occupancy is a SUM of two additive terms — one vote per observed leaf
+    /// residue (`1/|augs|` each, so exactly 1 for a non-degenerate residue) plus the π-weighted root
+    /// posterior marginal, which is normalised and so contributes exactly 1 per column. Dropping
+    /// either leaves the argmax and the π-response intact.
+    ///
+    /// ✔ MEASURED: one column of a 3-leaf history gives total mass **4.0** (= 3 + 1), two columns
+    /// **8.0**. That total is what pins BOTH terms at once: drop the votes and it falls to 1 per
+    /// column, drop the posterior and it falls to 3.
+    #[test]
+    fn the_occupancy_mass_is_exactly_one_vote_per_observed_leaf_plus_one_root_posterior() {
+        let pi = vec![0.25f64; 4];
+        let n_leaves = 3.0f64;
+        for (cols, label) in [(vec![0usize], "one"), (vec![0, 1], "two"), (vec![0, 1, 2, 3], "four")] {
+            let occ = occupancy(&pi, &cols, 0.0);
+            let mass: f64 = occ.iter().sum();
+            let want = cols.len() as f64 * (n_leaves + 1.0);
+            assert!(
+                (mass - want).abs() < 1e-12,
+                "{label} column(s): occupancy mass {mass}, want {want} = n_cols·(leaf votes + root \
+                 posterior) — one of the two additive contributions is missing or doubled"
+            );
+        }
+        // ⛔ NON-VACUITY: the δ floor must be ADDITIVE on top of that, not folded into it.
+        let with_delta: f64 = occupancy(&pi, &[0], 2.0).iter().sum();
+        assert!(
+            (with_delta - (n_leaves + 1.0) - 4.0 * 2.0).abs() < 1e-12,
+            "δ is not added on top of the mass: {with_delta}"
+        );
+    }
+
+    /// The occupancy must RESPOND to the data and to π — the two inputs the E-step is a function of.
+    ///
+    /// ⛔ A kernel that ignored the columns would make the "informed" move identical to the blind
+    /// random walk it exists to replace: still DB-exact (the firewall guarantees that for ANY
+    /// statistic) but with none of the mixing benefit that justifies its cost.
+    #[test]
+    fn the_occupancy_reads_both_the_columns_and_the_equilibrium() {
+        let pi = vec![0.25f64; 4];
+        // Column 0 is all-A (state 0); column 3 is all-T (state 3).
+        let only_a = occupancy(&pi, &[0], 1.0);
+        let only_t = occupancy(&pi, &[3], 1.0);
+        assert_ne!(
+            only_a.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            only_t.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "an all-A column and an all-T column give the SAME occupancy — the columns are not read"
+        );
+        // …and in the right direction: the all-A column must put its largest mass on A.
+        let argmax = |v: &[f64]| (0..v.len()).max_by(|&a, &b| v[a].partial_cmp(&v[b]).unwrap()).unwrap();
+        assert_eq!(argmax(&only_a), 0, "an all-A column's occupancy peaks at {:?}, not A", only_a);
+        assert_eq!(argmax(&only_t), 3, "an all-T column's occupancy peaks at {:?}, not T", only_t);
+
+        // RESPONDS TO π: the root posterior marginal is π-weighted, so a skewed equilibrium must move
+        // the occupancy even on the same columns.
+        let skewed = vec![0.7f64, 0.1, 0.1, 0.1];
+        let at_skewed = occupancy(&skewed, &[1, 2], 1.0);
+        let at_flat = occupancy(&pi, &[1, 2], 1.0);
+        let moved = (0..4).map(|i| (at_skewed[i] - at_flat[i]).abs()).fold(0.0f64, f64::max);
+        assert!(moved > 1e-6, "π does not reach the occupancy (worst Δ {moved}) — the E-step is not at π");
+
+        // The δ pseudocount is a FLOOR on every entry, including states no column supports.
+        for &delta in &[0.5f64, 2.0] {
+            let occ = occupancy(&pi, &[0], delta);
+            assert!(occ.iter().all(|v| *v >= delta - 1e-12), "δ={delta}: an entry fell below the floor: {occ:?}");
+            // …and raising δ must raise every entry by exactly that amount.
+            let base = occupancy(&pi, &[0], 0.0);
+            for i in 0..4 {
+                assert!(
+                    (occ[i] - base[i] - delta).abs() < 1e-12,
+                    "δ={delta}: entry {i} moved by {} , not by δ",
+                    occ[i] - base[i]
+                );
+            }
+        }
+
+        // ⛔ NON-VACUITY: more columns must give more total mass — the occupancy ACCUMULATES.
+        let one: f64 = occupancy(&pi, &[0], 0.0).iter().sum();
+        let four: f64 = occupancy(&pi, &[0, 1, 2, 3], 0.0).iter().sum();
+        assert!(four > one * 2.0, "four columns ({four}) did not accumulate over one ({one})");
+    }
+}
