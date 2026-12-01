@@ -362,4 +362,69 @@ mod tests {
             }
         }
     }
+
+    /// **W12: the cells `linspace_matches_full` does NOT reach — degenerate pairs, a MEDIUM random
+    /// pair, and a LONG pair deep enough to recurse.**
+    ///
+    /// ⛔ Hirschberg is a DIVIDE-AND-CONQUER, so its interesting behaviour is in the recursion, and the
+    /// existing cases are all ≤5 residues — short enough that the linear-space path may never split at
+    /// all. A medium and a long pair are what actually exercise the midpoint search, the row-swap
+    /// buffers and the recursive re-entry.
+    ///
+    /// ⚠ The `budget` sweep is part of the claim: 0 and `usize::MAX` are the two ends of the
+    /// memory-budget switch, so a case run at only one of them tests only one implementation.
+    ///
+    /// ⚠⚠ DECLARED NON-ASSERTION, MEASURED: moving the recursion's CUT POSITION (`(i0+i1)/2` →
+    /// `(i0+i1+1)/2`, and even → `i0+1`) leaves every case GREEN, and that is CORRECT rather than a
+    /// fixture gap — Hirschberg returns the optimal path for ANY cut, so the split point is a
+    /// PERFORMANCE choice and nothing here should pin it. What IS load-bearing is the set of states
+    /// the two halves may join at: restricting the crossing search from `{M, D}` to `{M}` fails every
+    /// case, because an optimal path can cross the cut row mid-deletion.
+    #[test]
+    fn linspace_matches_full_on_the_degenerate_medium_and_recursing_cases() {
+        let p = params(0.6);
+
+        // (a) DEGENERATE: single residues, repeats, and single-vs-empty in both directions.
+        let degenerate: Vec<(Vec<u32>, Vec<u32>)> = vec![
+            (vec![0], vec![0]),
+            (vec![0, 0, 0], vec![0]),
+            (vec![1], vec![2, 3, 1]),
+            (vec![2], vec![]),
+            (vec![], vec![3]),
+            (vec![], vec![]),
+        ];
+        for (x, y) in &degenerate {
+            let full = pair_viterbi(x, y, &p);
+            for budget in [0usize, usize::MAX, 16] {
+                let lin = pair_viterbi_linear_space(x, y, &p, budget);
+                assert!((full.log_joint - lin.log_joint).abs() < 1e-9, "logJoint x={x:?} y={y:?} budget={budget}");
+                assert_eq!(full.kinds, lin.kinds, "kinds x={x:?} y={y:?} budget={budget}");
+            }
+        }
+
+        // (b) MEDIUM (47 × 39) and (c) LONG (240 × 210) pseudo-random pairs — deterministic, no rng
+        // dependency. The long one is where the recursion genuinely nests.
+        let seq = |n: usize, a: u32, b: u32| -> Vec<u32> {
+            (0..n).map(|i| ((i as u32).wrapping_mul(a).wrapping_add(b)) % 4).collect()
+        };
+        for &(nx, ny) in &[(47usize, 39usize), (240, 210)] {
+            let (x, y) = (seq(nx, 7, 1), seq(ny, 11, 3));
+            let full = pair_viterbi(&x, &y, &p);
+            for budget in [0usize, usize::MAX, 16] {
+                let lin = pair_viterbi_linear_space(&x, &y, &p, budget);
+                assert!(
+                    (full.log_joint - lin.log_joint).abs() < 1e-9,
+                    "logJoint {nx}x{ny} budget={budget}: {} vs {}", full.log_joint, lin.log_joint
+                );
+                assert_eq!(full.kinds, lin.kinds, "kinds {nx}x{ny} budget={budget}");
+            }
+            // ⛔ NON-VACUITY: the alignment must be NON-TRIVIAL — a path of pure matches (or one that
+            //    the two implementations could only agree on because there is nothing to decide) would
+            //    make the comparison empty. Require both indels and matches to appear.
+            let kinds = &full.kinds;
+            let n_match = kinds.iter().filter(|&&k| k == 1).count(); // 1 = M (2 = I, 3 = D)
+            assert!(n_match > 0, "{nx}x{ny}: no matches at all");
+            assert!(n_match < kinds.len(), "{nx}x{ny}: the path is all matches — no indel decision was made");
+        }
+    }
 }

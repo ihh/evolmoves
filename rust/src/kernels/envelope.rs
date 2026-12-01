@@ -727,4 +727,104 @@ mod tests {
         assert_eq!(env.ly(), ly);
     }
 
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/minimal-envelope-pins.test.ts` — `make_minimal_realign_band`.
+    //
+    // ⛔ The one envelope whose pins are DB-LOAD-BEARING. The F2.10 minimal-realign envelope confines
+    // the forward sampler AND the reverse density, and the support-restriction lemma makes that
+    // DB-preserving only because the SAME pin set is applied to both. A pin set that confined
+    // asymmetrically would not reject proposals — it would change the stationary law.
+    //
+    // ✔ The existing module covers `FullEnvelope`, `CoordEnvelope`'s D-extension,
+    // `make_alignment_banded_envelope` and `StatePathEnvelope`, and NOTHING for this one.
+    // ========================================================================
+
+    /// **A pin forces a WIDTH-ONE row, and the feeding row below it is cut to the diagonal.**
+    ///
+    /// ⛔ The two passes are a pair and neither alone is the pin. Pass 2 makes the pinned cell the only
+    /// one in its row; pass 3 cuts the `D→I` bypass in the row BELOW, so the only way into the pin is
+    /// the diagonal `M`. Without pass 3 the sampler could still reach the pinned cell through an
+    /// insert-then-delete detour, which is exactly the realignment the pin exists to forbid.
+    #[test]
+    fn a_pin_forces_a_width_one_row_and_cuts_the_bypass_in_the_row_below() {
+        let (lx, ly) = (8u32, 8u32);
+        let pins = [[3u32, 3u32]];
+        let env = make_minimal_realign_band(lx, ly, 5, 3, None, f64::INFINITY, &pins)
+            .expect("a pinned band must be a CoordEnvelope even at an infinite band width");
+
+        // The pin's DP cell is (x+1, y+1) = (4,4): visited, and its row-neighbours are not.
+        assert!(env.visits(4, 4, 1), "the pinned cell (4,4) is not visited");
+        for x in [0u32, 1, 2, 3, 5, 6, 7, 8] {
+            assert!(!env.visits(x, 4, 1), "row 4 also admits x={x} — the pin is not width-one");
+        }
+        // The FEEDING row y=3 is cut at a-1 = 3: cells beyond that are gone, so no D→I detour reaches
+        // the pin from the right.
+        assert!(env.visits(3, 3, 1), "the diagonal predecessor (3,3) is not visited");
+        for x in [4u32, 5, 6, 7, 8] {
+            assert!(!env.visits(x, 3, 1), "feeding row 3 still admits x={x} — the bypass is open");
+        }
+        // ⛔ NON-VACUITY: an UNPINNED row must still be wide, or the envelope is confined everywhere and
+        //    "the pin confines" says nothing.
+        let wide = (0..=lx).filter(|&x| env.visits(x, 6, 1)).count();
+        assert!(wide > 3, "unpinned row 6 admits only {wide} cells — the whole envelope is confined");
+    }
+
+    /// **An INVALID pin set demotes the WHOLE set to the fallback — it is never partially applied.**
+    ///
+    /// ⛔ All-or-nothing is the DB-relevant property. The pins are resolved per frame on both the
+    /// forward and reverse legs; if an out-of-range or non-monotone pin were silently DROPPED, the two
+    /// legs could resolve different subsets of the same nominal pin set and the restriction would stop
+    /// being symmetric. ⚠ And at an infinite band width the fallback is `None` — the FULL envelope —
+    /// so a demotion is observable as "no confinement at all", not as a slightly wider band.
+    #[test]
+    fn an_invalid_pin_demotes_the_entire_set_rather_than_being_dropped() {
+        let (lx, ly) = (8u32, 8u32);
+        // Valid: strictly increasing in both coords and in range.
+        assert!(make_minimal_realign_band(lx, ly, 5, 3, None, f64::INFINITY, &[[2, 2], [5, 5]]).is_some());
+        // Each of these is rejected, and the VALID companion pin goes with it.
+        for bad in [
+            vec![[5u32, 5u32], [2, 2]],  // not increasing in x or y
+            vec![[2u32, 2u32], [5, 2]],  // not increasing in y
+            vec![[2u32, 2u32], [2, 5]],  // not increasing in x
+            vec![[2u32, 2u32], [8, 5]],  // x out of range (x >= lx)
+            vec![[2u32, 2u32], [5, 8]],  // y out of range (y >= ly)
+        ] {
+            assert!(
+                make_minimal_realign_band(lx, ly, 5, 3, None, f64::INFINITY, &bad).is_none(),
+                "pin set {bad:?} was accepted"
+            );
+        }
+        // An EMPTY pin set is the fallback by definition, not an error.
+        assert!(make_minimal_realign_band(lx, ly, 5, 3, None, f64::INFINITY, &[]).is_none());
+    }
+
+    /// **At a FINITE band width the fallback is the ordinary banded envelope, and the pins CONFINE it
+    /// further.**
+    ///
+    /// ⚠ This is what distinguishes the minimal envelope from the §X1 band: it must be a SUBSET. A
+    /// pinned envelope that admitted a cell the band alone rejects would widen the support on one leg,
+    /// which is the asymmetry the lemma forbids.
+    #[test]
+    fn the_pinned_envelope_is_a_subset_of_the_band_it_falls_back_to() {
+        let (lx, ly) = (10u32, 10u32);
+        let guide: Vec<[u32; 2]> = (0..10).map(|i| [i, i]).collect();
+        let band = make_minimal_realign_band(lx, ly, 5, 3, Some(&guide), 6.0, &[])
+            .expect("a finite band width must give a CoordEnvelope");
+        let pinned = make_minimal_realign_band(lx, ly, 5, 3, Some(&guide), 6.0, &[[4, 4]])
+            .expect("the pinned build must also be a CoordEnvelope");
+
+        let mut strictly_fewer = 0usize;
+        for y in 0..=ly {
+            for x in 0..=lx {
+                if pinned.visits(x, y, 1) {
+                    assert!(band.visits(x, y, 1), "the pinned envelope admits ({x},{y}) that the band rejects");
+                } else if band.visits(x, y, 1) {
+                    strictly_fewer += 1;
+                }
+            }
+        }
+        // ⛔ NON-VACUITY: the pin must actually REMOVE cells, or "subset" is satisfied by equality.
+        assert!(strictly_fewer > 0, "the pin removed no cells from the band");
+    }
 }

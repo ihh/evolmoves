@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 69,
+  ported: 71,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 69,
+  d13Ported: 71,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2401,7 +2401,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-3 (kernels) — EXTEND the existing `mod tests` in rust/src/kernels/envelope.rs:474, which already covers FullEnvelope, CoordEnvelope\'s D-extension, make_alignment_banded_envelope and StatePathEnvelope but has NOTHING for make_minimal_realign_band (kernels/envelope.rs:243) — the one envelope whose pins are DB-load-bearing. The TS test…',
     size: 'S',
     blockers: 'nothing — the subject is a complete line-for-line port (its own doc says so) and the module already has a test harness to extend',
-    ported: 'no',
+    ported: 'rust/src/kernels/envelope.rs::a_pin_forces_a_width_one_row_and_cuts_the_bypass_in_the_row_below,an_invalid_pin_demotes_the_entire_set_rather_than_being_dropped,the_pinned_envelope_is_a_subset_of_the_band_it_falls_back_to',
   },
   {
     suite: 'mixdom-colorder.test.ts',
@@ -4032,7 +4032,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⚠ MEASURED 2026-11-30 — PARTIAL. `linspace_matches_full` covers 3 of the reference 6 small fixtures and 2 of its 4 degenerate pairs. GAPS: the single/repeated-residue cells ([0]/[0], [0,0,0]/[0], [1]/[2,3,1]); the single-residue-vs-empty pairs ([2]/[] and []/[3]); the MEDIUM random pair (47x39) entirely; and the LONG deep-recursion cases (240x210, 180x300, 320x64) entirely — so the Hirschberg recursion multi-level path is untested. ⚠ The budget axis is NOMINALLY present but near-vacuous: it sweeps budgets on sequences of length <= 5, where budget 16 and the default max(256, 8*(Ly+1)) barely differ. ORIGINAL ROUTING: rust/src/fsa/viterbi.rs::tests — EXTEND the existing `linspace_matches_full` (:347). It already covers 5 small fixtures x budgets {0, usize::MAX, 16} asserting `log_joint` + `kinds`, so most of this suite is DISCHARGED. What Rust LACKS and must gain is the third TS block: the LONG-sequence deep-recursion cases (Lx/Ly 240/210, 180/300, 32…',
     size: 'XS',
     blockers: 'nothing. ⚠ One weakening to record, not a blocker: Rust\'s `ViterbiResult` carries only `kinds`, not `columns`, so "the same alignment" is asserted on the deri…',
-    ported: 'no',
+    ported: 'rust/src/fsa/viterbi.rs::linspace_matches_full,linspace_matches_full_on_the_degenerate_medium_and_recursing_cases',
   },
   {
     suite: 'warm-init.test.ts',
