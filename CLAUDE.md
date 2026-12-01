@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-11-27)
+## Current state (last updated 2026-12-01)
 
 ★ **NEXT STEP — EXECUTE `doc/plans/rust-endgame.md`.** It **SUPERSEDES
 `doc/plans/rust-port-ts-retirement.md`**; ⛔ **do not follow the old one** — it is retained only for its
@@ -128,7 +128,8 @@ SETS in both directions, plus hand-written `STATED_COUNTS` the test re-derives e
 the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-identical and its
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
-★ **PHASE B IS UNDER WAY — 15 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).  ★ **B-6b —
+★ **PHASE B IS UNDER WAY — 15 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).
+★★ **AND THE W12 BURN-DOWN IS RUNNING — 35 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-25"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
 (*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
 already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
@@ -224,7 +225,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **376 cargo tests** (`cargo test --release --features cli`; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **486 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-01 at the end of the W12 burn-down batch below, +110 over the 376 recorded 2026-11-27; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -449,6 +450,102 @@ crate; the arrow now points the other way.
   regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
   no wasm rebuild, no backstop.
 
+
+### W12 burn-down, increments 14-25 — twelve unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-01)
+Owner directive (2026-11-29): *"Hold off on web.  Start porting unit suites, then statistical suites.
+Commit and push as you go."*  ⇒ **W9 is DEFERRED**, W12 runs first, W5 after.  **35 of 220 D13 rows
+ported**; each increment is its own commit with its own perturbation proof.  ⛔ Every claim below was
+MEASURED; the `ported` field in `ts/unit-census.ts` is CHECKED by `unit-census.test.ts` (the names must
+resolve to `fn` DEFINITIONS in the Rust source, and the counts re-derive exactly).
+- **★★ THE HEADLINE IS ABOUT THE CENSUS, NOT THE CODE: 17 of 17 rows claiming existing Rust coverage
+  were OVER-STATED, and FOUR covered nothing at all.**  A row's routing prose — *"EXPLOIT THE OVERLAP —
+  zero new test code"*, *"DISCHARGED by machinery Rust already has twice over"* — is a reading, not
+  evidence.  ⇒ **every port starts from the SUBJECT**, and the first step is always `grep` for test
+  callers of the counterpart function.  Five modules turned out to have **no `#[cfg(test)]` module at
+  all**: `engine/timetree/densities.rs`, `engine/readouts.rs`, `engine/adapt.rs`,
+  `engine/submodels/tkfdp.rs`, `analysis/consensus_alignment.rs`.
+- **⛔ A LIVE FAITHFULNESS DEFECT FOUND AND FIXED (W12-15): a log-prior of `+∞`.**  `log_gamma_pdf` had
+  no non-positive-support guard; at `shape < 1, x = 0` it returns **`+inf`** (and NaN at `shape == 1`)
+  where the reference returns `-inf`.  **A log-prior of +∞ accepts any proposal with probability 1** —
+  a wrong stationary law, not a crash.  ⛔ **And the fix is NOT "add the guard": the REFERENCE CARRIES
+  TWO COPIES that disagree** — `block-gibbs.ts logGammaPdf` (unguarded) and `goldman-yang.ts
+  logGammaDensity` (guarded) — with **nine** TS call sites on the guarded copy and eleven on the
+  unguarded one.  Rust routed all twenty through the unguarded form.  Guarding in place would have
+  fixed nine by breaking eleven.  ⇒ a SECOND spelling `log_gamma_density`, exactly nine sites
+  re-pointed, both behaviours pinned separately so a future "unification" fails loudly.
+  [[reference-may-have-two-disagreeing-copies]].  ⚠ Reachability stated honestly: all nine quantities
+  are positive by construction; the reachable path is an underflow to exactly `0.0`, NOT demonstrated
+  live.  Fixed because the reference guards it and the port did not.
+- **★ Three recurring gap CLASSES, invariant across all twelve increments:** (1) **degenerate/extreme
+  inputs** (the `x ≤ 0` branch above; the `(4,0)` arity probe); (2) **accepting branches** — a guard
+  tested only on its rejecting side; (3) **dropped independent-reference checks** — the structural
+  property kept, the comparison against an authoritative source lost.  Class (3) is the LG one below.
+- **★★ LG08 HAD NO AUTHORITATIVE CHECK (W12-17), and the measurement is the argument.**  LG is the
+  protein auto-pick DEFAULT, and the TS suite exists because a corrupted copy was found on another
+  machine.  Rust's only check asserted rows-sum-zero, unit mean rate and π summing to 1 — ⛔ **every one
+  of which a WRONG matrix satisfies**, since those are the properties a corruption preserves.  The 190
+  exchangeabilities + 20 frequencies are now frozen from PAML `dat/lg.dat` and compared **BITWISE**
+  (strictly stronger than the TS form, which compares the BUILT matrix at machine precision — a
+  one-ULP table typo is invisible there).  ✔ The project copy IS bitwise authoritative.  **DECISIVE:
+  transposing `build_q` to `S_ij·π_i` — a completely different generator, still reversible and
+  row-sum-zero — leaves the pre-existing structural test GREEN while failing the new one by 1.074.**
+- **⛔ SIX TESTS I WROTE WERE WRONG, each caught ONLY by perturbing, and each correction is the
+  increment's real content.**  (a) The `felsenstein-order-invariance` port: permuting insertion order
+  **cannot fail in Rust** — `Tree` is an `FxHashSet` whose iteration is largely insertion-INDEPENDENT
+  (a 5-edge star iterates identically under all four permutations with BOTH canonicalisations removed);
+  the TS defect is specific to JS `Set` being insertion-ordered.  ⇒ assert the INVARIANT (children
+  ascending) instead; it bites only when BOTH sorts go, because they are **mutually redundant**.  (b)
+  `detmath`: 7-point grids left a `dtanh` mis-route GREEN — ✔ std and the libm crate disagree on
+  **175 of 4000** probes for tanh, 380 for exp, but a 7-point grid has ~27% chance of landing on one;
+  densified to hundreds.  (c) `_anc_desc_heuristic_bias`: the block's own TITLE is wrong — all-D and
+  all-I paths agree to 1 ULP; and the opposite (an I/D-SYMMETRIC matrix) is wrong too, by 0.693.  The
+  truth is that `I→D` vs `D→I` differ **structurally** (TKF92 must not double-count the two orderings)
+  while the fixture's agreement is an **exact cancellation specific to that path shape**.  (d) The
+  electric-monk `L_off = L_full − logIndel` identity is NOT bitwise — `(a+b)−b ≠ a` — the Class-E
+  pattern again; the exact identity available is `target_off == log_sub`.  (e) The `default_omega_grid`
+  top cell is `0.1 + 0.9(G−2)/(G−1)` = **0.82** at G=6, never 1.0: *(0,1] is the range the cells are
+  CONFINED to, not the range they ATTAIN*.  (f) The `ancestral` JC69 fixture is **structurally blind to
+  a dropped prior** (uniform π ⇒ deleting `log_pi` subtracts a constant that cancels in the
+  normalisation); only the added non-uniform F81 case sees it.
+- **★ Three guards built earlier FIRED ON THEIR OWN, unplanned.**  The **W11-1 `neighbours_of`
+  canonicalisation census** caught BOTH call sites in my new carried-CLV test (W12-24) — it does not
+  exempt test code.  The **W12-0 census** refused my multi-file `ported` notation rather than skipping
+  it (grammar extended to `;`-separated groups, proven to bite three ways).  The **W10-5 refusal
+  register** fired in an earlier increment the same way.
+- **⚠ Three MEASURED SCOPE LIMITS recorded rather than left to inference.**  (1) `consensus-stress`:
+  setting `DEFAULT_BEAM_WIDTH` 1000 → **1** leaves every test green — at the TS suite's own 6×30 and
+  12×30 sizes the candidate sets never approach the beam, so its SELECTION QUALITY is unasserted; that
+  suite guards TERMINATION, VALIDITY and DETERMINISM only.  (2) `cbrt` agrees between std and libm on
+  0 of 4000 probes, so a `dcbrt` mis-route is undetectable on this host at any density.  (3) The
+  merged-timeline **tie convention** (`+1` before `−1`) is UNOBSERVABLE in the coalescent `S` — at a tie
+  no interval is emitted, so the order only changes `k` across a zero-width interval.  No test can pin
+  it; what IS asserted is the invariance.
+- **⛔ TWO BLOCKS DECLARED NOT TO PORT, with the measurement that settles each.**  `felsenstein-paired`'s
+  *"rejects mismatched present-node sets (DP-0 scope)"* pins a THROW in the NARROWER of two TS siblings;
+  Rust's two-column entry is `pair_column_log_prob_partial`, a strict GENERALISATION, and the fused
+  kernel takes ONE `column_nodes` so the mismatch is unrepresentable.  **Porting the throw would ADD a
+  narrowing the port does not have — a capability loss under D-C.**  And `ancestral`'s *"observed leaves
+  are sampled at their pinned residue"* is ported as the STRONGER property: Rust returns only the
+  INTERNAL nodes, so a leaf cannot be perturbed at all.
+- **⚠ ONE FIXTURE OF MINE WAS AN INVALID MSA and the production refusal was right:** `decode_mea` refused
+  it by name (*"goal frontier unreachable (input samples are not valid MSAs over one residue set)"*).  A
+  diffuse alignment posterior varies the GROUPING of a fixed residue set; it does not lose residues.
+  Also measured there: **`column_reliabilities` is a probability ONLY under `tcs`** — under `sps` it is
+  reweighted by `r(r−1)/2`, so a unanimous 5-sequence trace reports **10**, and exactly **0** for a
+  singleton column.  Pinned, because a reader comparing two columns of a report needs to know the
+  scales differ.
+- **THE TWELVE:** W12-14 `felsenstein-order-invariance` · W12-15 `goldman-yang` + `codon-site-omega`
+  (the `+∞` fix) · W12-16 `birth-death` + `coalescent-heterochronous` · W12-17 `lg-matrix-integrity` +
+  `felsenstein-paired` · W12-18 `detmath` + `detmath-seam-guard` · W12-19 `_anc_desc_heuristic_bias` ·
+  W12-20 `ancestral` · W12-21 `electric-monk-felsenstein` · W12-22 `consensus-stress` · W12-23
+  `_envelope_reachability_pruning` · W12-24 `carried-clv-parity` · W12-25 `class-move-weights`.
+- **GATES, every increment:** cargo (376 → **486**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · `npx jest unit-census` 13/13.
+  ⛔ Eleven of the twelve are TEST-ONLY (no wasm rebuild, no backstop owed); **W12-15 is the exception**
+  — it touched engine source, so byte-neutrality was MEASURED: a pre-vs-post binary A/B over five
+  configs (base, `--gamma 4`, `--sample-cat`, `--sample-raser`, `--sample-raser-persite`; 33-64 distinct
+  logL each) byte-identical on `-o` AND the full `--trace --thinning 1`, plus a wasm rebuild and the
+  7 owner suites 41/41.
 
 ### Rust-endgame Phase B, increment 13 — W8-7 + W8-7b: a sidecar could name an INTERNAL node, and a registry that could not round-trip (2026-11-29)
 Plan `doc/plans/rust-endgame.md` §3 W8-7 (track **B-4**).  The row asks for the FLIP ORDER in writing
