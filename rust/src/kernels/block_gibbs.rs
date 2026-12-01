@@ -480,4 +480,163 @@ mod gamma_density_tests {
             }
         }
     }
+
+    // ========================================================================
+    // ★★ W12 port of the rest of `ts/__tests__/substmodels-block-gibbs-engine.test.ts`: the CONDITIONAL
+    // FAMILIES of `\secref{subparamgibbs}`.  The gamma-density pair above landed at W12-15 (with a live
+    // `+inf` defect); these are the four functions that build the conditionals themselves.
+    // ========================================================================
+
+    /// **`exch_pairs` is the canonical upper-triangle order, and it IS the exchangeability indexing.**
+    ///
+    /// ⛔ Not a formatting detail: `build_gtr_q` and `gtr_params_from_rate_matrix` both walk this order
+    /// implicitly, so a permutation here silently re-labels every GTR exchangeability — a `--gtr` run
+    /// would sample a DIFFERENT model while every number stayed finite and plausible.
+    #[test]
+    fn the_exchangeability_pairs_are_the_canonical_upper_triangle() {
+        assert_eq!(exch_pairs(4), vec![(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]);
+        for a in [2usize, 4, 20, 61] {
+            let p = exch_pairs(a);
+            assert_eq!(p.len(), a * (a - 1) / 2, "A={a}: {} pairs", p.len());
+            assert!(p.iter().all(|&(i, j)| i < j), "A={a}: a pair is not strictly upper-triangular");
+            // Strictly ascending lexicographic ⇒ the order is fully determined.
+            assert!(p.windows(2).all(|w| w[0] < w[1]), "A={a}: not lexicographically ascending");
+        }
+    }
+
+    /// **`build_gtr_q` ⟷ `gtr_params_from_rate_matrix` ROUND-TRIP, and reversibility.**
+    ///
+    /// ⛔ The round-trip is what the GTR block-Gibbs rests on: it proposes in `(exch, freq)` space and
+    /// scores through `Q`, so the two must be inverse. ⚠ Only up to the UNIT-RATE normalisation — the
+    /// builder rescales, so the recovered exchangeabilities are proportional, not equal. Asserting
+    /// equality would be asserting that the normalisation does not happen.
+    #[test]
+    fn the_gtr_builder_and_extractor_round_trip_up_to_the_unit_rate_scale() {
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let q = build_gtr_q(&exch, &pi, true);
+        let (got_exch, got_pi) = gtr_params_from_rate_matrix(&q, &pi);
+
+        // π passes straight through.
+        for (a, b) in got_pi.iter().zip(pi.iter()) {
+            assert!((a - b).abs() < 1e-12, "π moved: {got_pi:?} vs {pi:?}");
+        }
+        // The exchangeabilities are recovered up to ONE shared scale.
+        let scale = got_exch[0] / exch[0];
+        for (k, (g, e)) in got_exch.iter().zip(exch.iter()).enumerate() {
+            assert!((g - e * scale).abs() < 1e-9, "exch[{k}] = {g} != {e}·{scale}");
+        }
+        // ⛔ NON-VACUITY: the scale must NOT be 1, or the round-trip is untested against the
+        //    normalisation that is the whole reason it is only proportional.
+        assert!((scale - 1.0).abs() > 1e-6, "the unit-rate rescale was inert (scale {scale})");
+
+        // Reversibility `π_i Q_ij == π_j Q_ji`, which is what makes the eigensolve path legal at all.
+        for i in 0..4 {
+            for j in 0..4 {
+                let l = pi[i] * q[i * 4 + j];
+                let r = pi[j] * q[j * 4 + i];
+                assert!((l - r).abs() < 1e-12, "not reversible at ({i},{j}): {l} vs {r}");
+            }
+        }
+        // Rows sum to zero, and the unit-rate normalisation holds: `−Σ π_i Q_ii == 1`.
+        for i in 0..4 {
+            let rs: f64 = (0..4).map(|j| q[i * 4 + j]).sum();
+            assert!(rs.abs() < 1e-12, "row {i} sums to {rs}");
+        }
+        let rate: f64 = -(0..4).map(|i| pi[i] * q[i * 4 + i]).sum::<f64>();
+        assert!((rate - 1.0).abs() < 1e-12, "unit rate is {rate}");
+    }
+
+    /// **`sub_simplex_block_alpha`: renormalise the block to unit sum, then scale by `S`.**
+    ///
+    /// ⛔ The sum MUST come out as `S` exactly — it is the Dirichlet concentration the block proposal
+    /// draws from, so a drift there is a different proposal (and therefore a different acceptance
+    /// ratio) rather than a rounding detail. ⚠ And the `1e-300` floor is applied IDENTICALLY forward
+    /// and reverse, which is what keeps the clamp DB-preserving; it exists because a sparse model can
+    /// legitimately carry an exactly-zero frequency, where an unfloored `0/0` would be NaN.
+    #[test]
+    fn the_sub_simplex_block_alpha_renormalises_to_the_requested_concentration() {
+        let full = vec![0.4, 0.1, 0.3, 0.2];
+        for &s in &[1.0f64, 8.0, 80.0] {
+            for b in [vec![0usize, 1], vec![1, 2, 3], vec![0, 3]] {
+                let a = sub_simplex_block_alpha(&full, &b, s);
+                let sum: f64 = a.iter().sum();
+                assert!((sum - s).abs() < 1e-12, "S={s} block {b:?}: Σα = {sum}");
+                // Proportions within the block are preserved.
+                let z: f64 = b.iter().map(|&x| full[x]).sum();
+                for (k, &x) in b.iter().enumerate() {
+                    assert!((a[k] - s * full[x] / z).abs() < 1e-12, "α[{k}] = {}", a[k]);
+                }
+            }
+        }
+        // ⛔ A block of EXACT ZEROS must not produce NaN — the floor's whole purpose.
+        let sparse = vec![0.0, 0.0, 0.5, 0.5];
+        let a = sub_simplex_block_alpha(&sparse, &[0, 1], 8.0);
+        assert!(a.iter().all(|x| x.is_finite()), "an all-zero block gave {a:?}");
+        assert!((a.iter().sum::<f64>() - 8.0).abs() < 1e-9, "an all-zero block did not renorm to S");
+        // ⚠ And it degenerates to the UNIFORM split, which is the only defensible answer when the
+        //   block carries no information at all.
+        assert!((a[0] - a[1]).abs() < 1e-12, "an all-zero block is not split uniformly: {a:?}");
+    }
+
+    /// **`uniformization_alpha`: the `π_x·(M − G_x)` virtual-jump term is what makes it a CONDITIONAL.**
+    ///
+    /// ⛔ Without it the "conditional" would be the plain count posterior `α + rootOcc + Σ_i N_ix`, and
+    /// the GTR frequency Gibbs would stop being a Gibbs step. ⚠ The term is also what makes the
+    /// function read `Q` and `π` at all — with zero dwell times every rate drops out and the result
+    /// collapses to exactly the count posterior, which is the reduction pinned here.
+    #[test]
+    fn the_uniformization_alpha_reduces_to_the_count_posterior_at_zero_dwell_time() {
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let q = build_gtr_q(&exch, &pi, true);
+        let root_occ = vec![1.0, 2.0, 0.5, 0.5];
+        let nij = vec![
+            0.0, 1.0, 2.0, 0.5,
+            0.5, 0.0, 1.5, 1.0,
+            1.0, 0.5, 0.0, 2.0,
+            0.25, 1.0, 0.5, 0.0,
+        ];
+        let a_pi = 1.0;
+
+        // T ≡ 0 ⇒ M = G = 0 ⇒ the virtual-jump term vanishes.
+        let zero = vec![0.0f64; 4];
+        let al0 = uniformization_alpha(4, a_pi, &zero, &root_occ, &nij, &q, &pi);
+        for x in 0..4 {
+            let nd: f64 = (0..4).map(|i| nij[i * 4 + x]).sum();
+            let want = a_pi + root_occ[x] + nd;
+            assert!((al0[x] - want).abs() < 1e-12, "α[{x}] = {} != {want}", al0[x]);
+        }
+
+        // With real dwell times the term BITES — and every concentration stays positive, which the
+        // Dirichlet draw requires.
+        let ti = vec![0.4, 0.3, 0.2, 0.1];
+        let al = uniformization_alpha(4, a_pi, &ti, &root_occ, &nij, &q, &pi);
+        assert!(al.iter().all(|&x| x > 0.0), "a non-positive concentration: {al:?}");
+        let moved = (0..4).filter(|&x| (al[x] - al0[x]).abs() > 1e-9).count();
+        assert_eq!(moved, 4, "the virtual-jump term moved only {moved} of 4 concentrations");
+    }
+
+    /// **`gamma_block_log_q` is the SUM of per-element gamma log-densities over the block.**
+    ///
+    /// ⚠ It is the proposal density the exchangeability block-Gibbs divides by, so it has to be a
+    /// density in the block — a product over elements, i.e. a SUM of logs. Pinned against an explicit
+    /// two-element reconstruction, and against the empty block being exactly `0.0` (the empty product).
+    #[test]
+    fn the_gamma_block_log_q_is_the_sum_over_the_block() {
+        let values = vec![0.5, 1.5, 2.5, 3.5];
+        let cond = |e: usize| (1.0 + e as f64, 2.0);
+        for blk in [vec![0usize], vec![0usize, 2], vec![0usize, 1, 2, 3]] {
+            let want: f64 = blk.iter().map(|&e| {
+                let (sh, rt) = cond(e);
+                log_gamma_pdf(values[e], sh, rt)
+            }).sum();
+            let got = gamma_block_log_q(&blk, &values, cond);
+            assert!((got - want).abs() < 1e-12, "block {blk:?}: {got} != {want}");
+        }
+        assert_eq!(gamma_block_log_q(&[], &values, cond).to_bits(), 0.0f64.to_bits(), "the empty block is not +0.0");
+        // ⛔ NON-VACUITY: the per-element conditionals must DIFFER, or "sum over the block" cannot be
+        //    told from "the first element, times the length".
+        assert!((cond(0).0 - cond(3).0).abs() > 0.5, "the fixture's conditionals do not vary");
+    }
 }

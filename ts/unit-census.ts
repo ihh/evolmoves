@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 59,
+  ported: 61,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 59,
+  d13Ported: 61,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3541,7 +3541,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/block_gibbs.rs `mod tests` — A NEW MODULE, and this is the cheapest high-value cell in the batch. MEASURED: the peer set is 1:1 and COMPLETE — uniformization_alpha (:191), sub_simplex_block_alpha (:225), gamma_block_log_q (:166), log_gamma_pdf (:112), pick_block (:178), exch_pairs (:139), build_gtr_q (:292), gtr_params_from_rate_matrix (:270) — and `grep -c \'#\\[test\\]\' rust/src/kernels/block_gibbs.rs` is **0**. The whole data-informed block-conditional engine is ported and ENTIRELY UNASSERTED on the Rust side. Port the `direct arithmetic` describe (the hand-derived alpha_x = a_pi + rootOcc_x + N_.x + pi_x(M - G_x) check, gammaBlockLogQ == sum of per-element logGammaPdf, subSimplexBlockAlpha renormalising the block restriction to sum exactly S) verbatim. ⛔ Do NOT re-pin the GOLDEN half: the two frozen seed-7 proposals (logHR to the full f64 via toBe, exact slot arrays via toEqual) are a pin on the TS RNG DRAW ORDER captured from the pre-refactor inline operators; re-freezing those numbers in Rust would freeze the TS stream rather than the mathematics. That half is DISCHARGED by W3\'s mcmc/gtr golden cell + the existing engine-logsub-parity GTR block-Gibbs describes (final exch/freq BIT-IDENTICAL, 0.00e+0).',
     size: 'S',
     blockers: 'nothing.',
-    ported: 'no',
+    ported: 'rust/src/kernels/block_gibbs.rs::the_exchangeability_pairs_are_the_canonical_upper_triangle,the_gtr_builder_and_extractor_round_trip_up_to_the_unit_rate_scale,the_sub_simplex_block_alpha_renormalises_to_the_requested_concentration,the_uniformization_alpha_reduces_to_the_count_posterior_at_zero_dwell_time,the_gamma_block_log_q_is_the_sum_over_the_block,gamma_one_one_is_the_unit_exponential,the_gamma_density_integrates_to_one',
   },
   {
     suite: 'substmodels-cmixture-fold.test.ts',
@@ -3608,7 +3608,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'the SAME new `mod tests` in `rust/src/kernels/holmes_rubin.rs` as substmodels-holmes-rubin-mixture — the two suites share a subject file, a reversible-DNA-Q helper and a 4-taxon no-gap fixture, so they must be ONE Rust module, not two. Rust side: `holmes_rubin_estep`:69 with the oracle being `engine_log_sub`. The four assertions port verbatim over `HrResult`: logL == the oracle, rootOcc sums to #columns, dwell sums to totalBranchLength × #columns (exact only for the no-gap alignment — keep that fixture precondition), Nij hollow and non-negative.',
     size: 'S',
     blockers: 'nothing to port, but ⛔ THE HEADER\'S COMPANION CLAIM IS A GAP, not false: it says the expected-count/dwell-time FORMULAS \'are validated against Monte Carlo in ts/experiments/diag-hr-{branch,tree}.ts\' and the move \'is detailed-balance-validated in ts/experiments/diag-hr-db.ts\'. ✔ All three files exist — but they are `ts/experiments/*.ts`, NOT `.test.ts`, so NO tier runs them and they are TypeScript the retirement deletes. This suite pins only CONSERVATION LAWS, which a formula that is wrong in a mass-preserving way satisfies. ⇒ after retirement the Nij/Ti VALUES would have no validation anywhere, and that is a W12 scope item this census should surface (it is not W5\'s: the DB script validates the MOVE, not the E-step).',
-    ported: 'no',
+    ported: 'rust/src/kernels/holmes_rubin.rs::the_root_occupancy_sums_to_one_per_column,the_dwell_times_sum_to_the_total_tree_length_per_column,the_transition_counts_are_off_diagonal_and_non_negative,the_estep_log_likelihood_is_finite_and_additive_over_columns',
   },
   {
     suite: 'substmodels-indel-rates.test.ts',

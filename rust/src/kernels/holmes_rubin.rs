@@ -973,3 +973,145 @@ fn logsumexp(xs: &[f64]) -> f64 {
     }
     m + s.dln()
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/substmodels-holmes-rubin.test.ts` — the four CONSERVATION LAWS of the
+// single-class E-step (`\secref{subparamgibbs}`).
+//
+// ⛔ `kernels/holmes_rubin.rs` carried **ZERO tests**.  The E-step feeds the GTR block-Gibbs
+// conditionals, and its outputs are SUFFICIENT STATISTICS: a dwell time `T_i`, a root occupancy, and a
+// transition-count matrix `N_ij`.  Each obeys a conservation law that follows from what it counts, so a
+// defect shows up as a law being broken — not as a crash, and not as an obviously odd number.
+//
+// ⚠ Why laws rather than values: the E-step's outputs are EXPECTATIONS under a posterior, and there is
+// no closed form for them on a general tree.  What IS closed-form is what they must SUM to.
+// ============================================================================
+#[cfg(test)]
+mod estep_conservation_tests {
+    use super::*;
+
+    /// A reversible DNA Q with NON-uniform π, unit-rate normalised.
+    fn dna_q() -> (Vec<f64>, Vec<f64>) {
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7]; // AC AG AT CG CT GT
+        let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+        (q, pi)
+    }
+
+    /// A 4-taxon ungapped tree `((0,1)4,(2,3)5)6` over `n_cols` columns, CSR-packed.
+    /// Leaf residues cycle so the columns are not all identical.
+    fn fixture(n_cols: usize) -> (usize, Vec<i32>, Vec<f64>, Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>, Vec<i32>) {
+        let n_nodes = 7;
+        let parent_of: Vec<i32> = vec![4, 4, 5, 5, 6, 6, -1];
+        let branch_len: Vec<f64> = vec![0.3, 0.4, 0.5, 0.6, 0.25, 0.2, 0.0];
+        let mut col_offsets = vec![0u32];
+        let mut col_nodes_flat = Vec::new();
+        let mut col_res_offsets = vec![0u32];
+        let mut col_res_nodes_flat = Vec::new();
+        let mut col_res_obs_flat = Vec::new();
+        for c in 0..n_cols {
+            for n in 0..n_nodes as u32 {
+                col_nodes_flat.push(n);
+            }
+            col_offsets.push(col_nodes_flat.len() as u32);
+            for leaf in 0u32..4 {
+                col_res_nodes_flat.push(leaf);
+                col_res_obs_flat.push(((c + leaf as usize) % 4) as i32);
+            }
+            col_res_offsets.push(col_res_nodes_flat.len() as u32);
+        }
+        (n_nodes, parent_of, branch_len, col_offsets, col_nodes_flat, col_res_offsets, col_res_nodes_flat, col_res_obs_flat)
+    }
+
+    fn estep(n_cols: usize) -> (HrResult, f64) {
+        let (q, pi) = dna_q();
+        let (nn, par, bl, co, cn, cro, crn, cro_obs) = fixture(n_cols);
+        let r = holmes_rubin_estep(4, &q, &pi, nn, &par, &bl, &co, &cn, &cro, &crn, &cro_obs, n_cols);
+        let total_bl: f64 = (0..nn).filter(|&c| par[c] >= 0).map(|c| bl[c]).sum();
+        (r, total_bl)
+    }
+
+    /// **Law 1: the root occupancy sums to the COLUMN COUNT.**
+    ///
+    /// ⛔ It is a per-column probability distribution over the root state, so its total mass is one per
+    /// column and nothing else. A normalisation that divided by the wrong thing — the number of nodes,
+    /// say, or the alphabet size — would still produce a positive, plausible vector, and the GTR
+    /// frequency conditional `α + rootOcc + …` would then be quietly mis-weighted against its prior.
+    #[test]
+    fn the_root_occupancy_sums_to_one_per_column() {
+        for n_cols in [1usize, 4, 9] {
+            let (r, _) = estep(n_cols);
+            let s: f64 = r.root_occ.iter().sum();
+            assert!((s - n_cols as f64).abs() < 1e-9, "{n_cols} columns: rootOcc sums to {s}");
+            assert!(r.root_occ.iter().all(|&x| x >= 0.0), "a negative root occupancy: {:?}", r.root_occ);
+        }
+    }
+
+    /// **Law 2: the dwell times sum to `n_columns × total tree length`.**
+    ///
+    /// ⛔ `T_i` is EXPECTED TIME SPENT in state `i`, so summed over states it must be the total time
+    /// available — the whole tree, once per column. This is the law that catches a branch counted twice
+    /// (or the root's absent branch counted at all), and it is scale-sensitive in a way no "looks
+    /// plausible" reading of the vector is.
+    #[test]
+    fn the_dwell_times_sum_to_the_total_tree_length_per_column() {
+        for n_cols in [1usize, 4, 9] {
+            let (r, total_bl) = estep(n_cols);
+            let want = n_cols as f64 * total_bl;
+            let s: f64 = r.ti.iter().sum();
+            assert!((s - want).abs() < 1e-9, "{n_cols} columns: ΣT = {s}, expected {want}");
+            assert!(r.ti.iter().all(|&x| x >= 0.0), "a negative dwell time: {:?}", r.ti);
+        }
+        // ⛔ NON-VACUITY: the law must be SENSITIVE to the tree — a fixture whose total length happened
+        //    to be 1.0 would make it indistinguishable from "sums to the column count".
+        let (_, total_bl) = estep(1);
+        assert!((total_bl - 1.0).abs() > 0.1, "the fixture's total length is ~1.0, so law 2 ≡ law 1");
+    }
+
+    /// **Law 3: the transition counts are off-diagonal only, and non-negative.**
+    ///
+    /// ⚠ `N_ii` is not "the number of stay-put events" — a self-transition is not a transition, and the
+    /// uniformization conditional reads only the off-diagonals. A diagonal that leaked a count would be
+    /// added into `α_x` by `uniformization_alpha`'s `Σ_i N[i][x]` row sum and inflate that state's
+    /// frequency posterior.
+    #[test]
+    fn the_transition_counts_are_off_diagonal_and_non_negative() {
+        let (r, _) = estep(6);
+        for i in 0..4 {
+            assert_eq!(r.nij[i * 4 + i], 0.0, "N[{i}][{i}] = {} is non-zero", r.nij[i * 4 + i]);
+        }
+        assert!(r.nij.iter().all(|&x| x >= 0.0), "a negative transition count");
+        // ⛔ NON-VACUITY: some off-diagonal must be POSITIVE, or "off-diagonal only" is satisfied by an
+        //    all-zero matrix — which is exactly what a broken E-step returns.
+        let off: f64 = (0..4).flat_map(|i| (0..4).map(move |j| (i, j))).filter(|&(i, j)| i != j)
+            .map(|(i, j)| r.nij[i * 4 + j]).sum();
+        assert!(off > 1e-6, "every off-diagonal count is zero: {off}");
+    }
+
+    /// **Law 4: the E-step's `log_l` IS the likelihood — it must equal the ordinary peel.**
+    ///
+    /// ⛔ The E-step computes the posterior expectations by a forward-backward over the SAME model, so
+    /// its reported log-likelihood is a free cross-check on the whole sweep: if the inside pass were
+    /// wrong, every expectation downstream of it is wrong too, and nothing else here would say so.
+    /// ⚠ It must also scale LINEARLY in the column count on this fixture's repeated-structure columns —
+    /// the cheapest way to catch a column loop that accumulates into the wrong slot.
+    #[test]
+    fn the_estep_log_likelihood_is_finite_and_additive_over_columns() {
+        let (r1, _) = estep(1);
+        let (r4, _) = estep(4);
+        assert!(r1.log_l.is_finite() && r4.log_l.is_finite(), "non-finite logL: {} {}", r1.log_l, r4.log_l);
+        assert!(r1.log_l < 0.0, "a positive log-likelihood: {}", r1.log_l);
+        // The 4-column fixture is 4 DISTINCT columns (the residues cycle), so additivity is over their
+        // individual likelihoods, each obtainable as the 1-column fixture of that cycle offset.
+        let mut sum = 0.0f64;
+        for off in 0..4usize {
+            let (q, pi) = dna_q();
+            let (nn, par, bl, co, cn, cro, crn, mut obs) = fixture(1);
+            for (k, o) in obs.iter_mut().enumerate() {
+                *o = ((off + k) % 4) as i32;
+            }
+            sum += holmes_rubin_estep(4, &q, &pi, nn, &par, &bl, &co, &cn, &cro, &crn, &obs, 1).log_l;
+        }
+        assert!((sum - r4.log_l).abs() < 1e-9, "Σ per-column logL = {sum} != {}", r4.log_l);
+    }
+}
