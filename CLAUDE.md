@@ -129,7 +129,7 @@ the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
 ★ **PHASE B IS UNDER WAY — 15 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).
-★★ **AND THE W12 BURN-DOWN IS RUNNING — 123 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-94"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
+★★ **AND THE W12 BURN-DOWN IS RUNNING — 131 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-102"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
 (*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
 already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
@@ -239,7 +239,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **707 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-02 at the end of the W12 burn-down batch below, +331 over the 376 recorded 2026-11-27; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **750 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-02 at the end of the W12 burn-down batch below, +374 over the 376 recorded 2026-11-27 — i.e. the burn-down has DOUBLED the cargo estate; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -465,9 +465,9 @@ crate; the arrow now points the other way.
   no wasm rebuild, no backstop.
 
 
-### W12 burn-down, increments 14-94 — NINETY-ONE unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-02)
+### W12 burn-down, increments 14-102 — NINETY-NINE unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-02)
 Owner directive (2026-11-29): *"Hold off on web.  Start porting unit suites, then statistical suites.
-Commit and push as you go."*  ⇒ **W9 is DEFERRED**, W12 runs first, W5 after.  **123 of 220 D13 rows
+Commit and push as you go."*  ⇒ **W9 is DEFERRED**, W12 runs first, W5 after.  **131 of 220 D13 rows
 ported**; each increment is its own commit with its own perturbation proof.  ⛔ Every claim below was
 MEASURED; the `ported` field in `ts/unit-census.ts` is CHECKED by `unit-census.test.ts` (the names must
 resolve to `fn` DEFINITIONS in the Rust source, and the counts re-derive exactly).
@@ -768,6 +768,56 @@ resolve to `fn` DEFINITIONS in the Rust source, and the counts re-derive exactly
 - **GATES, every increment:** cargo (665 → **707**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · `npx jest unit-census` 13/13.
   ⛔ ALL FIFTEEN are TEST-ONLY — no wasm rebuild and no backstop owed.
+- **★★ INCREMENTS 95-102 (eight suites) — the first batch produced with a PARALLEL design fan-out, and
+  the measured verdict on it is worth more than the code.**  Two waves of 4-5 READ-ONLY agents (one per
+  census row, disjoint destination files), each followed by an adversarial critic.  **ALL NINE critiques
+  returned `rework`** — compile errors, a vacuous reduction, two runtime panics, a test that FAILED
+  against shipped code.  ⇒ the fan-out does NOT produce shippable code.  What it DOES produce, and what
+  made it worth running: (a) the per-subject COVERAGE MEASUREMENTS (which functions have zero test
+  callers), previously the long pole; (b) the CRITIQUES, which caught defects that would otherwise have
+  shipped.  Integration stays serial.
+- **⛔⛔ THE CRITIQUES' THREE BEST CATCHES, each verified before acting:**
+  **(1) A MIXTURE MODULE BLIND TO THE MIXTURE.**  My eight MixFrag reduction tests could not
+  distinguish a kernel that IGNORES `mix.weights` — ✔ substituting uniform weights passed ALL EIGHT.
+  Structural, not accidental: F=1 is unaffected (`ln 1 = 0`), an F=2 mixture of IDENTICAL geometrics is
+  that geometric for ANY weights, and stochasticity/normalisation are shape invariants.  ⇒ fixed with an
+  INDEPENDENTLY ASSEMBLED linear-space reference (`P(L) = κ·wᵀS^{L−1}c`) plus a weight-REVERSAL
+  discrimination.
+  **(2) A TEST THAT PINNED A QUADRATURE RULE AS THE ALGORITHM.**  The SEIR draft asserted a convergence
+  RATIO as evidence of a correct LEFT-POINT rule — which would FAIL on a legitimate accuracy fix
+  (midpoint collapses the residual and the ratio goes to 1).  ⇒ replaced by CAUCHY-ness: successive 4×
+  refinements must at least HALVE the gap, which every correct rule satisfies.
+  **(3) A DB-CRITICAL HOLE THE DRAFT MISSED ENTIRELY.**  `log_ancestral_sequences_prob` has SIX call
+  sites and ZERO tests, and FOUR of them are the `log_q_old`/`log_q_new` halves of an MH ratio.  A
+  density that does not score the sampler's own draw is a WRONG STATIONARY LAW that no differential gate
+  can see.
+- **★★ AND THE LESSON FROM FIXING (3): AN INVERSE IDENTITY TESTS THE DENSITY, NOT THE SAMPLER.**  ✔
+  MEASURED: making the ancestral sampler IGNORE THE LEAF EVIDENCE left both the sampler/density identity
+  AND the 256-configuration normalisation check GREEN — the identity compares the density against the
+  posterior mass OF THE DRAWN CONFIGURATION, so it holds for ANY draw, including a uniform one.  Only an
+  EMPIRICAL-FREQUENCY check tests the sampler.  ⇒ both legs are now present.
+- **⛔ TWO ARITY/ASYMMETRY FACTS MEASURED AND PINNED.**  `build_gtr_q` PANICS on too FEW exchangeabilities
+  and SILENTLY TRUNCATES too many (a 190-entry protein vector handed to a 4-state π would quietly use the
+  first 6 and give a well-formed generator for the wrong model).  And a ZERO equilibrium entry zeroes the
+  INBOUND column while the OUTBOUND rates stay alive — absorbing-source, not isolated.
+- **⚠ THREE MORE OF MY OWN ASSERTIONS WERE MEASURED WRONG.**  (a) I claimed flux-DISTINCTNESS lets the
+  trait generator's invariants see a permuted exchangeability index — ✔ FALSE: reversibility, row sums
+  and the unit rate are permutation-invariant BY CONSTRUCTION, so an ENTRYWISE closed-form pin was added
+  and the flux floor re-purposed.  (b) My SEIR reduction reference used `C(k,2)·invNe` at the coalescence
+  as well as in the integral — ✔ the event carries the PAIR-SPECIFIC rate, an error of exactly `ln 3`.
+  (c) `engine_likelihood`'s two fold associations are BITWISE EQUAL on the natural fixture, so the
+  order claim is exercised by SWEEPING 40 trait rates and requiring at least one to separate them.
+- **★ ONE EQUALITY DELIBERATELY REFUSED:** `history_weight_target` takes NO `SubFactor`, so for nine of
+  the ten owner arms the reattach weight's substitution term is the SPACE's generator, not the owner's
+  factor.  Whether that is a defect or the intended decoupling is an OPEN QUESTION (debt row A-6); a
+  test asserting equality would silently pick a side.  A parallel draft asserted it.
+- **THE EIGHT:** W12-95 `mcmc-resume-invariance` (and the measurement that the TS suite's central
+  hazard is STRUCTURALLY ABSENT in Rust) · W12-96 `substmodels-mixfrag` · W12-97 `trait-ctmc` ·
+  W12-98 `cat` · W12-99 `seir-phydyn` · W12-100 `ancestral-sampling` · W12-101 `priors-sampled-params` ·
+  W12-102 `pluggable-target`.
+- **GATES, every increment:** cargo (707 → **750**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · `npx jest unit-census` 13/13.
+  ⛔ ALL EIGHT are TEST-ONLY.
 ### Rust-endgame Phase B, increment 13 — W8-7 + W8-7b: a sidecar could name an INTERNAL node, and a registry that could not round-trip (2026-11-29)
 Plan `doc/plans/rust-endgame.md` §3 W8-7 (track **B-4**).  The row asks for the FLIP ORDER in writing
 plus a one-commit both-directions window.  Measuring that window found two things the row did not
