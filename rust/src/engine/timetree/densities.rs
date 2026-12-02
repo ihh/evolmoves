@@ -3325,3 +3325,185 @@ mod derive_branch_length_tests {
         assert!((out[&make_branch_key(0, 3)] - 2.0).abs() < 1e-12);
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/ledger-repro-canonical-enumeration.test.ts` — CANONICAL ENUMERATION.
+//
+// ⛔ IN-POPULATION despite the `ledger-` filename: the ledger is only the MOTIVE; the subjects are
+// kernel float sums over HASH-KEYED collections, whose order is arbitrary and not stable across
+// hashbrown/rustc versions.  A `+` fold in a different order is a DIFFERENT f64, which is a
+// different accept decision, which is a different chain.
+//
+// ⚠ PLAN CORRECTION, MEASURED: the TS suite's instrument — build the same state with a DIFFERENT
+// INSERTION ORDER and require the same answer — is STRUCTURALLY UNABLE to fail here.  JS `Map`/`Set`
+// are insertion-ordered; `FxHashMap` is not, so for a fixed key set its iteration order is already
+// insertion-INDEPENDENT and the TS test's perturbation is a no-op in Rust.  ⇒ what is pinned instead
+// is the INVARIANT the sort exists to establish: the fold is in ASCENDING key order, and a DIFFERENT
+// order gives DIFFERENT BITS.  (The same correction was needed for `felsenstein-order-invariance`
+// earlier in this burn-down.)
+// ============================================================================
+#[cfg(test)]
+mod canonical_enumeration_tests {
+    use super::*;
+
+    /// A 4-leaf dated fixture whose branch durations are deliberately ill-conditioned for summation
+    /// (a wide magnitude spread), so a re-ordered fold MOVES BITS.
+    fn dated() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..3).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![
+                (0, 4, 0.1234567890123), (1, 4, 9.87654321), (2, 5, 0.000333777),
+                (3, 5, 4.5678), (4, 6, 0.0000191), (5, 6, 7.77777777),
+            ],
+            seq_len: (0..7).map(|k| (k, 3)).collect(),
+            seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 2, 2]), (2, vec![1, 1, 2]), (3, vec![0, 1, 3])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        }
+    }
+
+    fn mode2(strict: bool) -> (Mode2State, Tree) {
+        let d = dated();
+        let dates: Vec<(Node, f64)> = vec![(0, 2.0), (1, 1.7), (2, 2.0), (3, 1.4)];
+        let w = derive_mode2_wire_from_data(&d, &dates, strict, Some(0.0), Some(0.5), Some(1.0), 0.5, serde_json::json!({}))
+            .expect("derive mode2 wire");
+        let m2 = crate::engine::timetree::state::parse_mode2_json(&w).expect("parse mode2 state");
+        let tree: Tree = d.edges.iter().map(|e| make_branch_key(e[0], e[1])).collect();
+        (m2, tree)
+    }
+
+    /// **`yule_tree_stats`' `treeLen` is the ASCENDING-BranchKey fold, BITWISE — and a descending
+    /// fold is a different number.**
+    ///
+    /// ⛔ The second half is what makes the first meaningful.  "It equals the ascending fold" is
+    /// vacuous unless some other order DISAGREES, and on a well-conditioned fixture every order
+    /// agrees to the last bit.  ⇒ the fixture's durations span five orders of magnitude, and the
+    /// descending-order disagreement is ASSERTED, so the test fails if the fixture ever stops being
+    /// able to see a re-ordering.
+    #[test]
+    fn the_yule_tree_length_is_the_ascending_branch_key_fold_bitwise() {
+        // ⚠ The node times are HAND-CHOSEN, not taken from `derive_mode2_wire_from_data`: ✔ measured,
+        //   the derived times give durations that are well-conditioned enough that EVERY order agrees
+        //   to the last bit, so the fixture could not see a re-ordering and the claim would be
+        //   untestable.  ★★ And simply SPANNING many orders of magnitude is NOT enough — TWO
+        //   attempts failed before this one.  Durations from 1e-9 to 1e8 agree bitwise (the tiny
+        //   terms fall below the running sum's ULP in BOTH directions); three 1e-16 terms followed by
+        //   three 1.0 terms ALSO agree, because the 2.2e-16 excess that survives `1.0 + 3e-16` is
+        //   exactly half the ULP of 2.0 and round-to-even discards it at the very next step.  The
+        //   durations below — `{0.5, 1e-15, ~1e-13, ~1.0, 1e-14, 1.0}` in ascending-key order — were
+        //   found by SEARCH and do differ: `2.500000000000111` ascending vs `2.5000000000001106`
+        //   reversed.  ⇒ constructing an order-sensitive f64 fold is itself fiddly, which is exactly
+        //   why the disagreement is asserted rather than assumed.
+        let tree: Tree = [(0u32, 4u32), (1, 4), (2, 5), (3, 5), (4, 6), (5, 6)]
+            .iter().map(|&(a, b)| make_branch_key(a, b)).collect();
+        let mut node_times: FxHashMap<Node, f64> = FxHashMap::default();
+        for &(n, t) in &[
+            (4u32, 0.0_f64), (6, 1.0e-14), (5, 1.0 + 1.0e-14),
+            (0, 0.5), (1, 1.0e-15), (2, (1.0 + 1.0e-14) + 1.0e-13), (3, (1.0 + 1.0e-14) + 1.0),
+        ] {
+            node_times.insert(n, t);
+        }
+        let (_, tree_len, _) = yule_tree_stats(&tree, &node_times);
+
+        let mut keys: Vec<BranchKey> = tree.iter().copied().collect();
+        keys.sort_unstable();
+        let fold = |ks: &[BranchKey]| -> f64 {
+            let mut acc = 0.0f64;
+            for &bk in ks {
+                let (i, j) = parse_branch(bk);
+                acc += (node_times[&i] - node_times[&j]).abs();
+            }
+            acc
+        };
+        let asc = fold(&keys);
+        assert_eq!(tree_len.to_bits(), asc.to_bits(), "treeLen {tree_len} is not the ascending fold {asc}");
+
+        let mut desc = keys.clone();
+        desc.reverse();
+        let dsc = fold(&desc);
+        assert_ne!(
+            asc.to_bits(), dsc.to_bits(),
+            "ascending and descending folds agree bitwise ({asc}) — the fixture cannot see a re-ordering, \
+             so the canonical-order claim is untested"
+        );
+    }
+
+    /// **The UCLN clock prior is the ASCENDING-BranchKey sum of per-branch lognormals, BITWISE.**
+    ///
+    /// ⛔ This is the sum the ledger's reproducibility rests on: a `Σ` over `m2.clock_rates`, an
+    /// `FxHashMap`.  ⚠ Its iteration order is deterministic for a fixed key set but is NOT a
+    /// documented contract — it moves with hashbrown and with the key set — so without the explicit
+    /// sort an added or removed branch could silently re-order the fold for every OTHER branch.
+    /// Pinned bitwise against a hand-built ascending sum, with the descending sum required to differ.
+    #[test]
+    fn the_ucln_clock_prior_sums_in_ascending_branch_key_order() {
+        let (m2, tree) = mode2(false);
+        assert!(m2.ucln, "the fixture is not a UCLN chain — the clock sum under test is the strict scalar");
+        assert!(m2.clock_rates.len() >= 6, "only {} clock rates — too few to re-order", m2.clock_rates.len());
+
+        let mut keys: Vec<BranchKey> = m2.clock_rates.keys().copied().collect();
+        keys.sort_unstable();
+        let fold = |ks: &[BranchKey]| -> f64 {
+            let mut c = 0.0f64;
+            for &bk in ks {
+                c += lognormal_log_density(m2.clock_rates[&bk], m2.clock_log_mean, m2.clock_log_sd);
+            }
+            c
+        };
+        let asc = fold(&keys);
+        let mut desc = keys.clone();
+        desc.reverse();
+        let dsc = fold(&desc);
+        assert_ne!(
+            asc.to_bits(), dsc.to_bits(),
+            "ascending and descending clock sums agree bitwise — the fixture cannot see a re-ordering"
+        );
+
+        // The production prior is `tree_prior + clock` (plus any additive terms); isolate the clock by
+        // DIFFERENCING against the same state with the clock sd driven to make each term distinct.
+        let whole = mode2_log_prior(&m2, &tree);
+        let tree_only = tree_prior_log_density(&m2, &tree);
+        assert!(whole.is_finite() && tree_only.is_finite(), "prior {whole} / tree {tree_only}");
+        assert_eq!(
+            (whole - tree_only).to_bits(),
+            ((tree_only + asc) - tree_only).to_bits(),
+            "the clock contribution is not the ascending-order sum"
+        );
+    }
+
+    /// **The leaf count and root age are enumeration-INDEPENDENT, and the code says so.**
+    ///
+    /// ⚠ A DECLARED NON-ASSERTION with its reason: `yule_tree_stats` sorts only for `treeLen`.  The
+    /// leaf count is a membership count and the root age a `max`, both order-free — so a sort there
+    /// would be cargo-cult canonicalisation.  Pinned by computing both from a REVERSED node list and
+    /// requiring bitwise equality, so the exemption is a checked fact rather than a comment.
+    #[test]
+    fn the_leaf_count_and_root_age_are_order_free() {
+        let (m2, tree) = mode2(false);
+        let (n, _, root_age) = yule_tree_stats(&tree, &m2.node_times);
+        let mut nodes: Vec<Node> = get_tree_nodes(&tree).into_iter().collect();
+        nodes.sort_unstable();
+        nodes.reverse();
+        let mut n_rev = 0usize;
+        let mut age_rev = 0.0f64;
+        for &node in &nodes {
+            if degree(node, &tree) <= 1 {
+                n_rev += 1;
+            }
+            let t = m2.node_times[&node];
+            if t > age_rev {
+                age_rev = t;
+            }
+        }
+        assert_eq!(n, n_rev, "the leaf count depends on enumeration order");
+        assert_eq!(root_age.to_bits(), age_rev.to_bits(), "the root age depends on enumeration order");
+        assert_eq!(n, 4, "the fixture should have 4 leaves, not {n}");
+    }
+}

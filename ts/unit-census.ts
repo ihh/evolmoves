@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 115,
+  ported: 116,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 115,
+  d13Ported: 116,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2113,7 +2113,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/timetree/dispatch.rs:905-917 (the UCLN `keys.sort_unstable()` site) + rust/src/engine/timetree/densities.rs:173-188 (`yule_tree_stats` treeLen sort) + rust/src/bin/evolmoves/snapshot.rs (the serializeExtra counterpart). IN-POPULATION despite the `ledger-` filename: the ledger is only the MOTIVE; the three subjects are ker…',
     size: 'S',
     blockers: 'nothing — both Rust sort sites already exist; this adds the assertion, not the behaviour',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::the_yule_tree_length_is_the_ascending_branch_key_fold_bitwise,the_ucln_clock_prior_sums_in_ascending_branch_key_order,the_leaf_count_and_root_age_are_order_free',
   },
   {
     suite: 'ledger-reputation.test.ts',
