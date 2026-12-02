@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 110,
+  ported: 111,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 110,
+  d13Ported: 111,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3976,7 +3976,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — ONE closed-form pin of `derive_branch_lengths_into` (engine/timetree/densities.rs:33) on this suite\'s own 3-leaf fixture (B = rho·(t_parent − t_child) over mixed rates 2.0/3.0/1.5/0.5). ★ There is NO such pin today: `mode2_bl_proposal_restores_verbatim_on_reject` (engine/tests.rs:1419) CALLS the derivation but…',
     size: 'XS',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::a_dated_branch_length_is_the_rate_times_the_duration,the_parent_orientation_follows_the_supplied_root,a_missing_rate_or_age_degrades_to_a_zero_length_edge',
   },
   {
     suite: 'tree.test.ts',

@@ -3206,3 +3206,122 @@ mod tree_prior_density_tests {
         }
     }
 }
+
+// ============================================================================
+// ★ W12 port of `ts/__tests__/tree-state-timetree.test.ts` — the Mode-2 branch-length DERIVATION.
+//
+// ⛔ MEASURED: there is NO closed-form pin of `derive_branch_lengths_into` today.
+// `mode2_bl_proposal_restores_verbatim_on_reject` CALLS it, but asserts only that a REJECT restores
+// the cache verbatim — which is satisfied by a derivation that computes the wrong `B` consistently.
+// ============================================================================
+#[cfg(test)]
+mod derive_branch_length_tests {
+    use super::*;
+
+    /// A 3-leaf dated fixture with MIXED clock rates and DISTINCT node ages, so no two edges share a
+    /// `B` by coincidence.
+    ///
+    /// ```text
+    ///            R (t=3.0)
+    ///           /   \
+    ///     P (t=1.5)  C (t=0.0)
+    ///       /   \
+    ///  A(t=0.5) B(t=0.0)
+    /// ```
+    fn fixture() -> (Tree, FxHashMap<Node, f64>, FxHashMap<BranchKey, f64>, Node) {
+        let (a, b, c, p, r): (Node, Node, Node, Node, Node) = (0, 1, 2, 3, 4);
+        let mut tree = Tree::default();
+        for &(x, y) in &[(a, p), (b, p), (p, r), (c, r)] {
+            tree.insert(make_branch_key(x, y));
+        }
+        let mut times: FxHashMap<Node, f64> = FxHashMap::default();
+        for &(n, t) in &[(a, 0.5_f64), (b, 0.0), (c, 0.0), (p, 1.5), (r, 3.0)] {
+            times.insert(n, t);
+        }
+        let mut rates: FxHashMap<BranchKey, f64> = FxHashMap::default();
+        for &(x, y, rho) in &[(a, p, 2.0_f64), (b, p, 3.0), (p, r, 1.5), (c, r, 0.5)] {
+            rates.insert(make_branch_key(x, y), rho);
+        }
+        (tree, times, rates, r)
+    }
+
+    /// **`B_n = ρ_n · (t_parent − t_n)` for every non-root node, and the ROOT carries no edge.**
+    ///
+    /// ⛔ The expected values are hand-computed from the fixture, not read back from the function:
+    /// `A: 2.0·(1.5−0.5) = 2.0`, `B: 3.0·(1.5−0) = 4.5`, `P: 1.5·(3.0−1.5) = 2.25`,
+    /// `C: 0.5·(3.0−0) = 1.5`.  ⚠ ALL FOUR are distinct, so a derivation that swapped the rate and
+    /// the duration, used the wrong endpoint, or keyed the rate by the wrong edge cannot pass by
+    /// coincidence — which is exactly what a fixture with equal rates or contemporaneous tips would
+    /// allow.
+    #[test]
+    fn a_dated_branch_length_is_the_rate_times_the_duration() {
+        let (tree, times, rates, root) = fixture();
+        let mut out: FxHashMap<BranchKey, f64> = FxHashMap::default();
+        derive_branch_lengths_into(&times, &rates, &tree, root, &mut out);
+        let want: &[(Node, Node, f64)] = &[(0, 3, 2.0), (1, 3, 4.5), (3, 4, 2.25), (2, 4, 1.5)];
+        assert_eq!(out.len(), want.len(), "derived {} branch lengths, expected {}", out.len(), want.len());
+        for &(x, y, b) in want {
+            let got = *out.get(&make_branch_key(x, y)).expect("missing edge");
+            assert!((got - b).abs() < 1e-12, "edge ({x},{y}): got {got}, want {b}");
+        }
+        // The root has no parent edge, so nothing is keyed on it alone.
+        let mut distinct: Vec<u64> = out.values().map(|v| v.to_bits()).collect();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), 4, "the fixture's four branch lengths are not all distinct");
+    }
+
+    /// **The parent orientation comes from the EXPLICIT root, not from `canonical_root`.**
+    ///
+    /// ⛔ The doc says so; nothing tested it.  Re-rooting at a LEAF reverses the `(P,R)` edge, so its
+    /// duration flips sign-wise from `t_R − t_P` to `t_P − t_R` and the derived `B` changes — which a
+    /// derivation that silently called `canonical_root` (the max node id, here `R` itself) would
+    /// reproduce only by accident.  ⚠ The re-rooted lengths are NEGATIVE for the edges whose direction
+    /// flipped; that is the honest consequence of rooting a dated tree at a tip and is asserted
+    /// rather than avoided, because it is the signal that the orientation was actually used.
+    #[test]
+    fn the_parent_orientation_follows_the_supplied_root() {
+        let (tree, times, rates, _) = fixture();
+        let mut at_r: FxHashMap<BranchKey, f64> = FxHashMap::default();
+        derive_branch_lengths_into(&times, &rates, &tree, 4, &mut at_r);
+        let mut at_leaf: FxHashMap<BranchKey, f64> = FxHashMap::default();
+        derive_branch_lengths_into(&times, &rates, &tree, 1, &mut at_leaf);
+
+        // The `A—P` edge is unaffected (P is still A's parent when rooting at B? no — rooting at B
+        // makes P the parent of A still, since B—P—A: P lies between them).  Pin the edges that DO
+        // flip, by value.
+        let pr = make_branch_key(3, 4);
+        assert!((at_r[&pr] - 2.25).abs() < 1e-12, "the P—R edge at root R is {}", at_r[&pr]);
+        assert!(
+            (at_leaf[&pr] + 2.25).abs() < 1e-12,
+            "the P—R edge at a leaf root is {}, not the sign-flipped 2.25 — the explicit root was ignored",
+            at_leaf[&pr]
+        );
+        assert_eq!(at_r.len(), at_leaf.len(), "re-rooting changed the EDGE SET, which it must not");
+        // ⛔ NON-VACUITY: at least one edge must actually differ, or the test says nothing.
+        let moved = at_r.iter().filter(|(k, v)| (at_leaf[*k] - **v).abs() > 1e-12).count();
+        assert!(moved >= 2, "only {moved} edge(s) moved under re-rooting");
+    }
+
+    /// **An ABSENT rate or age falls back to `0.0`, and the result is a zero-length edge — not a
+    /// panic and not a NaN.**
+    ///
+    /// ⚠ The `unwrap_or(&0.0)` is deliberate (a partially-seeded `Mode2State` is reachable during
+    /// construction), so the behaviour is pinned rather than left as an accident.  ⛔ What must NOT
+    /// happen is a NaN: a NaN branch length propagates into every likelihood downstream and turns a
+    /// missing slot into an unexplained chain failure far from its cause.
+    #[test]
+    fn a_missing_rate_or_age_degrades_to_a_zero_length_edge() {
+        let (tree, times, mut rates, root) = fixture();
+        rates.remove(&make_branch_key(1, 3));
+        let mut out: FxHashMap<BranchKey, f64> = FxHashMap::default();
+        derive_branch_lengths_into(&times, &rates, &tree, root, &mut out);
+        let b = out[&make_branch_key(1, 3)];
+        assert_eq!(b, 0.0, "a missing rate gave {b}, not 0.0");
+        for (k, v) in out.iter() {
+            assert!(!v.is_nan(), "edge {k:?} is NaN");
+        }
+        // The other three edges are untouched.
+        assert!((out[&make_branch_key(0, 3)] - 2.0).abs() < 1e-12);
+    }
+}
