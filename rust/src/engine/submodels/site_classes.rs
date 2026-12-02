@@ -1272,4 +1272,152 @@ mod mutsel_sites_tests {
             w_fitness: 0.0,
         }
     }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/branch-omega.test.ts` — the two-ratio BRANCH model
+    // (`\secref{branchmodel}`).
+    // ========================================================================
+
+    /// A 4-taxon codon history `((0,1)4,(2,3)5)6`, 4 columns.
+    fn codon4() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.5), (3, 5, 0.25), (4, 6, 0.2), (5, 6, 0.35)],
+            seq_len: vec![(0, 4), (1, 4), (2, 4), (3, 4), (4, 4), (5, 4), (6, 4)],
+            seqs: vec![
+                (0, vec![0, 5, 11, 20]), (1, vec![0, 6, 11, 21]),
+                (2, vec![1, 5, 12, 20]), (3, vec![1, 6, 12, 21]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        }
+    }
+
+    const CODON_FREQS_UNIFORM: f64 = 1.0 / 61.0;
+
+    /// **A DEGENERATE two-class model — both ω equal — must equal the single-class M0 exactly.**
+    ///
+    /// ⛔ This is the SPLICE-ROUTING guard, and it is the load-bearing one. The branch model builds one
+    /// prefels per ω class and then takes each branch's log-matrix from its assigned class; if the
+    /// routing were wrong — a branch reading the other class's matrix, or the merge taking a
+    /// class-DEPENDENT field from class 0 — the answer would still be finite and plausible. With both
+    /// ω equal the two classes are the same matrix, so ANY routing gives the same number only if the
+    /// splice is otherwise sound.
+    ///
+    /// ⚠ The foreground set is deliberately NON-EMPTY here: an empty one would exercise the
+    /// no-foreground short-circuit instead of the splice.
+    #[test]
+    fn a_degenerate_two_class_branch_model_equals_the_single_class_one() {
+        let d = codon4();
+        let h = History::from_data(&d);
+        let freqs = vec![CODON_FREQS_UNIFORM; 61];
+        let table = ObsTable::default();
+        let fg: FxHashSet<BranchKey> = [make_branch_key(0, 4), make_branch_key(4, 6)].into_iter().collect();
+        assert!(!fg.is_empty(), "the foreground must be non-empty or the splice is bypassed");
+
+        for &om in &[0.3f64, 1.0, 2.5] {
+            let one = branch_omega_log_sub_h(&h, &[om], 2.0, &freqs, true, &FxHashSet::default(), &table);
+            let two = branch_omega_log_sub_h(&h, &[om, om], 2.0, &freqs, true, &fg, &table);
+            assert!(one.is_finite(), "the single-class reference is not finite at ω={om}");
+            assert!(
+                (one - two).abs() <= 1e-9 * one.abs().max(1.0),
+                "ω={om}: degenerate two-class {two} != single-class {one}"
+            );
+        }
+
+        // ⛔ NON-VACUITY: a GENUINE two-class model must differ, or the degeneracy test is about an
+        //    ignored argument.
+        let genuine = branch_omega_log_sub_h(&h, &[0.3, 2.5], 2.0, &freqs, true, &fg, &table);
+        let base = branch_omega_log_sub_h(&h, &[0.3], 2.0, &freqs, true, &FxHashSet::default(), &table);
+        assert!(genuine.is_finite() && (genuine - base).abs() > 1e-6, "a genuine two-class model scored as M0");
+    }
+
+    /// **ROOT-INDEPENDENCE: the likelihood does not depend on which node the peel is rooted at.**
+    ///
+    /// ⛔ The only NEW correctness claim the branch model makes beyond M0. It follows from every class
+    /// sharing the SAME π (the pulley principle applied branch by branch), and it is what licenses the
+    /// Route-A splice to take `logPi` and the tree maps from class 0. ⚠ If a class ever carried its own
+    /// π the claim would fail — so this is the assertion that would catch that change rather than
+    /// letting it ship as "a more general model".
+    ///
+    /// ⚠ Exercised by RE-LABELLING the tree so `canonical_root` lands on a different node, since the
+    /// peel chooses its own root and takes no root argument.
+    #[test]
+    fn the_branch_omega_likelihood_is_independent_of_the_peel_root() {
+        let freqs = vec![CODON_FREQS_UNIFORM; 61];
+        let table = ObsTable::default();
+        let d = codon4();
+        let h = History::from_data(&d);
+        let fg: FxHashSet<BranchKey> = [make_branch_key(0, 4)].into_iter().collect();
+        let a = branch_omega_log_sub_h(&h, &[0.3, 2.5], 2.0, &freqs, true, &fg, &table);
+
+        // The SAME tree with internal ids permuted (4↔6), so `canonical_root` picks a different node.
+        let d2 = HistoryData {
+            edges: vec![[0, 6], [1, 6], [2, 5], [3, 5], [6, 4], [5, 4]],
+            branch_length: vec![(0, 6, 0.3), (1, 6, 0.4), (2, 5, 0.5), (3, 5, 0.25), (6, 4, 0.2), (5, 4, 0.35)],
+            seq_len: d.seq_len.clone(),
+            seqs: d.seqs.clone(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 6, pairs: (0..4).map(|i| [i, i]).collect() },
+                PairwiseData { lo: 1, hi: 6, pairs: (0..4).map(|i| [i, i]).collect() },
+                PairwiseData { lo: 2, hi: 5, pairs: (0..4).map(|i| [i, i]).collect() },
+                PairwiseData { lo: 3, hi: 5, pairs: (0..4).map(|i| [i, i]).collect() },
+                PairwiseData { lo: 4, hi: 6, pairs: (0..4).map(|i| [i, i]).collect() },
+                PairwiseData { lo: 4, hi: 5, pairs: (0..4).map(|i| [i, i]).collect() },
+            ],
+        };
+        let h2 = History::from_data(&d2);
+        let fg2: FxHashSet<BranchKey> = [make_branch_key(0, 6)].into_iter().collect();
+        let b = branch_omega_log_sub_h(&h2, &[0.3, 2.5], 2.0, &freqs, true, &fg2, &table);
+        assert!(a.is_finite() && b.is_finite(), "a={a} b={b}");
+        assert!((a - b).abs() < 1e-10, "root-dependence: {a} vs {b}");
+
+        // ⛔ NON-VACUITY: the peel must really be rooted DIFFERENTLY. ⚠ Comparing root IDs is not
+        //    enough — `canonical_root` returns the max node id, which is 6 in both, but in the first
+        //    tree node 6 is the degree-2 root and in the second it is a cherry. So the check is on the
+        //    root's NEIGHBOURHOOD, which is what actually determines the peel order.
+        let nbrs = |h: &History, n: Node| -> FxHashSet<Node> {
+            h.tree.iter().filter_map(|&bk| {
+                let (u, v) = parse_branch(bk);
+                if u == n { Some(v) } else if v == n { Some(u) } else { None }
+            }).collect()
+        };
+        let (r1, r2) = (canonical_root(&h.tree), canonical_root(&h2.tree));
+        assert_ne!(nbrs(&h, r1), nbrs(&h2, r2), "the relabelling did not change the peel root's neighbourhood");
+    }
+
+    /// **The foreground SELECTOR: stem is one edge, clade is stem ∪ subtree, and the whole tree is
+    /// refused.**
+    ///
+    /// ⛔ A whole-tree foreground has no stem edge, so there is no background left — the model would
+    /// degenerate to M0 while claiming to be a two-ratio test. That is a refusal, not a corner case.
+    #[test]
+    fn the_foreground_selector_distinguishes_stem_from_clade_and_refuses_the_whole_tree() {
+        let d = codon4();
+        // Clade {0,1}: stem is the single edge (4,6); clade adds the two pendant edges.
+        let stem = branch_omega_foreground_set(&d, &[0, 1], false).expect("stem selection failed");
+        assert_eq!(stem.len(), 1, "stem should be ONE edge, got {stem:?}");
+        let clade = branch_omega_foreground_set(&d, &[0, 1], true).expect("clade selection failed");
+        assert_eq!(clade.len(), 3, "clade should be stem + 2 pendants, got {clade:?}");
+        // The clade is a strict SUPERSET of the stem.
+        let s: FxHashSet<(Node, Node)> = stem.iter().copied().collect();
+        let c: FxHashSet<(Node, Node)> = clade.iter().copied().collect();
+        assert!(s.is_subset(&c), "the clade does not contain the stem");
+
+        // A SINGLETON foreground is legal — a terminal-branch test.
+        let single = branch_omega_foreground_set(&d, &[0], false).expect("a singleton foreground was refused");
+        assert_eq!(single.len(), 1, "a singleton stem should be one edge, got {single:?}");
+
+        // ⛔ The whole tree has no stem ⇒ refused.
+        assert!(branch_omega_foreground_set(&d, &[0, 1, 2, 3], false).is_err(), "a whole-tree stem was accepted");
+        // And an empty set.
+        assert!(branch_omega_foreground_set(&d, &[], false).is_err(), "an empty foreground was accepted");
+    }
 }

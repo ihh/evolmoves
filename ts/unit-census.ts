@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 86,
+  ported: 87,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 86,
+  d13Ported: 87,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -724,7 +724,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a NEW #[cfg(test)] mod in rust/src/engine/submodels/site_classes.rs (the peel entry points are pub(crate), so in-crate) for the two reduction identities and root-independence; the foreground-selector blocks can live there or in rust/src/engine/submodels/config.rs, since branch_omega_foreground_set is `pub` and therefore also reachable from rust/tests/. ★ MEASURED: `grep -c \'branch_site\\|branch_omega\' rust/src/engine/tests.rs` = 0 — the ENTIRE branch-omega / branch-site-omega family has zero Rust test coverage, so this suite\'s two highest-value assertions are unasserted on the tier becoming the executable spec: (i) C=1 => VALUE-bit-identical to Goldman-Yang M0, and (ii) ★ the DEGENERATE 2-class omega_0 = omega_1 => M0, which the header correctly calls the LOAD-BEARING splice-routing guard (an off-by-one in the branch->class lookup, or a dropped/double-counted branch, PASSES C=1 and FAILS here) — and which the suite backs with its own non-vacuity check that some branch really routes to class 1. Root-independence under shared-pi reversibility is expressible by calling the peel at two roots. The whole-tree-stem refusal is already written in Rust (config.rs:970 returns Err) and asserted by nothing. The term.stateSchema / operators [\'omegaSlide0\',\'omegaSlide1\'] wiring block routes to W8 — Rust has no LogTargetTerm; its analogue is the op code + w_omega',
     size: 'M',
     blockers: 'nothing — every subject function exists, including the foreground resolver. The 4-taxon / 4-codon MSA fixture must travel into the crate (§4.4). _stat_goldman_yang_branch_omega_db.test.ts is the W5 row',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/site_classes.rs::a_degenerate_two_class_branch_model_equals_the_single_class_one,the_branch_omega_likelihood_is_independent_of_the_peel_root,the_foreground_selector_distinguishes_stem_from_clade_and_refuses_the_whole_tree',
   },
   {
     suite: 'branch-site-omega-column-cache.test.ts',
