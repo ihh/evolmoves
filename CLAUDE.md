@@ -129,7 +129,7 @@ the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
 ★ **PHASE B IS UNDER WAY — 15 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).
-★★ **AND THE W12 BURN-DOWN IS RUNNING — 108 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-79"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
+★★ **AND THE W12 BURN-DOWN IS RUNNING — 123 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-94"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
 (*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
 already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
@@ -229,7 +229,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **665 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-02 at the end of the W12 burn-down batch below, +289 over the 376 recorded 2026-11-27; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **707 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-02 at the end of the W12 burn-down batch below, +331 over the 376 recorded 2026-11-27; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -455,9 +455,9 @@ crate; the arrow now points the other way.
   no wasm rebuild, no backstop.
 
 
-### W12 burn-down, increments 14-79 — SEVENTY-SIX unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-02)
+### W12 burn-down, increments 14-94 — NINETY-ONE unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-02)
 Owner directive (2026-11-29): *"Hold off on web.  Start porting unit suites, then statistical suites.
-Commit and push as you go."*  ⇒ **W9 is DEFERRED**, W12 runs first, W5 after.  **108 of 220 D13 rows
+Commit and push as you go."*  ⇒ **W9 is DEFERRED**, W12 runs first, W5 after.  **123 of 220 D13 rows
 ported**; each increment is its own commit with its own perturbation proof.  ⛔ Every claim below was
 MEASURED; the `ported` field in `ts/unit-census.ts` is CHECKED by `unit-census.test.ts` (the names must
 resolve to `fn` DEFINITIONS in the Rust source, and the counts re-derive exactly).
@@ -696,6 +696,68 @@ resolve to `fn` DEFINITIONS in the Rust source, and the counts re-derive exactly
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · `npx jest unit-census` 13/13.
   ⛔ ALL of increments 56-79 are TEST-ONLY — no wasm rebuild and no backstop owed, a consequence of the
   change surface rather than a skipped step.
+- **★★ INCREMENTS 80-94 (fifteen more suites) — and the recurring lesson has moved AGAIN: it is now
+  "the fixture cannot express the defect", caught by perturbing, not by reading.**  Across this batch
+  **ELEVEN fixtures or assertions of mine could not bite**, every one found by running the
+  perturbation rather than by review.  The classes, each measured:
+  **(a) An UNGAPPED alignment cannot test an indel ORDERING** — ψ has exactly one ordering on a
+  fully-matched branch, so both the forward and reverse densities are `log 1 = 0` and the reconcile
+  returns `logHR = 0` with a branch genuinely destroyed and another genuinely drawn.  ⚠ And a gap on
+  ONE side is not enough: ordering freedom needs unmatched residues on BOTH.
+  **(b) Two branches with the SAME length and alignment share a path SPACE**, so a destroyed-vs-drawn
+  pair CANCELS EXACTLY.  The created branch must differ in LENGTH for the two arms to be separable.
+  **(c) "Finite and negative" is not an identity.**  Asserting only that an implied forward density
+  was finite and negative left DROPPING the reverse term entirely GREEN, because `rev − (−fwd)` is
+  still plausible.  ⇒ pin the EXACT composition, with both terms rebuilt independently.
+  **(d) A pooled non-vacuity counter hides a per-object regression**: replacing one matrix's `−∞`
+  entries with a finite `−745` (which exponentiates to a subnormal) left a `impossible > 0` check
+  green on the OTHER matrix's entries.  Count PER OBJECT.
+  **(e) Comparing two configurations that are BOTH wrong under the perturbation proves nothing**:
+  `subsample = 1.0` vs `2.0` agreed whether or not the filter short-circuited.  ⇒ assert an exact
+  DRAW COUNT.
+  **(f) A well-conditioned f64 fixture cannot see a re-ordered fold** — and simply spanning many
+  decades is NOT enough: durations from 1e-9 to 1e8 agree bitwise (the tiny terms fall below the
+  running sum's ULP in both directions), and three 1e-16 terms before three 1.0 terms ALSO agree
+  (the surviving 2.2e-16 is exactly half the ULP of 2.0 and round-to-even discards it at the next
+  step).  A discriminating set had to be found by SEARCH.
+- **⛔⛔ A DUPLICATED DERIVATION, found because a perturbation did not bite: `log_sub_history` carries
+  its OWN INLINE COPY of `column_peel_inputs`.**  ✔ Perturbing the shared helper to drop observed
+  INTERNAL nodes left the sampled-ancestor factorisation test GREEN, because the production loop
+  re-spells the same five lines and never calls the helper.  ⇒ pinned as a CHECKED FACT (the two must
+  agree column by column) rather than merged — collapsing them touches the hot per-column path of
+  every peel.  ★ **Second instance of the rule: when a perturbation does not bite, suspect a SECOND
+  COPY before you weaken the test.**
+- **★★ AND TWO ASSERTIONS WERE MEASURED TO BE THE EXACT OPPOSITE OF WHAT I WROTE.**  (1) The TKF91
+  CONDITIONAL rows do NOT sum to 1 and the JOINT rows do — the conditional is a weighted TRANSDUCER
+  whose arc weights are conditional odds (joint rows 1.0, conditional rows ≈1.98).  (2) The
+  real-space two-branch product does NOT underflow at `t = 1e-13` (it is **8.8e-29**); it reaches
+  EXACTLY 0 at `t = 1e-200`, where the log product is an ordinary −925.8.  ⇒ both tests now sweep and
+  assert the MEASURED behaviour in both regimes.
+- **★ A STATED DEPENDENCY ON A DYING ORACLE, CLOSED.**  `felsenstein_probspace.rs`'s own doc comment
+  said the outside pass is *"pinned against the validated TS sweep, NOT a textbook inside-outside
+  identity"* — so after retirement it would have had NO oracle.  The root-invariance readout
+  `logSumExp_s[logπ + childUp_v + restAtP_v] == ColumnLogProb` now pins it at every non-root node.
+  ⛔ And the EXISTING fixture could not carry it: `balanced_params` uses random row-stochastic
+  matrices with an unrelated random π, so detailed balance does not hold and the identity is
+  satisfied at exactly the two nodes whose parent is the root.  A reversible fixture was needed, with
+  its reversibility asserted entry by entry.
+- **⚠ FOUR MEASURED NON-ASSERTIONS declared rather than implied**: the `!= NEG_INF` guard in the MC³
+  tempering loops is a no-op at every FINITE temperature (pinned via a dedicated `T = ∞` case so it is
+  falsifiable at all); the BDMM E-grid's multiple-of-L rounding is below the reduction's tolerance at
+  both L=2 and L=3; `reconcile_ordering`'s canonical visit ORDER is unobservable on any fixture this
+  family can express (so it is pinned at the SOURCE instead); and `common_clock_rate`'s positional
+  pick is safe only while the strict-clock invariant holds — the test pins the INVARIANT, not the pick.
+- **THE FIFTEEN:** W12-80 `resume-extra-partial-seeding` (stronger than the TS original: the rng must
+  be UNMOVED, not just the value preserved) · W12-81 `felsenstein-marginals` · W12-82
+  `tree-state-timetree` · W12-83 `branch-site-omega-column-cache` (ported as the defect CLASS's
+  absence — there is no cache to test) · W12-84 `substitution-swap-target` · W12-85
+  `priors-term-operators` · W12-86 `fbd-sa-likelihood` · W12-87 `ledger-repro-canonical-enumeration` ·
+  W12-88 `cluster-likelihood-nary` · W12-89 `leaf-annotations-persistence` · W12-90
+  `resume-safety-guard` · W12-91 `tkf-log-matrices` · W12-92 `bdmm-skyline` · W12-93 `indel-ordering` ·
+  W12-94 `reassign-nary` (cap-2 half).
+- **GATES, every increment:** cargo (665 → **707**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · `npx jest unit-census` 13/13.
+  ⛔ ALL FIFTEEN are TEST-ONLY — no wasm rebuild and no backstop owed.
 ### Rust-endgame Phase B, increment 13 — W8-7 + W8-7b: a sidecar could name an INTERNAL node, and a registry that could not round-trip (2026-11-29)
 Plan `doc/plans/rust-endgame.md` §3 W8-7 (track **B-4**).  The row asks for the FLIP ORDER in writing
 plus a one-commit both-directions window.  Measuring that window found two things the row did not
