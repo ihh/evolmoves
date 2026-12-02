@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 93,
+  ported: 94,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 93,
+  d13Ported: 94,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2976,7 +2976,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, both already have a Rust subject. (a) the pure estimator → EXTEND rust/src/analysis/stepping_stone.rs\'s test module (today 3: ladder_endpoints_exact, estimator_two_rung_known, recover_beta0_uses_untempered) with the EXACT analytical case (constant logL across rungs ⇒ log p(D) = c, and each increment = (β_{k+1}−β_k)·c — an `Exact`…',
     size: 'M',
     blockers: 'nothing. ⚠ One TS case has NO Rust counterpart BY DESIGN and must not be ported blind: the `betaPower × non-trivial params.temperature` rejection — commands/mc…',
-    ported: 'no',
+    ported: 'rust/src/analysis/stepping_stone.rs::a_constant_log_likelihood_gives_the_estimator_that_constant_exactly,the_beta_ladder_spans_zero_to_one_and_alpha_concentrates_it_near_zero,the_bootstrap_se_is_zero_on_degenerate_rungs_and_reproducible_otherwise,ladder_endpoints_exact,estimator_two_rung_known,recover_beta0_uses_untempered',
   },
   {
     suite: 'postproc-mcc.test.ts',

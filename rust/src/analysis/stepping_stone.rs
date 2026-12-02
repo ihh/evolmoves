@@ -132,4 +132,100 @@ mod tests {
         let r2 = recover_untempered_rung(0.5, &[-2.5, -3.0], &[0.0, 0.0]);
         assert_eq!(r2, vec![-2.5 * 2.0, -3.0 * 2.0]);
     }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/posterior-stepping-stone.test.ts` — the EXACT analytical case plus
+    // the ladder and bootstrap properties the existing three do not reach.
+    // ========================================================================
+
+    /// **A CONSTANT log-likelihood across every rung gives `log p(D) = c` EXACTLY — and each increment
+    /// is `(β_{k+1} − β_k)·c`.**
+    ///
+    /// ⛔ The one configuration with a closed form, and it pins the estimator's SHAPE rather than a
+    /// number: with every `logL_i = c` the inner `logSumExp` is `ln N_k + Δβ·c`, the `−ln N_k` cancels
+    /// exactly, and the increments telescope to `c·Σ Δβ = c·(1 − 0) = c`. An estimator that forgot the
+    /// `−ln N_k` normaliser, or that used `β_k` instead of `Δβ`, is still monotone and still looks like
+    /// a marginal likelihood — and fails here.
+    ///
+    /// ⚠ Checked across several ladder shapes AND several sample counts, because the `−ln N_k`
+    /// cancellation is exactly what an unequal-`N_k` ladder would expose.
+    #[test]
+    fn a_constant_log_likelihood_gives_the_estimator_that_constant_exactly() {
+        for &c in &[-12.5f64, 0.0, 3.25] {
+            for &(k, alpha) in &[(4usize, 0.3f64), (8, 1.0), (3, 2.0)] {
+                let betas = beta_ladder(k, alpha);
+                // Deliberately UNEQUAL sample counts per rung, so a dropped `−ln N_k` cannot cancel.
+                let per_rung: Vec<Vec<f64>> = (0..=k).map(|r| vec![c; 1 + r * 3]).collect();
+                let (total, incs) = stepping_stone_estimator(&per_rung, &betas);
+                assert!((total - c).abs() < 1e-9, "K={k} α={alpha} c={c}: total {total} != {c}");
+                assert_eq!(incs.len(), k, "expected {k} increments");
+                for (kk, &inc) in incs.iter().enumerate() {
+                    let want = (betas[kk + 1] - betas[kk]) * c;
+                    assert!((inc - want).abs() < 1e-9, "increment {kk}: {inc} != {want}");
+                }
+            }
+        }
+    }
+
+    /// **The β ladder runs 0 → 1, is strictly increasing, and `α` controls its CONCENTRATION.**
+    ///
+    /// ⛔ The endpoints are a hard requirement of the estimator (it asserts them), and `α < 1` is what
+    /// packs the rungs toward β = 0 — which is where the integrand varies fastest and where the whole
+    /// method's accuracy lives. ⚠ Asserting only "strictly increasing" would pass a UNIFORM ladder,
+    /// i.e. an `α` that is being ignored.
+    #[test]
+    fn the_beta_ladder_spans_zero_to_one_and_alpha_concentrates_it_near_zero() {
+        for &k in &[1usize, 4, 16] {
+            for &alpha in &[0.3f64, 1.0, 3.0] {
+                let b = beta_ladder(k, alpha);
+                assert_eq!(b.len(), k + 1, "K={k}: {} points", b.len());
+                assert_eq!(b[0], 0.0, "β_0 is not 0");
+                assert!((b[k] - 1.0).abs() < 1e-12, "β_K = {} is not 1", b[k]);
+                for w in b.windows(2) {
+                    assert!(w[1] > w[0], "K={k} α={alpha}: not strictly increasing: {b:?}");
+                }
+            }
+        }
+        // α = 1 is the UNIFORM ladder; α < 1 packs rungs near 0; α > 1 packs them near 1.
+        let k = 8usize;
+        let uniform = beta_ladder(k, 1.0);
+        for (i, &x) in uniform.iter().enumerate() {
+            assert!((x - i as f64 / k as f64).abs() < 1e-12, "α=1 is not uniform at {i}: {x}");
+        }
+        let low = beta_ladder(k, 0.3);
+        let high = beta_ladder(k, 3.0);
+        assert!(low[1] < uniform[1], "α=0.3 did not pack the first rung toward 0 ({} vs {})", low[1], uniform[1]);
+        assert!(high[1] > uniform[1], "α=3.0 did not push the first rung away from 0");
+        // ⛔ NON-VACUITY: the three ladders must be genuinely different, not three spellings of uniform.
+        assert!((low[1] - high[1]).abs() > 1e-3, "α has no effect on the ladder");
+    }
+
+    /// **The bootstrap SE is 0 when every rung is degenerate, and positive when it is not.**
+    ///
+    /// ⛔ The zero case is the sharp one: if every sample in a rung is identical, resampling with
+    /// replacement cannot change anything, so the SE must be EXACTLY 0 — and a bootstrap that
+    /// accidentally resampled across rungs, or that perturbed the estimate, could not produce that.
+    /// ⚠ And it must still consume its RNG in the same order (the comment records that rung K is
+    /// resampled even though the estimator ignores it, to keep the stream synced with TS), which is
+    /// why the positive case is checked for REPRODUCIBILITY at a fixed seed rather than just for
+    /// being non-zero.
+    #[test]
+    fn the_bootstrap_se_is_zero_on_degenerate_rungs_and_reproducible_otherwise() {
+        let betas = beta_ladder(4, 0.3);
+        let degenerate: Vec<Vec<f64>> = (0..=4).map(|_| vec![-7.5f64; 6]).collect();
+        let se = stepping_stone_bootstrap_se(&degenerate, &betas, 32, 11);
+        assert_eq!(se, 0.0, "a degenerate ladder gave SE {se}");
+
+        // A spread rung ⇒ positive SE, and the SAME seed reproduces it bit-for-bit.
+        let spread: Vec<Vec<f64>> = (0..=4)
+            .map(|r| (0..8).map(|i| -7.5 + (r as f64) * 0.1 + (i as f64) * 0.37).collect())
+            .collect();
+        let a = stepping_stone_bootstrap_se(&spread, &betas, 32, 11);
+        let b = stepping_stone_bootstrap_se(&spread, &betas, 32, 11);
+        assert!(a > 0.0, "a spread ladder gave SE {a}");
+        assert_eq!(a.to_bits(), b.to_bits(), "the bootstrap is not reproducible at a fixed seed");
+        // A DIFFERENT seed must give a different draw, or the seed is not reaching the resampler.
+        let c = stepping_stone_bootstrap_se(&spread, &betas, 32, 12);
+        assert_ne!(a.to_bits(), c.to_bits(), "the bootstrap ignores its seed");
+    }
 }
