@@ -640,3 +640,144 @@ mod gamma_density_tests {
         assert!((cond(0).0 - cond(3).0).abs() > 0.5, "the fixture's conditionals do not vary");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/priors-sampled-params.test.ts` — the GTR FOLD's ARITY contract.
+//
+// `build_gtr_q(exch, freq, normalize)` is the canonical slot→generator fold: the `(exch, freq)` pair
+// is rebuilt into a `Q` on every accepted substitution-parameter move, and the unit-rate
+// `normalize` convention is the DEFAULT (TypeScript's `gtr.normalize` absent ⇒ normalise).
+//
+// ⚠ `build_gtr_q` is CALLED by many existing tests as a fixture builder — but a test that merely
+// calls it is not coverage of its CONTRACT.  ✔ Nothing asserted what it does when the
+// exchangeability vector does not match the frequency vector.
+// ============================================================================
+#[cfg(test)]
+mod gtr_fold_arity_tests {
+    use super::*;
+
+    fn pi4() -> Vec<f64> {
+        vec![0.4, 0.3, 0.2, 0.1]
+    }
+
+    /// **The arity contract is ASYMMETRIC, and that is the measured fact worth pinning: TOO FEW
+    /// exchangeabilities PANICS, TOO MANY is SILENTLY TRUNCATED.**
+    ///
+    /// ✔ MEASURED 2026-12-02.  `A = 4` needs `A(A−1)/2 = 6`.  With 3 the builder indexes past the
+    /// end and panics; with 8 it consumes the first 6 and returns a `Q` BIT-IDENTICAL to the
+    /// 6-element call.
+    ///
+    /// ⛔ The silent direction is the dangerous one and is why this is pinned rather than left
+    /// implicit: a 20-state exchangeability vector (190 entries) handed to a 4-state π would quietly
+    /// use the first 6 and produce a perfectly well-formed, reversible, unit-rate generator for
+    /// the wrong model.  ⚠ The test asserts the CURRENT behaviour, not a preference — if the
+    /// builder ever starts refusing a long vector, this test must be re-derived, not deleted, and
+    /// the refusal pinned on its message.
+    #[test]
+    fn too_few_exchangeabilities_panic_and_too_many_are_silently_truncated() {
+        let pi = pi4();
+        let exact = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        assert_eq!(exact.len(), pi.len() * (pi.len() - 1) / 2, "the exact fixture is not A(A−1)/2");
+        let q = build_gtr_q(&exact, &pi, true);
+
+        // TOO FEW ⇒ panic (loud).
+        let short = std::panic::catch_unwind(|| build_gtr_q(&[1.0, 2.0, 0.8], &pi4(), true));
+        assert!(short.is_err(), "a 3-element exchangeability vector did NOT panic on a 4-state π");
+
+        // TOO MANY ⇒ silently truncated, BIT-IDENTICALLY to the exact call.
+        let mut long = exact.clone();
+        long.extend_from_slice(&[5.0, 6.0]);
+        let q_long = build_gtr_q(&long, &pi, true);
+        assert_eq!(q_long.len(), q.len(), "the oversized call changed the matrix SIZE");
+        for k in 0..q.len() {
+            assert_eq!(
+                q_long[k].to_bits(), q[k].to_bits(),
+                "entry {k} differs between the exact and oversized calls — the extra entries were READ"
+            );
+        }
+        // ⛔ NON-VACUITY: the extra entries must be values the builder COULD have used — if they
+        //    were duplicates of entries it already has, "they were ignored" says nothing.
+        assert!(!exact.contains(&5.0) && !exact.contains(&6.0), "the padding duplicates an existing exchangeability");
+    }
+
+    /// **`normalize = true` gives a UNIT EXPECTED RATE; `false` leaves the raw scale — and the two
+    /// differ by exactly that factor.**
+    ///
+    /// ★ The rate is assembled from the OFF-DIAGONALS (`Σ_i π_i Σ_{j≠i} Q_ij`), not from `−Q_ii`:
+    /// production DEFINES the diagonal as the negated off-diagonal row sum, so reading it back would
+    /// make "rows sum to zero" and "unit rate" the same identity twice.
+    ///
+    /// ⚠ And the un-normalised rate must NOT be 1 by accident, or the two branches are
+    /// indistinguishable on this fixture — asserted.
+    #[test]
+    fn the_normalize_flag_scales_the_generator_to_a_unit_expected_rate() {
+        let pi = pi4();
+        let a = pi.len();
+        // ⚠ Scaled 5× from the sibling fixture: ✔ at the plain values the RAW expected rate is
+        //   0.902, within 10 % of 1, so the two flags were nearly indistinguishable and the
+        //   non-vacuity floor correctly refused the fixture.
+        let exch = vec![5.0, 10.0, 4.0, 6.5, 4.5, 8.5];
+        let rate_of = |q: &[f64]| -> f64 {
+            (0..a).map(|i| pi[i] * (0..a).filter(|&j| j != i).map(|j| q[i * a + j]).sum::<f64>()).sum()
+        };
+        let qn = build_gtr_q(&exch, &pi, true);
+        let qr = build_gtr_q(&exch, &pi, false);
+        let (rn, rr) = (rate_of(&qn), rate_of(&qr));
+        assert!((rn - 1.0).abs() < 1e-12, "the normalised expected rate is {rn}");
+        assert!((rr - 1.0).abs() > 0.1, "the RAW rate is {rr} — too close to 1 for the flag to be observable");
+
+        // The two differ by exactly the raw rate, entry by entry.
+        for i in 0..a {
+            for j in 0..a {
+                if i != j {
+                    assert!(
+                        (qn[i * a + j] * rr - qr[i * a + j]).abs() < 1e-12 * qr[i * a + j],
+                        "entry ({i},{j}) is not a pure rescale between the two flags"
+                    );
+                }
+            }
+            let (sn, sr): (f64, f64) = ((0..a).map(|j| qn[i * a + j]).sum(), (0..a).map(|j| qr[i * a + j]).sum());
+            assert!(sn.abs() < 1e-12 && sr.abs() < 1e-12, "row {i} sums to {sn} / {sr}, not 0");
+        }
+    }
+
+    /// **A ZERO equilibrium entry zeroes the INBOUND column while leaving the generator reversible,
+    /// rows-sum-zero and unit-rate.**
+    ///
+    /// ⛔ `Q_ij = S_ij·π_j`, so `π_j = 0` kills every rate INTO `j` while leaving the rates OUT of
+    /// `j` (`Q_ji = S_ji·π_i`) alive — an absorbing-source state, not an isolated one.  ⚠ Reachable:
+    /// a sampled Dirichlet frequency can underflow to exactly 0.
+    ///
+    /// ⚠⚠ The loop must SKIP THE DIAGONAL.  ✔ A parallel draft of this test asserted
+    /// `q[i*4 + 0] == 0` for every `i`, which includes `Q[0][0]` — the negated row sum, which is
+    /// NON-zero — and the test failed against the shipped code while its own comment quoted a
+    /// measurement that contradicted it.
+    #[test]
+    fn a_zero_equilibrium_entry_zeroes_the_inbound_column_only() {
+        let pi = vec![0.0, 0.4, 0.35, 0.25];
+        let a = pi.len();
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let q = build_gtr_q(&exch, &pi, true);
+        for i in 0..a {
+            if i != 0 {
+                assert_eq!(q[i * a].to_bits(), 0.0_f64.to_bits(), "Q[{i}][0] = {} is not zero", q[i * a]);
+            }
+            let row: f64 = (0..a).map(|j| q[i * a + j]).sum();
+            assert!(row.abs() < 1e-12, "row {i} sums to {row}");
+        }
+        // ⛔ The OUTBOUND rates from state 0 are ALIVE — the asymmetry is the content.
+        let out: f64 = (1..a).map(|j| q[j]).sum();
+        assert!(out > 0.0, "the outbound rates from the zero-frequency state are {out} — it is isolated, not absorbing-source");
+        // Reversibility holds trivially on the dead column (0 == 0) and substantively elsewhere.
+        for i in 0..a {
+            for j in 0..a {
+                if i != j {
+                    let (l, r) = (pi[i] * q[i * a + j], pi[j] * q[j * a + i]);
+                    assert!((l - r).abs() < 1e-12 * l.max(1e-300), "detailed balance fails at ({i},{j})");
+                }
+            }
+        }
+        let rate: f64 = (0..a).map(|i| pi[i] * (0..a).filter(|&j| j != i).map(|j| q[i * a + j]).sum::<f64>()).sum();
+        assert!((rate - 1.0).abs() < 1e-12, "the expected rate with a dead state is {rate}");
+    }
+}

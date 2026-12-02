@@ -64,6 +64,20 @@ per flag.**  `requiresLeafAnnotations`, `requiresBinaryTree`, `ingestGapsAsMissi
 
 ---
 
+**A-5 · `trait_ref.map_or(0.0, …)` is hand-written at THREE sites in `engine/topology/regraft.rs`**
+— `:350` (`history_weight_target`), `:287` and `:302` (the two `log_lh_prime` arms).  Only the first
+is covered by `weight_assembly_tests`.  ✔ Found by the adversarial critique of a parallel draft
+(2026-12-02).  The 3-18-nat trait-omission defect lived in exactly this class.
+→ UNBLOCKED BY: nothing; a shared accessor (`MoveCtx::trait_term()`) is the `indel_factor()`
+precedent.
+
+**A-6 · ⚠ UNVERIFIED QUESTION: `history_weight_target` takes no `SubFactor`.**  It takes only a
+`TargetSpace` (`regraft.rs:341`), so for a per-column / per-branch owner chain (Cat, SiteOmega,
+BranchOmega, MutSelSites, Partition, CMixture, SiteNu, TkfDp, BranchSiteOmega) the reattach WEIGHT's
+substitution term is the SPACE's generator, not the owner's factor.  ⛔ Whether that is a defect or
+the intended decoupling is NOT established — the align arms deliberately score a DECOUPLED BASE, and
+this may be the same design.  → FIRST STEP: read `ts/mcmc-runner.ts`'s reattach weight and say which.
+
 ## B. Float-order and numerics items deliberately left in place
 
 **B-1 · The four K=1 reattach weight-prior sites fold in a non-canonical order.**

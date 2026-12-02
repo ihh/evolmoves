@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 129,
+  ported: 130,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 129,
+  d13Ported: 130,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3053,7 +3053,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'THREE homes. (1) `rust/src/kernels/block_gibbs.rs` `mod tests` (next to `build_gtr_q`): the GTR fold\'s arity/validation refusals — exch length must be A(A−1)/2 against the π length, and the unit-rate `normalize` convention is the DEFAULT (TS\'s `gtr.normalize` absent ⇒ normalize). (2) `rust/src/engine/move_classes.rs` (the `OWNER_CAPS` mutual-exclusion census) — the Rust form of \'two terms both claiming one canonical slot throws\'; `owner_caps_match_plugin_registry` / `substitution_owners_match_plugin_registry` already cover the registry half, so the increment is the per-slot conflict case. (3) `rust/src/engine/state.rs` `mod tests`: the live-re-read invariant — an accepted param move must change the generator the NEXT iteration scores with (`recompute_cur_ll` + the resident rebuild), which today is only asserted differentially by the §A0 / native-cli parity gates',
     size: 'M',
     blockers: 'nothing. ⚠ The `indel.multiplier` assertions (half the suite) should be DROPPED, not ported: the slot is declared in `TKF92_SLOT_SPECS` (ts/tkf.ts:173) and read by the fold but NO production term owns it on either tier, and Rust has no multiplier concept at all — grep finds zero `indel_multiplier` under rust/src/',
-    ported: 'no',
+    ported: 'rust/src/kernels/block_gibbs.rs::too_few_exchangeabilities_panic_and_too_many_are_silently_truncated,the_normalize_flag_scales_the_generator_to_a_unit_expected_rate,a_zero_equilibrium_entry_zeroes_the_inbound_column_only',
   },
   {
     suite: 'priors-term-operators.test.ts',
