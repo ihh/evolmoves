@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 104,
+  ported: 105,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 104,
+  d13Ported: 105,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3496,7 +3496,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — but route block by block, because MOST OF IT IS ALREADY DISCHARGED. The forward/reverse density agreements (logAlignNodesProb recovers AlignNodes to 8 dp; logSplitAndAlignProb recovers SplitAndAlign to 10 dp; logSampledPathsProb == SamplePaths\' logProb) are asserted BIT-EXACTLY (0.00e+0, not 8-10 dp) by the existing engine-logsub-parity families over align_nodes/log_align_nodes_prob (engine/align/kernels.rs:654/:733), split_and_align/log_split_and_align_prob (engine/align/triad.rs:471/:589) and sample_paths/log_sampled_paths_prob (:917/:945) => W3.B / existing cargo, no new test. What is NOT discharged anywhere and is the real deliverable: the two CLOSED-FORM HR pins over engine/basic_moves.rs — tree_scale (:126) must return N_branches * ln(alpha) to 12 dp, and branch_slide (:14) must return EXACTLY 0 with the two affected branch lengths summing to the original exactly — plus the log-alpha-uniform-on-[-A,A] proposal check (mean, variance A^2/3, hard range).',
     size: 'M',
     blockers: 'nothing — every Rust peer exists and is pub(crate), reachable from engine/tests.rs.',
-    ported: 'no',
+    ported: 'rust/src/engine/basic_moves.rs::tree_scale_returns_the_dimension_times_log_alpha_jacobian,the_tree_scale_proposal_is_log_uniform_on_the_bound_and_draws_one_value,branch_slide_preserves_the_pair_sum_to_one_ulp_and_is_symmetric,branch_slide_draws_exactly_four_rng_values,branch_slide_returns_none_when_no_internal_node_has_two_neighbours',
   },
   {
     suite: 'stockholm-annotations.test.ts',
