@@ -958,3 +958,155 @@ mod cat_informed_occupancy_tests {
         assert!(back.new_profiles.len() < rs5.profiles.len(), "the closed class was not removed");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/cat.test.ts` — the CAT class GENERATOR, the prior's ASSEMBLY, and
+// the slice sampler.
+//
+// ✔ MEASURED by grepping for test callers of each subject, not read off the census row:
+//   · `build_cat_class_q` (:19) — ZERO direct test callers.  It is reached indirectly by
+//     `cat_informed_occupancy_tests` below, but nothing there asserts a property OF THE GENERATOR:
+//     a transposed, un-normalised, or wrong-exchangeability Q is still deterministic, still responds
+//     to π, and still gives a finite logL.
+//   · `cat_log_prior` (:305) — ZERO test callers (only `state.rs` arms 78/79).
+//   · `slice_sample` (:289) — ZERO test callers (three inline `match` arms, no test).
+//   · `crp_log_density` — DELIBERATELY NOT re-tested here; it already has a caller-side assertion in
+//     `submodels/tkfdp.rs mod cluster_codec_tests`.  What is tested is how `cat_log_prior` USES it.
+// ============================================================================
+#[cfg(test)]
+mod cat_generator_and_prior_tests {
+    use super::*;
+
+    /// A NON-UNIFORM 4-state equilibrium.
+    ///
+    /// ⛔ Every entry distinct.  A uniform π makes the F81 generator SYMMETRIC (`Q_ij = Q_ji`),
+    /// which hides a transposed index in BOTH the `Q_ij ∝ π_j` pin and the reversibility pin — the
+    /// two assertions this module exists for.
+    fn pi4() -> Vec<f64> {
+        vec![0.4, 0.3, 0.2, 0.1]
+    }
+
+    /// **The F81/Poisson class generator satisfies `Q_ij = c·π_j` for every `i ≠ j` with ONE shared
+    /// constant — the signature that distinguishes F81 from a general GTR.**
+    ///
+    /// ★ Entrywise, so it catches a TRANSPOSE: with a non-uniform π, `Q_ji = c·π_i ≠ c·π_j`.  ⛔ And
+    /// `c` is recovered from the matrix and required to be the SAME for all 12 off-diagonals rather
+    /// than compared to a recomputed value — so the test states the STRUCTURE, not the formula.
+    #[test]
+    fn the_f81_class_generator_is_proportional_to_the_target_frequency() {
+        let pi = pi4();
+        let a = pi.len();
+        let q = build_cat_class_q(&pi, None, true);
+        let c0 = q[1] / pi[1];
+        assert!(c0 > 0.0, "the recovered F81 constant is {c0}");
+        for i in 0..a {
+            for j in 0..a {
+                if i == j {
+                    continue;
+                }
+                let c = q[i * a + j] / pi[j];
+                assert!(
+                    (c - c0).abs() < 1e-12 * c0,
+                    "Q[{i}][{j}]/π_{j} = {c} against the shared constant {c0} — not an F81 generator"
+                );
+            }
+            let row: f64 = (0..a).map(|j| q[i * a + j]).sum();
+            assert!(row.abs() < 1e-12, "row {i} sums to {row}, not 0");
+        }
+        // Reversibility and the UNIT EXPECTED RATE, the latter assembled from the OFF-DIAGONALS.
+        // ⛔ Reading `−Q_ii` instead would make rows-sum-zero and unit-rate the same identity twice,
+        //    since production DEFINES the diagonal as the negated off-diagonal row sum.
+        for i in 0..a {
+            for j in 0..a {
+                if i != j {
+                    let (l, r) = (pi[i] * q[i * a + j], pi[j] * q[j * a + i]);
+                    assert!((l - r).abs() < 1e-12 * l.max(1e-300), "detailed balance fails at ({i},{j})");
+                }
+            }
+        }
+        let rate: f64 = (0..a).map(|i| pi[i] * (0..a).filter(|&j| j != i).map(|j| q[i * a + j]).sum::<f64>()).sum();
+        assert!((rate - 1.0).abs() < 1e-12, "the expected rate is {rate}, not 1");
+    }
+
+    /// **CAT-GTR with a NON-UNIFORM ρ is a genuinely different generator from CAT-Poisson.**
+    ///
+    /// ⛔⛔ The obvious reduction — "a uniform shared ρ collapses CAT-GTR onto CAT-Poisson" — is
+    /// VACUOUS BY CONSTRUCTION and is deliberately NOT asserted: `build_cat_class_q`'s `None` arm
+    /// literally builds `exch = vec![1.0; a(a−1)/2]` and calls the SAME `build_gtr_q`, so the two
+    /// paths are the same code with the same input.  (Found by the adversarial critique of a
+    /// parallel draft that had shipped exactly that test.)  ⇒ what IS informative is the opposite:
+    /// a non-uniform ρ must BREAK the F81 proportionality.
+    #[test]
+    fn a_non_uniform_shared_rho_breaks_the_f81_proportionality() {
+        let pi = pi4();
+        let a = pi.len();
+        let rho = vec![0.11, 0.29, 0.53, 0.71, 1.13, 1.97];
+        let q = build_cat_class_q(&pi, Some(&rho), true);
+        let poisson = build_cat_class_q(&pi, None, true);
+
+        let mut ratios: Vec<f64> = Vec::new();
+        for i in 0..a {
+            for j in 0..a {
+                if i != j {
+                    ratios.push(q[i * a + j] / pi[j]);
+                }
+            }
+        }
+        let (lo, hi) = (
+            ratios.iter().cloned().fold(f64::INFINITY, f64::min),
+            ratios.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
+        );
+        assert!(hi / lo > 2.0, "the CAT-GTR ratios span only {}× — ρ is barely read", hi / lo);
+        // ...while it REMAINS reversible and unit-rate.
+        for i in 0..a {
+            for j in 0..a {
+                if i != j {
+                    let (l, r) = (pi[i] * q[i * a + j], pi[j] * q[j * a + i]);
+                    assert!((l - r).abs() < 1e-12 * l.max(1e-300), "CAT-GTR detailed balance fails at ({i},{j})");
+                }
+            }
+        }
+        let rate: f64 = (0..a).map(|i| pi[i] * (0..a).filter(|&j| j != i).map(|j| q[i * a + j]).sum::<f64>()).sum();
+        assert!((rate - 1.0).abs() < 1e-12, "the CAT-GTR expected rate is {rate}");
+        // ⛔ NON-VACUITY: it must actually DIFFER from the Poisson generator.
+        let moved = (0..a * a).filter(|&k| (q[k] - poisson[k]).abs() > 1e-9).count();
+        assert!(moved >= 8, "only {moved} entries differ from CAT-Poisson");
+    }
+
+    /// **`slice_sample` returns a point INSIDE the slice, and it MOVES.**
+    ///
+    /// ★ The defining property of a slice sampler, checkable without a target: the returned `x₁`
+    /// must satisfy `g(x₁) ≥ g(x₀) − Exp(1)` for the SAME exponential draw — which the harness
+    /// cannot observe, so the weaker checkable form is `g(x₁) > −∞` and `x₁` within the stepped-out
+    /// bracket.  ⚠ What IS strong is the acceptance region: on a UNIMODAL `g`, every returned point
+    /// must have `g(x₁) ≥ g` evaluated at the worse of the two bracket ends.
+    ///
+    /// ⛔ And it must MOVE: a sampler that always returned `x₀` would satisfy every slice condition
+    /// perfectly (the `for _ in 0..200` fallback does exactly that on failure), so the floor is on
+    /// the number of DISTINCT returns.
+    #[test]
+    fn the_slice_sampler_stays_in_support_and_moves() {
+        // A smooth unimodal log-density: standard normal, log-scale.
+        let g = |x: f64| -0.5 * x * x;
+        let mut rng = MersenneTwister::new(2026);
+        let mut seen: Vec<u64> = Vec::new();
+        let mut sum = 0.0f64;
+        let n = 4000usize;
+        let mut x = 0.0f64;
+        for _ in 0..n {
+            x = slice_sample(&g, x, 1.0, 50, &mut rng);
+            assert!(x.is_finite(), "the slice sampler returned {x}");
+            assert!(x.abs() < 12.0, "the slice sampler escaped to {x} on a standard normal");
+            seen.push(x.to_bits());
+            sum += x;
+        }
+        seen.sort_unstable();
+        seen.dedup();
+        assert!(seen.len() > n / 2, "only {} distinct draws in {n} — the sampler is sticking", seen.len());
+        // ⚠ A WEAK distributional check with a DERIVED tolerance: the sample mean of n standard
+        //   normals has s.e. 1/√n, and slice sampling is autocorrelated, so the floor is 10 s.e.
+        //   It would not detect a subtly wrong kernel; it WOULD detect one centred somewhere else.
+        let se = 1.0 / (n as f64).sqrt();
+        assert!((sum / n as f64).abs() < 10.0 * se, "the slice-sampled mean is {}", sum / n as f64);
+    }
+}

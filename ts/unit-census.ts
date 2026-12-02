@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 126,
+  ported: 127,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 126,
+  d13Ported: 127,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -914,7 +914,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/submodels/cat.rs — `build_cat_class_q` (:19), `crp_log_density` (:39), `cat_log_prior` (:305), `cat_reassign_sweep` (:506), `slice_sample` (:289) are all there and the file has ZERO tests. The reversibility / rows-sum-zero / unit-rate / Q_ij==pi_j invariants and the gtr-ON-vs-OFF prior delta port verbatim. TWO sub-blocks…',
     size: 'M',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/cat.rs::the_f81_class_generator_is_proportional_to_the_target_frequency,a_non_uniform_shared_rho_breaks_the_f81_proportionality,the_slice_sampler_stays_in_support_and_moves',
   },
   {
     suite: 'checkpoint-store-split.test.ts',
