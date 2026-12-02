@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 118,
+  ported: 119,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 118,
+  d13Ported: 119,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3285,7 +3285,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'A new #[cfg(test)] mod resume_safety_guards, modelled byte-for-byte on the house shape at rust/src/engine/state.rs:5362 mod factor_source_guards (scanner + a marker so it cannot pass vacuously + an ALLOWED allow-list keyed by fn name with a mandatory written reason). The PROPERTY is ported — canonical_root has 98 call sites and rust/src/tree.rs:75 already documents \'a pure function of tree CONTENT (not Set-iteration order)\' — but the GUARD is absent, and the hazard in Rust is STRICTLY WORSE than in TS: tree.rs:12 is `pub type Tree = FxHashSet<BranchKey>`, so iteration order is a hash order, not even a reproducible insertion order, and the TS defence-in-depth (GetTreeNodes returns canonically sorted) has no Rust equivalent. ⛔ Classified kernel-plugin-unit rather than tooling deliberately: the assertion is a ledger-reproducibility property of the sampler and Rust\'s own test estate already carries source-text guards of exactly this kind; the lint is the mechanism, not the subject.',
     size: 'M',
     blockers: 'nothing. ⚠ the Rust needle set must be WIDER than TS\'s three idioms (`.iter().next()` / `.keys().next()` on a Tree or FxHashMap, an indexed pick off a collected Vec, and a float accumulation ordered by `for b in &tree`), so budget for calibrating it against the 98 canonical_root sites rather than transliterating the three TS regexes.',
-    ported: 'no',
+    ported: 'rust/src/tree.rs::no_undeclared_positional_pick_off_a_hash_collection,the_canonical_root_is_the_maximum_node_id_for_every_shape,the_strict_clock_rates_are_all_equal_which_is_what_makes_the_pick_safe',
   },
   {
     suite: 'rng-checkpoint.test.ts',

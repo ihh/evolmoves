@@ -293,3 +293,182 @@ mod tests {
         );
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/resume-safety-guard.test.ts` — POSITIONAL SELECTION out of a hash
+// collection.
+//
+// ⛔ The TS suite is a source-text LINT over all of `ts/` banning a positional pick out of a node
+// `Set` (`.values().next()`, `[...set][k]`, `nodes[nodes.length-1]`).  The property it protects is
+// that the ROOT CHOICE is a pure function of tree CONTENT — because a resume rebuilds the tree from
+// a cigar and the Set's order is a build-history artifact, so a positionally-chosen root makes the
+// same state score differently before and after a checkpoint.
+//
+// ⚠⚠ THE HAZARD IS STRICTLY WORSE IN RUST, which is why the guard is ported rather than skipped:
+// `Tree` is an `FxHashSet<BranchKey>`, so iteration order is a HASH order — not even a reproducible
+// insertion order — and TS's defence in depth (`GetTreeNodes` returns canonically sorted) has no
+// Rust equivalent.
+//
+// ⚠ SCOPE, stated: this guard covers the ENGINE (`rust/src/engine/`) and this file.  It is NOT a
+// repo-wide lint; `fsa/` and the `[[bin]]` are outside it, and the one `.next()` in each
+// (`bionj.rs`'s is inside a `#[cfg(test)]` singleton case, `replica.rs`'s is over a `Vec`) are
+// ordered or singleton by construction.
+// ============================================================================
+#[cfg(test)]
+mod positional_selection_guards {
+    use super::*;
+
+    /// The scanned region: the engine plus this file, truncated at this module so the guard's own
+    /// prose cannot satisfy or trip it.
+    fn scanned() -> Vec<(&'static str, &'static str)> {
+        const TREE: &str = include_str!("tree.rs");
+        const DENS: &str = include_str!("engine/timetree/densities.rs");
+        const DISP: &str = include_str!("engine/timetree/dispatch.rs");
+        const STATE: &str = include_str!("engine/state.rs");
+        const INDEL: &str = include_str!("engine/indel.rs");
+        const LIKE: &str = include_str!("engine/likelihood.rs");
+        const SURG: &str = include_str!("engine/surgery.rs");
+        let marker = "mod positional_selection_guards {";
+        let tree = &TREE[..TREE.find(marker).expect("the guard module marks the end of the scanned region")];
+        vec![
+            ("tree.rs", tree),
+            ("engine/timetree/densities.rs", DENS),
+            ("engine/timetree/dispatch.rs", DISP),
+            ("engine/state.rs", STATE),
+            ("engine/indel.rs", INDEL),
+            ("engine/likelihood.rs", LIKE),
+            ("engine/surgery.rs", SURG),
+        ]
+    }
+
+    /// Enclosing functions permitted a positional pick off a hash collection, each with the reason
+    /// that makes it order-FREE.  ⛔ An allow-list keyed by FUNCTION NAME, not a pattern: a new site
+    /// written the old way is in a new function and therefore still fails.
+    const ALLOWED: &[(&str, &str)] = &[(
+        "common_clock_rate",
+        "STRICT clock: every entry is the SAME shared rate by construction (the strict moves never \
+         break that), so 'the first' and 'all of them' are the same number.  ⚠ The exemption rests \
+         on that invariant, NOT on the pick being safe — see the test below, which pins the \
+         invariant rather than the pick.",
+    )];
+
+    /// `(file, line, text, enclosing fn)` for every positional pick in the scanned region.
+    fn picks() -> Vec<(&'static str, usize, String, String)> {
+        let needles = [".values().next()", ".keys().next()", ".iter().next()", ".into_iter().next()"];
+        let mut out = Vec::new();
+        for (file, text) in scanned() {
+            let mut cur_fn = String::from("<top level>");
+            let mut in_test_mod = false;
+            for (i, raw) in text.lines().enumerate() {
+                let line = raw.trim_start();
+                if line.starts_with("#[cfg(test)]") {
+                    in_test_mod = true;
+                }
+                if let Some(rest) = line.strip_prefix("fn ").or_else(|| {
+                    line.strip_prefix("pub fn ")
+                        .or_else(|| line.strip_prefix("pub(crate) fn "))
+                }) {
+                    cur_fn = rest.split(['(', '<']).next().unwrap_or("").trim().to_string();
+                }
+                // Code lines only: a doc comment DISCUSSING the idiom must not trip the scan (the
+                // self-match that has bitten two earlier censuses in this repo).
+                if line.starts_with("//") || line.starts_with("///") {
+                    continue;
+                }
+                if in_test_mod {
+                    continue;
+                }
+                if needles.iter().any(|n| raw.contains(n)) {
+                    out.push((file, i + 1, raw.trim().to_string(), cur_fn.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    /// **Every positional pick off a hash collection in the engine is on the ALLOW-LIST, with a
+    /// written reason.**
+    #[test]
+    fn no_undeclared_positional_pick_off_a_hash_collection() {
+        let found = picks();
+        let undeclared: Vec<String> = found
+            .iter()
+            .filter(|(_, _, _, f)| !ALLOWED.iter().any(|(a, _)| a == f))
+            .map(|(file, line, text, f)| format!("{file}:{line} in `{f}`: {text}"))
+            .collect();
+        assert!(
+            undeclared.is_empty(),
+            "{} undeclared positional pick(s) off a hash collection — each makes the answer depend \
+             on a HASH order, which a resume does not reproduce:\n{}",
+            undeclared.len(),
+            undeclared.join("\n")
+        );
+        // ⛔ NON-VACUITY: the scanner must still find the KNOWN site, or it has stopped matching and
+        //    would report "no undeclared picks" against any number of new ones.
+        assert!(
+            found.iter().any(|(_, _, _, f)| f == "common_clock_rate"),
+            "the scanner found no picks at all — it has stopped matching (found {} total)",
+            found.len()
+        );
+        // And every allow-list entry must still correspond to a live site (a STALE exemption is how
+        // an allow-list outlives its reason).
+        for (name, reason) in ALLOWED {
+            assert!(
+                found.iter().any(|(_, _, _, f)| f == name),
+                "ALLOWED names `{name}` but no such pick exists — the exemption is stale"
+            );
+            assert!(reason.len() > 40, "the exemption for `{name}` has no substantive reason");
+        }
+    }
+
+    /// **`canonical_root` is a CONTENT max-fold: it returns the maximum node id, for every tree
+    /// shape.**
+    ///
+    /// ⛔ This is the property the whole lint exists to protect, asserted directly rather than
+    /// through the lint.  An implementation reading `t.iter().next()` returns SOME node — finite,
+    /// plausible, and different after a resume rebuilds the set.
+    #[test]
+    fn the_canonical_root_is_the_maximum_node_id_for_every_shape() {
+        let shapes: &[&[(u32, u32)]] = &[
+            &[(0, 1)],
+            &[(0, 2), (1, 2)],
+            &[(0, 4), (1, 4), (2, 5), (3, 5), (4, 6), (5, 6)],
+            &[(3, 9), (1, 9), (7, 9), (9, 2)], // the max is NOT the last inserted
+            &[(5, 0), (0, 1), (1, 2)],         // the max is NOT an endpoint of the last edge
+        ];
+        for shape in shapes {
+            let t: Tree = shape.iter().map(|&(a, b)| make_branch_key(a, b)).collect();
+            let want = shape.iter().flat_map(|&(a, b)| [a, b]).max().expect("non-empty");
+            assert_eq!(canonical_root(&t), want, "canonical_root on {shape:?}");
+        }
+    }
+
+    /// **The strict-clock exemption's INVARIANT is what is pinned, not the pick.**
+    ///
+    /// ★ `common_clock_rate` reads an arbitrary entry; that is safe only while every entry holds the
+    /// same value.  ⇒ the test asserts the INVARIANT (all rates equal) and, separately, that the
+    /// function is insensitive to which entry it happens to see WHILE the invariant holds.  ⚠ And it
+    /// states the honest limit: once the rates differ the result IS arbitrary, so the exemption is a
+    /// claim about the engine's strict moves, not about this function.
+    #[test]
+    fn the_strict_clock_rates_are_all_equal_which_is_what_makes_the_pick_safe() {
+        use crate::engine::common_clock_rate;
+        let mut rates: rustc_hash::FxHashMap<BranchKey, f64> = Default::default();
+        for &(a, b) in &[(0u32, 4u32), (1, 4), (2, 5), (3, 5), (4, 6), (5, 6)] {
+            rates.insert(make_branch_key(a, b), 0.137);
+        }
+        assert_eq!(common_clock_rate(&rates).to_bits(), 0.137_f64.to_bits());
+        // Removing a branch changes WHICH entry is first; under the invariant the answer is unmoved.
+        rates.remove(&make_branch_key(0, 4));
+        assert_eq!(common_clock_rate(&rates).to_bits(), 0.137_f64.to_bits());
+        // ⚠ THE HONEST LIMIT, pinned so nobody reads the exemption as "this pick is safe": with the
+        //    invariant BROKEN the function returns one of the two values, and which one is a hash
+        //    detail.  The assertion is only that it is one of them.
+        rates.insert(make_branch_key(1, 4), 0.999);
+        let got = common_clock_rate(&rates);
+        assert!(
+            got == 0.137 || got == 0.999,
+            "common_clock_rate returned {got}, which is neither stored value"
+        );
+    }
+}
