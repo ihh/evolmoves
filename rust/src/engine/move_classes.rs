@@ -1486,3 +1486,103 @@ mod tests {
         }
     }
 }
+
+// ============================================================================
+// ★★ THE WEIGHT-PATH / RESIDENT-GENERATOR AGREEMENT — the invariant that makes the reattach WEIGHT
+// correct for every owner that can reach it, held today by TWO SEPARATE TABLES with nothing
+// checking that they agree.
+//
+// `history_weight_target` and `log_lh_prime` (the reattach / SPR / NNI weight) take a `TargetSpace`,
+// i.e. a `(q, pi, mix[, ProfileMix])` tuple — NOT a `SubFactor`.  So for an owner whose likelihood
+// is NOT expressible as that tuple (a per-column or per-branch factor override), the weight would
+// score the SPACE's generator rather than the owner's factor.
+//
+// ✔ MEASURED 2026-12-02 — that is NOT reachable, for a structural reason:
+//   · Of the 15 `OWNER_CAPS` rows, ELEVEN carry `TopoSet::NONE`, so no topology mover exists for
+//     them and the weight path is unreachable.
+//   · The FOUR that permit a topology move — `raser`, `mutsel`, `cmixture`, `gy94` — are exactly the
+//     owners whose generator IS the resident `(q, pi)` or the threaded `ProfileMix`:
+//     `state.rs`'s `q_res`/`pi_res` chain builds from `raser.compound()`, `mutsel.build_q(...)`,
+//     `build_gtr_q(...)` and `build_gy94_rate_matrix(...)`, and `cmix_profile` threads the C-mixture's
+//     per-class `(Q_c, π^(c), w_c)` into BOTH spaces (B3 Phase 2, which existed for this reason).
+//
+// ⛔ BUT THE SAFETY RESTS ON AN AGREEMENT BETWEEN TWO HAND-MAINTAINED TABLES, which is this repo's
+// most-repeated defect shape.  Widening an owner's `TopoSet` without adding it to the `q_res` chain
+// would make the weight silently score the BASE generator — finite, plausible, and invisible to
+// every existing gate.  ⇒ the agreement is now CHECKED.
+// ============================================================================
+#[cfg(test)]
+mod weight_path_generator_agreement {
+    use super::*;
+
+    /// Owners whose generator genuinely REACHES the weight's `TargetSpace`, with the mechanism named.
+    /// ⛔ An ALLOW-LIST, not a predicate: adding an owner here is a visible edit that has to state
+    /// which mechanism carries its generator.
+    const GENERATOR_REACHES_THE_WEIGHT: &[(&str, &str)] = &[
+        ("raser", "state.rs q_res = rs.compound() — the m·A compound generator IS the resident (q, pi)"),
+        ("mutsel", "state.rs q_res = ms.build_q(fitness, kappa) — rebuilt into the resident pair on accept"),
+        ("gy94", "state.rs q_res = build_gy94_rate_matrix(omega, kappa, ...) — rebuilt on accept"),
+        (
+            "cmixture",
+            "FOLDED owner: state.rs threads cmix_profile (per-class Q_c, pi^(c), w_c) into BOTH the \
+             target and proposal SubSpace via SubSpace::profile (B3 Phase 2)",
+        ),
+    ];
+
+    /// **Every owner that permits a topology move has its generator reachable from the weight's
+    /// space — and every owner on the allow-list really does permit one.**
+    ///
+    /// ⚠ Checked in BOTH directions.  A missing entry is the live hazard (a widened `TopoSet` with no
+    /// generator); a STALE entry means an owner was narrowed to `TopoSet::NONE` and the justification
+    /// outlived it, which is how an allow-list stops meaning anything.
+    #[test]
+    fn every_topology_permitting_owner_has_its_generator_in_the_weights_space() {
+        let permits = |t: &TopoSet| {
+            t.prune_graft || t.prune_graft_align || t.slide_node || t.slide_node_align
+                || t.reattach_mtm || t.nni || t.nnia || t.batch_reattach
+        };
+        let live: Vec<&str> = OWNER_CAPS.iter().filter(|c| permits(&c.allows_topology)).map(|c| c.tag).collect();
+
+        for tag in &live {
+            assert!(
+                GENERATOR_REACHES_THE_WEIGHT.iter().any(|(t, _)| t == tag),
+                "owner `{tag}` permits a topology move but is NOT declared as reaching the weight's \
+                 TargetSpace — the reattach weight would score the BASE generator, not this owner's \
+                 factor.  Either add it to `state.rs`'s q_res/profile chain and declare it here, or \
+                 narrow its TopoSet."
+            );
+        }
+        for (tag, why) in GENERATOR_REACHES_THE_WEIGHT {
+            assert!(live.contains(tag), "`{tag}` is declared but no longer permits a topology move — STALE");
+            assert!(why.len() > 40, "the declaration for `{tag}` has no substantive mechanism");
+        }
+
+        // ⛔ NON-VACUITY, both ways: the live set must be a PROPER, NON-EMPTY subset — if every owner
+        //    permitted topology the check would be about nothing, and if none did it would be empty.
+        assert_eq!(live.len(), 4, "expected 4 topology-permitting owners, found {}: {live:?}", live.len());
+        assert!(live.len() < OWNER_CAPS.len(), "every owner permits topology — the check is vacuous");
+    }
+
+    /// **The eleven owners that CANNOT reach the weight path are exactly the ones whose factor is not
+    /// a `(q, pi)` pair — recorded so the invariant reads as a reason, not a coincidence.**
+    #[test]
+    fn the_per_column_and_per_branch_owners_are_all_topology_refused() {
+        // Owners whose likelihood is a per-column / per-branch FACTOR OVERRIDE, i.e. not expressible
+        // as the resident `(q, pi[, profile])` the weight's space carries.
+        let override_owners = [
+            "site-nu", "branch-site-omega", "branch-site-omega-moving", "branch-omega", "site-omega",
+            "mutsel-sites", "cat", "partition", "tkfdp",
+        ];
+        for tag in override_owners {
+            let row = OWNER_CAPS.iter().find(|c| c.tag == tag).unwrap_or_else(|| panic!("no OWNER_CAPS row `{tag}`"));
+            let t = &row.allows_topology;
+            assert!(
+                !(t.prune_graft || t.prune_graft_align || t.slide_node || t.slide_node_align
+                    || t.reattach_mtm || t.nni || t.nnia || t.batch_reattach),
+                "`{tag}` is a per-column/per-branch factor override but permits a topology move — its \
+                 factor cannot reach the weight's TargetSpace"
+            );
+            assert!(row.owns_substitution, "`{tag}` was listed as a substitution override but does not own the factor");
+        }
+    }
+}

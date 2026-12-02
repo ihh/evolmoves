@@ -71,12 +71,26 @@ is covered by `weight_assembly_tests`.  ✔ Found by the adversarial critique of
 → UNBLOCKED BY: nothing; a shared accessor (`MoveCtx::trait_term()`) is the `indel_factor()`
 precedent.
 
-**A-6 · ⚠ UNVERIFIED QUESTION: `history_weight_target` takes no `SubFactor`.**  It takes only a
-`TargetSpace` (`regraft.rs:341`), so for a per-column / per-branch owner chain (Cat, SiteOmega,
-BranchOmega, MutSelSites, Partition, CMixture, SiteNu, TkfDp, BranchSiteOmega) the reattach WEIGHT's
-substitution term is the SPACE's generator, not the owner's factor.  ⛔ Whether that is a defect or
-the intended decoupling is NOT established — the align arms deliberately score a DECOUPLED BASE, and
-this may be the same design.  → FIRST STEP: read `ts/mcmc-runner.ts`'s reattach weight and say which.
+**A-6 · ✔ RESOLVED 2026-12-02 — NOT a defect, and structurally so; but the safety is now CHECKED.**
+The QUESTION was: `history_weight_target` / `log_lh_prime` (the reattach / SPR / NNI weight) take a
+`TargetSpace` — a `(q, pi, mix[, ProfileMix])` tuple — NOT a `SubFactor`.  So for an owner whose
+likelihood is a per-column / per-branch FACTOR OVERRIDE, the weight would score the SPACE's
+generator rather than the owner's factor.
+
+✔ MEASURED: that is UNREACHABLE.  Of the 15 `OWNER_CAPS` rows, **ELEVEN carry `TopoSet::NONE`**, so
+no topology mover exists for them.  The **four** that permit one — `raser`, `mutsel`, `cmixture`,
+`gy94` — are exactly the owners whose generator IS the resident pair or the threaded profile:
+`state.rs`'s `q_res`/`pi_res` chain builds from `raser.compound()`, `mutsel.build_q(...)`,
+`build_gtr_q(...)` and `build_gy94_rate_matrix(...)`, and `cmix_profile` threads the C-mixture's
+per-class `(Q_c, π^(c), w_c)` into BOTH spaces (B3 Phase 2 existed for exactly this).
+
+⛔ The remaining hazard is NOT the current behaviour but the fact that it rests on an agreement
+between TWO HAND-MAINTAINED TABLES with nothing checking it — this repo's most-repeated defect
+shape.  Widening an owner's `TopoSet` without adding it to the `q_res` chain would make the weight
+silently score the BASE generator: finite, plausible, invisible to every existing gate.
+→ CLOSED by `engine/move_classes.rs mod weight_path_generator_agreement`, which checks the
+agreement in BOTH directions (a widened `TopoSet` with no generator fails; a stale allow-list entry
+fails) with a non-vacuity floor on the size of the live set.  ✔ Both proven to bite.
 
 ## B. Float-order and numerics items deliberately left in place
 
