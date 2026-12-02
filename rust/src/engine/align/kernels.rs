@@ -1381,3 +1381,226 @@ mod local_envelope_pin_tests {
         );
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/indel-ordering.test.ts` — the ψ-RECONCILE's three regimes.
+//
+// `reconcile_ordering` is the §A2 MixDom hook: when a move changes the tree, each PROPOSED branch
+// either CARRIES its ordering (if the branch and its alignment survived) or is FRESHLY DRAWN, and
+// each DESTROYED branch contributes its REVERSE density.  ⛔ The Hastings bookkeeping is the whole
+// point — a carried branch must cost NOTHING and a drawn branch must cost exactly its forward
+// density — and nothing in cargo tested it.
+// ============================================================================
+#[cfg(test)]
+mod reconcile_ordering_tests {
+    use super::*;
+
+    const LAM: f64 = 0.05;
+    const MU: f64 = 0.06;
+    const RF: f64 = 0.4;
+
+    /// ⚠ The alignments are GAPPED, and that is a precondition rather than a decoration: ψ is an
+    /// indel ORDERING, so on a fully-matched branch there is exactly ONE ordering, its density is
+    /// `log 1 = 0`, and both the forward and the reverse term of the reconcile are identically zero.
+    /// ✔ MEASURED — my first (ungapped) fixture produced `logHR = 0` with a branch genuinely
+    /// destroyed and another genuinely drawn, so the test could not tell a working reconcile from
+    /// one that did nothing.
+    fn fixture() -> History {
+        // ⚠ Each branch matches only its ENDPOINTS, leaving positions 1,2 unmatched on BOTH sides —
+        //   which is what creates ORDERING freedom (see the note above).
+        let gapped: Vec<[usize; 2]> = vec![[0, 0], [3, 3]];
+        let inner: Vec<[usize; 2]> = vec![[0, 0], [3, 3]];
+        History::from_data(&HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.5), (3, 5, 0.25), (4, 6, 0.2), (5, 6, 0.35)],
+            seq_len: (0..7).map(|k| (k, 4)).collect(),
+            seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![0, 2, 2, 1]), (2, vec![1, 1, 2, 0]), (3, vec![0, 1, 3, 2])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: gapped.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: gapped.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: gapped.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: gapped.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: inner.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: inner },
+            ],
+        })
+    }
+
+    /// Draw a full ψ for every branch of `h` (the resident ordering a move would start from).
+    fn psi_for(h: &History, seed: u32) -> FxHashMap<BranchKey, Vec<u8>> {
+        let mut rng = MersenneTwister::new(seed);
+        let root = canonical_root(&h.tree);
+        let dir = directed_topology(&h.tree, root);
+        let branches = canonical_sorted_branches(h);
+        let (drawn, _) = sample_paths(&mut || rng.random(), &branches, root, h, LAM, MU, RF, 1.0);
+        drawn
+            .into_iter()
+            .map(|(bk, p)| {
+                let (lo, hi) = parse_branch(bk);
+                (bk, orient_psi_path(&p, lo, anc(lo, hi, &dir)))
+            })
+            .collect()
+    }
+
+    /// **IDENTITY RECONCILE: when nothing changed, every branch CARRIES and the Hastings ratio is
+    /// EXACTLY ZERO — and no rng is consumed.**
+    ///
+    /// ⛔ All three claims are separate and all three are load-bearing.  A reconcile that re-drew a
+    /// surviving branch would still produce a valid ψ and a finite ratio, but it would (a) pay a
+    /// forward density with no matching reverse term, biasing the accept, and (b) advance the child
+    /// rng stream, desynchronising every later draw in the move.  ⚠ `logHR == 0` is asserted
+    /// BITWISE: the sum is `0.0` because no term was added, not because the terms cancelled.
+    #[test]
+    fn an_identity_reconcile_carries_everything_at_zero_cost_and_zero_rng() {
+        let h = fixture();
+        let psi = psi_for(&h, 11);
+        let mut child = MersenneTwister::new(2026);
+        let before = child.random();
+        let mut child = MersenneTwister::new(2026);
+        let (new_psi, log_hr) = reconcile_ordering(&h, &psi, &h, &mut child, LAM, MU, RF, 1.0);
+        assert_eq!(log_hr.to_bits(), 0.0_f64.to_bits(), "an identity reconcile charged {log_hr}");
+        assert_eq!(new_psi.len(), psi.len(), "the reconcile changed the branch count");
+        for (bk, p) in &psi {
+            assert_eq!(new_psi.get(bk), Some(p), "branch {bk:?} was not carried verbatim");
+        }
+        // ZERO rng: the next draw is the one a fresh stream would have produced first.
+        assert_eq!(child.random().to_bits(), before.to_bits(), "the identity reconcile consumed rng");
+    }
+
+    /// **A DESTROYED branch contributes its REVERSE density, and a FRESH branch subtracts its
+    /// forward density — both with the right SIGN.**
+    ///
+    /// ★ Measured on a tree that has lost one branch and gained a different one, so both arms run in
+    /// the same call.  ⛔ The signs are what a port gets wrong: `logHR` is
+    /// `Σ_destroyed log q(old) − Σ_fresh log q(new)`, and flipping either turns an accept
+    /// probability inside out while leaving every value finite.
+    #[test]
+    fn a_destroyed_branch_adds_its_reverse_density_and_a_fresh_branch_subtracts_its_forward() {
+        let h = fixture();
+        let psi = psi_for(&h, 11);
+        // h′: re-attach leaf 0 under node 5 instead of node 4 (one branch destroyed, one created).
+        let gapped: Vec<[usize; 2]> = vec![[0, 0], [3, 3]];
+        let inner: Vec<[usize; 2]> = vec![[0, 0], [3, 3]];
+        let h_prime = History::from_data(&HistoryData {
+            edges: vec![[0, 5], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            // ⚠ 0.9, NOT the 0.3 the destroyed branch had.  ✔ MEASURED: with the SAME length AND the
+            //   same alignment, the created and destroyed branches share a path SPACE, the drawn
+            //   path's density equals the destroyed path's, and the two arms CANCEL EXACTLY to
+            //   `logHR = 0` — a fixture that cannot tell a working reconcile from one that did
+            //   nothing.
+            branch_length: vec![(0, 5, 0.9), (1, 4, 0.4), (2, 5, 0.5), (3, 5, 0.25), (4, 6, 0.2), (5, 6, 0.35)],
+            seq_len: (0..7).map(|k| (k, 4)).collect(),
+            seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![0, 2, 2, 1]), (2, vec![1, 1, 2, 0]), (3, vec![0, 1, 3, 2])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 5, pairs: gapped.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: gapped.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: gapped.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: gapped.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: inner.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: inner },
+            ],
+        });
+
+        let mut child = MersenneTwister::new(777);
+        let (new_psi, log_hr) = reconcile_ordering(&h, &psi, &h_prime, &mut child, LAM, MU, RF, 1.0);
+        assert!(log_hr.is_finite(), "the reconcile ratio is {log_hr}");
+        assert_ne!(log_hr.to_bits(), 0.0_f64.to_bits(), "nothing was drawn or destroyed — the fixture is an identity");
+
+        // Every proposed branch has a ψ; the DESTROYED one does not.
+        for bk in canonical_sorted_branches(&h_prime) {
+            assert!(new_psi.contains_key(&bk), "proposed branch {bk:?} has no ordering");
+        }
+        let destroyed = make_branch_key(0, 4);
+        assert!(!new_psi.contains_key(&destroyed), "the destroyed branch kept an ordering");
+
+        // The SURVIVING branches carried verbatim — that is the free half of the ratio.
+        let mut carried = 0usize;
+        for bk in canonical_sorted_branches(&h_prime) {
+            if let (Some(a), Some(b)) = (psi.get(&bk), new_psi.get(&bk)) {
+                if a == b {
+                    carried += 1;
+                }
+            }
+        }
+        assert!(carried >= 4, "only {carried} branch(es) carried — the fixture changed too much to isolate the arms");
+
+        // ⛔ THE RATIO IS PINNED EXACTLY as `rev − fwd`, with BOTH terms rebuilt independently.
+        //    ⚠ MEASURED NECESSARY: an earlier version checked only that the implied forward density
+        //    was finite and negative — and DROPPING the reverse term entirely left it GREEN, because
+        //    `rev − (−fwd)` is still a plausible negative number.  Only the exact identity bites.
+        let old_root = canonical_root(&h.tree);
+        let old_dir = directed_topology(&h.tree, old_root);
+        let (lo, hi) = parse_branch(destroyed);
+        let oriented = orient_psi_path(psi[&destroyed].as_slice(), lo, anc(lo, hi, &old_dir));
+        let rev = log_sampled_paths_prob(&[destroyed], old_root, &h, &[(destroyed, oriented)], LAM, MU, RF, 1.0);
+        assert!(rev.is_finite() && rev < 0.0, "the destroyed branch's reverse density is {rev}");
+
+        // Replay the child stream: the ONE fresh branch is visited first (canonical order), so a
+        // fresh `MersenneTwister` at the same seed reproduces exactly the draw the reconcile made.
+        let created = make_branch_key(0, 5);
+        let new_root = canonical_root(&h_prime.tree);
+        let mut replay = MersenneTwister::new(777);
+        let (_, fwd) = sample_paths(&mut || replay.random(), &[created], new_root, &h_prime, LAM, MU, RF, 1.0);
+        assert!(fwd.is_finite() && fwd < 0.0, "the created branch's forward density is {fwd}");
+        assert!(
+            (log_hr - (rev - fwd)).abs() < 1e-12,
+            "logHR {log_hr} is not rev − fwd = {} − {} = {}",
+            rev, fwd, rev - fwd
+        );
+        // ⛔ NON-VACUITY: the two terms must DIFFER, or `rev − fwd` is satisfied by dropping either.
+        assert!(
+            (rev - fwd).abs() > 1e-3,
+            "the forward and reverse densities agree to {} — the created and destroyed branches share              a path space and the two arms cancel",
+            (rev - fwd).abs()
+        );
+    }
+
+    /// **The reconcile enumerates branches in CANONICAL order — pinned at the SOURCE, because no
+    /// fixture I could build makes the order observable.**
+    ///
+    /// ⛔ The property is the ledger one: `FxHashSet` iteration order is a HASH order, so without
+    /// `canonical_sorted_branches` the same proposal would reconcile differently after a resume
+    /// rebuilt the tree, in the one place a §A2 hook draws rng.
+    ///
+    /// ⚠⚠ A MEASURED NON-ASSERTION, and the reason this is a source check rather than a behavioural
+    /// one.  ✔ With ONE fresh branch, reversing the enumeration changes nothing (the single draw is
+    /// the single draw).  ✔ With TWO fresh branches of different LENGTHS (0.9 and 0.05), the
+    /// ascending and descending replays still assign the SAME paths — the per-branch path space here
+    /// is small enough that the same uniform draws traceback to the same ordering either way.  ⇒
+    /// making the order behaviourally observable needs branches whose path spaces differ in SIZE
+    /// (so the draw COUNTS differ), which this fixture family cannot express without changing every
+    /// branch's sequence lengths at once.  The source check is what is available, and it is
+    /// falsifiable: ✔ replacing either loop's enumeration fails it.
+    #[test]
+    fn the_reconcile_visits_branches_in_canonical_order() {
+        const SRC: &str = include_str!("kernels.rs");
+        let start = SRC.find("pub(crate) fn reconcile_ordering(").expect("reconcile_ordering must exist");
+        // The body ends at the next top-level item.
+        let end = SRC[start..].find("\n/// ").map(|o| start + o).unwrap_or(SRC.len());
+        let body = &SRC[start..end];
+        let loops = body.matches("for bk in canonical_sorted_branches(").count();
+        assert_eq!(
+            loops, 2,
+            "reconcile_ordering has {loops} canonical branch loops, expected 2 (proposed + old) — an \
+             enumeration has been changed to a hash order"
+        );
+        // Both collections must be the ones enumerated: the PROPOSED tree and the OLD one.
+        assert!(body.contains("canonical_sorted_branches(h_prime)"), "the proposed-branch loop is not canonical");
+        assert!(body.contains("canonical_sorted_branches(old_history)"), "the old-branch loop is not canonical");
+        // ⛔ NON-VACUITY: the slice must really be the function body, not the whole file.
+        assert!(body.len() > 400 && body.len() < 4000, "the extracted body is {} bytes — the slice is wrong", body.len());
+        assert!(body.contains("let mut log_hr = 0.0f64;"), "the extracted slice is not reconcile_ordering's body");
+
+        // And the reconcile is DETERMINISTIC at a fixed seed (the behavioural half that IS available).
+        let h = fixture();
+        let psi = psi_for(&h, 11);
+        let mut c1 = MersenneTwister::new(5);
+        let (a, ha) = reconcile_ordering(&h, &psi, &h, &mut c1, LAM, MU, RF, 1.0);
+        let mut c2 = MersenneTwister::new(5);
+        let (b, hb) = reconcile_ordering(&h, &psi, &h, &mut c2, LAM, MU, RF, 1.0);
+        assert_eq!(ha.to_bits(), hb.to_bits());
+        for (bk, p) in &a {
+            assert_eq!(b.get(bk), Some(p), "the reconcile is not deterministic at {bk:?}");
+        }
+    }
+}

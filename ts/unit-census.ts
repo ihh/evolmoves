@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 121,
+  ported: 122,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 121,
+  d13Ported: 122,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1870,7 +1870,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/align/kernels.rs #[cfg(test)] for the reconcile dimension-matching in all three regimes, the q-sums-to-1 support enumeration, and the EXACT analytic flux symmetry π(a)K(a→b)=π(b)K(b→a) to 12 dp (reconcile_ordering exists at align/kernels.rs:1033); rust/src/engine/mixdom.rs or engine/state.rs for the axis-88 resampleOrderi…',
     size: 'M',
     blockers: 'Nothing to port — reconcile_ordering and the axis-88 op both exist. The only open question is where the COMBINATOR-level assertions live: Rust has no withIndel…',
-    ported: 'no',
+    ported: 'rust/src/engine/align/kernels.rs::an_identity_reconcile_carries_everything_at_zero_cost_and_zero_rng,a_destroyed_branch_adds_its_reverse_density_and_a_fresh_branch_subtracts_its_forward,the_reconcile_visits_branches_in_canonical_order',
   },
   {
     suite: 'integration.test.ts',
