@@ -166,7 +166,9 @@ pub(crate) fn cmixture_estep(
 
 #[cfg(test)]
 mod class_weight_tests {
-    use super::class_weight;
+    use super::*;
+    use crate::engine::{History, HistoryData, PairwiseData};
+    use crate::engine::submodels::config::CMixtureResident;
 
     /// ★ The association of [`class_weight`] is LOAD-BEARING, not a style choice.  Three f64s that are
     /// all "the block's equilibrium mass" and are NOT the same number: the raw declared weight, the
@@ -233,5 +235,132 @@ mod class_weight_tests {
     fn class_weight_reduces_on_an_exactly_normalised_pi() {
         assert_eq!(class_weight(0.25, &[0.5, 0.5]).to_bits(), 0.25f64.to_bits());
         assert_eq!(class_weight(0.25, &[]).to_bits(), 0.0f64.to_bits());
+    }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/substmodels-cmixture-ops.test.ts` — the C-mixture's folded
+    // likelihood and its prior.
+    // ========================================================================
+
+    fn cmix_fixture() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.5), (2, 3, 0.7)],
+            seq_len: vec![(0, 4), (1, 4), (2, 4), (3, 4)],
+            seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![0, 1, 3, 3]), (2, vec![1, 1, 2, 3])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 3, pairs: ung },
+            ],
+        }
+    }
+
+    fn resident(weights: Vec<f64>, freqs: Vec<Vec<f64>>, exch: Vec<f64>) -> CMixtureResident {
+        CMixtureResident {
+            weights, frequencies: freqs, exchangeabilities: exch, normalize: true, a: 4,
+            alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
+            w_weight: 0.0, w_profile: 0.0, w_exch: 0.0,
+            profile_k: 1, profile_s: 8.0, profile_n_adapt: 0, profile_last_tput: 0.0, profile_k_dir: 1,
+            exch_k: 1, profile_win: (0, 0), exch_win: (0, 0), class_q_raw: Vec::new(),
+        }
+    }
+
+    /// **ONE class collapses the C-mixture peel to the ordinary single-class one.**
+    ///
+    /// ⛔ The C-mixture is a PROFILE mixture — per-class `(Q_c, π^(c))` — peeled over the augmented
+    /// `C·A` alphabet. At `C = 1` the augmentation is the identity, so the answer must be the plain
+    /// `engine_log_sub` over that class's generator. If it were not, every reduction the C-mixture's
+    /// align/topology widening rests on would be resting on nothing.
+    #[test]
+    fn a_single_class_cmixture_peel_equals_the_ordinary_one() {
+        let d = cmix_fixture();
+        let h = History::from_data(&d);
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+        let rs = resident(vec![1.0], vec![pi.clone()], exch);
+        let got = cmixture_log_sub_h(&h, &rs, &ObsTable::default());
+        let want = crate::engine::engine_log_sub(&d, &q, &pi, &ObsTable::default());
+        assert!(want.is_finite(), "the single-class reference is not finite");
+        assert!((got - want).abs() < 1e-9, "C=1 mixture {got} != plain {want}");
+    }
+
+    /// **TWO IDENTICAL classes are also the single-class answer — whatever the weights.**
+    ///
+    /// ⛔ A sharper reduction than `C = 1`, because it actually EXERCISES the mixture: the per-column
+    /// `log Σ_c w_c f_c` has two live terms whose `f_c` coincide, so it collapses only if the weights
+    /// are normalised and the marginalisation is per COLUMN rather than per history. ⚠ A mixture
+    /// marginalised at the wrong level would still be finite, still respond to the weights, and be
+    /// wrong by a Jensen gap that no single-class test can see.
+    #[test]
+    fn two_identical_classes_collapse_to_one_whatever_the_weights() {
+        let d = cmix_fixture();
+        let h = History::from_data(&d);
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let one = cmixture_log_sub_h(&h, &resident(vec![1.0], vec![pi.clone()], exch.clone()), &ObsTable::default());
+        for w in [vec![0.5, 0.5], vec![0.9, 0.1], vec![0.01, 0.99]] {
+            let two = cmixture_log_sub_h(
+                &h, &resident(w.clone(), vec![pi.clone(), pi.clone()], exch.clone()), &ObsTable::default(),
+            );
+            assert!((two - one).abs() < 1e-9, "weights {w:?}: {two} != {one}");
+        }
+        // ⛔ NON-VACUITY: two DIFFERENT classes must give a different answer, or the collapse above is
+        //    a statement about a mixture that is never really mixing.
+        let pi2 = vec![0.1, 0.4, 0.4, 0.1];
+        let diff = cmixture_log_sub_h(
+            &h, &resident(vec![0.5, 0.5], vec![pi.clone(), pi2], exch), &ObsTable::default(),
+        );
+        assert!(diff.is_finite() && (diff - one).abs() > 1e-6, "two distinct classes scored as one");
+    }
+
+    /// **The prior is Dirichlet(weights) + Dirichlet(each π) + Gamma(each ρ), and refuses out of
+    /// support.**
+    ///
+    /// ⚠⚠ **THE ρ HALF USES THE UNGUARDED `log_gamma_pdf`, AND THAT IS FAITHFUL — measured, after my
+    /// first assertion claimed the opposite.** I asserted that a zero exchangeability must LOWER the
+    /// prior; it scores **`+inf`** at `shape < 1`. ✔ But the reference does the same:
+    /// `ts/substmodels/cmixture.ts:334` is `logGammaPdf(x, aRho, bRho)` — the UNGUARDED spelling, one
+    /// of the eleven TS sites that take it (W12-15's two-copy finding). So the Rust is a correct port
+    /// of a reference edge case, not a defect of its own.
+    ///
+    /// ⛔ And it is **NOT REACHABLE from the CLI today**, measured rather than assumed: `a_rho` is
+    /// hard-coded to `1.0` at the `--sample-cmixture` wire (`commands/mcmc.rs`), where the density is
+    /// NaN rather than `+inf`; and it would additionally need an exactly-zero exchangeability, which
+    /// `lg-c10.json` does not have (0 of 380 entries). ⇒ pinned as the SHARED behaviour it is, with the
+    /// reachability recorded, rather than "fixed" into a divergence from the reference.
+    #[test]
+    fn the_cmixture_prior_sums_its_three_families_and_refuses_non_positive_parameters() {
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let rs = resident(vec![0.6, 0.4], vec![pi.clone(), pi.clone()], exch.clone());
+        let lp = cmixture_log_prior(&rs);
+        assert!(lp.is_finite(), "a valid C-mixture prior is {lp}");
+
+        // It is a SUM over the three families: recompute it from the parts.
+        let want = crate::kernels::block_gibbs::log_dirichlet_density(&rs.weights, &vec![1.0; 2])
+            + crate::kernels::block_gibbs::log_dirichlet_density(&pi, &vec![1.0; 4]) * 2.0
+            + exch.iter().map(|&x| crate::kernels::block_gibbs::log_gamma_pdf(x, 1.0, 1.0)).sum::<f64>();
+        assert!((lp - want).abs() < 1e-12, "prior {lp} != reassembled {want}");
+
+        // The SHARED edge case, pinned as a checked fact (see the doc comment above).
+        let mut bad_exch = exch.clone();
+        bad_exch[0] = 0.0;
+        let mut bad = resident(vec![0.6, 0.4], vec![pi.clone(), pi.clone()], bad_exch);
+        bad.a_rho = 0.5;
+        assert_eq!(
+            cmixture_log_prior(&bad), f64::INFINITY,
+            "the unguarded ρ density no longer gives +inf at shape<1, x=0 — if that was deliberate, the \
+             reference (ts/substmodels/cmixture.ts logGammaPdf) must move with it"
+        );
+        // ⛔ The CLI's own shape is 1.0, where the same input is NaN, not +inf — a different wrong
+        //    answer, and the one actually reachable if an exactly-zero exchangeability ever appeared.
+        bad.a_rho = 1.0;
+        assert!(cmixture_log_prior(&bad).is_nan(), "at shape 1.0 a zero exchangeability is no longer NaN");
+        // ⚠ And at a POSITIVE exchangeability the prior is ordinary and finite, so the two pins above
+        //   are about the BOUNDARY rather than about the density being broken everywhere.
+        assert!(cmixture_log_prior(&rs).is_finite());
     }
 }

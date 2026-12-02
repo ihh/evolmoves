@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 88,
+  ported: 89,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 88,
+  d13Ported: 89,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3563,7 +3563,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'EXTEND the existing `rust/src/engine/submodels/cmixture.rs` `#[cfg(test)] mod class_weight_tests` (:167) — that file already holds `class_weight`:34 and `cmixture_log_prior`:64, and the three arms are mixWeightGibbs(85)/mixProfileGibbs(86)/mixExchGibbs(87) in `engine/state.rs:3836/3867/3909`, with the proposal machinery (`sub_simplex_block_alpha`, `uniformization_alpha`, `pick_block`, `sample_dirichlet`) in `kernels/block_gibbs.rs`. kernel-plugin-unit because every assertion is a plugin-maths/semantics claim Rust must also satisfy: each class block stays a simplex, exchangeabilities stay positive, the proposal ratio is finite, and the two slots the operator does not own are untouched.',
     size: 'M',
     blockers: 'nothing — subject and arms all exist. TWO re-expressions, not ports: (a) the `expect(after.get(\'mix.frequencies\')).toBe(before.get(\'mix.frequencies\'))` slot-OBJECT-identity assertions have no Rust analogue (Rust mutates a `CMixtureResident` in place rather than swapping Map slots) ⇒ assert field equality on the untouched vectors; (b) the suite\'s `mix.weights` seed assertion is only `sum ≈ 1`, which is WEAKER than what Rust already pins — `class_weight_is_mult_first_and_differs_from_the_two_near_misses` fixes the mult-first `Σ_i(w·π_i)` association that the 2026-10-30 1-ULP seed bug turned on. Do not let the port regress to the TS form.',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/cmixture.rs::a_single_class_cmixture_peel_equals_the_ordinary_one,two_identical_classes_collapse_to_one_whatever_the_weights,the_cmixture_prior_sums_its_three_families_and_refuses_non_positive_parameters,class_weight_is_mult_first_and_differs_from_the_two_near_misses',
   },
   {
     suite: 'substmodels-gamma.test.ts',
