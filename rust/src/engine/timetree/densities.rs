@@ -3103,4 +3103,106 @@ mod tree_prior_density_tests {
         let fine = phydyn_log_density(r0, gamma, pop, 1.0, root_age * 2.0, &ivs, &internal, n, 1600);
         assert!((fine - ok).abs() < 1e-6, "RK4 has not converged: {ok} vs {fine} at 4× the steps");
     }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/timetree-terms.test.ts` — the constant-Ne coalescent, its Ne
+    // hyper-prior, and the UCLN clock density. `densities.rs` holds all fourteen tree priors plus both
+    // clock densities, and had ZERO tests before this burn-down.
+    // ========================================================================
+
+    /// **The constant-Ne coalescent against its CLOSED FORM, with `S` computed BY HAND.**
+    ///
+    /// ⛔ Hand-computed, not read off the function: `S = Σ_i C(k_i,2)·w_i`, and on the 3-leaf fixture
+    /// with internal ages 0.5 and 1.0 that is `C(3,2)·0.5 + C(2,2)·0.5 = 3·0.5 + 1·0.5 = 2.0` exactly.
+    /// A test that took `S` from `coalescent_intervals` would be comparing the density to itself.
+    #[test]
+    fn the_constant_ne_coalescent_matches_its_closed_form_with_a_hand_computed_statistic() {
+        // ((0,1)3,2)4 — contemporaneous leaves, internal ages 0.5 and 1.0.
+        let mut tree = Tree::default();
+        for (a, b) in [(0u32, 3u32), (1, 3), (3, 4), (2, 4)] {
+            tree.insert(make_branch_key(a, b));
+        }
+        let times: FxHashMap<Node, f64> =
+            [(0u32, 0.0), (1, 0.0), (2, 0.0), (3, 0.5), (4, 1.0)].into_iter().collect();
+        let (n, s) = coalescent_intervals(&tree, &times);
+        assert_eq!(n, 3, "leaf count {n}");
+        // ★ The hand value: 3 lineages for the first 0.5, then 2 for the next 0.5.
+        let by_hand = 3.0 * 0.5 + 1.0 * 0.5;
+        assert!((s - by_hand).abs() < 1e-12, "S = {s}, hand-computed {by_hand}");
+
+        for &ne in &[0.4f64, 1.0, 3.7] {
+            let want = -(n as f64 - 1.0) * ne.dln() - by_hand / ne;
+            assert!((coalescent_log_density(n, ne, by_hand) - want).abs() < 1e-12, "Ne={ne}");
+        }
+        // Out of support.
+        for bad in [0.0f64, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(coalescent_log_density(n, bad, by_hand), f64::NEG_INFINITY, "Ne={bad} accepted");
+        }
+        // ⚠ `S = 0` is NOT out of support — a zero-height tree has no coalescent waiting time at all,
+        //   and its density is a perfectly ordinary `−(N−1)·ln Ne`. Only a NEGATIVE or non-finite S is
+        //   refused. (My first version listed 0 among the bad values and the guard was right.)
+        assert!(coalescent_log_density(n, 1.0, 0.0).is_finite(), "S = 0 was refused");
+        for bad in [-1.0f64, f64::NAN, f64::INFINITY] {
+            assert_eq!(coalescent_log_density(n, 1.0, bad), f64::NEG_INFINITY, "S={bad} accepted");
+        }
+    }
+
+    /// **The Ne hyper-prior carries its JACOBIAN: `1/Ne ~ Exp(rate)` ⇒ `−2·ln Ne`, not `−ln Ne`.**
+    ///
+    /// ⛔ The prior is declared on the INVERSE, so the density in `Ne` picks up `d(1/Ne)/dNe = 1/Ne²`.
+    /// An exponent of 1 instead of 2 is a perfectly plausible-looking prior that is improper in the
+    /// other direction — and the conjugate Gibbs that samples `Ne` would then target a different law.
+    /// ⚠ Pinned by NORMALISATION rather than by restating the formula: `∫ exp(logprior) dNe == 1`,
+    /// which an exponent error breaks and a formula restatement could not see.
+    #[test]
+    fn the_ne_hyper_prior_is_a_normalised_density_in_ne_with_the_inverse_jacobian() {
+        for &rate in &[0.5f64, 1.0, 2.5] {
+            // Closed form.
+            for &ne in &[0.3f64, 1.0, 4.0] {
+                let want = rate.dln() - rate / ne - 2.0 * ne.dln();
+                assert!((ne_hyper_log_prior(ne, rate) - want).abs() < 1e-12, "rate={rate} Ne={ne}");
+            }
+            // ∫_0^∞ p(Ne) dNe = 1, by substituting u = 1/Ne (so the integrand is an Exp(rate) density).
+            let (hi, m) = (60.0 / rate, 400_000usize);
+            let h = hi / m as f64;
+            let acc: f64 = (0..m).map(|i| {
+                let u = h * (i as f64 + 0.5);        // u = 1/Ne
+                ne_hyper_log_prior(1.0 / u, rate).dexp() / (u * u) * h   // dNe = du/u²
+            }).sum();
+            assert!((acc - 1.0).abs() < 1e-6, "rate={rate}: ∫ = {acc}");
+        }
+        for bad in [0.0f64, -1.0] {
+            assert_eq!(ne_hyper_log_prior(bad, 1.0), f64::NEG_INFINITY, "Ne={bad} accepted");
+        }
+    }
+
+    /// **The UCLN clock rate's lognormal: its own Jacobian, and NORMALISATION in the rate.**
+    ///
+    /// ⛔ Same shape as above and the same hazard: a lognormal in `log ρ` carries `−log ρ`, and
+    /// dropping it gives a density that still looks like a bell curve. ⚠ It is also the term whose
+    /// `−log ρ` the up-down move's Jacobian has to MATCH (see the strict-clock tests) — so an error
+    /// here would make that cancellation silently wrong rather than visibly broken.
+    #[test]
+    fn the_lognormal_clock_density_normalises_in_the_rate() {
+        for &(m, sd) in &[(0.0f64, 0.5f64), (-1.2, 0.3), (0.7, 1.1)] {
+            for &x in &[0.2f64, 1.0, 3.0] {
+                let z = (x.dln() - m) / sd;
+                let want = -x.dln() - sd.dln() - 0.5 * (2.0 * std::f64::consts::PI).dln() - 0.5 * z * z;
+                assert!((lognormal_log_density(x, m, sd) - want).abs() < 1e-12, "m={m} sd={sd} x={x}");
+            }
+            // ∫ p(x) dx = 1 over x, integrated in LOG space (dx = x d log x) so the left tail is resolved.
+            let (lo, hi, n) = (m - 10.0 * sd, m + 10.0 * sd, 400_000usize);
+            let h = (hi - lo) / n as f64;
+            let acc: f64 = (0..n).map(|i| {
+                let u = lo + (i as f64 + 0.5) * h;
+                let x = u.dexp();
+                lognormal_log_density(x, m, sd).dexp() * x * h
+            }).sum();
+            assert!((acc - 1.0).abs() < 1e-7, "m={m} sd={sd}: ∫ = {acc}");
+        }
+        for bad in [0.0f64, -1.0] {
+            assert_eq!(lognormal_log_density(bad, 0.0, 0.5), f64::NEG_INFINITY, "x={bad} accepted");
+            assert_eq!(lognormal_log_density(1.0, 0.0, bad), f64::NEG_INFINITY, "sd={bad} accepted");
+        }
+    }
 }

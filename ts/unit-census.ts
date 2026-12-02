@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 85,
+  ported: 86,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 85,
+  d13Ported: 86,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3774,7 +3774,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'A NEW `mod tests` in `rust/src/engine/timetree/densities.rs` — which today holds all fourteen tree priors plus both clock densities and has ZERO tests (measured). The closed-form pins port verbatim and are the point of the row: `−(N−1)·ln Ne − S/Ne` with the hand-computed `S = 2.0` on the 3-leaf fixture; `ln rate − rate/Ne − 2·ln Ne` (th…',
     size: 'M',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::the_constant_ne_coalescent_matches_its_closed_form_with_a_hand_computed_statistic,the_ne_hyper_prior_is_a_normalised_density_in_ne_with_the_inverse_jacobian,the_lognormal_clock_density_normalises_in_the_rate',
   },
   {
     suite: 'timetree-topology.test.ts',
