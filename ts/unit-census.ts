@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 123,
+  ported: 124,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 123,
+  d13Ported: 124,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2346,7 +2346,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '★ The one suite in this batch whose assertion is BOTH still answerable after retirement and NOT already covered — its two legs are both native, so retirement does not weaken it at all. (a) The 13 per-MOVE straight==resume cells → a new rust/tests/resume_invariance.rs driving run_mcmc_native twice in-process (or extend resume_snapshot_version.rs). ⛔ This is NOT subsumed by the 11 native-cli-resume-* suites: those cross-section by MODEL/OWNER family at DEFAULT move weights (verified in native-cli-resume.test.ts\'s header and its CASES table), whereas this one cross-sections by MOVE (reattachMtm, batchReattach, pruneGraftAlign, pruneGraft, nni, nniAlign, slideNode, slideNodeAlign, alignSubtree, alignBranch, alignNode, branchSlide, mixed-all) — a different and uncovered axis. (b) The Set-order invariance describe → rust/src/tree.rs\'s `mod tests` (today only pack_canonical + degree_basic): assert directed_topology / postorder / canonical_root are identical for two Trees built by inserting the SAME branches in REVERSED order, plus an engine/tests.rs case that log_sub_history is bit-identical across it. ⚠ NOT vacuous in Rust despite directed_topology sorting: `Tree` is an FxHashSet and get_tree_nodes RETURNS one, so any rng-indexed selection iterating either re-opens mechanism 1 — the perturbation is constructible, so the test has teeth.',
     size: 'M',
     blockers: 'nothing — both halves are constructible against today\'s Rust. ⚠ State the cache premise explicitly: the TS test calls resetAllKernelCaches() before resuming to model a COLD cross-process resume; a fresh run_mcmc_native starts cold anyway (the INC-O2a eigendecomposition cache is per-EngineState), so say so in the Rust test or the equivalence is quietly weaker than TS\'s.',
-    ported: 'no',
+    ported: 'rust/tests/resume_invariance.rs::tree_scale_is_resume_invariant,branch_slide_is_resume_invariant,align_branch_is_resume_invariant,align_node_is_resume_invariant,align_subtree_is_resume_invariant,prune_graft_is_resume_invariant,nni_is_resume_invariant,reattach_mtm_is_resume_invariant,the_per_move_cells_are_not_all_the_same_chain,a_resume_must_restore_the_indel_slide_adaptation_state',
   },
   {
     suite: 'mcmc-runner.test.ts',
