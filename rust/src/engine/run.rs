@@ -1644,3 +1644,167 @@ mod partial_resume_seeding_tests {
         );
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/substitution-swap-target.test.ts` (#146) — the `--final-target`
+// substitution SWAP.
+//
+// ⛔ The SUBJECT does not survive the port and that is a decision, not a gap: a TS
+// `PluggableFinalTarget` is a PAIR OF CLOSURES (`substitutionLogL` / `columnLogProb`), which the
+// no-closures HARD RULE forbids.  Rust instead SWAPS `s.q`/`s.pi` and sets a bool.  ⇒ two of the
+// suite's three assertions re-express exactly against `engine_likelihood`; the third
+// (`Σ_columns columnLogProb == the wholesale substitutionLogL`) largely EVAPORATES, because
+// `peel_columns_sum` IS the per-column sum by construction and there is no second memo path to
+// disagree with it.  ⚠ Recorded rather than quietly dropped.
+// ============================================================================
+#[cfg(test)]
+mod final_target_swap_tests {
+    use super::*;
+
+    fn tiny() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..6).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.5), (2, 3, 0.7)],
+            seq_len: vec![(0, 6), (1, 6), (2, 6), (3, 6)],
+            seqs: vec![
+                (0, vec![0, 1, 2, 3, 0, 2]),
+                (1, vec![0, 1, 3, 3, 1, 2]),
+                (2, vec![1, 1, 2, 3, 0, 3]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 3, pairs: ung },
+            ],
+        }
+    }
+
+    /// Two genuinely different reversible generators: the PROPOSAL model (`-m`) and the SWAP model.
+    fn two_models() -> ((Vec<f64>, Vec<f64>), (Vec<f64>, Vec<f64>)) {
+        let pi_a = vec![0.25, 0.25, 0.25, 0.25];
+        let exch_a = vec![1.0, 1.0, 1.0, 1.0, 1.0, 1.0]; // JC-like
+        let qa = crate::kernels::block_gibbs::build_gtr_q(&exch_a, &pi_a, true);
+        let pi_b = vec![0.4, 0.1, 0.3, 0.2];
+        let exch_b = vec![0.3, 4.0, 0.6, 1.1, 5.0, 0.4]; // strongly transition-biased
+        let qb = crate::kernels::block_gibbs::build_gtr_q(&exch_b, &pi_b, true);
+        ((qa, pi_a), (qb, pi_b))
+    }
+
+    fn base_cfg() -> NativeRunConfig {
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = 7;
+        c.n = 0;
+        c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c
+    }
+
+    /// **The chain's SCORED likelihood is the SWAP model's substitution + the PROPOSAL model's
+    /// indel — the FACTOR DECOMPOSITION, re-expressed without closures.**
+    ///
+    /// ★ This is the suite's assertion 3, and the one that actually says what `--final-target` means:
+    /// the swap touches the SUBSTITUTION factor only.  ⛔ An implementation that swapped the whole
+    /// target (indel included) would still produce a finite, plausible number on every run, and no
+    /// cross-tier gate would see it — because both tiers would have to be wrong the same way for the
+    /// bug to exist at all, which is exactly the W12 thesis.
+    #[test]
+    fn the_scored_likelihood_is_the_swap_substitution_plus_the_proposal_indel() {
+        let d = tiny();
+        let ((qa, pia), (qb, pib)) = two_models();
+
+        let mut c = base_cfg();
+        c.final_target_sub = Some((qb.clone(), pib.clone()));
+        let swapped = run_mcmc_native(&d, &qa, &pia, c);
+
+        // The two halves, computed INDEPENDENTLY of the run.
+        let h = History::from_data(&d);
+        let table = ObsTable::default();
+        let swap_sub = log_sub_history_space(
+            &h, SubSpace::new(&qb, &pib, MixtureCfg::trivial(), &table),
+        );
+        let base_sub = log_sub_history_space(
+            &h, SubSpace::new(&qa, &pia, MixtureCfg::trivial(), &table),
+        );
+        let indel = IndelFactor::Rates { lambda: 0.05, mu: 0.06, r: 0.4, temp_indel: 1.0 }.log_indel(&h);
+
+        assert!(
+            (swapped.final_log_sub_untempered - swap_sub).abs() < 1e-9,
+            "the scored substitution is {} but the SWAP model says {swap_sub} (the base model says {base_sub})",
+            swapped.final_log_sub_untempered
+        );
+        assert!(
+            (swapped.final_log_indel_untempered - indel).abs() < 1e-9,
+            "the scored indel is {} but the PROPOSAL model's indel is {indel} — the swap reached the \
+             wrong factor",
+            swapped.final_log_indel_untempered
+        );
+        // ⛔ NON-VACUITY: the two substitution models must genuinely disagree on this history, or
+        //    "it equals the swap" and "it equals the base" are the same assertion.
+        assert!(
+            (swap_sub - base_sub).abs() > 1.0,
+            "the two models differ by only {} nats — the swap is unobservable here",
+            (swap_sub - base_sub).abs()
+        );
+    }
+
+    /// **Absent `--final-target` ⇒ the base model scores, BITWISE — the flag is opt-in.**
+    ///
+    /// ⚠ Pinned bitwise rather than to a tolerance: `final_target_sub: None` must leave `s.q`/`s.pi`
+    /// untouched and skip the extra `recompute_cur_ll`, so "no swap" is byte-identical to a build
+    /// that has no swap path at all.
+    #[test]
+    fn an_absent_swap_leaves_the_base_model_scoring_bitwise() {
+        let d = tiny();
+        let ((qa, pia), _) = two_models();
+        let plain = run_mcmc_native(&d, &qa, &pia, base_cfg());
+        let h = History::from_data(&d);
+        let table = ObsTable::default();
+        let base_sub = log_sub_history_space(
+            &h, SubSpace::new(&qa, &pia, MixtureCfg::trivial(), &table),
+        );
+        assert_eq!(
+            plain.final_log_sub_untempered.to_bits(),
+            base_sub.to_bits(),
+            "with no swap the scored substitution is not bitwise the base model's"
+        );
+    }
+
+    /// **A swap to the IDENTICAL model is an exact NO-OP — the native-only identity.**
+    ///
+    /// ★ Worth its own test because it cannot be satisfied vacuously by two tiers agreeing on the
+    /// wrong thing: it is an identity WITHIN one implementation.  ⛔ It is also the check that
+    /// separates "the swap is applied" from "the swap path corrupts something on the way through":
+    /// `recompute_cur_ll` runs in the swapped branch and not in the plain one, so a swap that
+    /// perturbed the state would show up here even at q == q.
+    #[test]
+    fn swapping_to_the_same_model_is_an_exact_no_op() {
+        let d = tiny();
+        let ((qa, pia), _) = two_models();
+        let plain = run_mcmc_native(&d, &qa, &pia, base_cfg());
+        let mut c = base_cfg();
+        c.final_target_sub = Some((qa.clone(), pia.clone()));
+        let self_swapped = run_mcmc_native(&d, &qa, &pia, c);
+        assert_eq!(
+            self_swapped.final_log_sub_untempered.to_bits(),
+            plain.final_log_sub_untempered.to_bits(),
+            "a self-swap moved the substitution likelihood"
+        );
+        assert_eq!(
+            self_swapped.final_log_indel_untempered.to_bits(),
+            plain.final_log_indel_untempered.to_bits(),
+            "a self-swap moved the indel likelihood"
+        );
+    }
+}

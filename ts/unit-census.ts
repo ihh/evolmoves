@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 112,
+  ported: 113,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 112,
+  d13Ported: 113,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3530,7 +3530,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs. The CAPABILITY is ported — NativeRunConfig.final_target_sub (engine/run.rs:277), EngineState.final_target (engine/state.rs:170), and the base-vs-swap proposal split at engine/state.rs:2231 — but the SUBJECT is not: a PluggableFinalTarget is a pair of CLOSURES (substitutionLogL / columnLogProb) that the no-closures HARD RULE forbids, so Rust swaps s.q/s.pi and sets a bool instead. Consequence for the port: assertion 1 (swap substitutionLogL == the full swap-model logSub) and assertion 3 (finalTarget logL == proposal indel + swap substitution — the FACTOR DECOMPOSITION) re-express exactly against engine_likelihood; assertion 2 (Sum_columns columnLogProb == the wholesale substitutionLogL) largely EVAPORATES, because peel_columns_sum IS the per-column sum by construction, so there is no second memo path to disagree. ★ Note the existing coverage and what it misses: the native --final-target <same model> exact-NO-OP gate (the 2026-10-29 owner-composition follow-up) pins the IDENTITY corner; this suite supplies the DIFFERENT-model corner, which nothing asserts today, and its non-vacuity check (|swapSub - propSub| > 1e-6) is what makes that corner non-trivial.',
     size: 'S',
     blockers: 'nothing. The fixture generator SimulateHistory has a Rust peer (rust/src/analysis/simulator.rs).',
-    ported: 'no',
+    ported: 'rust/src/engine/run.rs::the_scored_likelihood_is_the_swap_substitution_plus_the_proposal_indel,an_absent_swap_leaves_the_base_model_scoring_bitwise,swapping_to_the_same_model_is_an_exact_no_op',
   },
   {
     suite: 'substmodels-block-gibbs-engine.test.ts',
