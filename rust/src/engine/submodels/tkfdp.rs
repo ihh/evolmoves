@@ -982,6 +982,144 @@ mod tkfdp_prior_tests {
         assert_eq!(got2.to_bits(), got.to_bits(), "the explicit singleton map disagreed with the empty one");
     }
 
+    /// ★★ W12 port of `ts/__tests__/reassign-nary.test.ts`'s cap-2 half — `tkfdp_reassign_sweep`.
+    ///
+    /// ⛔ MEASURED: Rust ports the free + weigh + seat logic INLINE, and `crp_log_density` /
+    /// `tkfdp_block_cluster_id` all exist — but NOTHING in cargo exercised the sweep itself.  The only
+    /// cap-2 coverage was the §A1 value gate on `tkfdp_sub_logl`, which never moves a partition.
+    ///
+    /// ⚠ The dynfield (cap > 2) half of the TS suite DROPS by directive and is not ported.
+    fn swept(alpha_z: f64, seed: u32, rounds: usize) -> FxHashMap<String, String> {
+        let d = fixture();
+        let h = History::from_data(&d);
+        let (rs, _, _) = one_class_cmix();
+        let mut part: FxHashMap<String, String> = FxHashMap::default();
+        let h_slot = vec![0.0f64; 4 * 5 / 2];
+        let mut rng = MersenneTwister::new(seed);
+        for _ in 0..rounds {
+            tkfdp_reassign_sweep(&h, &rs, &mut part, &h_slot, alpha_z, None, 1.0, &mut rng);
+        }
+        part
+    }
+
+    /// Every block in `part`, as a sorted member list.
+    fn blocks(part: &FxHashMap<String, String>, keys: &[String]) -> Vec<Vec<String>> {
+        let mut seen: FxHashSet<String> = FxHashSet::default();
+        let mut out = Vec::new();
+        for k in keys {
+            let cid = part.get(k).cloned().unwrap_or_else(|| k.clone());
+            if seen.insert(cid.clone()) {
+                let mut m: Vec<String> = tkfdp_block_members(&cid).into_iter().map(|s| s.to_string()).collect();
+                m.sort();
+                out.push(m);
+            }
+        }
+        out
+    }
+
+    /// **The sweep keeps the partition WELL-FORMED and never exceeds the cap of 2.**
+    ///
+    /// ⛔ The partition is a key→cluster-id MAP with no type-level invariant, so "every member of a
+    /// block maps to that block" and "no block has three members" are exactly the properties a
+    /// mis-seated column breaks — silently, since every downstream call still runs and every
+    /// likelihood is still finite.
+    #[test]
+    fn the_reassign_sweep_keeps_the_partition_well_formed_within_the_cap() {
+        let keys = col_keys();
+        let mut saw_pair = false;
+        for seed in 1u32..12 {
+            let part = swept(1.0, seed, 3);
+            for b in blocks(&part, &keys) {
+                assert!(b.len() <= 2, "a block of {} members exceeds the cap-2: {b:?}", b.len());
+                if b.len() == 2 {
+                    saw_pair = true;
+                }
+                for m in &b {
+                    let cid = part.get(m).cloned().unwrap_or_else(|| m.clone());
+                    let back: Vec<String> = tkfdp_block_members(&cid).into_iter().map(|s| s.to_string()).collect();
+                    assert!(back.contains(m), "member {m} maps to a block {cid} that does not contain it");
+                    let mut sorted = back.clone();
+                    sorted.sort();
+                    assert_eq!(sorted, b, "two members of one block disagree about its composition");
+                }
+            }
+            // Every key is accounted for exactly once.
+            let total: usize = blocks(&part, &keys).iter().map(|b| b.len()).sum();
+            assert_eq!(total, keys.len(), "the partition covers {total} of {} columns", keys.len());
+        }
+        // ⛔ NON-VACUITY: the sweep must actually SEAT something, or "no block exceeds 2" is a claim
+        //    about the all-singleton partition it started from.
+        assert!(saw_pair, "no pair was ever formed across 11 seeds — the sweep never seats");
+    }
+
+    /// **α_z drives the sweep in the DIRECTION the CRP says it should: large α favours SINGLETONS,
+    /// small α favours PAIRS.**
+    ///
+    /// ★ This is the test that says `log_alpha_z` is read AND that its sign is right.  The ⊥ (open a
+    /// new block) weight carries `log α_z`, so raising α must raise the singleton count — a
+    /// derived direction, not a recorded number.  ⛔ A sign error leaves every partition well-formed
+    /// and every likelihood finite while inverting the concentration parameter's meaning.
+    #[test]
+    fn a_large_concentration_favours_singletons_and_a_small_one_favours_pairs() {
+        let keys = col_keys();
+        let count_pairs = |alpha: f64| -> usize {
+            (1u32..40).map(|seed| blocks(&swept(alpha, seed, 3), &keys).iter().filter(|b| b.len() == 2).count()).sum()
+        };
+        let big = count_pairs(1.0e3);
+        let small = count_pairs(1.0e-3);
+        assert!(
+            big < small,
+            "α_z = 1e3 formed {big} pairs and α_z = 1e-3 formed {small} — the concentration is \
+             inverted or unread"
+        );
+        // ⛔ Both ends must be NON-DEGENERATE in the informative direction: a huge α must give
+        //    essentially no pairs, a tiny α must give some.
+        assert_eq!(big, 0, "α_z = 1e3 still formed {big} pair(s)");
+        assert!(small > 10, "α_z = 1e-3 formed only {small} pairs across 39 seeds");
+    }
+
+    /// **The sweep is DETERMINISTIC at a fixed seed, and the subsample filter is the ONLY rng before
+    /// the seating loop.**
+    ///
+    /// ⚠ The second half is the ledger claim: at `subsample >= 1` the filter draws NOTHING, so two
+    /// runs that differ only in that parameter must consume the same stream.  ⛔ A filter that drew
+    /// unconditionally would leave every partition valid while desynchronising the chain.
+    #[test]
+    fn the_sweep_is_deterministic_and_draws_nothing_for_a_full_subsample() {
+        let a = swept(1.0, 99, 2);
+        let b = swept(1.0, 99, 2);
+        let keys = col_keys();
+        assert_eq!(blocks(&a, &keys), blocks(&b, &keys), "the sweep is not deterministic at a fixed seed");
+
+        // ⛔ Full-subsample ⇒ ZERO filter draws, asserted as an exact DRAW COUNT.  ⚠ MEASURED
+        //    NECESSARY: an earlier version compared `subsample = 1.0` against `2.0` and against
+        //    `0.5` — and making the filter draw UNCONDITIONALLY left it GREEN, because both of the
+        //    first two then drew the same (larger) amount.  Only counting bites.
+        let d = fixture();
+        let h = History::from_data(&d);
+        let (rs, _, _) = one_class_cmix();
+        let h_slot = vec![0.0f64; 4 * 5 / 2];
+        let n_cols = col_keys().len();
+        assert_eq!(n_cols, 4, "the fixture must have 4 columns");
+
+        let mut part: FxHashMap<String, String> = FxHashMap::default();
+        let mut rng = MersenneTwister::new(7);
+        tkfdp_reassign_sweep(&h, &rs, &mut part, &h_slot, 1.0, None, 1.0, &mut rng);
+        let next_after_sweep = rng.random();
+
+        // ONE seating draw per column and nothing else ⇒ the sweep advanced exactly `n_cols`.
+        let mut replay = MersenneTwister::new(7);
+        for _ in 0..n_cols {
+            let _ = replay.random();
+        }
+        assert_eq!(
+            next_after_sweep.to_bits(), replay.random().to_bits(),
+            "at subsample 1.0 the sweep did not consume EXACTLY one draw per column — the filter is \
+             drawing when it should short-circuit"
+        );
+
+    }
+
     /// **ZERO COUPLING FACTORISES: a declared cap-2 pair with `H ≡ 0` must leave the likelihood
     /// UNCHANGED.**
     ///

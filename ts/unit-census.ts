@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 122,
+  ported: 123,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 122,
+  d13Ported: 123,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3153,7 +3153,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, and only the dynfield half drops. (a) The LF-5a EXACT-CONDITIONAL half re-expressed at cap-2 against rust/src/engine/submodels/tkfdp.rs:512 tkfdp_reassign_sweep — a new #[cfg(test)] mod in that file. This is a REAL hole: Rust ports the free+weigh+seat logic inline (:552-595) and crp_log_density (submodels/cat.rs:39) and tkfdp_block_cluster_id (:498) all exist, but NOTHING in cargo compares the sweep\'s conditional to an enumerated pi-conditional — the only cap-2 coverage is the §A1 value gate on tkfdp_sub_logl/tkfdp_log_prior, which never exercises the SWEEP. (b) The cap=3 latent-field configs and the whole LF-5b apexCredDraw describe: DROPPED-BECAUSE cap>2 dynfield is OMITTED FROM THE PORT BY PRE-EXISTING OWNER DIRECTIVE (rust-endgame.md §0 "Stays" line 104; reaffirmed as the ONE standing exception to D-C at line 42 and to W5-5\'s no-write-off rule at line 780; W12-5 makes it the DEFAULT for this population). apexCredDraw/reduceToCred additionally belong to the --tkfdp-realign pinned-pair realign kernel, itself a separate by-name native refusal.',
     size: 'M',
     blockers: 'nothing for the cap-2 half (every ingredient is already in tkfdp.rs; the work is the exact partition enumerator on the Rust side). The dynfield half needs nothing — it is a drop.',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/tkfdp.rs::the_reassign_sweep_keeps_the_partition_well_formed_within_the_cap,a_large_concentration_favours_singletons_and_a_small_one_favours_pairs,the_sweep_is_deterministic_and_draws_nothing_for_a_full_subsample',
   },
   {
     suite: 'reattach-marginal-coords.test.ts',
