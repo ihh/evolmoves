@@ -1244,4 +1244,83 @@ mod carried_clv_parity_tests {
             "none of the four simulated histories has a gapped column — the fixtures are degenerate"
         );
     }
+
+    /// **`score_external_hprime` IS the from-scratch peel of the regrafted history — the fast path's
+    /// whole claim, and BOTH legs are Rust.**
+    ///
+    /// ⛔ `regraft.rs` uses it as the `useFastLogSub` shortcut in place of `engine_likelihood`'s
+    /// substitution half on `h′`. The two must agree, because the accept ratio differences the fast and
+    /// slow halves — and a mismatch there is the #86/#90D WRONG-FACTOR class: `new_ll` from one target,
+    /// `cur_ll` from another, with no crash and a plausible chain.
+    ///
+    /// ★ Fully self-contained: the reference leg is `engine_log_sub` over the history
+    /// `build_carried_hprime` actually produces, so the test needs no TypeScript and survives the
+    /// retirement unchanged.
+    #[test]
+    fn the_external_hprime_score_equals_the_from_scratch_peel_of_that_very_history() {
+        let (q, pi) = jc();
+        let tbl = ObsTable::default();
+        let space = SubSpace::new(&q, &pi, MixtureCfg::trivial(), &tbl);
+        let mut worst = 0.0f64;
+        let mut compared = 0usize;
+
+        for seed in [7u32, 11, 23, 42] {
+            let d = simulated(seed);
+            let base = Rc::new(History::from_data(&d));
+            let mut nodes: Vec<Node> = get_tree_nodes(&base.tree).into_iter().collect();
+            nodes.sort_unstable();
+            for &j in &nodes {
+                if degree(j, &base.tree) != 3 {
+                    continue;
+                }
+                // ⚠ SORTED — the W11-1 `neighbours_of` canonicalisation census does not exempt test code.
+                let mut x_nbrs = neighbours_of(j, &base.tree);
+                x_nbrs.sort_unstable();
+                for &x in &x_nbrs {
+                    let scorer = match CarriedClvScorer::new(Rc::clone(&base), j, x, space) {
+                        Some(s) => s,
+                        None => continue,
+                    };
+                    let mut nbrs = neighbours_of(j, &base.tree);
+                    nbrs.sort_unstable();
+                    for c in enumerate_attachment_candidates(&base.tree, j, x, &nbrs) {
+                        let (l, n) = (c.l, c.n);
+                        let l_ef = match base.branch_length.get(&make_branch_key(l, n)) {
+                            Some(&v) => v,
+                            None => continue,
+                        };
+                        // ⚠⚠ ASYMMETRIC split fractions, and that is load-bearing. ✔ MEASURED: at the
+                        //   MIDPOINT (`l_em = 0.5·l_ef`) the two half-edges `l_lm` and `l_mn` are EQUAL,
+                        //   so swapping the `down_len`/`rest_len` assignment — the directional message
+                        //   routing this function exists to get right — is a complete no-op and leaves
+                        //   the test green. A midpoint-only sweep cannot see the routing at all.
+                        for &u in &[0.2f64, 0.5, 0.75] {
+                        let l_em = u * l_ef;
+                        let hp = match build_carried_hprime(scorer.i_anchor, j, x, l, n, &*base, l_em, scorer.l_jx) {
+                            Some(h) => h,
+                            None => continue,
+                        };
+                        let fast = scorer.score_external_hprime(&hp, j, l, n);
+                        if !fast.is_finite() {
+                            continue;
+                        }
+                        let slow = log_sub_history(&hp, &q, &pi, &tbl);
+                        assert!(slow.is_finite(), "the from-scratch peel of h′ is not finite");
+                        let dd = (fast - slow).abs();
+                        assert!(
+                            dd <= 1e-9 * slow.abs().max(1.0),
+                            "seed {seed} j={j} x={x} (l,n)=({l},{n}) u={u}: fast {fast} vs peel {slow} (Δ {dd:.3e})"
+                        );
+                        worst = worst.max(dd);
+                        compared += 1;
+                        }
+                    }
+                }
+            }
+        }
+        // ⛔ NON-VACUITY: a sweep that compared nothing would pass silently, and the candidate
+        //    enumeration is exactly the step that can quietly return empty.
+        assert!(compared >= 20, "only {compared} candidates compared — the sweep is near-empty");
+        println!("score_external_hprime vs from-scratch peel: {compared} candidates, worst |Δ| = {worst:.3e}");
+    }
 }

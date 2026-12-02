@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 94,
+  ported: 95,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 94,
+  d13Ported: 95,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -868,7 +868,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in rust/src/engine/topology/carried_clv.rs. ★ This one is FULLY SELF-CONTAINED in Rust — no TS needed, and that is what makes it a good W12 anchor: both legs of the parity claim are Rust functions (score_external_hprime vs engine_log_sub over build_carried_hprime\'s h′), and the fixture generator is in-crate…',
     size: 'M',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/topology/carried_clv.rs::the_external_hprime_score_equals_the_from_scratch_peel_of_that_very_history,the_fast_carried_scorer_matches_the_from_scratch_peel_on_gapped_histories',
   },
   {
     suite: 'carried-clv-parity.test.ts',
