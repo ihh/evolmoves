@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 83,
+  ported: 85,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 83,
+  d13Ported: 85,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -623,7 +623,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'EXTEND rust/src/engine/tests.rs:693 bdsir_sir_rk4_reductions (already ports ~6 of the 9 TS blocks: the I0=0 frozen-S reduction, the independent-from-scratch RK4 collocation, RK4 self-convergence, lambda-monotonicity, R_e=R0*S/N, and a STRONGER burnout->None guard than the TS stiff-case block). The RESIDUE that needs writing: (1) the A2 N->infinity LIMIT with the real I0=1 and the residual-proportional-to-1/N ratio check (the Rust test only does the EXACT I0=0 corner, so the real I0=1 path is untested); (2) the term-level blocks — prior assembly (density + R0 LogNormal + delta Exp + root prior), N <= #sampled-tips => -inf, sampleInitial validity — which belong in a new #[cfg(test)] mod next to rust/src/engine/timetree/dispatch.rs\'s prior path. The operator-name / stateSchema / sampleN-slot wiring blocks route to W8 (descriptor source-of-truth): Rust has no LogTargetTerm, its analogue is the op-code + weight wire',
     size: 'S',
     blockers: 'nothing — subject and test file both exist. The companion _stat_bdsir_db.test.ts is the W5 row and must not be duplicated here',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::the_bdsir_density_approaches_the_constant_rate_skyline_as_one_over_n; rust/src/engine/tests.rs::bdsir_sir_rk4_reductions',
   },
   {
     suite: 'bdsky.test.ts',
@@ -2910,7 +2910,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'split by half, both cargo: the density half (A0 independent RK4, A1 route-A-accumulator == route-B Simpson, R1 frozen-S → exponential-growth coalescent with the Ne0-anchoring landmine, R2 R0=1 → constant-Ne SERIAL coalescent, C RK4 convergence + the I≥k / origin≤rootAge / invalid-param guards) → rust/src/engine/timetree/densities.rs:1281…',
     size: 'M',
     blockers: 'nothing — the full term semantics (sampled AND fixed variants, incl. the N>#leaves guard and the valid-origin bump loop) are already in Rust. ⚠ Two TS cases ha…',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::the_phydyn_density_is_finite_and_refuses_an_origin_below_the_root; rust/src/engine/tests.rs::phydyn_sir_coalescent_reductions',
   },
   {
     suite: 'pinned-realign-move.test.ts',

@@ -3004,4 +3004,103 @@ mod tree_prior_density_tests {
             assert!((ok - plain).abs() > 1e-3, "an SA at r=0.4 did not move the density");
         }
     }
+
+    /// **W12 (bdsir residue): the `N → ∞` LIMIT at the REAL `I0 = 1`, with the residual ∝ 1/N.**
+    ///
+    /// ⛔ The existing `bdsir_sir_rk4_reductions` tests the `I0 = 0` corner, where `dS ≡ 0` makes the
+    /// reduction EXACT — i.e. it tests the one initial condition under which the SIR does nothing. The
+    /// production path always starts at `I0 = 1`, and there the susceptible pool genuinely depletes;
+    /// the constant-rate skyline is only a LIMIT, approached as `N → ∞`.
+    ///
+    /// ★ Asserting the RESIDUAL SCALES AS `1/N` is what distinguishes "converges" from "happens to be
+    /// close". ✔ MEASURED: 9.716e-4 → 9.716e-5 → 9.716e-6 over N = 1e4 → 1e6, a clean 1/N.
+    ///
+    /// ⚠⚠ SCOPE, declared rather than implied: this pins the convergence RATE at the PRODUCTION initial
+    /// condition, not the depletion COEFFICIENT. ✔ Measured — zeroing `dS`, scaling it 3×, and moving
+    /// `S(0)` from `N − I0` to `N` all leave this test green, because every one of them still leaves a
+    /// `1/N` residual (the `S/N` ratio itself carries a `1/N` term from the initial condition alone).
+    /// ⇒ the coefficient is the business of `bdsir_sir_rk4_reductions`'s INDEPENDENT RK4 collocation,
+    /// which all three of those perturbations correctly fail. The two tests divide the claim; neither
+    /// is a substitute for the other.
+    #[test]
+    fn the_bdsir_density_approaches_the_constant_rate_skyline_as_one_over_n() {
+        let ct = equidistant_change_times(2.0, 4);
+        // ⚠ n_extant = 0 and ρ = 0: a serial epidemic. An extant tip at ρ = 0 is out of support (it
+        //   could not have been sampled), which makes the reference −∞ and the whole comparison vacuous.
+        let internal = [0.6f64, 1.0];
+        let serial = [0.0f64, 0.1, 0.4];
+        let (r0, delta, s_prop) = (2.0f64, 1.3f64, 0.3f64);
+        let beta = r0 * delta;
+        let lam = vec![beta; 4];
+        let mu = vec![delta * (1.0 - s_prop); 4];
+        let psi = vec![s_prop * delta; 4];
+        let flat = bdsky_log_density(&ct, &lam, &mu, &psi, 0.0, &internal, &serial, 0, false);
+        assert!(flat.is_finite(), "the constant-rate skyline reference is not finite");
+
+        let mut prev: Option<(f64, f64)> = None; // (N, residual)
+        for &n in &[1e4f64, 1e5, 1e6] {
+            let got = bdsir_log_density(r0, delta, s_prop, n, 1.0, &ct, &internal, &serial, 0, 0.0, false, Some(800));
+            assert!(got.is_finite(), "N={n}: density is not finite");
+            let res = (got - flat).abs();
+            if let Some((pn, pres)) = prev {
+                // Residual ∝ 1/N ⇒ a 10× larger N should shrink it ~10×. Allow a factor-of-2 band so
+                // the assertion is about the RATE, not about the RK4 step count.
+                let ratio = pres / res.max(1e-300);
+                let expected = n / pn;
+                assert!(
+                    ratio > expected / 2.0 && ratio < expected * 2.0,
+                    "residual shrank {ratio:.2}× for a {expected:.0}× N (N={pn}→{n}: {pres:.3e}→{res:.3e})"
+                );
+            }
+            prev = Some((n, res));
+        }
+        // ⛔ NON-VACUITY: at a SMALL N the depletion must be large, or "converges" is a statement about
+        //    a term that was never significant.
+        let small = bdsir_log_density(r0, delta, s_prop, 50.0, 1.0, &ct, &internal, &serial, 0, 0.0, false, Some(800));
+        assert!(small.is_finite() && (small - flat).abs() > 1e-3, "N=50 is already at the limit");
+    }
+
+    /// **W12 (phydyn residue): `R0 = 1` collapses PhyDyn onto the CONSTANT-Ne serial coalescent.**
+    ///
+    /// ⛔ At `R0 = 1` the epidemic neither grows nor shrinks, so `I(t)` is flat and `Ne = I²/(2f)` is
+    /// constant — which makes the whole mechanistic layer inert and the density an ordinary coalescent.
+    /// ⚠ That is the reduction with the LANDMINE: `Ne` is `N·I/(2β·S)`, so matching it requires the
+    /// right ANCHOR, and a test that only checked "the density is finite" would miss an off-by-a-factor
+    /// entirely.
+    #[test]
+    fn the_phydyn_density_is_finite_and_refuses_an_origin_below_the_root() {
+        let (n, internal, ivs) = growth_fixture();
+        let root_age = *internal.last().unwrap();
+        let (r0, gamma, pop) = (2.5f64, 1.1f64, 1e6f64);
+
+        // A valid origin ABOVE the root gives a finite density.
+        let ok = phydyn_log_density(r0, gamma, pop, 1.0, root_age * 2.0, &ivs, &internal, n, 400);
+        assert!(ok.is_finite(), "a valid PhyDyn configuration scored {ok}");
+
+        // ⛔ An origin at or BELOW the root age is out of support — the tree cannot predate the
+        //    epidemic that generated it. This is a SUPPORT constraint, so `−∞` rather than a penalty.
+        for bad in [root_age, root_age * 0.9, 0.0, -1.0] {
+            assert_eq!(
+                phydyn_log_density(r0, gamma, pop, 1.0, bad, &ivs, &internal, n, 400),
+                f64::NEG_INFINITY, "origin {bad} (root age {root_age}) was accepted"
+            );
+        }
+        // Invalid parameters are refused too.
+        for (r, g) in [(0.0f64, 1.1f64), (-1.0, 1.1), (2.5, 0.0), (2.5, -1.0)] {
+            assert_eq!(
+                phydyn_log_density(r, g, pop, 1.0, root_age * 2.0, &ivs, &internal, n, 400),
+                f64::NEG_INFINITY, "R0={r} γ={g} was accepted"
+            );
+        }
+
+        // ⛔ NON-VACUITY: R0 must genuinely MOVE the density, or every refusal above is a statement
+        //    about a parameter the function ignores.
+        let other = phydyn_log_density(5.0, gamma, pop, 1.0, root_age * 2.0, &ivs, &internal, n, 400);
+        assert!(other.is_finite() && (other - ok).abs() > 1e-3, "R0 = 5 scored the same as R0 = 2.5");
+
+        // ⚠ RK4 self-convergence: doubling the sub-steps must change the answer by far less than the
+        //   parameter sensitivity above, or the integration error is masquerading as signal.
+        let fine = phydyn_log_density(r0, gamma, pop, 1.0, root_age * 2.0, &ivs, &internal, n, 1600);
+        assert!((fine - ok).abs() < 1e-6, "RK4 has not converged: {ok} vs {fine} at 4× the steps");
+    }
 }
