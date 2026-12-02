@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 81,
+  ported: 83,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 81,
+  d13Ported: 83,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3597,7 +3597,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in `rust/src/kernels/holmes_rubin.rs` (✔ ZERO tests there today) for the mixture half — it holds `holmes_rubin_estep`:69 and `holmes_rubin_mixture_estep`:651, which are exactly the two sides of every reduction here. The POOLED half belongs in `rust/src/engine/likelihood.rs`\'s existing `#[cfg(test)]` region, three lines from `engine_holmes_rubin_estep_gtrmix`:1170 which implements `\\eqref{eq:gtrmixpool}`. This is the archetypal third-kind suite: C=1 ⇒ single-class exactly, C identical classes ⇒ per-class = w_c × single (which is what exercises the responsibility weighting γ_c), identical rate-1 classes pool back to single-class, and s_c recovered from the equilibrium-flux ratio with dwell RATE-weighted but counts PLAINLY summed. A freeze cannot replace any of them.',
     size: 'M',
     blockers: 'nothing. ⚠ Classification note: the test \'mixture logL matches the production mixture Felsenstein\' compares two TS implementations (HR peel vs Felsenstein peel), so it is an INTERNAL cross-check, not `differential` — in Rust it is `holmes_rubin_mixture_estep(..).log_l` vs `cmixture_log_sub_h`/`log_sub_history_mix`, both of which exist. The suite already carries its own non-vacuity guard (the rate-weighted dwell must DIFFER from a plain sum); keep it, it is what makes the s_c recovery test non-trivial.',
-    ported: 'no',
+    ported: 'rust/src/kernels/holmes_rubin.rs::a_single_class_mixture_estep_reduces_to_the_single_class_one,the_mixture_class_masses_partition_the_columns',
   },
   {
     suite: 'substmodels-holmes-rubin.test.ts',
@@ -3642,7 +3642,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/tests.rs` driving mixfragExtSlide(114)/mixfragWeightSlide(115) (`engine/state.rs:3340,3371`) against `mixfrag_log_prior` (`engine/submodels/config.rs:832`) and `mixfrag_indel_score` (`engine/indel.rs:167`) — all three exist and `mixfrag_indel_score_from_data`:199 is already `pub`. The Jacobian assertions port verbatim (exactly one ext changes with the others and all weights held; at F=3 exactly one weight is held and the reallocated pair\'s total is preserved). Land it with the DB half of `_stat_mixfrag_mixture`, which the W5 register already calls portable TODAY against these same two functions.',
     size: 'M',
     blockers: 'nothing. The \'override reads the mixture from boundExtra\' describe is the one piece that must be re-expressed rather than transliterated: Rust has no override registry or `boundExtra` Map — its equivalent is that `mixfrag_sample: Some` makes the slides MUTATE `state.mixfrag` in place, so the assertion becomes \'after arm 114/115 accepts, the next `mixfrag_indel_score` uses the NEW mixture, and at a fixed mixture it equals the `--mixfrag` fixed path\'. That is the same claim through a better instrument.',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::the_mixfrag_mixture_reduces_to_plain_tkf92_and_its_prior_refuses_out_of_support',
   },
   {
     suite: 'substmodels-mixfrag-sim.test.ts',

@@ -1114,4 +1114,94 @@ mod estep_conservation_tests {
         }
         assert!((sum - r4.log_l).abs() < 1e-9, "Σ per-column logL = {sum} != {}", r4.log_l);
     }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/substmodels-holmes-rubin-mixture.test.ts` — the MIXTURE E-step.
+    // ========================================================================
+
+    /// **ONE class reduces the mixture E-step to the single-class one.**
+    ///
+    /// ⛔ The reduction is what says the mixture machinery is a GENERALISATION rather than a second
+    /// implementation.
+    ///
+    /// ⚠⚠ MEASURED: it is **NOT bitwise**, and that is worth stating rather than hiding behind a
+    /// tolerance chosen after the fact. `×1.0` is exact in IEEE, so the residual (≈8 ULP on the dwell
+    /// times: `2.8486612614393914` vs `…22`) is an ACCUMULATION-ORDER difference — the mixture path
+    /// folds per-class contributions through a different bracketing than the single-class one. ⇒ the
+    /// comparison is RELATIVE at 1e-12, and the ordering difference is the thing declared, not the
+    /// equality.
+    #[test]
+    fn a_single_class_mixture_estep_reduces_to_the_single_class_one() {
+        let (q, pi) = dna_q();
+        let n_cols = 5usize;
+        let (nn, par, bl, co, cn, cro, crn, obs) = fixture(n_cols);
+        let plain = holmes_rubin_estep(4, &q, &pi, nn, &par, &bl, &co, &cn, &cro, &crn, &obs, n_cols);
+        let (log_l, per, gamma) = holmes_rubin_mixture_estep(
+            4, &[q.clone()], &[1.0], &[pi.clone()], nn, &par, &bl, &co, &cn, &cro, &crn, &obs, n_cols,
+        );
+        assert_eq!(per.len(), 1, "one class must give one HrResult");
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(1.0);
+        assert!(close(log_l, plain.log_l), "logL {log_l} != {}", plain.log_l);
+        for (i, (a, b)) in per[0].ti.iter().zip(plain.ti.iter()).enumerate() {
+            assert!(close(*a, *b), "T[{i}] {a} != {b}");
+        }
+        for (i, (a, b)) in per[0].root_occ.iter().zip(plain.root_occ.iter()).enumerate() {
+            assert!(close(*a, *b), "rootOcc[{i}] {a} != {b}");
+        }
+        for (i, (a, b)) in per[0].nij.iter().zip(plain.nij.iter()).enumerate() {
+            assert!(close(*a, *b), "N[{i}] {a} != {b}");
+        }
+        // ⚠ The third return is the per-CLASS total responsibility (length C), not a per-column vector:
+        //   with one class it must be the whole column count.
+        assert_eq!(gamma.len(), 1, "one class mass per class");
+        assert!((gamma[0] - n_cols as f64).abs() < 1e-9, "class mass {} != {n_cols}", gamma[0]);
+    }
+
+    /// **The responsibilities are a per-column DISTRIBUTION, and the pooled statistics conserve.**
+    ///
+    /// ⛔ `γ_{c,k}` is `P(column c is in class k)`, so each column's responsibilities sum to 1 — and
+    /// that is what makes the POOLED dwell time `Σ_k s_k·T^(k)` a rate-weighted average rather than a
+    /// sum over classes. A normalisation that divided by the wrong thing would scale every GTR
+    /// conditional by a constant, which looks like a different prior rather than a bug.
+    ///
+    /// ⚠ The classes must be GENUINELY different, or the responsibilities are uniform by symmetry and
+    /// the test is about an inert axis.
+    #[test]
+    fn the_mixture_class_masses_partition_the_columns() {
+        let (q0, pi0) = dna_q();
+        // A second class with a DIFFERENT stationary — so the per-column responsibilities genuinely vary.
+        let pi1 = vec![0.1, 0.4, 0.4, 0.1];
+        let exch1 = vec![0.5, 3.0, 0.4, 2.2, 0.3, 1.1];
+        let q1 = crate::kernels::block_gibbs::build_gtr_q(&exch1, &pi1, true);
+
+        let n_cols = 6usize;
+        let (nn, par, bl, co, cn, cro, crn, obs) = fixture(n_cols);
+        let (log_l, per, gamma) = holmes_rubin_mixture_estep(
+            4, &[q0, q1], &[0.6, 0.4], &[pi0, pi1], nn, &par, &bl, &co, &cn, &cro, &crn, &obs, n_cols,
+        );
+        assert!(log_l.is_finite(), "mixture logL {log_l}");
+        assert_eq!(per.len(), 2, "two classes must give two HrResults");
+        assert_eq!(gamma.len(), 2, "one class mass per class, got {}", gamma.len());
+
+        // ★ The class masses are a partition of the COLUMNS: each column contributes a total
+        //   responsibility of 1 across the classes, so `Σ_k mass_k == n_cols`.
+        let total: f64 = gamma.iter().sum();
+        assert!((total - n_cols as f64).abs() < 1e-9, "class masses sum to {total}, expected {n_cols}");
+        assert!(gamma.iter().all(|&g| g >= -1e-12 && g <= n_cols as f64 + 1e-12), "a class mass out of range: {gamma:?}");
+
+        // ⛔ NON-VACUITY: the split must be NON-TRIVIAL — a fixture where one class takes everything
+        //    would make the partition statement true and the mixture axis inert.
+        assert!(gamma[0] > 1e-3 && gamma[1] > 1e-3, "one class took all the mass: {gamma:?}");
+        // And the two classes must be genuinely different generators, or the split is 50/50 by symmetry.
+        assert!((gamma[0] - gamma[1]).abs() > 1e-6, "the two classes split exactly evenly — are they distinct?");
+
+        // ★ The per-class dwell times sum, within each class, to that class's RESPONSIBILITY-WEIGHTED
+        //   tree length — the mixture analogue of the single-class conservation law.
+        let total_bl: f64 = (0..nn).filter(|&c| par[c] >= 0).map(|c| bl[c]).sum();
+        for k in 0..2 {
+            let want = gamma[k] * total_bl;
+            let got: f64 = per[k].ti.iter().sum();
+            assert!((got - want).abs() < 1e-8, "class {k}: ΣT = {got}, expected {want}");
+        }
+    }
 }

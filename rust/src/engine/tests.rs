@@ -3051,3 +3051,78 @@ fn the_chain_state_is_reproducible_across_runs_and_sensitive_to_the_seed() {
     assert!(distinct.len() > 5, "only {} distinct states in 120 iterations — the chain is frozen", distinct.len());
     assert!(ll_a.iter().all(|&b| f64::from_bits(b).is_finite()), "a non-finite state");
 }
+
+/// ★★ W12 port of `ts/__tests__/substmodels-mixfrag-sampling.test.ts` — the SAMPLED MixFrag mixture
+/// (`\secref{mixfragsample}`).
+///
+/// ⛔ The fixed-mixture arm is already gated (§A0-Inc2b); what had no unit coverage is the PRIOR the
+/// two slides are accepted against and the REDUCTION that ties the mixture back to plain TKF92.
+#[test]
+fn the_mixfrag_mixture_reduces_to_plain_tkf92_and_its_prior_refuses_out_of_support() {
+    use crate::models::mixfrag::MixFragMixture;
+
+    let ung = vec![[0usize, 0], [1, 1], [2, 2]];
+    let d = HistoryData {
+        edges: vec![[0, 3], [1, 3], [2, 3]],
+        branch_length: vec![(0, 3, 0.3), (1, 3, 0.5), (2, 3, 0.7)],
+        seq_len: vec![(0, 3), (1, 3), (2, 3), (3, 3)],
+        seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 1, 3]), (2, vec![1, 1, 2])],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+            PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+            PairwiseData { lo: 2, hi: 3, pairs: ung },
+        ],
+    };
+    let h = History::from_data(&d);
+    let (lambda, mu, r) = (0.05f64, 0.06f64, 0.4f64);
+
+    // ★ THE REDUCTION: a ONE-fragment-type mixture at extension `r` IS plain TKF92 at `r`.
+    //   ⛔ This is what makes MixFrag a generalisation rather than a parallel indel model — and the
+    //   `--mixfrag` CLI path is an INDEL-factor override, so if the reduction failed, a user supplying
+    //   a degenerate one-type file would get a different chain from the one they asked for.
+    let one = MixFragMixture { exts: vec![r], weights: vec![1.0] };
+    let got = mixfrag_indel_score_from_data(&d, lambda, mu, &one.exts, &one.weights);
+    let want = IndelFactor::Rates { lambda, mu, r, temp_indel: 1.0 }.log_indel(&h);
+    assert!(want.is_finite(), "the plain TKF92 reference is not finite");
+    assert!(
+        (got - want).abs() <= 1e-9 * want.abs().max(1.0),
+        "one-type mixture {got} != plain TKF92 {want}"
+    );
+
+    // ⛔ NON-VACUITY: a GENUINE two-type mixture must score differently, or the reduction is a
+    //    statement about a parameter the kernel ignores.
+    let two = MixFragMixture { exts: vec![0.2, 0.7], weights: vec![0.6, 0.4] };
+    let mixed = mixfrag_indel_score_from_data(&d, lambda, mu, &two.exts, &two.weights);
+    assert!(mixed.is_finite() && (mixed - want).abs() > 1e-6, "a two-type mixture scored the same as TKF92");
+
+    // ★ THE PRIOR's support. An extension outside (0,1) is not a bad value — it is not a geometric
+    //   fragment length at all, so the density is −∞ rather than large-and-negative. ⚠ BOTH endpoints
+    //   are excluded: `r = 0` is a degenerate single-residue fragment and `r = 1` never terminates.
+    let conc = 1.5f64;
+    assert!(mixfrag_log_prior(&two, conc).is_finite(), "a valid mixture scored −∞");
+    for bad in [0.0f64, 1.0, -0.1, 1.5, f64::NAN] {
+        let m = MixFragMixture { exts: vec![bad, 0.7], weights: vec![0.6, 0.4] };
+        assert_eq!(mixfrag_log_prior(&m, conc), f64::NEG_INFINITY, "ext {bad} was accepted");
+    }
+    for bad in [0.0f64, -0.3] {
+        let m = MixFragMixture { exts: vec![0.2, 0.7], weights: vec![bad, 0.4] };
+        assert_eq!(mixfrag_log_prior(&m, conc), f64::NEG_INFINITY, "weight {bad} was accepted");
+    }
+
+    // The weight half IS a symmetric Dirichlet, so the UNIFORM vector maximises it — the property the
+    // weight slide's acceptance is shaped by. ⚠ Checked at `conc > 1`, where the Dirichlet is
+    // unimodal; at `conc < 1` the mode is at the CORNERS and the claim would be inverted.
+    let uniform = MixFragMixture { exts: vec![0.2, 0.7], weights: vec![0.5, 0.5] };
+    let skewed = MixFragMixture { exts: vec![0.2, 0.7], weights: vec![0.9, 0.1] };
+    assert!(
+        mixfrag_log_prior(&uniform, 2.0) > mixfrag_log_prior(&skewed, 2.0),
+        "the symmetric Dirichlet at α=2 does not peak at the uniform weights"
+    );
+    // ⚠ And the extensions do NOT enter the density — only its SUPPORT. Pinned, because a future
+    //   extension prior would have to be added deliberately rather than discovered by a drifting test.
+    let other_exts = MixFragMixture { exts: vec![0.05, 0.95], weights: vec![0.6, 0.4] };
+    assert_eq!(
+        mixfrag_log_prior(&other_exts, conc).to_bits(), mixfrag_log_prior(&two, conc).to_bits(),
+        "the extensions reached the prior DENSITY, not just its support"
+    );
+}
