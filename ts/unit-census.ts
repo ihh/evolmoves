@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 120,
+  ported: 121,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 120,
+  d13Ported: 121,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -601,7 +601,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'THREE-WAY split. (i) Tests (b) degenerate-L=2 ≈ L=1, (c) genuine-L=2 differs, and the per-interval delta/migration cases EXTEND the existing rust/src/engine/tests.rs::bdmm_multitype_reductions, which already carries R1 (K=1 ⇒ bdsky) and R3 (migOffdiagSky = L copies of one G ⇒ byte-identical to shared) — i.e. the hardest two are already there. (ii) The slot-LENGTH wiring (Re at L·K, delta/s at L, migration at L·K(K-1)) re-expresses as a state.rs test over sample_initial_bdmm + Mode2State\'s bdmm_* vectors; the native flags all exist (--bdmm-intervals, --bdmm-change-times, --bdmm-skyline-{delta,s,mig}, args.rs:1261-1288), so there is no capability blocker. (iii) ⛔ Test (a) — the LOAD-BEARING `Object.is(skyline(L=1), constant)` — is DROPPED-BECAUSE-STRUCTURAL: see notes, Rust has only ONE density function so the two-function drift it guards cannot exist.',
     size: 'S',
     blockers: 'nothing. ⚠ Check whether the Rust side has a −∞ branch for a wrong-LENGTH delta/s/migration slot (the TS suite asserts a clean −Infinity, not a throw): Rust\'s slots are typed Vecs on Mode2State, so the arity error may be a panic or unrepresentable — record which, do not assume the −∞ branch exists to port.',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::bdmm_skyline_intervals_reduce_and_discriminate',
   },
   {
     suite: 'bdmm.test.ts',

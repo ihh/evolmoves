@@ -1845,6 +1845,128 @@ fn bdmm_multitype_reductions() {
     assert!(shared == sky, "skyline-mig = L copies of one G must be byte-identical to shared: shared={shared} sky={sky}");
 }
 
+/// ★★ W12 port of `ts/__tests__/bdmm-skyline.test.ts` — the per-interval SKYLINE cells the existing
+/// `bdmm_multitype_reductions` does not reach.
+///
+/// ⚠ That sibling already carries the two HARDEST reductions (R1: K=1 ⇒ BDSKY; R3: an L-replicated
+/// migration matrix is byte-identical to the shared path).  ⇒ what is owed is the middle ground: a
+/// DEGENERATE L=2 (both intervals identical) must reproduce L=1, a GENUINE L=2 must differ, and the
+/// per-interval δ/s axes must each be read.
+///
+/// ⛔ The degenerate case is the load-bearing one.  The skyline integrates interval by interval with
+/// the E-grid rounded to a multiple of L so no RK4 step straddles a rate jump — so "L=2 with equal
+/// rates == L=1" is NOT a tautology: it is the claim that the interval SPLITTING introduces no
+/// numerical seam.  A splitter that mis-sized the grid, or that lost a change-time crossing on a
+/// branch, breaks it while leaving every other assertion here green.
+#[test]
+fn bdmm_skyline_intervals_reduce_and_discriminate() {
+    let mut tree = Tree::default();
+    tree.insert(make_branch_key(0, 3));
+    tree.insert(make_branch_key(1, 3));
+    tree.insert(make_branch_key(2, 4));
+    tree.insert(make_branch_key(3, 4));
+    let mut nt = FxHashMap::default();
+    for &(n, t) in &[(0u32, 0.1f64), (1, 0.2), (2, 0.3), (3, 0.5), (4, 0.8)] {
+        nt.insert(n, t);
+    }
+    let mut ty: FxHashMap<Node, usize> = FxHashMap::default();
+    ty.insert(0u32, 0);
+    ty.insert(1u32, 1);
+    ty.insert(2u32, 0);
+    let (lam, mmu, pp) = lambda_mu_psi_from_re_delta_s(2.0, 1.3, 0.35);
+    let mig = [0.3f64, 0.1];
+    let ct = equidistant_change_times(0.8, 2); // L = 2, one interior change-time
+    assert_eq!(ct.len(), 1, "equidistant_change_times(·, 2) should give ONE interior boundary");
+
+    let l1 = |la: Vec<Vec<f64>>, mu: Vec<Vec<f64>>, ps: Vec<Vec<f64>>| {
+        bdmm_log_density_skyline(&tree, &nt, &ty, 2, &[], &la, &mu, &ps, &mig, &[0.0, 0.0], true, None, None, None)
+    };
+    let l2 = |la: Vec<Vec<f64>>, mu: Vec<Vec<f64>>, ps: Vec<Vec<f64>>| {
+        bdmm_log_density_skyline(&tree, &nt, &ty, 2, &ct, &la, &mu, &ps, &mig, &[0.0, 0.0], true, None, None, None)
+    };
+    let row_la = vec![lam, lam * 1.3];
+    let row_mu = vec![mmu, mmu];
+    let row_ps = vec![pp, pp];
+
+    // (1) DEGENERATE L=2 ≡ L=1.
+    let one = l1(vec![row_la.clone()], vec![row_mu.clone()], vec![row_ps.clone()]);
+    let two_equal = l2(
+        vec![row_la.clone(), row_la.clone()],
+        vec![row_mu.clone(), row_mu.clone()],
+        vec![row_ps.clone(), row_ps.clone()],
+    );
+    assert!(one.is_finite() && two_equal.is_finite(), "L=1 {one} / degenerate L=2 {two_equal}");
+    assert!(
+        (one - two_equal).abs() < 1e-9,
+        "a DEGENERATE L=2 ({two_equal}) does not reproduce L=1 ({one}) — the interval splitting \
+         introduced a numerical seam"
+    );
+
+    // (1b) The same reduction at L=3, which broadens the splitting coverage.
+    //      ⚠⚠ A MEASURED NON-ASSERTION, declared rather than implied: the E-grid's
+    //      `m0.div_ceil(L)*L` rounding — the line that keeps an RK4 step from STRADDLING a
+    //      change-time — is NOT covered by this test.  ✔ Deleting it leaves the reduction green at
+    //      BOTH L=2 and L=3: at L=2 it is a literal no-op (`m0 = max(400, 250·n_events)` is already
+    //      even here), and at L=3 the straddling step's error is below the 1e-9 the reduction
+    //      asserts.  ⇒ read the rounding as numerical hygiene whose effect this fixture cannot see;
+    //      catching it would need a far coarser grid, which would break the reduction for an
+    //      unrelated reason.
+    let ct3 = equidistant_change_times(0.8, 3);
+    assert_eq!(ct3.len(), 2, "equidistant_change_times(·, 3) should give TWO interior boundaries");
+    let three_equal = bdmm_log_density_skyline(
+        &tree, &nt, &ty, 2, &ct3,
+        &vec![row_la.clone(), row_la.clone(), row_la.clone()],
+        &vec![row_mu.clone(), row_mu.clone(), row_mu.clone()],
+        &vec![row_ps.clone(), row_ps.clone(), row_ps.clone()],
+        &mig, &[0.0, 0.0], true, None, None, None,
+    );
+    assert!(
+        (one - three_equal).abs() < 1e-9,
+        "a DEGENERATE L=3 ({three_equal}) does not reproduce L=1 ({one}) — an RK4 step is straddling \
+         a change-time"
+    );
+
+    // (2) GENUINE per-interval R_e must MOVE the density.
+    let two_re = l2(
+        vec![row_la.clone(), vec![lam * 2.2, lam * 0.6]],
+        vec![row_mu.clone(), row_mu.clone()],
+        vec![row_ps.clone(), row_ps.clone()],
+    );
+    assert!((two_re - two_equal).abs() > 1e-6, "a genuine per-interval λ left the density at {two_equal}");
+
+    // (3) per-interval δ (via μ) and (4) per-interval s (via ψ) must EACH be read — separately, so a
+    //     wiring that fed one axis's second interval from the first still fails.
+    let two_mu = l2(
+        vec![row_la.clone(), row_la.clone()],
+        vec![row_mu.clone(), vec![mmu * 1.9, mmu * 0.5]],
+        vec![row_ps.clone(), row_ps.clone()],
+    );
+    assert!((two_mu - two_equal).abs() > 1e-6, "a genuine per-interval μ left the density at {two_equal}");
+    let two_ps = l2(
+        vec![row_la.clone(), row_la.clone()],
+        vec![row_mu.clone(), row_mu.clone()],
+        vec![row_ps.clone(), vec![pp * 2.4, pp * 0.4]],
+    );
+    assert!((two_ps - two_equal).abs() > 1e-6, "a genuine per-interval ψ left the density at {two_equal}");
+
+    // ⛔ NON-VACUITY: the three perturbed densities must be DISTINCT from one another, or a single
+    //    "any change moves it" mechanism would satisfy all three without reading the right axis.
+    assert!((two_re - two_mu).abs() > 1e-6 && (two_mu - two_ps).abs() > 1e-6 && (two_re - two_ps).abs() > 1e-6,
+        "the three per-interval axes give indistinguishable densities ({two_re}, {two_mu}, {two_ps})");
+
+    // ⚠ And the SECOND interval must be the one that moved: perturbing interval 0 instead gives a
+    //   DIFFERENT number again, so the two intervals are not being conflated.
+    let first_moved = l2(
+        vec![vec![lam * 2.2, lam * 0.6], row_la.clone()],
+        vec![row_mu.clone(), row_mu.clone()],
+        vec![row_ps.clone(), row_ps.clone()],
+    );
+    assert!(
+        (first_moved - two_re).abs() > 1e-6,
+        "perturbing interval 0 and interval 1 give the same density — the interval index is ignored"
+    );
+}
+
 /// BDMM (Inc 15): a leaf missing from `type_of` PANICS (matches the TS `throw` on a missing annotation —
 /// an invalid history, NOT a −∞ reject). The gate always supplies a TOTAL leaf-type map; this pins the
 /// negative path.
