@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 124,
+  ported: 125,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 124,
+  d13Ported: 125,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3664,7 +3664,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in `rust/src/models/mixfrag.rs` (✔ ZERO tests there today) for the five header-declared reductions and the validator: F=1 transition matrix ≡ TKF92 bit-for-bit (`kernels/tkf92.rs`), F=1 gap prob ≡ `log_pair_align_gap_prob` (DP vs ₂F₁), F=1 marginal length ≡ `tkf92_root_length_log_prob`, F=2-[r,r] ≡ TKF92(r) across all six gap-structure fixtures (the case that exercises the real 2F-state / F×F matrix-chain machinery), F=2 generic sanity (every emitting row stochastic, length distribution normalises to 1, gap log-probs ≤ 0), and `MixFragMixture::validate()`:45\'s four rejection conditions (already wired at `bin/evolmoves/commands/mcmc.rs:1356`, message-for-message with TS, but asserted by NO cargo test). The `indelRSlide`-zeroing move-weight override must be KEPT and re-expressed — Rust implements it as the #90D r-slide weight override at `engine/state.rs:2238`.',
     size: 'L',
     blockers: 'nothing for the reductions. TWO sub-parts have no Rust subject and should be dropped WITH their TS abstraction rather than simulated, and that is why the row is `partial`: (a) the per-branch MEMO bit-identity test (cold == warm == recompute) — ✔ measured, there is NO cache or memo anywhere in `models/mixfrag.rs` or `engine/indel.rs`; Rust recomputes per branch, so the test has no subject (a perf observation worth recording, not a correctness gap, since mixfrag is already native-vs-TS byte-identical); (b) the term-codec worker round-trip and the `isFactorOverriding`/`isMoveWeighting`/`isStateful`/`isDecomposable` capability-facet predicates, which test the TS plugin-registry abstraction — Rust\'s counterpart is the `IndelFactor::Override` enum plus `OWNER_CAPS`, already drift-guarded by `owner_caps_match_plugin_registry`.',
-    ported: 'no',
+    ported: 'rust/src/models/mixfrag.rs::the_f1_transition_matrix_is_bit_identical_to_tkf92,the_f1_gap_probability_equals_the_2f1_closed_form,the_f1_marginal_length_equals_the_tkf92_root_length_law,f2_with_identical_extensions_reduces_to_tkf92,f2_generic_rows_are_stochastic_and_the_length_law_normalises,validate_rejects_each_malformed_shape_by_message,validate_reports_the_extension_before_the_weight_at_the_same_index,the_fixtures_are_not_degenerate,the_f2_length_law_matches_an_independent_linear_space_assembly,reversing_the_mixture_weights_moves_the_length_law_and_the_transition_matrix',
   },
   {
     suite: 'suppress-degree2.test.ts',
