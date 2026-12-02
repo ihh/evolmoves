@@ -341,3 +341,262 @@ mod anc_desc_direction_tests {
     }
 
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/fbd-sa-likelihood.test.ts` — the DEGREE-2 SAMPLED-ANCESTOR
+// likelihood (`\secref{fbdsa}`).
+//
+// A sampled ancestor is a DEGREE-2 node (one parent + one child) whose sequence is OBSERVED, pinned
+// exactly like a leaf's.  ★ Both of the suite's load-bearing assertions port directly and cheaply,
+// because each is a HAND-ASSEMBLED reference INDEPENDENT of the code under test — which is the
+// property that makes them worth porting at all (a test that re-spells the implementation proves
+// only that the implementation is deterministic).
+//
+// ⚠ Fixture: `R(4)` unobserved root (degree 2) — `F(1)` the SAMPLED ANCESTOR (degree 2, observed) —
+// `C(0)` and `D(2)` leaves.  Every sequence is length 1 ⇒ one all-matched column, NO indel degree of
+// freedom, so the SA likelihood is exercised without alignment ambiguity.
+// ============================================================================
+#[cfg(test)]
+mod sampled_ancestor_likelihood_tests {
+    use super::*;
+    use crate::engine::likelihood::engine_log_sub;
+
+    const C: Node = 0;
+    const F: Node = 1;
+    const D: Node = 2;
+    const R: Node = 4;
+    const RES_C: u32 = 0;
+    const RES_F: u32 = 1;
+    const RES_D: u32 = 2;
+    const L_RF: f64 = 0.15;
+    const L_FC: f64 = 0.22;
+    const L_RD: f64 = 0.3;
+    const LAMBDA: f64 = 0.03;
+    const MU: f64 = 0.035;
+    const R_FRAG: f64 = 0.4;
+
+    fn sa_history() -> HistoryData {
+        HistoryData {
+            edges: vec![[R as u32, F as u32], [F as u32, C as u32], [R as u32, D as u32]],
+            branch_length: vec![(R as u32, F as u32, L_RF), (F as u32, C as u32, L_FC), (R as u32, D as u32, L_RD)],
+            seq_len: vec![(C as u32, 1), (F as u32, 1), (R as u32, 1), (D as u32, 1)],
+            seqs: vec![(C as u32, vec![RES_C]), (F as u32, vec![RES_F]), (D as u32, vec![RES_D])],
+            pairwise: vec![
+                PairwiseData { lo: F as u32, hi: R as u32, pairs: vec![[0, 0]] },
+                PairwiseData { lo: C as u32, hi: F as u32, pairs: vec![[0, 0]] },
+                PairwiseData { lo: D as u32, hi: R as u32, pairs: vec![[0, 0]] },
+            ],
+        }
+    }
+
+    /// A reversible DNA generator with DISTINCT off-diagonals (a JC-like matrix would make the
+    /// d-separation factorisation below true for the wrong reason — every path equally likely).
+    fn dna() -> (Vec<f64>, Vec<f64>) {
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 3.0, 0.7, 1.4, 2.6, 0.9];
+        (crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true), pi)
+    }
+
+    /// `ln exp(Q·ℓ)` as a dense row-major `a×a`, assembled here rather than taken from the peel's
+    /// own precompute, so the reference shares no bookkeeping with the code under test.
+    fn log_p(q: &[f64], pi: &[f64], ell: f64) -> Vec<f64> {
+        let a = pi.len();
+        let m = nalgebra::DMatrix::from_row_slice(a, a, q);
+        let rev = crate::numerics::matexp::ReversibleExp::new(&m, pi);
+        let lm = rev.log_exp_at(ell);
+        let mut out = vec![0.0f64; a * a];
+        for i in 0..a {
+            for j in 0..a {
+                out[i * a + j] = lm[(i, j)];
+            }
+        }
+        out
+    }
+
+    /// **The SA's OBSERVED residue d-separates the tree, so the column likelihood FACTORISES — and
+    /// that closed form is an INDEPENDENT check on the peel.**
+    ///
+    /// ```text
+    /// logSub = log P_FC(F→C)                        [the subtree below the SA]
+    ///        + log Σ_r π_r · P_RF(r→F) · P_RD(r→D)  [the rest, with the SA pinned]
+    /// ```
+    ///
+    /// ⛔ A peel that treated the SA as a fully-summed INTERNAL node — forgetting that its residue is
+    /// observed — returns a finite, larger, perfectly plausible number.  Nothing downstream can tell
+    /// the difference, which is why the reference has to be assembled by hand.
+    #[test]
+    fn the_degree_two_sampled_ancestor_likelihood_factorises_at_its_observed_residue() {
+        let d = sa_history();
+        let (q, pi) = dna();
+        let a = pi.len();
+        let p_rf = log_p(&q, &pi, L_RF);
+        let p_fc = log_p(&q, &pi, L_FC);
+        let p_rd = log_p(&q, &pi, L_RD);
+
+        let below = p_fc[RES_F as usize * a + RES_C as usize];
+        let terms: Vec<f64> = (0..a)
+            .map(|r| pi[r].ln() + p_rf[r * a + RES_F as usize] + p_rd[r * a + RES_D as usize])
+            .collect();
+        let want = below + crate::numerics::math::log_sum_exp(&terms);
+
+        let got = engine_log_sub(&d, &q, &pi, &ObsTable::default());
+        assert!(got.is_finite(), "the SA column likelihood is {got}");
+        assert!((got - want).abs() < 1e-11, "peel {got} vs the d-separation factorisation {want}");
+
+        // ⛔ NON-VACUITY: the SUMMED-OUT reading (the SA treated as an ordinary internal node) must be
+        //    a DIFFERENT number, or the test passes against the very bug it exists to catch.
+        let summed: Vec<f64> = (0..a)
+            .map(|f| {
+                let inner: Vec<f64> = (0..a)
+                    .map(|r| pi[r].ln() + p_rf[r * a + f] + p_rd[r * a + RES_D as usize])
+                    .collect();
+                p_fc[f * a + RES_C as usize] + crate::numerics::math::log_sum_exp(&inner)
+            })
+            .collect();
+        let summed_out = crate::numerics::math::log_sum_exp(&summed);
+        assert!(
+            (summed_out - want).abs() > 0.5,
+            "summing the SA out gives {summed_out} against the pinned {want} — only {} nats apart, so \
+             the fixture cannot discriminate",
+            (summed_out - want).abs()
+        );
+    }
+
+    /// **The indel factor reconstructs from the documented per-branch + degree-generic node formula,
+    /// with the SA contributing exactly ONE marginal-length correction.**
+    ///
+    /// ```text
+    /// logIndel = Σ_branches logPairAlignGapProb − Σ_nodes (deg−1)·marginalLength(L_n)
+    /// ```
+    ///
+    /// ★ The point is that `(deg−1)` is DEGREE-GENERIC: the degree-2 SA gets `1`, exactly like the
+    /// degree-2 root, with no special case anywhere.  ⛔ A formula written as "internal nodes get
+    /// `deg−1`, leaves get 0" via a LEAF PREDICATE rather than the degree would mis-score the SA —
+    /// and this project's standing rule is that a leaf is degree 1, not "a node with an observed
+    /// sequence", which is precisely what an SA violates.
+    #[test]
+    fn the_indel_factor_gives_the_sampled_ancestor_a_degree_two_correction() {
+        let d = sa_history();
+        let h = History::from_data(&d);
+        let got = log_indel_history(&h, LAMBDA, MU, R_FRAG, 1.0);
+
+        let mut want = 0.0f64;
+        for &(lo, hi, ell) in &[(F, R, L_RF), (C, F, L_FC), (D, R, L_RD)] {
+            let logt = crate::kernels::tkf92::tkf92_joint_log_transition(LAMBDA, MU, R_FRAG, ell, 1.0);
+            want += log_pair_align_gap_prob(&logt, &[[0usize, 0usize]], 1, 1);
+            let _ = (lo, hi);
+        }
+        let mut corr = 0.0f64;
+        for &n in &[C, F, R, D] {
+            let deg = degree(n, &h.tree);
+            if deg <= 1 {
+                continue;
+            }
+            corr += (deg as f64 - 1.0)
+                * crate::kernels::tkf92::tkf92_root_length_log_prob(1, LAMBDA, MU, R_FRAG, 1.0);
+        }
+        want -= corr;
+
+        assert!(got.is_finite(), "the SA indel factor is {got}");
+        assert!((got - want).abs() < 1e-11, "indel {got} vs the hand-assembled {want}");
+        // The structural facts the formula rests on, asserted so the reconstruction above is not
+        // quietly computing something else.
+        assert_eq!(degree(F, &h.tree), 2, "the sampled ancestor is not degree 2");
+        assert_eq!(degree(R, &h.tree), 2, "the root is not degree 2");
+        assert_eq!(degree(C, &h.tree), 1, "C is not a leaf");
+        // ⛔ NON-VACUITY: the SA's correction must be a NON-ZERO term, or "(deg−1) = 1" is untested.
+        let one_node = crate::kernels::tkf92::tkf92_root_length_log_prob(1, LAMBDA, MU, R_FRAG, 1.0);
+        assert!(one_node.abs() > 1e-6, "the marginal-length correction is {one_node} — too small to see");
+    }
+
+    /// **⛔⛔ A DUPLICATED DERIVATION, found by perturbing: `log_sub_history` carries its OWN INLINE
+    /// COPY of `column_peel_inputs`.**
+    ///
+    /// ✔ MEASURED.  Perturbing the shared `column_peel_inputs` (`likelihood.rs`) to drop observed
+    /// INTERNAL nodes from `leaf_residues` — the exact defect the factorisation test above exists to
+    /// catch — left that test **GREEN**, because the production `log_sub_history` loop re-spells the
+    /// same five lines inline and never calls the helper.  Perturbing the INLINE copy fails it.
+    ///
+    /// ⇒ the duplication is pinned here as a CHECKED FACT (the two must agree column by column) rather
+    /// than merged: collapsing them touches the hot per-column path of every peel in the engine, which
+    /// is a behaviour-risk refactor and not this increment's business.  ⚠ Same shape as the
+    /// `tkfdp_log_prior` / `tkfdp_block_sizes` duplication found earlier in this burn-down — and the
+    /// same lesson: **when a perturbation does not bite, suspect a second copy before you weaken the
+    /// test.**
+    #[test]
+    fn the_inline_column_peel_inputs_copy_agrees_with_the_shared_helper() {
+        let d = sa_history();
+        let h = History::from_data(&d);
+        let tree = h.edges();
+        let root = canonical_root(&tree);
+        let dir = directed_topology(&tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
+        let msa = build_msa(&h, root, &dir, &post);
+        assert!(!msa.is_empty(), "the fixture has no MSA columns");
+        for col in &msa {
+            // The SHARED helper.
+            let (nodes_a, res_a, sroot_a) = crate::engine::likelihood::column_peel_inputs(&h, col, root, &dir);
+            // The INLINE spelling, transcribed from `log_sub_history`'s loop.
+            let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+            let nodes_b: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+            let mut res_b: Vec<(Node, u8)> = Vec::new();
+            for &(n, pos) in col {
+                if let Some(seq) = h.seq(n) {
+                    if pos < seq.len() {
+                        res_b.push((n, seq[pos] as u8));
+                    }
+                }
+            }
+            let sroot_b = crate::engine::likelihood::subtree_root(&present, root, &dir);
+            assert_eq!(nodes_a, nodes_b, "the two column-node derivations disagree");
+            assert_eq!(res_a, res_b, "the two leaf-residue derivations disagree");
+            assert_eq!(sroot_a, sroot_b, "the two subtree-root derivations disagree");
+        }
+        // ⛔ NON-VACUITY: the SA must be IN the residue list, or "they agree" is about an empty set.
+        let (_, res, _) = crate::engine::likelihood::column_peel_inputs(&h, &msa[0], root, &dir);
+        assert!(res.iter().any(|&(n, _)| n == F), "the sampled ancestor is not in the residue list");
+        assert_eq!(res.len(), 3, "expected all three observed nodes, got {}", res.len());
+    }
+
+    /// **A NO-SA history is unaffected: every node is a leaf or a fully-summed internal node.**
+    ///
+    /// ⚠ The leaf⟺degree-1 relaxation that admits an SA must be INERT when there is no SA.  ⛔ The
+    /// check is that the ordinary 4-leaf likelihood is finite AND that no degree-2 observed node
+    /// exists to be mis-scored — the complement of the fixture above, so the two tests together say
+    /// the SA handling is reached exactly when an SA is present.
+    #[test]
+    fn a_history_without_a_sampled_ancestor_has_no_observed_internal_node() {
+        let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+        let d = HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.15), (1, 4, 0.2), (2, 5, 0.12), (3, 5, 0.25), (4, 6, 0.1), (5, 6, 0.08)],
+            seq_len: (0..7).map(|k| (k, 4)).collect(),
+            seqs: vec![
+                (0, vec![0, 1, 2, 3]), (1, vec![0, 2, 2, 3]), (2, vec![1, 1, 2, 3]), (3, vec![0, 1, 3, 3]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        };
+        let h = History::from_data(&d);
+        let (q, pi) = dna();
+        assert!(engine_log_sub(&d, &q, &pi, &ObsTable::default()).is_finite());
+        // No node is BOTH observed and degree ≥ 2.
+        for n in get_tree_nodes(&h.tree) {
+            if h.seqs.contains_key(&n) {
+                assert_eq!(degree(n, &h.tree), 1, "node {n} is observed with degree {}", degree(n, &h.tree));
+            }
+        }
+        // ...whereas the SA fixture HAS one — the contrast that makes the assertion mean something.
+        let sa = History::from_data(&sa_history());
+        assert!(
+            sa.seqs.contains_key(&F) && degree(F, &sa.tree) == 2,
+            "the SA fixture no longer carries an observed degree-2 node"
+        );
+    }
+}

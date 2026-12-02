@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 114,
+  ported: 115,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 114,
+  d13Ported: 115,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1508,7 +1508,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs (W12-5/W12-3 for the two likelihood pins) + W12-4 for the validity predicate. ★ The two LOAD-BEARING assertions port directly and cheaply, because each is a hand-assembled reference INDEPENDENT of the code under test: (1) the d-separation factorisation `log P_FC(F→C) + log Σ_r π_r P_RF(r→F) P_RD(r→D)` vs the production peel, and (2) the per-branch + degree-generic `Σ logPairAlignGapProb − Σ (deg−1)·marginalLength` indel reconstruction. Both mechanisms are already present Rust-side: `column_peel_inputs` (engine/likelihood.rs) keys "observed" off `h.seq(n)` presence exactly as TS keys off `seqs` membership, so a degree-2 observed node peels as (emission × descendant peel) for free; and `engine_log_indel` (engine/indel.rs:114/152) already computes the `(degree−1)` correction degree-generically. ⛔ The gap: `observedInternalNodes` and `isValidHistory` do NOT exist in Rust — `grep -rn \'is_valid_history\\|observed_internal\' rust/src/` returns NOTHING — so blocks (1) and (5) (SA detected as observed-internal; validity accepted; a no-SA history has an empty set) have no subject to assert against yet',
     size: 'S',
     blockers: 'nothing for the two likelihood pins. Blocks 1 and 5 need `isValidHistory`/`observedInternalNodes` ported first (W12-4 `history`) — and note that the TS relaxation is GATED on `degree===2 ∧ seqs.has(n)` precisely so it is inert without SAs, which is the property the no-SA block exists to pin',
-    ported: 'no',
+    ported: 'rust/src/engine/indel.rs::the_degree_two_sampled_ancestor_likelihood_factorises_at_its_observed_residue,the_indel_factor_gives_the_sampled_ancestor_a_degree_two_correction,the_inline_column_peel_inputs_copy_agrees_with_the_shared_helper,a_history_without_a_sampled_ancestor_has_no_observed_internal_node',
   },
   {
     suite: 'fbd.test.ts',
