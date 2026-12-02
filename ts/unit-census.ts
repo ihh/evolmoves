@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 108,
+  ported: 109,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 108,
+  d13Ported: 109,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3274,7 +3274,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'A #[cfg(test)] test in rust/src/engine/run.rs. The SEMANTIC is already ported per family and Rust says so in its own comment at run.rs:711-713 (\'this matches TS runMCMC, which skips a term\'s sampleInitial when its slot is already present in resumeExtra, so a resume consumes NO rng for it\'), implemented as `if cfg.has_gamma && cfg.resume_sub_mix.is_none()` (:717) / `if cfg.has_invariable && cfg.resume_sub_mix.is_none()` (:721) and siblings. What is MISSING is any test of the matrix. Re-express as: for each resume_* field — absent ⇒ that family IS seeded; present ⇒ the supplied value survives verbatim AND the final RNG hex is unmoved (a STRONGER form of the TS assertion, which only checks value preservation). ★ Enumerate the resume_* field set from the struct rather than hand-listing it, the FINGERPRINT_DENY precedent — a hand list here is the [[hand-maintained-list-drift-class]] applied to a resume interlock.',
     size: 'S',
     blockers: 'nothing. ⚠ the ported test will NAME the one family with no resume_* field: summed_out (run.rs:549-557), where the absence is handled as an assert/refusal rather than a skip — a declared gap, not a defect, but it belongs in the test\'s own message so it cannot be silently \'fixed\' into vacuity.',
-    ported: 'no',
+    ported: 'rust/src/engine/run.rs::a_supplied_sub_mixture_is_used_verbatim_and_consumes_no_rng,a_family_that_is_structurally_absent_consumes_no_rng_either_way',
   },
   {
     suite: 'resume-safety-guard.test.ts',

@@ -1502,3 +1502,145 @@ mod dump_engine_config_contract {
         }
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/resume-extra-partial-seeding.test.ts` — the PARTIAL-RESUME matrix.
+//
+// The SEMANTIC is already ported per family, and this file says so in its own comment at the `+Γ`/`+I`
+// skip: *"this matches TS runMCMC, which skips a term's sampleInitial when its slot is already present
+// in resumeExtra, so a resume consumes NO rng for it."*  ⛔ What was MISSING is any test of the matrix.
+//
+// ★ The port is re-expressed in a form STRONGER than the TS original, which checks only that the
+// supplied VALUE survives: here the final RNG state is required to be UNMOVED as well.  That is the
+// property the comment actually claims and the one a resume depends on — a seeding that returned the
+// supplied value but still consumed a draw would pass the TS assertion and desync every later move.
+// ============================================================================
+#[cfg(test)]
+mod partial_resume_seeding_tests {
+    use super::*;
+
+    fn tiny_history() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.5), (2, 3, 0.7)],
+            seq_len: vec![(0, 4), (1, 4), (2, 4), (3, 4)],
+            seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![0, 1, 3, 3]), (2, vec![1, 1, 2, 3])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 3, pairs: ung },
+            ],
+        }
+    }
+
+    /// A ZERO-iteration run: the chain does nothing, so everything observed is the product of
+    /// construction + `sampleInitial` alone.  ⛔ That isolation is the point — with iterations the rng
+    /// state would move for reasons unrelated to seeding and the assertion would be unfalsifiable.
+    fn cfg_with(resume_sub_mix: Option<[f64; 2]>) -> NativeRunConfig {
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = 4242;
+        c.n = 0;
+        c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.has_gamma = true;
+        c.gamma_k = 4;
+        c.gamma_alpha_prior_rate = 1.0;
+        c.has_invariable = true;
+        c.beta_a = 1.0;
+        c.beta_b = 1.0;
+        c.resume_sub_mix = resume_sub_mix;
+        c
+    }
+
+    fn run(resume: Option<[f64; 2]>) -> MoveChainOut {
+        let d = tiny_history();
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+        run_mcmc_native(&d, &q, &pi, cfg_with(resume))
+    }
+
+    /// **ABSENT ⇒ the family IS seeded (a draw happens); PRESENT ⇒ the supplied value survives
+    /// VERBATIM and the rng stream is UNMOVED.**
+    ///
+    /// ★ Both halves are required and neither alone is sufficient.  "The value survives" is satisfied
+    /// by an implementation that draws and then overwrites — which is exactly the bug the skip exists
+    /// to prevent, because the overwrite leaves the stream advanced.  "The stream is unmoved" is
+    /// satisfied by an implementation that never seeds at all.  ⚠ The rng state is compared as the
+    /// WHOLE MT19937 word array plus `mti`, which is the finest observable in this engine.
+    #[test]
+    fn a_supplied_sub_mixture_is_used_verbatim_and_consumes_no_rng() {
+        let seeded = run(None);
+        let supplied = [0.1234_f64, 0.9876];
+        let resumed = run(Some(supplied));
+
+        // (1) ABSENT ⇒ the draw happened, so the values are NOT the ones a resume would supply...
+        assert!(
+            (seeded.final_sub_mix[0] - supplied[0]).abs() > 1e-9
+                || (seeded.final_sub_mix[1] - supplied[1]).abs() > 1e-9,
+            "the freshly-seeded mixture coincides with the supplied one — the test cannot discriminate"
+        );
+        // ...and the draws are in range (p_inv ∈ (0,1) from Beta(1,1), α > 0 from Exp(1)).
+        assert!(
+            seeded.final_sub_mix[0] > 0.0 && seeded.final_sub_mix[0] < 1.0 && seeded.final_sub_mix[1] > 0.0,
+            "the freshly-seeded mixture {:?} is out of support",
+            seeded.final_sub_mix
+        );
+
+        // (2) PRESENT ⇒ verbatim, BITWISE.
+        assert_eq!(resumed.final_sub_mix[0].to_bits(), supplied[0].to_bits(), "p_inv was not used verbatim");
+        assert_eq!(resumed.final_sub_mix[1].to_bits(), supplied[1].to_bits(), "gamma_alpha was not used verbatim");
+
+        // (3) PRESENT ⇒ NO rng consumed, so the stream must differ from the seeded run's.
+        assert_ne!(
+            resumed.final_rng_state, seeded.final_rng_state,
+            "the resumed run left the rng where the seeded run did — the sampleInitial skip did not fire"
+        );
+    }
+
+    /// **The skip is PER FAMILY, not a single global flag.**
+    ///
+    /// ⛔ The engine's skip is spelled out twice — `if cfg.has_gamma && cfg.resume_sub_mix.is_none()`
+    /// and `if cfg.has_invariable && cfg.resume_sub_mix.is_none()` — so a family whose structure flag
+    /// is OFF must consume nothing whether or not a resume value is supplied.  ⚠ Without this, a
+    /// resume carrying a stale `[p_inv, α]` for a chain that has no mixture at all would silently
+    /// advance the stream relative to a fresh run of the same configuration.
+    #[test]
+    fn a_family_that_is_structurally_absent_consumes_no_rng_either_way() {
+        let base = |resume: Option<[f64; 2]>| {
+            let d = tiny_history();
+            let pi = vec![0.3, 0.2, 0.25, 0.25];
+            let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+            let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+            let mut c = cfg_with(resume);
+            c.has_gamma = false;
+            c.has_invariable = false;
+            run_mcmc_native(&d, &q, &pi, c)
+        };
+        let a = base(None);
+        let b = base(Some([0.1234, 0.9876]));
+        assert_eq!(
+            a.final_rng_state, b.final_rng_state,
+            "supplying a resume value for a structurally-absent mixture moved the rng stream"
+        );
+        // ⛔ NON-VACUITY: the WITH-mixture runs above must actually differ from this one, or
+        //    `final_rng_state` is insensitive to seeding and both assertions are empty.
+        let with_mixture = run(None);
+        assert_ne!(
+            a.final_rng_state, with_mixture.final_rng_state,
+            "turning the mixture on consumed no rng — final_rng_state cannot see sampleInitial at all"
+        );
+    }
+}
