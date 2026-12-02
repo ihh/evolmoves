@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 87,
+  ported: 88,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 87,
+  d13Ported: 88,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3131,7 +3131,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/readouts.rs` `mod tests` — the module already carries `engine_rate4site` (:19), `rate4site_band` (:432) and the trace-averaged `engine_rate4site_report` (:82), and the native CLI writes all three TSVs (commands/mcmc.rs:2913), but ✔ MEASURED: `grep \'#\\[test\\]\' rust/src/engine/readouts.rs` returns NOTHING — the whole readout is gated only by differential native-vs-TS runs. All five assertions port directly: the K=1 EXACT anchor (`== 1.0`, not a tolerance), the uniform-data flatness, the conserved-<-variable ordering, lo ≤ mean ≤ hi, and the per-sample-α override (`engine_rate4site_report`\'s `Some(&alphas)` branch vs the fixed grid). The end-to-end TSV goes to the `rate4site` W3 cell that `rust/tests/golden_cli.rs:373` already names as planned (⚠ it is NOT in `rust/tests/golden/INDEX.json` yet)',
     size: 'M',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/readouts.rs::at_one_rate_category_every_site_reports_exactly_rate_one,conserved_sites_score_slower_than_variable_ones_and_the_groups_separate',
   },
   {
     suite: 'realign-only-when-necessary.test.ts',

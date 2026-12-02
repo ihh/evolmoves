@@ -805,4 +805,110 @@ mod ancestral_sampling_tests {
             "no seed in 0..40 produced a different draw — the sampler is ignoring its RNG"
         );
     }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/rate4site.test.ts` (`\secref{rate4site}`).
+    //
+    // ✔ MEASURED: `grep '#[test]' rust/src/engine/readouts.rs` found nothing for this readout — the
+    // whole Rate4Site surface was gated only by the differential native-CLI suite, which dies with the
+    // TypeScript.
+    // ========================================================================
+
+    /// A 4-taxon DNA history over `n_cols` columns; `conserved` columns are identical across leaves and
+    /// the rest are maximally varied.
+    fn r4s_fixture(n_conserved: usize, n_varied: usize) -> HistoryData {
+        let n = n_conserved + n_varied;
+        let ung: Vec<[usize; 2]> = (0..n).map(|i| [i, i]).collect();
+        let leaf = |offset: u32| -> Vec<u32> {
+            (0..n).map(|c| if c < n_conserved { 0 } else { (offset + c as u32) % 4 }).collect()
+        };
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.4), (1, 4, 0.4), (2, 5, 0.4), (3, 5, 0.4), (4, 6, 0.3), (5, 6, 0.3)],
+            seq_len: vec![(0, n), (1, n), (2, n), (3, n), (4, n), (5, n), (6, n)],
+            seqs: vec![(0, leaf(0)), (1, leaf(1)), (2, leaf(2)), (3, leaf(3))],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        }
+    }
+
+    fn jc(a: usize) -> (Vec<f64>, Vec<f64>) {
+        let mut q = vec![0.0f64; a * a];
+        for i in 0..a {
+            for j in 0..a {
+                q[i * a + j] = if i == j { -1.0 } else { 1.0 / (a as f64 - 1.0) };
+            }
+        }
+        (q, vec![1.0 / a as f64; a])
+    }
+
+    /// **K = 1 IS THE ANCHOR: every site reports relative rate EXACTLY 1, with a degenerate band.**
+    ///
+    /// ⛔ With one rate category the posterior over categories is a point mass, so the posterior-mean
+    /// relative rate is the single grid value — and the Yang grid at K = 1 is `[1.0]`. ⚠ EXACT, not
+    /// approximate: this is the one configuration where the answer is a constant independent of the
+    /// data, so any deviation is a defect in the weighting rather than in the model.
+    #[test]
+    fn at_one_rate_category_every_site_reports_exactly_rate_one() {
+        let d = r4s_fixture(3, 3);
+        let (q, pi) = jc(4);
+        let out = engine_rate4site(&d, &q, &pi, 1, 1.0, &ObsTable::default());
+        assert_eq!(out.len(), 6, "expected one row per column, got {}", out.len());
+        for (c, &(mean, lo, hi)) in out.iter().enumerate() {
+            assert!((mean - 1.0).abs() < 1e-12, "column {c}: mean {mean} != 1");
+            assert!((lo - 1.0).abs() < 1e-12 && (hi - 1.0).abs() < 1e-12, "column {c}: band [{lo},{hi}]");
+        }
+    }
+
+    /// **RECOVERY: conserved sites are SLOWER than variable ones, and every conserved site is slower
+    /// than every variable one.**
+    ///
+    /// ⛔ The pairwise form is the one that carries content. "The mean conserved rate is below the mean
+    /// variable rate" is satisfied by a readout that is mostly noise with a slight tilt; requiring a
+    /// strict SEPARATION of the two groups is not.
+    ///
+    /// ⚠ And the grid mean is 1, so `r̄ < 1` for conserved and `> 1` for variable are absolute claims,
+    /// not merely relative ones — a readout that reported every site at 1.0 would pass a comparison but
+    /// fails these.
+    #[test]
+    fn conserved_sites_score_slower_than_variable_ones_and_the_groups_separate() {
+        let (n_cons, n_var) = (4usize, 4usize);
+        let d = r4s_fixture(n_cons, n_var);
+        let (q, pi) = jc(4);
+        let out = engine_rate4site(&d, &q, &pi, 4, 1.0, &ObsTable::default());
+        assert_eq!(out.len(), n_cons + n_var);
+
+        let cons: Vec<f64> = out[..n_cons].iter().map(|&(m, _, _)| m).collect();
+        let var: Vec<f64> = out[n_cons..].iter().map(|&(m, _, _)| m).collect();
+        for (i, &c) in cons.iter().enumerate() {
+            assert!(c < 1.0, "conserved column {i} scored {c} ≥ 1");
+            for (j, &v) in var.iter().enumerate() {
+                assert!(c < v, "conserved column {i} ({c}) is not slower than variable column {j} ({v})");
+            }
+        }
+        for (j, &v) in var.iter().enumerate() {
+            assert!(v > 1.0, "variable column {j} scored {v} ≤ 1");
+        }
+
+        // The band brackets the mean, and is non-degenerate at K = 4.
+        for (c, &(m, lo, hi)) in out.iter().enumerate() {
+            assert!(lo <= m + 1e-12 && m <= hi + 1e-12, "column {c}: mean {m} outside [{lo},{hi}]");
+        }
+        assert!(out.iter().any(|&(_, lo, hi)| hi > lo + 1e-9), "every band is degenerate at K=4");
+
+        // ⛔ NON-VACUITY: the readout must RESPOND to α. A smaller shape means more rate heterogeneity,
+        //    so the conserved/variable spread must WIDEN — otherwise the grid is being ignored.
+        let sharp = engine_rate4site(&d, &q, &pi, 4, 0.2, &ObsTable::default());
+        let spread = |o: &[(f64, f64, f64)]| -> f64 {
+            o[n_cons..].iter().map(|&(m, _, _)| m).fold(f64::NEG_INFINITY, f64::max)
+                - o[..n_cons].iter().map(|&(m, _, _)| m).fold(f64::INFINITY, f64::min)
+        };
+        assert!(spread(&sharp) > spread(&out), "α = 0.2 did not widen the spread ({} vs {})", spread(&sharp), spread(&out));
+    }
 }
