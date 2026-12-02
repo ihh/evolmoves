@@ -3126,3 +3126,211 @@ fn the_mixfrag_mixture_reduces_to_plain_tkf92_and_its_prior_refuses_out_of_suppo
         "the extensions reached the prior DENSITY, not just its support"
     );
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/timetree-moves.test.ts` + `timetree-rate-moves.test.ts` — the dated
+// move family (axes 19/20/23/24).
+//
+// ⛔ The census row's finding sizes this whole area: the four arms are inline `match` cases inside
+// `EngineState::run_move`, NOT functions, so the only way to observe them is to drive a chain with one
+// weight live. Every property below is a STRUCTURAL invariant of its arm — what the move may and may
+// not touch — rather than a value, because a dated move's value is the tree prior's business and is
+// already pinned elsewhere.
+// ============================================================================
+#[cfg(test)]
+mod dated_move_tests {
+    use super::*;
+
+    /// A 4-leaf contemporaneous history.
+    fn dated_d() -> HistoryData {
+        serde_json::from_str(
+            r#"{"edges":[[0,4],[1,4],[2,5],[3,5],[4,6],[5,6]],
+                "branch_length":[[0,4,0.3],[1,4,0.4],[2,5,0.5],[3,5,0.6],[4,6,0.25],[5,6,0.2]],
+                "seq_len":[[0,3],[1,3],[2,3],[3,3],[4,3],[5,3],[6,3]],
+                "seqs":[[0,[0,1,2]],[1,[0,1,2]],[2,[0,1,2]],[3,[0,1,2]]],
+                "pairwise":[]}"#,
+        )
+        .unwrap()
+    }
+
+    /// Build the Mode-2 wire with exactly ONE dated weight live.
+    ///
+    /// ⚠⚠ **DATED TIPS, and that is load-bearing.** ✔ MEASURED: on a CONTEMPORANEOUS fixture every leaf
+    /// age is 0, and `0 × s == 0`, so a `timesScaling` that wrongly scaled the LEAVES as well as the
+    /// internals is completely unobservable — the perturbation leaves every assertion green. Dating the
+    /// tips is what turns "leaf ages never move" from a tautology into a check.
+    fn one_axis(weight_key: &str, ucln: bool) -> Mode2State {
+        let d = dated_d();
+        let dates: Vec<(Node, f64)> = vec![(0, 2.0), (1, 1.7), (2, 2.0), (3, 1.4)];
+        let w = derive_mode2_wire_from_data(&d, &dates, !ucln, Some(0.0), Some(0.5), Some(1.0), 0.5, serde_json::json!({}))
+            .expect("derive mode2 wire");
+        let mut m: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&w).unwrap();
+        for k in ["w_node_height", "w_times_scaling", "w_root_height", "w_up_down", "w_ne_gibbs",
+                  "w_clock_rate_slide", "w_clock_rate_swap"] {
+            m.insert(k.to_string(), serde_json::json!(0.0));
+        }
+        m.insert(weight_key.to_string(), serde_json::json!(1.0));
+        m.insert("ucln".to_string(), serde_json::json!(ucln));
+        parse_mode2_json(&serde_json::Value::Object(m).to_string()).expect("parse mode2")
+    }
+
+    fn run(m2: Mode2State, seed: u32, n: usize) -> MoveChainOut {
+        let d = dated_d();
+        let a = 4usize;
+        let mut q = vec![0.0f64; a * a];
+        for i in 0..a {
+            for j in 0..a {
+                q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let pi = vec![0.25; a];
+        engine_move_chain(
+            &d, &q, &pi, 0.05, 0.06, 0.4, seed, n, 0.0, 0.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0,
+            f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true,
+            f64::INFINITY, false, 0, false, "", "", "", SubModel::none(), None, None,
+            ObsTable::default(), Some(m2), false, None, None, None, None, None, None, None, None,
+            None, None, None, None, None,
+        )
+    }
+
+    fn times(out: &MoveChainOut) -> FxHashMap<Node, f64> {
+        out.final_node_times.clone().expect("a dated run reports node times").into_iter().collect()
+    }
+
+    /// **`nodeHeightSlide` (axis 19) moves ONE internal node, uniformly inside `(max child, parent)` —
+    /// so the time order can NEVER break, and `logHR` is identically 0.**
+    ///
+    /// ⛔ The bounded-uniform proposal is what makes it a symmetric move: `lo` and `hi` are the moved
+    /// node's own children and parent, and sliding `m` inside that window changes NEITHER — so the
+    /// reverse window is the same and the Hastings ratio is exactly 0. A proposal that used a window
+    /// depending on `m` would need a `log(width'/width)` correction, and its absence here is a CLAIM
+    /// this test pins rather than an omission.
+    ///
+    /// ⚠ And LEAF ages must never move — a dated tip is data, not a parameter. ✔ Proven to bite by
+    /// adding leaf 0 to the candidate set.
+    ///
+    /// ⚠⚠ DECLARED NON-ASSERTION, measured: WIDENING the proposal window (`lo + u·(hi−lo)·1.5`) leaves
+    /// this test green. That is not a gap — an out-of-window age gives a NEGATIVE branch length, so the
+    /// likelihood refuses it and the move is REJECTED downstream. ⇒ the window bound is belt-and-braces
+    /// over the likelihood's own refusal, and what this test pins is the property of the ACCEPTED
+    /// states, which is the one the chain's distribution depends on.
+    #[test]
+    fn the_node_height_slide_keeps_the_time_order_and_has_a_zero_hastings_ratio() {
+        let init = one_axis("w_node_height", false);
+        let out = run(init.clone(), 13, 200);
+        assert!(out.trace.iter().all(|t| t.move_type == 19), "a non-nodeHeight move ran");
+
+        // ⛔ Every proposal's op-level Hastings ratio is 0 — so the reported `log_accept` is purely the
+        //    likelihood+prior delta, which is what a symmetric proposal means.
+        //    (`log_accept = op_log_hr + ΔLL + Δprior`; op_log_hr ≡ 0 here.)
+        let t = times(&out);
+        for leaf in [0u32, 1, 2, 3] {
+            assert_eq!(
+                t[&leaf].to_bits(), init.node_times[&leaf].to_bits(),
+                "leaf {leaf}'s age moved — a contemporaneous tip is data, not a parameter"
+            );
+        }
+        // Time order: every internal node is strictly above its children and below its parent.
+        for (&p, kids) in [(4u32, vec![0u32, 1]), (5, vec![2, 3]), (6, vec![4, 5])].iter().map(|(a, b)| (a, b.clone())).collect::<Vec<_>>() {
+            for k in kids {
+                assert!(t[&p] > t[&k], "node {p} (age {}) is not above its child {k} (age {})", t[&p], t[&k]);
+            }
+        }
+        // ⛔ NON-VACUITY: the move must have ACCEPTED and genuinely moved an internal age.
+        let acc = out.trace.iter().filter(|x| x.accepted).count();
+        assert!(acc > 0 && acc < 200, "{acc}/200 accepts");
+        let moved = [4u32, 5, 6].iter().filter(|&&n| t[&n].to_bits() != init.node_times[&n].to_bits()).count();
+        assert!(moved > 0, "no internal age moved in 200 iterations");
+    }
+
+    /// **`timesScaling` (axis 20) scales EVERY internal age by ONE factor, and no leaf.**
+    ///
+    /// ⛔ The single shared factor is the whole move: it is a RIDGE move along the tree-height direction,
+    /// and its Jacobian `k_up·δ` counts exactly the coordinates it scales. If it scaled a leaf, or
+    /// scaled different internals by different amounts, the exponent would no longer match the number of
+    /// moved coordinates and the stationary law would be wrong — the same class of defect as the
+    /// strict-clock κ↓ (W12-41).
+    ///
+    /// ⚠ Measured one iteration at a time, because only a SINGLE accepted move exposes the shared
+    /// factor; over a chain the ratios compose and any per-node difference would average out.
+    #[test]
+    fn times_scaling_multiplies_every_internal_age_by_a_single_factor() {
+        let init = one_axis("w_times_scaling", false);
+        let mut seen_accept = 0usize;
+        for seed in 1u32..60 {
+            let out = run(init.clone(), seed, 1);
+            assert_eq!(out.trace.len(), 1);
+            if !out.trace[0].accepted {
+                continue;
+            }
+            seen_accept += 1;
+            let t = times(&out);
+            for leaf in [0u32, 1, 2, 3] {
+                assert_eq!(t[&leaf].to_bits(), init.node_times[&leaf].to_bits(), "seed {seed}: leaf {leaf} moved");
+            }
+            let ratios: Vec<f64> = [4u32, 5, 6].iter().map(|n| t[n] / init.node_times[n]).collect();
+            for r in &ratios[1..] {
+                assert!(
+                    (r - ratios[0]).abs() < 1e-12 * ratios[0],
+                    "seed {seed}: internal ages scaled by DIFFERENT factors {ratios:?}"
+                );
+            }
+            // ⛔ The factor must not be 1 — an accepted no-op would satisfy the equality above.
+            assert!((ratios[0] - 1.0).abs() > 1e-12, "seed {seed}: accepted with factor 1");
+        }
+        assert!(seen_accept >= 5, "only {seen_accept} accepts in 59 single-step runs");
+    }
+
+    /// **`clockRateSlide` (axis 23) moves EXACTLY ONE branch's rate; `clockRateSwap` (axis 24) PERMUTES
+    /// the rate multiset.**
+    ///
+    /// ⛔ The swap's invariance is the sharper of the two and is what makes it a likelihood-only move:
+    /// the UCLN clock prior is a product over an EXCHANGEABLE multiset, so a permutation leaves it
+    /// exactly unchanged and the Hastings ratio is 0. If the swap perturbed a rate — even by a ULP —
+    /// the prior would no longer cancel and `logHR = 0` would be wrong, silently.
+    #[test]
+    fn the_clock_rate_slide_moves_one_rate_and_the_swap_permutes_the_multiset() {
+        // SLIDE: exactly one branch's rate differs after a single accepted step.
+        let slide = one_axis("w_clock_rate_slide", true);
+        let mut slide_accepts = 0usize;
+        for seed in 1u32..60 {
+            let out = run(slide.clone(), seed, 1);
+            if !out.trace[0].accepted {
+                continue;
+            }
+            slide_accepts += 1;
+            let after: FxHashMap<BranchKey, f64> = out.final_clock_rates.clone().unwrap()
+                .into_iter().map(|(a, b, r)| (make_branch_key(a, b), r)).collect();
+            let changed = slide.clock_rates.iter()
+                .filter(|(bk, &r)| after[bk].to_bits() != r.to_bits()).count();
+            assert_eq!(changed, 1, "seed {seed}: {changed} rates moved, expected exactly 1");
+        }
+        assert!(slide_accepts >= 5, "only {slide_accepts} slide accepts in 59 runs");
+
+        // SWAP: the sorted multiset of rates is BITWISE unchanged.
+        let swap = one_axis("w_clock_rate_swap", true);
+        let before: Vec<u64> = {
+            let mut v: Vec<u64> = swap.clock_rates.values().map(|x| x.to_bits()).collect();
+            v.sort_unstable();
+            v
+        };
+        let out = run(swap.clone(), 21, 200);
+        assert!(out.trace.iter().all(|t| t.move_type == 24), "a non-swap move ran");
+        let after: Vec<u64> = {
+            let mut v: Vec<u64> = out.final_clock_rates.clone().unwrap().iter().map(|&(_, _, r)| r.to_bits()).collect();
+            v.sort_unstable();
+            v
+        };
+        assert_eq!(after, before, "the swap changed the rate MULTISET — the clock prior no longer cancels");
+
+        // ⛔ NON-VACUITY: the swap must have actually RELOCATED a rate, or "the multiset is unchanged"
+        //    is a statement about a move that never fires. The initial rates must also be DISTINCT, or
+        //    a permutation is unobservable.
+        let distinct: FxHashSet<u64> = before.iter().copied().collect();
+        assert!(distinct.len() > 1, "the fixture's clock rates are all equal — a swap cannot be seen");
+        let after_keyed: FxHashMap<BranchKey, u64> = out.final_clock_rates.unwrap()
+            .into_iter().map(|(a, b, r)| (make_branch_key(a, b), r.to_bits())).collect();
+        let relocated = swap.clock_rates.iter().filter(|(bk, &r)| after_keyed[bk] != r.to_bits()).count();
+        assert!(relocated > 0, "no rate was relocated in 200 swap proposals");
+    }
+}

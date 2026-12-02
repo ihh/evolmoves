@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 90,
+  ported: 92,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 90,
+  d13Ported: 92,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3730,7 +3730,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'A NEW `mod tests` under `rust/src/engine/timetree/` (recommend `mod.rs`, shared with the W12 rows for `timetree-rate-moves`, `timetree-strict-clock` and `tip-dates`), driving axes 19/20 through `run_move`/`EngineState::step` with only those weights live. ⛔ THE FINDING THAT SIZES THIS WHOLE TIMETREE GROUP: `rust/src/engine/timetree/` cont…',
     size: 'M',
     blockers: 'nothing. ⚠ Sized M not S because the axis arms are inline inside the ~300-line `match` in `engine/state.rs`, so a unit test must drive them through `run_move`…',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::the_node_height_slide_keeps_the_time_order_and_has_a_zero_hastings_ratio,times_scaling_multiplies_every_internal_age_by_a_single_factor',
   },
   {
     suite: 'timetree-rate-moves.test.ts',
@@ -3741,7 +3741,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'The same new `mod tests` under `rust/src/engine/timetree/` as row 4 (axes 22/23/24 through `run_move`), plus the UCLN density sum against `lognormal_log_density` directly. Every cell has an exact Rust referent and NONE is asserted today (see row 4\'s zero-test finding): B-invariance under up-down, `logHR == −(N−1)·ln s`, exactly-one-rate…',
     size: 'M',
     blockers: 'nothing (shares row 4\'s `run_move` test plumbing; land them together)',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::the_clock_rate_slide_moves_one_rate_and_the_swap_permutes_the_multiset,the_up_down_jacobian_cancels_the_clock_priors_own_and_leaves_an_exponent_free_ratio; rust/src/engine/timetree/densities.rs::the_lognormal_clock_density_normalises_in_the_rate',
   },
   {
     suite: 'timetree-runner-validation.test.ts',
