@@ -195,6 +195,16 @@ unresumable checkpoint (#69); `-m lg-c10.json --gtr` dies with a raw wasm trap i
 
 ## F. Code-quality follow-ups (no measured defect)
 
+**E-6 · ⚠ UNVERIFIED: does the native binary enforce the dated-run CALIBRATION MANDATE?**
+A parallel design agent (2026-12-02) reported that `--time-tree --clock-sd 0` *"exited 0 having
+written a plausible file from a chain that could never move"* — but its own risk note concedes it
+ran NEITHER the CLI nor cargo, so the claim is UNMEASURED and may be false (`lognormal_log_density`
+at σ=0 may already refuse).  ⛔ Recorded here as a QUESTION, not a finding.  A dated run needs at
+least one calibration source — tip dates, a node-age calibration, or an informative clock prior —
+or it is unidentifiable.
+→ FIRST STEP: measure it.  If the gap is real it is a PRODUCTION change (a new `die()` site plus a
+refusal-register row), i.e. NOT a W12 test-only increment, and belongs in W6.B.
+
 **F-1 · Option-spec field types are `&'static str`.**  Real Rust enums for `kind` / `manifestRole` /
 `command` would make a typo a compile error — the one thing a JSON blob could never offer.  Named in
 `options_spec_table.rs`'s header; deliberately NOT bundled into the authorship flip, which had to be
@@ -212,7 +222,7 @@ DRY unification is tracked as **#32**.
 gap-probability reductions in `models/mixfrag.rs` call `engine::log_pair_align_gap_prob`.  Compiles;
 arguably they belong in `engine/tests.rs`.
 
-**F-5 · A stale self-refuting header comment in `engine/submodels/cat.rs`** claims the file has no
+**F-5 · ✔ FIXED 2026-12-02.**  A stale self-refuting header comment in `engine/submodels/cat.rs` claimed the file has no
 `#[cfg(test)]` module, inside a `#[cfg(test)]` module.  Pattern 8 in miniature.
 
 **F-6 · `ancestral_onhp` is not reachable from `run_mcmc_native`** — it is settable only through the

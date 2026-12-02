@@ -648,9 +648,15 @@ pub(crate) fn cat_reassign_sweep(h: &History, rs: &mut CatResident, rng: &mut Me
 // ============================================================================
 // ★★ W12 port of `ts/__tests__/cat-informed-profile.test.ts`.
 //
-// ✔ MEASURED 2026-12-01: `submodels/cat.rs` has **no `#[cfg(test)]` module at all**, and
-// `cat_profile_informed_occupancy` has **ZERO test callers** — its only two callers are the forward
-// and reverse halves of move arm 117 in `state.rs`. No test anywhere references that move code.
+// ✔ MEASURED 2026-12-01: `cat_profile_informed_occupancy` has **ZERO test callers** — its only two
+// callers are the forward and reverse halves of move arm 117 in `state.rs`.  No test anywhere
+// references that move code.
+//
+// ⚠ CORRECTED 2026-12-02: this comment used to open "`submodels/cat.rs` has no `#[cfg(test)]`
+// module at all" — a claim it made from INSIDE one.  It was true when the module was the first in
+// the file and went stale the moment it landed.  ⇒ a measurement about a FILE does not belong in a
+// comment that is itself part of that file; the per-FUNCTION caller count above is the durable
+// half and is what is kept.  (Debt register row F-5.)
 //
 // ⛔ **THE PROPERTY THAT MAKES THE MOVE DB-EXACT IS DETERMINISM, and it is the one with no obvious
 // symptom.** The data-informed profile move proposes `π' ~ Dir(n(π))` and corrects with

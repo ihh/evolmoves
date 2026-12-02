@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 127,
+  ported: 128,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 127,
+  d13Ported: 128,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3374,7 +3374,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/timetree/densities.rs — a new `#[cfg(test)] mod seir_tests` alongside `seir_phydyn_log_density` (:2382), `seir_structured_coalescent_log_density` (:2241) and `seir_sir_substeps` (:2227). ALL THREE have ZERO cargo tests today; their only gate is the §29 engine-logsub-parity differential, which dies with TS. Port in priorit…',
     size: 'L',
     blockers: 'nothing — the subject is fully ported; this is pure assertion re-expression. XC can be deferred behind R1/R2 if the increment needs splitting.',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::at_one_deme_the_structured_core_is_the_ordinary_serial_coalescent,refining_the_sub_step_grid_converges_without_pinning_the_quadrature_rule,a_coalescence_across_disjoint_demes_without_migration_is_refused,an_infeasible_trajectory_and_a_degenerate_deme_count_are_refused',
   },
   {
     suite: 'sequence.test.ts',

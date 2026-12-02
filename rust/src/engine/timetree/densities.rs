@@ -3507,3 +3507,192 @@ mod canonical_enumeration_tests {
         assert_eq!(n, 4, "the fixture should have 4 leaves, not {n}");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/seir-phydyn.test.ts` — the SEIR structured-coalescent CORE.
+//
+// ✔ MEASURED: `seir_structured_coalescent_log_density` (:2259), `seir_phydyn_log_density` (:2400)
+// and `seir_sir_substeps` (:2245) have ZERO cargo tests; their only gate is the §29
+// `engine-logsub-parity` differential, which dies with TypeScript.
+//
+// ⛔⛔ WHAT THIS MODULE DELIBERATELY DOES NOT DO, and the reason is the interesting part.  A first
+// (parallel-drafted) version pinned a CONVERGENCE RATIO — "halving `nsub` should roughly halve the
+// residual" — as evidence of a correct LEFT-POINT quadrature.  Its own adversarial critique showed
+// that test would FAIL on a legitimate accuracy FIX: moving the interval sum from left-point to
+// MIDPOINT collapses the residual to ~1e-15, the ratio goes to 1, and the test reds with a message
+// about convergence order rather than about a bug.  ⇒ **pinning a quadrature RULE pins an
+// implementation detail as the algorithm** (the same judgement as the Hirschberg cut-position
+// non-assertion recorded earlier in this burn-down).  What is pinned instead is CAUCHY-ness: a
+// refinement sequence must CONVERGE, which every correct rule satisfies and no wrong one does.
+// ============================================================================
+#[cfg(test)]
+mod seir_structured_core_tests {
+    use super::*;
+
+    /// A 3-leaf serial tree: leaves 0,1,2 at ages 0.1/0.2/0.3; internal 3 at 0.5; root 4 at 0.9.
+    fn tree3() -> (Tree, FxHashMap<Node, f64>) {
+        let mut t = Tree::default();
+        for &(a, b) in &[(0u32, 3u32), (1, 3), (2, 4), (3, 4)] {
+            t.insert(make_branch_key(a, b));
+        }
+        let mut nt = FxHashMap::default();
+        for &(n, age) in &[(0u32, 0.1f64), (1, 0.2), (2, 0.3), (3, 0.5), (4, 0.9)] {
+            nt.insert(n, age);
+        }
+        (t, nt)
+    }
+
+    fn all_in_deme0() -> FxHashMap<Node, usize> {
+        let mut d = FxHashMap::default();
+        for n in 0..3u32 {
+            d.insert(n, 0usize);
+        }
+        d
+    }
+
+    /// **At K = 1 the structured core IS the ordinary serial coalescent: `Σ log(C(k,2)/Ne) at each
+    /// coalescence − ∫ C(k,2)/Ne dt`, assembled here INDEPENDENTLY over the merged timeline.**
+    ///
+    /// ★ With one deme there is no migration and every lineage's deme-probability is the constant
+    /// `[1]`, so the whole matrix-exponential machinery collapses and the answer has a closed form.
+    /// ⚠ The reference uses the SAME left-point interval sum the production code does — this is a
+    /// reduction anchor, NOT an independent quadrature, and the comment says so rather than
+    /// implying more.  What it pins is the EVENT BOOKKEEPING: which intervals exist, what `k` is on
+    /// each, and that a coalescence contributes `log λ` exactly once.
+    #[test]
+    fn at_one_deme_the_structured_core_is_the_ordinary_serial_coalescent() {
+        let (tree, nt) = tree3();
+        let deme = all_in_deme0();
+        let inv_ne = 0.7_f64;
+        let nsub = 4000usize;
+        let got = seir_structured_coalescent_log_density(
+            &tree, &nt, &deme, 1, |_| vec![inv_ne], &[], |_, _| true, nsub,
+        );
+        assert!(got.is_finite(), "the K=1 density is {got}");
+
+        // Independent assembly over the merged sampling+coalescence timeline.
+        let mut ev: Vec<(f64, bool)> = vec![(0.1, true), (0.2, true), (0.3, true), (0.5, false), (0.9, false)];
+        ev.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(b.1.cmp(&a.1)));
+        let (mut k_lin, mut prev, mut want) = (0usize, 0.0f64, 0.0f64);
+        for &(age, is_sample) in &ev {
+            if k_lin >= 2 {
+                let pairs = (k_lin * (k_lin - 1) / 2) as f64;
+                want -= pairs * inv_ne * (age - prev);
+            }
+            if is_sample {
+                k_lin += 1;
+            } else {
+                // ⚠ MEASURED: the coalescence term is the PAIR-SPECIFIC rate `λ = Σ_d invNe_d·p_a(d)·p_b(d)`
+                //    — at K=1 simply `invNe` — NOT `C(k,2)·invNe`.  The combinatorial factor belongs to
+                //    the INTEGRAL (the total rate over all pairs), not to the event.  ✔ My first
+                //    reference used `C(k,2)·invNe` at both and was off by exactly `ln 3`, the `C(3,2)`
+                //    at the first merge.
+                want += inv_ne.ln();
+                k_lin -= 1;
+            }
+            prev = age;
+        }
+        assert!(
+            (got - want).abs() < 1e-6,
+            "the K=1 structured density {got} is not the serial coalescent {want}"
+        );
+        // ⛔ NON-VACUITY: the reference must RESPOND to Ne, or any constant would match it.
+        let other = seir_structured_coalescent_log_density(
+            &tree, &nt, &deme, 1, |_| vec![inv_ne * 3.0], &[], |_, _| true, nsub,
+        );
+        assert!((other - got).abs() > 0.5, "tripling 1/Ne moved the density by only {}", (other - got).abs());
+    }
+
+    /// **Refining the sub-step grid CONVERGES — a CAUCHY check, deliberately NOT a convergence-ORDER
+    /// check.**
+    ///
+    /// ⛔ A ratio test ("halving the step halves the residual") would pin the quadrature RULE: a
+    /// midpoint rule — a legitimate accuracy improvement — makes the residual collapse and the ratio
+    /// go to 1, failing the test for the wrong reason.  ⇒ the assertion is that successive
+    /// refinements SHRINK and the sequence settles, which every correct rule satisfies.
+    ///
+    /// ⚠ Needs a time-VARYING `1/Ne`: at a constant `1/Ne` the interval sum is exact at every
+    /// resolution and the sequence is trivially Cauchy, so the test would pass against a quadrature
+    /// that ignored `nsub` entirely.  That precondition is asserted.
+    #[test]
+    fn refining_the_sub_step_grid_converges_without_pinning_the_quadrature_rule() {
+        let (tree, nt) = tree3();
+        let deme = all_in_deme0();
+        let varying = |age: f64| vec![0.3 + 2.0 * age * age];
+        let vals: Vec<f64> = [50usize, 200, 800, 3200]
+            .iter()
+            .map(|&n| seir_structured_coalescent_log_density(&tree, &nt, &deme, 1, &varying, &[], |_, _| true, n))
+            .collect();
+        for v in &vals {
+            assert!(v.is_finite(), "a refinement step gave {v}");
+        }
+        let d: Vec<f64> = vals.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+        // Each refinement is 4×, so a rule of ANY positive order at least halves the gap.  ⚠ Stated
+        // as "at least halves", NOT as a ratio band: a first-order rule divides by ~4 and a
+        // higher-order one by much more, and BOTH must pass.
+        assert!(d[1] < d[0] / 2.0 && d[2] < d[1] / 2.0, "successive refinements do not converge: {d:?}");
+        // ⚠ The settledness floor is DERIVED from the measurement rather than fitted to it: ✔ the
+        // finest gap here is 3.0e-4, so the bound is ~3× that — loose enough to survive a change of
+        // quadrature rule (which can only make it smaller) and tight enough that a rule whose error
+        // does not fall with `nsub` cannot pass.
+        assert!(d[2] < 1e-3, "the finest refinement still moves by {}", d[2]);
+
+        // ⛔ NON-VACUITY: `1/Ne` must genuinely VARY over the tree, or every grid is exact.
+        let (lo, hi) = (varying(0.0)[0], varying(0.9)[0]);
+        assert!(hi / lo > 2.0, "1/Ne spans only {}× over the tree — the grid is exact either way", hi / lo);
+        // ...and the COARSEST grid must differ from the finest, or `nsub` is unread.
+        assert!((vals[0] - vals[3]).abs() > 1e-6, "nsub does not change the answer at all");
+    }
+
+    /// **A coalescence between lineages in DISJOINT demes with ZERO migration is refused with
+    /// `−∞` — the structured coalescent's defining constraint.**
+    ///
+    /// ★ This is not an error path but the MODEL: two lineages cannot share an ancestor in a deme
+    /// neither of them can be in.  ⛔ Worth pinning because the alternative is not a crash but a
+    /// finite, plausible number: `λ = Σ_d invNe_d · p_a(d) · p_b(d)` is simply 0, and `ln 0` is
+    /// where the refusal comes from.
+    ///
+    /// ⚠ MEASURED NON-ASSERTION: the two internal guards (`:2343` rate-finiteness, `:2376`
+    /// λ-finiteness) are INDIVIDUALLY REDUNDANT with the function's terminal
+    /// `if !log_d.is_finite()` check — deleting either still yields `−∞` on every case here.  They
+    /// are early exits, not semantic guards, and this module pins the OUTCOME rather than claiming
+    /// to cover them.
+    #[test]
+    fn a_coalescence_across_disjoint_demes_without_migration_is_refused() {
+        let (tree, nt) = tree3();
+        let mut split = FxHashMap::default();
+        split.insert(0u32, 0usize);
+        split.insert(1u32, 1usize);
+        split.insert(2u32, 0usize);
+        let inv = |_: f64| vec![0.7f64, 0.9];
+        let no_mig = seir_structured_coalescent_log_density(&tree, &nt, &split, 2, inv, &[0.0, 0.0], |_, _| true, 800);
+        assert_eq!(no_mig, f64::NEG_INFINITY, "a deme-disjoint merge scored {no_mig} instead of −∞");
+
+        // ⛔ NON-VACUITY, two ways.  (a) WITH migration the same tree is FINITE — so the refusal is
+        //    about the deme structure, not about the fixture being broken.  (b) All-one-deme is
+        //    finite too.
+        let with_mig = seir_structured_coalescent_log_density(&tree, &nt, &split, 2, inv, &[0.8, 0.8], |_, _| true, 800);
+        assert!(with_mig.is_finite(), "even WITH migration the deme-split tree scored {with_mig}");
+        let same = seir_structured_coalescent_log_density(&tree, &nt, &all_in_deme0(), 1, |_| vec![0.7], &[], |_, _| true, 800);
+        assert!(same.is_finite(), "the one-deme control scored {same}");
+    }
+
+    /// **An INFEASIBLE interval and a degenerate `K` are refused.**
+    ///
+    /// ⚠ `feasible_at` is the SIR trajectory's own veto (prevalence below the lineage count); the
+    /// core must honour it rather than scoring a density against an impossible epidemic.
+    #[test]
+    fn an_infeasible_trajectory_and_a_degenerate_deme_count_are_refused() {
+        let (tree, nt) = tree3();
+        let deme = all_in_deme0();
+        let infeasible = seir_structured_coalescent_log_density(
+            &tree, &nt, &deme, 1, |_| vec![0.7], &[], |_, _| false, 400,
+        );
+        assert_eq!(infeasible, f64::NEG_INFINITY, "an infeasible trajectory scored {infeasible}");
+        let zero_k = seir_structured_coalescent_log_density(&tree, &nt, &deme, 0, |_| vec![0.7], &[], |_, _| true, 400);
+        assert_eq!(zero_k, f64::NEG_INFINITY, "K = 0 scored {zero_k}");
+        // ⛔ NON-VACUITY: the SAME call with the veto lifted must be finite.
+        let ok = seir_structured_coalescent_log_density(&tree, &nt, &deme, 1, |_| vec![0.7], &[], |_, _| true, 400);
+        assert!(ok.is_finite(), "the feasible control scored {ok}");
+    }
+}
