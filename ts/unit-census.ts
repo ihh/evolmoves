@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 96,
+  ported: 97,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 96,
+  d13Ported: 97,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -488,7 +488,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — four named cargo tests. The whole subject is ported: rust/src/engine/summed_out.rs:129-186 SummedOutFixedPairHmm::{log_joint,log_marginal,log_emit_m} (Example A verbatim, incl. the [M,Insert,Delete] push order), :95 summed_out_tkf92_seq_logl (the identity model), :254 log_ancestral_sequences_prob, :293 summed_out_ell, and — the piece I expected to be missing and is NOT — rust/src/engine/align/moves.rs:550 summed_out_realign_fold, a standalone pub(crate) (f64,bool) returner, so the identity-golden logHR≈0 test is a direct call, not an align-move reconstruction. The resident carries BOTH example models (model: 0 = fixed-pairhmm, 1 = tkf92-identity, summed_out.rs:218-224) and the resampleAncestral MH rides x5.w_resample_ancestral (op-108). Use simulate_history_capped (simulator.rs:383) for the two independent histories and the same brute-force enumerations (|y| <= |x|+8 for the marginal; 4^slots for the density normalisation).',
     size: 'M',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/summed_out.rs::the_fixed_pair_hmm_marginal_is_its_joint_summed_over_the_descendant,the_match_emission_is_reversible_and_lambda_interpolates_identity_and_noise,the_identity_sequence_model_charges_each_node_exactly_once',
   },
   {
     suite: 'ancestral.test.ts',

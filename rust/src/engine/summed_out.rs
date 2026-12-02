@@ -384,3 +384,179 @@ pub fn log_ancestral_seqs_prob_from_data(base: &HistoryData, full: &HistoryData,
     }
     log_ancestral_sequences_prob(&hb, &anc, q, pi, &ObsTable::default())
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/ancestral-target.test.ts` — the SUMMED-OUT-MSA target's two sequence
+// models (`withAncestralSeqs`'s `P_seq` seam).
+//
+// ✔ `summed_out.rs` has **no `#[cfg(test)]` module at all**, and the two models' entry points had zero
+// test callers.
+// ============================================================================
+#[cfg(test)]
+mod summed_out_seq_model_tests {
+    use super::*;
+
+    const PI: [f64; 4] = [0.3, 0.2, 0.25, 0.25];
+
+    /// **`log_marginal(x)` IS `log_joint(x, ·)` summed over every `y` — the model's own consistency.**
+    ///
+    /// ⛔ The marginal has a CLOSED FORM (a geometric length factor times the per-residue stationary
+    /// product) while the joint is a 2D forward DP, so the two share almost no arithmetic. If they
+    /// disagreed, `withAncestralSeqs` would score a history against one model and its reconcile density
+    /// against another — the WRONG-FACTOR class, on a target whose whole purpose is to be a drop-in
+    /// `P_seq`.
+    ///
+    /// ⚠ Verified by EXHAUSTIVE enumeration over short `y`. The sum is TRUNCATED, so the tolerance is
+    /// DERIVED rather than chosen: the test records the last included length's contribution and
+    /// requires the comparison to hold to a multiple of it. ✔ Measured — my first version used a flat
+    /// `1e-6` and failed at 9.6e-6, which was the truncation tail, not a disagreement.
+    #[test]
+    fn the_fixed_pair_hmm_marginal_is_its_joint_summed_over_the_descendant() {
+        let m = SummedOutFixedPairHmm::new(&PI);
+        // ⚠ SHORT `x` only: the enumeration is `4^|y|` and the joint ties `|y|` to `|x|`, so a
+            // length-3 `x` still carries 2.7e-4 of its mass in the length-9 shell (measured) — i.e. it
+            // would need `|y| ≳ 12`, which is 16M enumerations. The identity is a property of the
+            // MODEL, not of `|x|`, so verifying it where the sum converges is the right scope.
+            for x in [vec![0u32], vec![1, 2], vec![3, 3]] {
+            let want = m.log_marginal(&x);
+            // Σ_y exp(logJoint(x,y)) over every y up to length 7.
+            let mut acc = 0.0f64;
+            let mut last_term = 0.0f64;
+            for ly in 0..=9usize {
+                let before = acc;
+                let mut y = vec![0u32; ly];
+                loop {
+                    acc += m.log_joint(&x, &y).dexp();
+                    // odometer over the 4-letter alphabet
+                    let mut k = 0usize;
+                    while k < ly {
+                        y[k] += 1;
+                        if y[k] < 4 { break; }
+                        y[k] = 0;
+                        k += 1;
+                    }
+                    if k == ly { break; }
+                }
+                last_term = acc - before;
+            }
+            let got = acc.dln();
+            // The truncation residual, in LOG terms, is bounded by the relative size of the last
+            // included length's contribution — so that is the tolerance, scaled by 10 for the tail
+            // beyond it.
+            let tol = (10.0 * last_term / acc).max(1e-12);
+            assert!(
+                (got - want).abs() < tol,
+                "x={x:?}: Σ_y joint = {got}, closed-form marginal = {want} (tol {tol:.3e} from a last term of {last_term:.3e})"
+            );
+            // ⛔ NON-VACUITY on the TRUNCATION: the sum must have CONVERGED, or the derived tolerance
+            //    is large enough to hide a real disagreement.
+            assert!(last_term / acc < 1e-4, "x={x:?}: the length-9 shell still carries {:.3e} of the mass", last_term / acc);
+        }
+        // ⛔ NON-VACUITY: the marginal must genuinely VARY with `x`, or the identity is about a constant.
+        let a = m.log_marginal(&[0]);
+        let b = m.log_marginal(&[0, 3, 1]);
+        assert!((a - b).abs() > 1e-3, "the marginal does not depend on x");
+    }
+
+    /// **The match emission is SYMMETRIC in the stationary measure, and λ interpolates identity ↔ noise.**
+    ///
+    /// ⛔ `π_a·E(a→b) == π_b·E(b→a)` is reversibility, and it is what makes the pair HMM usable in
+    /// either direction — the summed-out target peels it on branches whose orientation the history
+    /// chooses. ⚠ At `λ = 0` the emission is the IDENTITY (`−∞` off-diagonal) and at `λ = 1` it is pure
+    /// stationary noise; the shipped 0.4 sits strictly between, which is what the interpolation
+    /// assertion pins.
+    #[test]
+    fn the_match_emission_is_reversible_and_lambda_interpolates_identity_and_noise() {
+        let m = SummedOutFixedPairHmm::new(&PI);
+        for a in 0..4 {
+            for b in 0..4 {
+                let l = m.log_emit_m(a, b);
+                let r = m.log_emit_m(b, a);
+                assert!((l - r).abs() < 1e-12, "not symmetric at ({a},{b}): {l} vs {r}");
+                assert!(l.is_finite() && l < 0.0, "emission ({a},{b}) = {l}");
+            }
+        }
+        // The diagonal must DOMINATE: a match to the same residue is more likely than to another.
+        for a in 0..4 {
+            for b in 0..4 {
+                if a != b {
+                    assert!(m.log_emit_m(a, a) > m.log_emit_m(a, b), "diag ({a},{a}) does not dominate ({a},{b})");
+                }
+            }
+        }
+        // Each row sums (over b, in probability) to π_a — the emission is a joint, not a conditional.
+        for a in 0..4 {
+            let s: f64 = (0..4).map(|b| m.log_emit_m(a, b).dexp()).sum();
+            assert!((s - PI[a]).abs() < 1e-12, "row {a} sums to {s}, expected π_{a} = {}", PI[a]);
+        }
+    }
+
+    /// **THE `(deg − 1)` COMPENSATION, pinned by DECOMPOSING a star into its edges.**
+    ///
+    /// ⛔ The identity model is a per-branch PAIRWISE product, so every node's own sequence prior is
+    /// charged once per INCIDENT branch. The `(deg − 1)` subtraction is what removes the surplus — and
+    /// it is the part a reader would most easily drop, because the result stays finite, stays negative
+    /// and stays monotone in the data.
+    ///
+    /// ★ The reference is the DECOMPOSITION, not a magic number: a 2-node sub-history has both
+    /// endpoints at degree 1, so the `deg <= 1` guard skips them and NO compensation is charged. Hence
+    ///     `f(star) == Σ_b f(edge_b) − (deg_root − 1)·(rootLengthLogProb + Σ_i log π_i)`
+    /// exactly, with every term computed by the function itself on a smaller input.
+    ///
+    /// ⚠⚠ ✔ MEASURED, and worth recording: `summed_out_tkf92_seq_logl` is NOT
+    /// `engine_log_sub + log_indel_history` — they differ by 4.2e-3 on this fixture. That is correct,
+    /// not a defect: TKF92 is not Chapman-Kolmogorov, so a per-branch pairwise product is an
+    /// APPROXIMATION to the tree likelihood rather than equal to it. A test that assumed the equality
+    /// would have been pinning a falsehood.
+    #[test]
+    fn the_identity_sequence_model_charges_each_node_exactly_once() {
+        let pi = PI.to_vec();
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+        let (lambda, mu, r) = (0.05f64, 0.06f64, 0.4f64);
+        let ung: Vec<[usize; 2]> = (0..3).map(|i| [i, i]).collect();
+        let leaf_seqs: Vec<Vec<u32>> = vec![vec![0, 1, 2], vec![0, 1, 3], vec![1, 1, 2]];
+        let root_seq: Vec<u32> = vec![0, 1, 2];
+        let bl = [0.3f64, 0.5, 0.7];
+
+        let star = History::from_data(&HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, bl[0]), (1, 3, bl[1]), (2, 3, bl[2])],
+            seq_len: vec![(0, 3), (1, 3), (2, 3), (3, 3)],
+            seqs: vec![(0, leaf_seqs[0].clone()), (1, leaf_seqs[1].clone()), (2, leaf_seqs[2].clone()), (3, root_seq.clone())],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 3, pairs: ung.clone() },
+            ],
+        });
+        let whole = summed_out_tkf92_seq_logl(&star, &q, &pi, lambda, mu, r);
+        assert!(whole.is_finite() && whole < 0.0, "the identity model scored {whole}");
+
+        // Each branch as its OWN two-node history — degree 1 at both ends ⇒ no compensation.
+        let mut edge_sum = 0.0f64;
+        for (i, seq) in leaf_seqs.iter().enumerate() {
+            let e = History::from_data(&HistoryData {
+                edges: vec![[0, 1]],
+                branch_length: vec![(0, 1, bl[i])],
+                seq_len: vec![(0, 3), (1, 3)],
+                seqs: vec![(0, seq.clone()), (1, root_seq.clone())],
+                pairwise: vec![PairwiseData { lo: 0, hi: 1, pairs: ung.clone() }],
+            });
+            edge_sum += summed_out_tkf92_seq_logl(&e, &q, &pi, lambda, mu, r);
+        }
+
+        let log_pi: Vec<f64> = pi.iter().map(|p| p.dln()).collect();
+        let comp: f64 = root_seq.iter().map(|&c| log_pi[c as usize]).sum::<f64>()
+            + tkf92_root_length_log_prob(root_seq.len(), lambda, mu, r, 1.0);
+        let want = edge_sum - 2.0 * comp; // deg_root − 1 == 2
+        assert!(
+            (whole - want).abs() < 1e-9,
+            "star {whole} != Σ edges {edge_sum} − 2·comp {comp} = {want}"
+        );
+
+        // ⛔ NON-VACUITY: the compensation must be a LARGE correction, or the identity would hold for
+        //    an uninteresting reason and a ±1 in the count would be a rounding detail.
+        assert!(comp.abs() > 1.0, "the per-node compensation is only {comp}");
+    }
+}
