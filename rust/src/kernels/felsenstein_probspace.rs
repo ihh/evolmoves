@@ -990,6 +990,137 @@ mod tests {
         }
     }
 
+    /// A genuinely REVERSIBLE 7-node fixture: one GTR generator `Q` reversible w.r.t. `π`, with each
+    /// branch matrix `exp(Q·t)` at a DISTINCT `t`.
+    ///
+    /// ⛔⛔ This exists because `balanced_params` CANNOT carry the identity below, and that is the
+    /// increment's finding.  Its `rand_log_branch` rows are random row-stochastic matrices and its
+    /// `rand_log_pi` an unrelated random simplex, so detailed balance does not hold — ✔ MEASURED, on
+    /// that fixture the root-invariance identity is satisfied at the two nodes whose PARENT IS THE
+    /// ROOT and nowhere else (π is only in the right place there).  A reader who assumed "any valid
+    /// Felsenstein fixture" would have concluded the engine's outside pass was wrong.
+    fn reversible_params(a: usize) -> FelsensteinParams {
+        // π: a deliberately NON-uniform simplex (a flat π makes the π-placement unobservable).
+        let raw: Vec<f64> = (0..a).map(|i| 1.0 + (i as f64) * 0.37 + ((i * 7) % 5) as f64 * 0.11).collect();
+        let z: f64 = raw.iter().sum();
+        let pi: Vec<f64> = raw.iter().map(|v| v / z).collect();
+        // Exchangeabilities: the a(a−1)/2 upper triangle, all positive and non-constant.
+        let exch: Vec<f64> = (0..(a * (a - 1) / 2)).map(|k| 0.4 + ((k * 13) % 7) as f64 * 0.23).collect();
+        let q_flat = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+        let q = nalgebra::DMatrix::from_row_slice(a, a, &q_flat);
+        let rev = crate::numerics::matexp::ReversibleExp::new(&q, &pi);
+        let ts = [0.11_f64, 0.27, 0.43, 0.19, 0.33, 0.61];
+        let mut lbm = vec![vec![]; 7];
+        for (c, &t) in ts.iter().enumerate() {
+            let m = rev.log_exp_at(t);
+            let mut flat = vec![0.0f64; a * a];
+            for i in 0..a {
+                for j in 0..a {
+                    flat[i * a + j] = m[(i, j)];
+                }
+            }
+            lbm[c] = flat;
+        }
+        FelsensteinParams {
+            alphabet_size: a,
+            block_size: a,
+            postorder: vec![0, 1, 4, 2, 3, 5, 6],
+            children_of: vec![vec![], vec![], vec![], vec![], vec![0, 1], vec![2, 3], vec![4, 5]],
+            log_branch_matrix_per_child: lbm,
+            log_pi: pi.iter().map(|p| p.ln()).collect(),
+            n_nodes: 7,
+            obs_to_aug_offsets: vec![],
+            obs_to_aug_flat: vec![],
+        }
+    }
+
+    /// ★★ W12 port of `ts/__tests__/felsenstein-marginals.test.ts` — the ROOT-INVARIANCE readout
+    /// identity, which CLOSES A STATED DEPENDENCY ON AN ORACLE THE PROGRAMME IS DELETING.
+    ///
+    /// ⛔ The sibling test's own doc comment says: *"The AUTHORITATIVE outside-pass gate is the TS↔Rust
+    /// bit-parity test … so it is pinned against the validated TS sweep, NOT a textbook inside-outside
+    /// identity."*  ⇒ after the retirement the outside pass would have NO oracle: what the sibling
+    /// asserts is that the messages are finite and non-degenerate, which says nothing about what the
+    /// outside pass is FOR.
+    ///
+    /// ★ The surviving spec claim, asserted here at EVERY non-root node:
+    ///
+    /// ```text
+    /// logSumExp_s [ logπ_s + childUp_v[s] + restAtP_v[s] ] == ColumnLogProb
+    /// ```
+    ///
+    /// — rooting a REVERSIBLE tree at any node gives the same likelihood.  A textbook identity,
+    /// independent of this implementation, so it survives TypeScript: exactly what a replacement
+    /// oracle needs.
+    ///
+    /// ⚠ The combine is at the EDGE, not the node: `restAtP_v` lives in the PARENT's state space (it
+    /// is "everything except v's subtree, read AT p"), so v's inside must first be pulled UP through
+    /// the p→v branch.  ✔ My first version combined `logπ + down[v] + rest[v]` — the TS convention,
+    /// where `aOut` has ALREADY been pulled through — and it was wrong by 1.8 nats at the first leaf.
+    /// The two implementations expose DIFFERENT points of the same sweep.
+    #[test]
+    fn the_node_marginals_read_the_same_column_likelihood_at_every_present_node() {
+        for &a in &[4usize, 20usize] {
+            let params = reversible_params(a);
+            let branch = ProbspaceBranchMatrices::from_params(&params);
+            let residues: Vec<(Node, u8)> = vec![
+                (0, (1 % a) as u8),
+                (1, (3 % a) as u8),
+                (2, (7 % a) as u8),
+                (3, (2 % a) as u8),
+            ];
+            let nodes: Vec<Node> = vec![0, 1, 4, 2, 3, 5, 6];
+            let root: Node = 6;
+
+            // The reference, from the INDEPENDENT single-pass pruner.
+            let mut ps = FelsensteinProbspaceScratch::new(params.n_nodes, a);
+            let reference = column_log_prob_probspace(&params, &branch, &nodes, &residues, root, &mut ps);
+            assert!(reference.is_finite(), "the reference column likelihood is {reference} (A={a})");
+
+            let mut scratch = FelsensteinUpDownScratch::new(params.n_nodes, a);
+            let mut down = vec![0.0f64; params.n_nodes * a];
+            let mut rest = vec![0.0f64; params.n_nodes * a];
+            updown_column_probspace_into(
+                &params, &branch, &nodes, &residues, root, &mut scratch, &mut down, &mut rest, None,
+            );
+
+            let (mut leaves, mut internals) = (0usize, 0usize);
+            for &v in &nodes {
+                if v == root {
+                    continue;
+                }
+                let b = (v as usize) * a;
+                let up = crate::engine::pull_up_log(
+                    &params.log_branch_matrix_per_child[v as usize], &down[b..b + a], a,
+                );
+                let gamma: Vec<f64> = (0..a).map(|i| params.log_pi[i] + up[i] + rest[b + i]).collect();
+                let got = log_sum_exp(&gamma);
+                assert!(
+                    (got - reference).abs() < 1e-9,
+                    "the edge into node {v} (A={a}) reads {got}, the root reads {reference} — the \
+                     tree is not root-invariant, so the outside message is wrong on that edge"
+                );
+                if params.children_of[v as usize].is_empty() { leaves += 1 } else { internals += 1 }
+            }
+            // ⛔ NON-VACUITY, split by node KIND: the identity must be exercised at internal nodes,
+            //    where the outside message carries a genuine sibling product, not only at leaves.
+            assert!(leaves >= 4, "only {leaves} leaves checked (A={a})");
+            assert!(internals >= 2, "only {internals} non-root internal nodes — the outside pass is barely exercised");
+
+            // ⛔ The fixture must really be reversible, or the identity above is not the one claimed.
+            for &c in &[0usize, 4usize] {
+                let m = &params.log_branch_matrix_per_child[c];
+                for i in 0..a {
+                    for j in 0..a {
+                        let lhs = params.log_pi[i] + m[i * a + j];
+                        let rhs = params.log_pi[j] + m[j * a + i];
+                        assert!((lhs - rhs).abs() < 1e-9, "branch {c} is not reversible at ({i},{j})");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn probspace_whole_msa_matches_sum() {
         let a = 20;

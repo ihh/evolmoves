@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 109,
+  ported: 110,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 109,
+  d13Ported: 110,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1542,7 +1542,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/felsenstein_probspace.rs `mod tests` (W12-3) — ADD the root-invariance readout identity to `updown_inside_matches_profile_and_outside_finite`, or as its sibling. ★ THE FINDING, read straight out of the Rust test\'s own doc comment (felsenstein_probspace.rs:938-943): "The AUTHORITATIVE outside-pass gate is the TS↔Rust bit-parity test (`carried-clv` / `reattach-wholetree-peel` … so it is pinned against the validated TS sweep, NOT a textbook inside-outside identity)." That is a stated dependency on an oracle the programme is deleting. The existing Rust test asserts only (1) inside parity — `down_log[root]` == the standalone probspace profile — and (2) that the outside messages are finite and non-degenerate; it does not assert what the outside pass is FOR. This suite carries exactly the surviving spec claim: `logSumExp_i γ_v[i] == ColumnLogProb` at EVERY present node (reversible-Q root invariance) and `Σ_col == computeLogSub`. ⚠ Worth recording: `computeColumnNodeMarginals` has NO production consumer — it is the NN-kernel Rung-0 (R²=1) anchor — so the PORT TARGET is the shared primitive `updown_column_probspace_into:447`, not the wrapper. Port the ASSERTION, not the module',
     size: 'S',
     blockers: 'nothing — it needs only a reversible-Q fixture and the existing FelsensteinUpDownScratch, both of which the neighbouring test already builds',
-    ported: 'no',
+    ported: 'rust/src/kernels/felsenstein_probspace.rs::the_node_marginals_read_the_same_column_likelihood_at_every_present_node',
   },
   {
     suite: 'felsenstein-order-invariance.test.ts',
