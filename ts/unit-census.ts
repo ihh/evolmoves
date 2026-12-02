@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 89,
+  ported: 90,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 89,
+  d13Ported: 90,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3408,7 +3408,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/topology/attach.rs — a new `#[cfg(test)] mod tests` next to `propose_attachment_point_distance` (:369) and `distance_attach_log_hr` (:409); both have ZERO cargo tests, as does `bfs_node_depths` (timetree/densities.rs:1627) and `slide_node_move` (topology/moves.rs:1189). Highest-value cells first: (1) the uniform-corner RE…',
     size: 'M',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/topology/attach.rs::the_slide_weight_is_a_geometric_decay_inside_the_reach_and_zero_outside,at_a_flat_decay_the_hastings_term_is_the_log_ratio_of_candidate_counts,a_missing_reverse_pendant_or_a_dead_normaliser_rejects_rather_than_panicking',
   },
   {
     suite: 'smide-local-envelope-parity.test.ts',

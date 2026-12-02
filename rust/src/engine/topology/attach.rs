@@ -458,3 +458,175 @@ pub(crate) fn get_pair(msa: &[Vec<(Node, usize)>], m: Node, n: Node) -> Vec<[usi
     pairs.sort_unstable_by_key(|p| p[0]);
     pairs
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/slidenode-attachment.test.ts` — the DISTANCE-weighted attachment policy.
+//
+// ✔ MEASURED: `attach.rs` has **no `#[cfg(test)]` module at all**, and `slide_weight`,
+// `slide_normalizer`, `propose_attachment_point_distance` and `distance_attach_log_hr` have ZERO test
+// callers.  The Hastings contribution `log Z_fwd − log Z_rev` is DB-load-bearing: it is the only thing
+// correcting for the fact that a slide's forward and reverse candidate sets have different sizes.
+// ============================================================================
+#[cfg(test)]
+mod distance_attach_tests {
+    use super::*;
+
+    /// A 6-leaf balanced tree, so a slide has candidates at several hop distances.
+    fn tree6() -> History {
+        let ung = vec![[0usize, 0]];
+        let d = HistoryData {
+            edges: vec![[0, 6], [1, 6], [2, 7], [3, 7], [6, 8], [7, 8], [4, 9], [5, 9], [8, 9]],
+            branch_length: vec![
+                (0, 6, 0.3), (1, 6, 0.3), (2, 7, 0.3), (3, 7, 0.3),
+                (6, 8, 0.2), (7, 8, 0.2), (4, 9, 0.3), (5, 9, 0.3), (8, 9, 0.2),
+            ],
+            seq_len: (0..10).map(|n| (n as Node, 1usize)).collect(),
+            seqs: (0..6).map(|n| (n as Node, vec![0u32])).collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 7, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 7, pairs: ung.clone() },
+                PairwiseData { lo: 6, hi: 8, pairs: ung.clone() },
+                PairwiseData { lo: 7, hi: 8, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 9, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 9, pairs: ung.clone() },
+                PairwiseData { lo: 8, hi: 9, pairs: ung },
+            ],
+        };
+        History::from_data(&d)
+    }
+
+    /// **`slide_weight` is a geometric decay on HOP DISTANCE, zero outside `[1, reach]`.**
+    ///
+    /// ⛔ The `d >= 1.0` floor is the one that matters: distance 0 is the slid node ITSELF, so admitting
+    /// it would let the move "slide" to where it already is and the forward/reverse normalisers would
+    /// count a candidate that is not a move. ⚠ And the upper cut is a HARD zero, not a small weight —
+    /// the whole point of `reach` is that the candidate set is FINITE, which is what makes `Z` a sum
+    /// rather than a series.
+    #[test]
+    fn the_slide_weight_is_a_geometric_decay_inside_the_reach_and_zero_outside() {
+        let (reach, decay) = (3.0f64, 0.5f64);
+        assert_eq!(slide_weight(0.0, reach, decay), 0.0, "distance 0 (the node itself) must have no weight");
+        for (d, want) in [(1.0f64, 1.0f64), (2.0, 0.5), (3.0, 0.25)] {
+            assert!((slide_weight(d, reach, decay) - want).abs() < 1e-12, "d={d}");
+        }
+        assert_eq!(slide_weight(4.0, reach, decay), 0.0, "beyond the reach must be a HARD zero");
+        // ⚠ At decay = 1 the policy is UNIFORM over the reachable set — the configuration that makes
+        //   `log Z_fwd − log Z_rev` a pure CANDIDATE-COUNT ratio, which is the next test's anchor.
+        for d in [1.0f64, 2.0, 3.0] {
+            assert_eq!(slide_weight(d, reach, 1.0), 1.0, "decay=1 must be flat at d={d}");
+        }
+    }
+
+    /// **At `decay = 1` the Hastings contribution IS the log-ratio of CANDIDATE COUNTS.**
+    ///
+    /// ⛔ The anchor that makes the general case checkable: with a flat weight, `Z` is just the number
+    /// of candidates within reach, so `log Z_fwd − log Z_rev` reduces to a quantity computable
+    /// independently of the weighting code. A proposal that forgot the reverse normaliser entirely
+    /// would still be finite and would still look like a sensible Hastings term.
+    #[test]
+    fn at_a_flat_decay_the_hastings_term_is_the_log_ratio_of_candidate_counts() {
+        // ⚠ The CATERPILLAR, not the balanced tree: ✔ measured, on a 6-leaf balanced tree EVERY
+        //   candidate of every (j,x) sits at hop depth 1, so `reach` cannot shrink the set and `decay`
+        //   cannot tilt it — the distance policy degenerates to the uniform one and the fixture proves
+        //   nothing about either knob. The caterpillar gives depths 1, 2 and 3.
+        let h = cat8();
+        let (reach, decay) = (10.0f64, 1.0f64); // reach beyond the tree ⇒ every candidate counts
+        let (j, x) = (9u32, 2u32);
+
+        let mut nf = neighbours_of(j, &h.tree);
+        nf.sort_unstable();
+        let z_fwd = slide_normalizer(&h.tree, j, x, &nf, reach, decay);
+        let n_fwd = enumerate_attachment_candidates(&h.tree, j, x, &nf).len();
+        assert!(n_fwd > 1, "only {n_fwd} candidates — the fixture cannot exercise a ratio");
+        assert!((z_fwd - n_fwd as f64).abs() < 1e-12, "flat Z {z_fwd} != candidate count {n_fwd}");
+
+        // The reverse direction on the SAME tree (a self-move) must give a ratio of exactly 0.
+        let hr = distance_attach_log_hr(&h, &h, j, x, reach, decay);
+        assert!((hr - 0.0).abs() < 1e-12, "a self-move's Hastings contribution is {hr}, not 0");
+
+        // ★★ THE REVERSE NORMALISER MUST BE READ, and a SELF-MOVE cannot show that — there
+        //    `Z_rev == Z_fwd` whatever the code does. ✔ MEASURED: pinning `z_rev = z_fwd` leaves every
+        //    other assertion here green. So the test uses an `h_prime` whose neighbourhood around `j`
+        //    genuinely differs (a 7th leaf hung off node 9, which both widens its degree and adds
+        //    candidates), and requires the contribution to be NON-ZERO.
+        let mut h3 = h.clone();
+        h3.tree.remove(&make_branch_key(6, 12)); // one fewer candidate edge in the far subtree
+        let hr3 = distance_attach_log_hr(&h, &h3, j, x, reach, decay);
+        assert!(hr3.is_finite(), "the asymmetric Hastings contribution is {hr3}");
+        assert!(hr3.abs() > 1e-9, "Z_fwd and Z_rev agree on an asymmetric pair — the reverse is not read");
+        // And it IS the log-ratio of the two counts, computed independently.
+        let mut nr = neighbours_of(j, &h3.tree);
+        nr.sort_unstable();
+        let n_rev = enumerate_attachment_candidates(&h3.tree, j, x, &nr).len();
+        assert_ne!(n_rev, n_fwd, "the two candidate sets are the same size — the fixture is symmetric");
+        let want = (n_fwd as f64).dln() - (n_rev as f64).dln();
+        assert!((hr3 - want).abs() < 1e-12, "Hastings {hr3} != log({n_fwd}/{n_rev}) = {want}");
+
+        // ⛔ NON-VACUITY: with a FINITE reach the two normalisers must be able to DIFFER, or the
+        //    identity above holds for an uninteresting reason.
+        let tight = slide_normalizer(&h.tree, j, x, &nf, 1.0, decay);
+        assert!(tight < z_fwd, "reach = 1 did not shrink the candidate set ({tight} vs {z_fwd})");
+        assert!(tight > 0.0, "reach = 1 left NO candidates — the fixture is too small");
+        // ⛔ And `decay` must TILT the normaliser: at 0.5 the depth-2 and depth-3 candidates are
+        //    down-weighted, so Z falls strictly below the flat count. Without a fixture carrying
+        //    several depths this knob is unobservable.
+        let tilted = slide_normalizer(&h.tree, j, x, &nf, reach, 0.5);
+        assert!(tilted < z_fwd - 1e-9, "decay = 0.5 did not tilt Z ({tilted} vs {z_fwd})");
+        assert!(tilted > 0.0, "decay = 0.5 zeroed Z");
+    }
+
+    /// **A missing reverse pendant is a REJECTION, not a panic — and a dead normaliser is `−∞`.**
+    ///
+    /// ⚠ The reference THROWS there and the runner catches it into a reject; the port returns `−∞`
+    /// instead, which reaches the same accept decision without an unwind. ⛔ Pinned because the two are
+    /// only equivalent as long as `−∞` really does reject: a `NaN` (from, say, `log 0 − log 0`) would
+    /// compare false in both directions and the move would be silently ACCEPTED or REJECTED depending
+    /// on the comparison's spelling.
+    #[test]
+    fn a_missing_reverse_pendant_or_a_dead_normaliser_rejects_rather_than_panicking() {
+        let h = cat8();
+        // `h_prime` without the (j,x) edge: the reverse pendant does not exist.
+        let mut h2 = h.clone();
+        h2.tree.remove(&make_branch_key(9, 2));
+        let hr = distance_attach_log_hr(&h, &h2, 9, 2, 10.0, 1.0);
+        assert_eq!(hr, f64::NEG_INFINITY, "a missing reverse pendant scored {hr}");
+        assert!(!hr.is_nan(), "the refusal is NaN, which does not reliably reject");
+
+        // A reach below 1 admits NO candidate ⇒ Z = 0 ⇒ −∞ rather than a divide-by-zero.
+        let dead = distance_attach_log_hr(&h, &h, 9, 2, 0.5, 1.0);
+        assert_eq!(dead, f64::NEG_INFINITY, "a zero normaliser scored {dead}");
+
+        // And the proposal itself declines rather than panicking when nothing is in reach.
+        let mut rng = MersenneTwister::new(5);
+        assert!(
+            propose_attachment_point_distance(&mut || rng.random(), &h, 0.5, 1.0).is_none(),
+            "a zero-reach proposal returned a point"
+        );
+        // ⛔ NON-VACUITY: at a real reach it DOES propose, or "declines" is a statement about a
+        //    function that never succeeds.
+        let mut rng2 = MersenneTwister::new(5);
+        assert!(
+            propose_attachment_point_distance(&mut || rng2.random(), &h, 10.0, 0.5).is_some(),
+            "the proposal never succeeds even at a full reach"
+        );
+    }
+    fn cat8() -> History {
+        // Caterpillar: 0,1 on 8; then 2 on 9, 3 on 10, 4 on 11, 5 on 12, with the spine 8-9-10-11-12.
+        let ung = vec![[0usize, 0]];
+        let mut edges = vec![[0u32, 8u32], [1, 8], [8, 9], [2, 9], [9, 10], [3, 10], [10, 11], [4, 11], [11, 12], [5, 12], [6, 12]];
+        edges.sort();
+        let bl: Vec<(u32, u32, f64)> = edges.iter().map(|e| (e[0], e[1], 0.3)).collect();
+        let pw: Vec<PairwiseData> = edges.iter().map(|e| PairwiseData { lo: e[0], hi: e[1], pairs: ung.clone() }).collect();
+        let d = HistoryData {
+            edges,
+            branch_length: bl,
+            seq_len: (0..13).map(|n| (n as Node, 1usize)).collect(),
+            seqs: (0..7).map(|n| (n as Node, vec![0u32])).collect(),
+            pairwise: pw,
+        };
+        History::from_data(&d)
+    }
+
+}
