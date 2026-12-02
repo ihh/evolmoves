@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 130,
+  ported: 131,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 130,
+  d13Ported: 131,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2943,7 +2943,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. (a) PORT the load-bearing half to cargo tests in rust/src/engine/target.rs: the two-independent-halves additivity (`engine_likelihood = SubFactor::log_sub + IndelFactor::log_indel + trait`, target.rs:61 / :244) re-expressed with `IndelFactor::ConstantZero` as the genuine constant indel override and a `final_target_sub` dense swap…',
     size: 'M',
     blockers: 'nothing for (a). ⚠ For a FULL port of the seam: rust/src/engine/run.rs:277 `final_target_sub: Option<(Vec<f64>, Vec<f64>)>` is substitution-ONLY, so #157\'s in…',
-    ported: 'no',
+    ported: 'rust/src/engine/target.rs::the_composed_likelihood_is_the_three_factor_sum_in_fold_order,an_absent_trait_and_a_constant_zero_indel_owner_are_exact,the_substitution_and_indel_factors_are_orthogonal',
   },
   {
     suite: 'plugin-descriptors-dump-parity.test.ts',

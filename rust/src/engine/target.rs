@@ -976,3 +976,184 @@ mod pendant_multiplier_tests {
         assert!((var_log - 0.25).abs() < 0.03, "var log {var_log} != σ² = 0.25");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/pluggable-target.test.ts` — the ADDITIVITY of `engine_likelihood`.
+//
+// The TS suite builds targets whose factors return KNOWN CONSTANTS, precisely so the composition is
+// checkable without the Felsenstein path.  Rust has no `makeTargetLogLikelihood`; the composition it
+// asserts lives in `engine_likelihood`, and `IndelFactor::ConstantZero` is a genuine constant indel
+// override that re-expresses the suite's "indel factor replaced by a constant" case exactly.
+//
+// ✔ GREPPED FIRST.  `engine_likelihood` has ONE test caller repo-wide
+// (`engine/tests.rs tkfdp_and_mixfrag_own_separate_factors_and_compose_orthogonally`), which pins a
+// TWO-term split at 1e-12 with `trait_model = None` — so it cannot see the trait term and its
+// tolerance structurally cannot see a re-association.
+//
+// ⚠ TWO SIBLING MODULES EXIST AND THIS ONE DOES NOT REPEAT THEM.  `electric_monk_indel_tests` (this
+// file) drives the two FACTORS and adds them by hand, never calling `engine_likelihood`;
+// `topology/regraft.rs mod weight_assembly_tests` makes the three-term claim for the reattach WEIGHT
+// (`history_weight_target`), a different function on a different path.  ⇒ what is new here is the
+// claim at `engine_likelihood` ITSELF — the accept path's `cur_ll`/`new_ll` for every move — and the
+// FOLD ORDER pinned BITWISE.
+//
+// ⛔ DECLARED NON-PORT: the TS block "a target overriding NEITHER factor is rejected at
+// construction" has NO Rust subject.  `SubFactor`/`IndelFactor` are CLOSED enums; "overrides
+// neither" is the default variant pair (`Folded` + `Rates`), i.e. the base model, not an error
+// state.  There is nothing to refuse, so no refusal is invented.
+//
+// ⛔ AND A CROSS-SITE EQUALITY IS DELIBERATELY *NOT* ASSERTED.  ✔ MEASURED: `history_weight_target`
+// takes no `SubFactor` at all — only a `TargetSpace` — so for any per-column / per-branch owner
+// (Cat, SiteOmega, BranchOmega, MutSelSites, Partition, CMixture, SiteNu, TkfDp, BranchSiteOmega)
+// the weight's substitution term is the SPACE's generator, not the owner's factor.  Whether that is
+// a defect or the intended decoupling is an OPEN QUESTION (port-debt register row A-6), and a test
+// asserting equality would silently pick a side.
+// ============================================================================
+#[cfg(test)]
+mod engine_likelihood_additivity_tests {
+    use super::*;
+
+    /// Three leaves under one internal node, UNEQUAL branch lengths, and a GAP (leaf 1 skips column 2).
+    ///
+    /// ⛔ The gap is load-bearing: it is what makes `log_indel` SUBSTANTIAL.  On an ungapped
+    /// alignment the indel half sits near the no-indel value, and "the override removes the indel
+    /// term" becomes a statement about ~0.
+    fn gapped_triple() -> History {
+        History::from_data(&HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.55), (2, 3, 0.8)],
+            seq_len: vec![(0, 4), (1, 3), (2, 4), (3, 4)],
+            seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![0, 2, 3]), (2, vec![1, 1, 2, 0])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: vec![[0, 0], [1, 1], [2, 2], [3, 3]] },
+                PairwiseData { lo: 1, hi: 3, pairs: vec![[0, 0], [1, 1], [2, 3]] },
+                PairwiseData { lo: 2, hi: 3, pairs: vec![[0, 0], [1, 1], [2, 2], [3, 3]] },
+            ],
+        })
+    }
+
+    fn dna() -> (Vec<f64>, Vec<f64>) {
+        let pi = vec![0.4, 0.3, 0.2, 0.1];
+        let exch = vec![1.0, 2.6, 0.8, 1.3, 0.9, 1.7];
+        (crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true), pi)
+    }
+
+    /// **`engine_likelihood` is the sum of its three factors, in THAT ORDER, BITWISE.**
+    ///
+    /// ★ The order is pinned, not just the value.  f64 `+` is not associative, so
+    /// `(sub + indel) + trait` and `sub + (indel + trait)` are different numbers; the first is what
+    /// the reference folds and what every accept decision has been scored against.  ⛔ A tolerance
+    /// comparison — which is what the single existing caller uses — structurally cannot see a
+    /// re-association, and a re-association silently re-baselines every chain.
+    #[test]
+    fn the_composed_likelihood_is_the_three_factor_sum_in_fold_order() {
+        let h = gapped_triple();
+        let (q, pi) = dna();
+        let table = ObsTable::default();
+        let sub = SubFactor::Folded { q: &q, pi: &pi, mix: MixtureCfg::trivial() };
+        let indel = IndelFactor::Rates { lambda: 0.05, mu: 0.06, r: 0.4, temp_indel: 1.0 };
+        let tm = parse_trait(r#"{"d":3,"freq":[0.5,0.3,0.2],"rate":1.3,"leaf_trait":[[0,0],[1,1],[2,2]]}"#)
+            .expect("the trait payload is non-empty");
+
+        let (s, i, t) = (sub.log_sub(&h, &table), indel.log_indel(&h), trait_log_likelihood(&h, &tm));
+        assert!(s.is_finite() && i.is_finite() && t.is_finite(), "{s} / {i} / {t}");
+        // ⛔ NON-VACUITY: all three must be SUBSTANTIAL, or the sum is dominated by one term and a
+        //    dropped factor would be invisible.
+        for (name, v) in [("sub", s), ("indel", i), ("trait", t)] {
+            assert!(v < -0.5, "the {name} term is {v} — too small to see if it were dropped");
+        }
+
+        let got = engine_likelihood(&h, &sub, &indel, &table, Some(&tm));
+        assert_eq!(got.to_bits(), ((s + i) + t).to_bits(), "the composed target is not `(sub + indel) + trait`");
+        // ⚠⚠ A MEASURED NON-ASSERTION, and the honest limit of this test.  The OTHER association
+        //    `sub + (indel + trait)` is BITWISE EQUAL on this fixture — the three terms are of
+        //    similar magnitude, so the two groupings round identically.  ✔ So the test SWEEPS 40
+        //    trait rates over four decades, requires at least one to separate them, and
+        //    the test asserts the engine's grouping ONLY at those rates, so the fold-order claim is
+        //    exercised rather than asserted vacuously.
+        let mut separated = 0usize;
+        for k in 0..40usize {
+            let mut tm2 = tm.clone();
+            tm2.rate = 0.01 * 1.3f64.powi(k as i32);
+            let t2 = trait_log_likelihood(&h, &tm2);
+            if !t2.is_finite() {
+                continue;
+            }
+            if ((s + i) + t2).to_bits() != (s + (i + t2)).to_bits() {
+                separated += 1;
+                // Where the groupings DO differ, the engine must use the reference's one.
+                let g = engine_likelihood(&h, &sub, &indel, &table, Some(&tm2));
+                assert_eq!(
+                    g.to_bits(), ((s + i) + t2).to_bits(),
+                    "at trait rate {} the engine folds `sub + (indel + trait)`, not `(sub + indel) + trait`",
+                    tm2.rate
+                );
+            }
+        }
+        assert!(
+            separated > 0,
+            "no trait rate in four decades separated the two associations — the fold-order claim is \
+             untestable on this fixture and would need a different one"
+        );
+    }
+
+    /// **A `None` trait model contributes EXACTLY `+0.0`, and a `ConstantZero` indel owner EXACTLY
+    /// removes the indel term — both BITWISE.**
+    ///
+    /// ★ These are the two byte-neutrality claims the rest of the engine rests on: every non-trait
+    /// chain and every `--electric-monk` chain must be bit-identical to a build without those
+    /// features.  ⛔ Bitwise rather than to a tolerance, because `+0.0` is exact and anything else
+    /// means a factor ran.
+    #[test]
+    fn an_absent_trait_and_a_constant_zero_indel_owner_are_exact() {
+        let h = gapped_triple();
+        let (q, pi) = dna();
+        let table = ObsTable::default();
+        let sub = SubFactor::Folded { q: &q, pi: &pi, mix: MixtureCfg::trivial() };
+        let rates = IndelFactor::Rates { lambda: 0.05, mu: 0.06, r: 0.4, temp_indel: 1.0 };
+
+        let s = sub.log_sub(&h, &table);
+        let no_trait = engine_likelihood(&h, &sub, &rates, &table, None);
+        assert_eq!(no_trait.to_bits(), (s + rates.log_indel(&h)).to_bits(), "a None trait model moved the target");
+
+        let monk = engine_likelihood(&h, &sub, &IndelFactor::ConstantZero, &table, None);
+        assert_eq!(monk.to_bits(), s.to_bits(), "a ConstantZero indel owner left a residue in the target");
+        // ⛔ NON-VACUITY: the TKF92 owner must give a DIFFERENT number, or "removes the indel term"
+        //    is a claim about an indel term that is always zero.
+        assert!((no_trait - monk).abs() > 0.5, "the TKF92 indel owner contributes only {}", (no_trait - monk).abs());
+    }
+
+    /// **The two FACTORS are orthogonal: changing the indel owner cannot move the substitution term,
+    /// and changing the generator cannot move the indel term.**
+    ///
+    /// ⚠ Weaker than it sounds and said so: it is a property of the TYPE (`log_sub` takes no indel
+    /// data and `log_indel` takes no generator), so it could only fail if a factor reached into
+    /// shared mutable state.  ⛔ It is kept because that is exactly what the `factor_source_guards`
+    /// class WAS — eleven move sites re-spelling a factor by hand — and because a cached `cur_ll`
+    /// threaded between them is the live hazard.
+    #[test]
+    fn the_substitution_and_indel_factors_are_orthogonal() {
+        let h = gapped_triple();
+        let (q, pi) = dna();
+        let table = ObsTable::default();
+        let sub = SubFactor::Folded { q: &q, pi: &pi, mix: MixtureCfg::trivial() };
+        let other_pi = vec![0.25, 0.25, 0.25, 0.25];
+        let other_q = crate::kernels::block_gibbs::build_gtr_q(&[1.0; 6], &other_pi, true);
+        let sub2 = SubFactor::Folded { q: &other_q, pi: &other_pi, mix: MixtureCfg::trivial() };
+        let a = IndelFactor::Rates { lambda: 0.05, mu: 0.06, r: 0.4, temp_indel: 1.0 };
+        let b = IndelFactor::Rates { lambda: 0.2, mu: 0.25, r: 0.1, temp_indel: 1.0 };
+
+        let s1 = sub.log_sub(&h, &table);
+        let s2 = sub2.log_sub(&h, &table);
+        assert!((s1 - s2).abs() > 0.1, "the two generators give near-identical logSub — the fixture is blind");
+        let (ia, ib) = (a.log_indel(&h), b.log_indel(&h));
+        assert!((ia - ib).abs() > 0.1, "the two indel owners give near-identical logIndel");
+
+        // Changing the indel owner moves the total by EXACTLY the indel difference.
+        let d_indel = engine_likelihood(&h, &sub, &b, &table, None) - engine_likelihood(&h, &sub, &a, &table, None);
+        assert!((d_indel - (ib - ia)).abs() < 1e-12, "changing the indel owner moved {d_indel}, not {}", ib - ia);
+        // ...and changing the generator by EXACTLY the substitution difference.
+        let d_sub = engine_likelihood(&h, &sub2, &a, &table, None) - engine_likelihood(&h, &sub, &a, &table, None);
+        assert!((d_sub - (s2 - s1)).abs() < 1e-12, "changing the generator moved {d_sub}, not {}", s2 - s1);
+    }
+}
