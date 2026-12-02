@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 106,
+  ported: 107,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 106,
+  d13Ported: 107,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3697,7 +3697,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/kernels/tkf92.rs` `mod tests` — it already hosts the sibling reduction identity `r_zero_is_bare_tkf91_triad` (:437) and the mpmath pins, so the T=1 reduction + the T>1 flattening invariants land next to the code they constrain. ★ MEASURED: NO cargo test anywhere exercises `temp_indel != 1.0` (`grep temp_indel` across rust/src r…',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/kernels/tkf92.rs::unit_temperature_is_the_untempered_stochastic_law,per_transition_tempering_divides_the_log_and_keeps_minus_infinity,a_hot_rung_flattens_each_transition_row_and_a_cold_rung_sharpens_it,the_root_length_law_is_tempered_result_level_and_keeps_its_reject,an_infinite_temperature_still_yields_a_nan_free_log_matrix,the_triad_transition_matrix_is_tempered_the_same_way',
   },
   {
     suite: 'term-codec.test.ts',

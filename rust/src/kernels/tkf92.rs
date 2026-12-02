@@ -1049,3 +1049,228 @@ mod tests {
         assert!(kappa > 0.05 && kappa < 0.995, "kappa={kappa} is degenerate for this fixture");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/temperature.test.ts` — the MC³ INDEL axis.
+//
+// ⛔ MEASURED BEFORE WRITING THESE: `grep temp_indel` across `rust/src/**/tests` returned ZERO —
+// NO cargo test anywhere exercised `temp_indel != 1.0`.  Every existing pin on these three
+// functions passes the default `1.0`, so the entire tempering branch (three separate copies of
+// it) was reachable only from a replica run and asserted by nothing.
+//
+// ★ The axis is DELIBERATELY NOT a power posterior, and that asymmetry is the content.  The base
+// TKF92 path tempers the pair/triad HMM **PER TRANSITION** (`logτ_ij → logτ_ij / T`), whereas an
+// `'indel-pairhmm'` factor OVERRIDE (MixFrag, electric-monk) tempers **RESULT-LEVEL**
+// (`(1/T)·logP`).  The two coincide at `T = 1` — the cold/target rung — and differ only in the
+// shape of hot rungs.  A test that only ever ran at `T = 1` could not tell them apart.
+// ============================================================================
+#[cfg(test)]
+mod indel_tempering_tests {
+    use super::*;
+
+    const LAM: f64 = 0.05;
+    const MU: f64 = 0.06;
+    const R: f64 = 0.4;
+
+    /// **`T = 1` IS the untempered law — the rows are proper probability distributions, and no
+    /// `T ≠ 1` matrix is.**
+    ///
+    /// ⛔ My first version of this test compared the function to ITSELF and so asserted only
+    /// determinism — near-vacuous, and recorded here because the trap is generic: "T=1 is a no-op"
+    /// has no second implementation to compare against, so it has to be expressed as a PROPERTY.
+    /// The property that separates them is STOCHASTICITY: at `T = 1` every reachable row
+    /// exponentiates to exactly 1, and dividing the logs by any `T ≠ 1` destroys that (rows sum
+    /// `> 1` when hot, `< 1` when cold).  ⇒ a guard written against the wrong value (`>= 1.0`,
+    /// `> 0.0`), or a tempering applied twice, fails here.
+    #[test]
+    fn unit_temperature_is_the_untempered_stochastic_law() {
+        let row_mass = |m: &[[f64; 5]; 5], i: usize| -> f64 { m[i].iter().map(|v| v.exp()).sum() };
+        let unit = tkf92_joint_log_transition(LAM, MU, R, 0.5, 1.0);
+        // Rows 1..3 (M, I, D) are the recurrent block; S is the raw TKF91 start row and E absorbs.
+        for i in 0..4 {
+            let mass = row_mass(&unit, i);
+            assert!((mass - 1.0).abs() < 1e-12, "row {i} of the T=1 joint matrix sums to {mass}, not 1");
+        }
+        for &temp in &[0.5_f64, 2.0] {
+            let hot = tkf92_joint_log_transition(LAM, MU, R, 0.5, temp);
+            let mut any_off = false;
+            for i in 0..4 {
+                let mass = row_mass(&hot, i);
+                if (mass - 1.0).abs() > 1e-6 {
+                    any_off = true;
+                    // The direction is forced: hot (T>1) raises every log toward 0 ⇒ mass > 1.
+                    if temp > 1.0 {
+                        assert!(mass > 1.0, "T={temp} row {i} mass {mass} did not grow");
+                    } else {
+                        assert!(mass < 1.0, "T={temp} row {i} mass {mass} did not shrink");
+                    }
+                }
+            }
+            assert!(any_off, "T={temp} left every row stochastic — the tempering did not apply");
+        }
+        // The ROOT-LENGTH law is a distribution over l, and the same separation holds there.
+        let unit_mass: f64 = (0..4000).map(|l| tkf92_root_length_log_prob(l, LAM, MU, R, 1.0).exp()).sum();
+        assert!((unit_mass - 1.0).abs() < 1e-9, "the T=1 root-length law sums to {unit_mass}, not 1");
+        let hot_mass: f64 = (0..4000).map(|l| tkf92_root_length_log_prob(l, LAM, MU, R, 2.0).exp()).sum();
+        assert!(hot_mass > 1.0 + 1e-6, "the T=2 root-length law still sums to {hot_mass}");
+    }
+
+    /// **Tempering is EXACTLY `logτ / T` per transition, and it PRESERVES the −∞ pattern.**
+    ///
+    /// ⛔ The −∞ preservation is the load-bearing half: an unreachable transition must stay
+    /// unreachable at EVERY temperature.
+    ///
+    /// ⚠ **MEASURED NON-ASSERTION, recorded rather than implied: at every FINITE `T` the explicit
+    /// `!= NEG_INF` guard is a no-op.**  ✔ Deleting it — rewriting the body as an unguarded
+    /// `*v = *v * inv_t` — leaves ALL FIVE tests in this module GREEN, because `(−∞) · x` is `−∞`
+    /// for any finite positive `x`.  The guard becomes load-bearing only at `T = ∞`, where
+    /// `inv_t` is exactly `0.0` and `0 · (−∞)` is `NaN`; that input is pinned by the sibling test
+    /// below so the guard's existence is falsifiable at all, but it is NOT demonstrated reachable
+    /// from a replica ladder, so read the guard as total-ness insurance rather than as a live
+    /// defence.
+    #[test]
+    fn per_transition_tempering_divides_the_log_and_keeps_minus_infinity() {
+        let base = tkf92_joint_log_transition(LAM, MU, R, 0.5, 1.0);
+        let mut saw_neg_inf = false;
+        let mut saw_finite = false;
+        for &temp in &[0.25_f64, 2.0, 10.0] {
+            let hot = tkf92_joint_log_transition(LAM, MU, R, 0.5, temp);
+            for i in 0..5 {
+                for j in 0..5 {
+                    if base[i][j] == NEG_INF {
+                        saw_neg_inf = true;
+                        assert_eq!(hot[i][j], NEG_INF, "τ[{i}][{j}] was impossible and became {}", hot[i][j]);
+                    } else {
+                        saw_finite = true;
+                        assert!(hot[i][j].is_finite(), "τ[{i}][{j}] became {} at T={temp}", hot[i][j]);
+                        assert!(
+                            (hot[i][j] - base[i][j] / temp).abs() < 1e-12,
+                            "τ[{i}][{j}] at T={temp}: got {}, want {}",
+                            hot[i][j],
+                            base[i][j] / temp
+                        );
+                    }
+                }
+            }
+        }
+        // ⚠ NON-VACUITY in both directions — a matrix with no −∞, or no finite entry, would satisfy
+        //   one arm of the loop with the other never executing.
+        assert!(saw_neg_inf, "the joint matrix has no impossible transition — the −∞ arm never ran");
+        assert!(saw_finite, "the joint matrix has no reachable transition — the finite arm never ran");
+    }
+
+    /// **A HOT rung FLATTENS the transition law; a COLD rung SHARPENS it.**
+    ///
+    /// ★ This is the property the axis exists for, stated as a monotone invariant rather than as a
+    /// recorded number: dividing every log by `T > 1` moves each row toward uniform, so the SPREAD
+    /// of the finite entries in a row must shrink monotonically in `T`.  ⛔ It is also the one
+    /// assertion that would catch a sign error (`logτ · T` instead of `logτ / T`), which the
+    /// per-entry pin above would catch only because it re-spells the same formula.
+    #[test]
+    fn a_hot_rung_flattens_each_transition_row_and_a_cold_rung_sharpens_it() {
+        let spread = |temp: f64| -> f64 {
+            let m = tkf92_joint_log_transition(LAM, MU, R, 0.5, temp);
+            // Max finite spread over rows that have ≥2 reachable successors.
+            let mut worst = 0.0f64;
+            for row in m.iter() {
+                let fin: Vec<f64> = row.iter().copied().filter(|v| v.is_finite()).collect();
+                if fin.len() >= 2 {
+                    let hi = fin.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let lo = fin.iter().copied().fold(f64::INFINITY, f64::min);
+                    worst = worst.max(hi - lo);
+                }
+            }
+            worst
+        };
+        let (cold, unit, hot, hotter) = (spread(0.5), spread(1.0), spread(2.0), spread(8.0));
+        assert!(unit > 0.0, "the unit-temperature rows are already flat — nothing to flatten");
+        assert!(hotter < hot && hot < unit && unit < cold, "spread is not monotone in T: {cold} {unit} {hot} {hotter}");
+        // The scaling is exactly 1/T, so the ratios are pinned too.
+        assert!((hot - unit / 2.0).abs() < 1e-12, "the T=2 spread is {hot}, not half of {unit}");
+        assert!((cold - unit * 2.0).abs() < 1e-12, "the T=0.5 spread is {cold}, not double {unit}");
+    }
+
+    /// **The ROOT-LENGTH law is tempered RESULT-LEVEL, and `−∞` survives.**
+    ///
+    /// ⚠ Different mechanism from the matrices and worth its own test: the root length is ONE
+    /// scalar log-probability, so there is no per-entry loop — `tkf92_root_length_log_prob` simply
+    /// divides.  ⛔ The degenerate-`(κ,ν)` reject must stay `−∞` at every `T`: a chain whose λ
+    /// exceeds μ reaches that branch, and `−∞ / T` being turned into a finite number by a careless
+    /// guard would make an impossible root length ACCEPTABLE on a hot rung.
+    #[test]
+    fn the_root_length_law_is_tempered_result_level_and_keeps_its_reject() {
+        for &temp in &[0.5_f64, 2.0, 7.0] {
+            for l in 0..8 {
+                let base = tkf92_root_length_log_prob(l, LAM, MU, R, 1.0);
+                let hot = tkf92_root_length_log_prob(l, LAM, MU, R, temp);
+                assert!(base.is_finite(), "the untempered root length at l={l} is {base}");
+                assert!((hot - base / temp).abs() < 1e-12, "l={l}, T={temp}: got {hot}, want {}", base / temp);
+            }
+            // κ = λ/μ ≥ 1 is the degenerate reject (an insertion rate at or above the deletion rate).
+            let bad = tkf92_root_length_log_prob(3, 0.06, 0.05, R, temp);
+            assert_eq!(bad, NEG_INF, "a degenerate (κ,ν) returned {bad} at T={temp} instead of −∞");
+        }
+    }
+
+    /// **At `T = ∞` the matrix is still a well-formed log-matrix — this is the ONE input at which
+    /// the `!= NEG_INF` guard bites.**
+    ///
+    /// ⚠ Its purpose is to make the guard FALSIFIABLE.  Without it the guard could be deleted with
+    /// every other test in this module staying green (✔ measured), so nothing would record why it
+    /// is there.  ⛔ It is NOT a claim that `T = ∞` is reachable: it is the limit at which the
+    /// per-transition tempering degenerates to "every reachable transition is free", and a NaN
+    /// there would poison a whole Forward row rather than producing a flat law.
+    #[test]
+    fn an_infinite_temperature_still_yields_a_nan_free_log_matrix() {
+        let m = tkf92_joint_log_transition(LAM, MU, R, 0.5, f64::INFINITY);
+        let base = tkf92_joint_log_transition(LAM, MU, R, 0.5, 1.0);
+        let mut saw_zero = false;
+        for i in 0..5 {
+            for j in 0..5 {
+                assert!(!m[i][j].is_nan(), "τ[{i}][{j}] is NaN at T=∞");
+                if base[i][j] == NEG_INF {
+                    assert_eq!(m[i][j], NEG_INF, "an impossible transition became {} at T=∞", m[i][j]);
+                } else {
+                    assert_eq!(m[i][j], 0.0, "a reachable transition is {} at T=∞, not log 1", m[i][j]);
+                    saw_zero = true;
+                }
+            }
+        }
+        assert!(saw_zero, "no reachable transition — the T=∞ limit was not exercised");
+    }
+
+    /// **The TRIAD HMM carries the SAME per-transition tempering as the joint pair HMM.**
+    ///
+    /// ⛔ THIRD COPY of the same five lines — which is exactly why it needs its own pin.  The
+    /// `hand-maintained-list-drift` shape: three independent spellings of one rule, and only this
+    /// test ties the triad's to the pair HMM's.  ⚠ The triad is the realign kernel's transition
+    /// law, so a triad tempered differently from the pair HMM would make a hot rung's realign
+    /// proposal inconsistent with its own target.
+    #[test]
+    fn the_triad_transition_matrix_is_tempered_the_same_way() {
+        let base = tkf92_triad_log_transition(LAM, MU, R, 0.3, 0.7, 1.0);
+        let mut moved = 0usize;
+        for &temp in &[0.5_f64, 3.0] {
+            let hot = tkf92_triad_log_transition(LAM, MU, R, 0.3, 0.7, temp);
+            assert_eq!(hot.len(), base.len(), "the triad matrix changed size with temperature");
+            for i in 0..base.len() {
+                for j in 0..base[i].len() {
+                    if base[i][j] == NEG_INF {
+                        assert_eq!(hot[i][j], NEG_INF, "triad[{i}][{j}] left −∞ at T={temp}");
+                    } else {
+                        assert!(
+                            (hot[i][j] - base[i][j] / temp).abs() < 1e-12,
+                            "triad[{i}][{j}] at T={temp}: got {}, want {}",
+                            hot[i][j],
+                            base[i][j] / temp
+                        );
+                        if (hot[i][j] - base[i][j]).abs() > 1e-9 {
+                            moved += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(moved > 20, "only {moved} triad entries moved — the tempering is nearly inert here");
+    }
+}
