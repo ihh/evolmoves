@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 119,
+  ported: 120,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 119,
+  d13Ported: 120,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3819,7 +3819,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'Split by assertion kind, and the split is the whole value of this row. (1) The two \'exp(logMatrix) == realMatrix to 1e-12, with `real == 0 ⇔ log == −∞`\' cells are UNPORTABLE AS WRITTEN — ✔ MEASURED: Rust has ONLY the log form, there is no real-space builder (`grep \'fn build_tkf91\'` returns just `build_tkf91_joint_log` and `build_tkf9…',
     size: 'S',
     blockers: 'nothing to port the underflow cell. For the discharge to be real, the `tkf91-joint-log` probe must cover a moderate-`t` point (check its committed cells) and W…',
-    ported: 'no',
+    ported: 'rust/src/kernels/tkf92.rs::a_two_branch_product_survives_in_log_space_where_the_real_product_underflows,an_impossible_transition_is_minus_infinity_and_absorbs_under_composition,the_joint_is_row_stochastic_and_the_conditional_transducer_is_not',
   },
   {
     suite: 'tkf-log-probs.test.ts',

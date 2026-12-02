@@ -1274,3 +1274,153 @@ mod indel_tempering_tests {
         assert!(moved > 20, "only {moved} triad entries moved — the tempering is nearly inert here");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/tkf-log-matrices.test.ts` — the LOG-SPACE representability claim.
+//
+// ⛔ TWO of the suite's three cells are UNPORTABLE AS WRITTEN, and that is the row's whole value.
+// They assert `exp(logMatrix) == realMatrix` entrywise — but ✔ MEASURED, Rust has ONLY the log form
+// (`grep 'fn build_tkf91'` returns `build_tkf91_joint_log` and `build_tkf91_cond_log` and nothing
+// else), so there is no second implementation to compare against and a "port" would be the matrix
+// compared to its own exp/ln round trip.  ★ The THIRD cell is the one that carries a real claim, and
+// it needs no real-space builder: it is about what log space BUYS.
+// ============================================================================
+#[cfg(test)]
+mod log_space_representability_tests {
+    use super::*;
+
+    const M: usize = 1;
+    const I: usize = 2;
+    const D: usize = 3;
+
+    /// **A two-branch transition PRODUCT stays finite in log space across 200 decades of branch
+    /// length, and it is EXACTLY ZERO in real space at the far end.**
+    ///
+    /// ⛔ The production defect this guards: the triad's Rule-3 composition multiplies a JOINT entry
+    /// by a CONDITIONAL entry (`T_joint[M][I] · T_cond[D][D]`, i.e. `MD → ID`).  Each factor is
+    /// ~`μt` at a short branch, so the product is ~`(μt)²`; a real-space composition that reaches 0
+    /// makes the path UNREACHABLE — a structurally wrong alignment, not a rounding error.
+    ///
+    /// ⚠⚠ A MEASURED CORRECTION to my first version of this test, and to the TS suite's framing.  I
+    /// asserted the real product underflows at `t = 1e-13`; ✔ it does NOT — it is **8.8e-29**, very
+    /// comfortably representable.  (The TS cell hedges, "real product MAY underflow"; only the
+    /// finiteness of the log product is asserted there.)  ✔ MEASURED, the real product reaches
+    /// EXACTLY `0` at `t = 1e-200`, where the log product is a perfectly ordinary `−925.8`.  ⇒ the
+    /// test sweeps the whole range and asserts BOTH regimes, so it states what log space buys rather
+    /// than what it was assumed to buy.
+    ///
+    /// ⚠ `t = 1e-200` is not a branch length any chain visits.  The claim it stands in for is about
+    /// COMPOSITION: a triad path multiplies many such factors, and the product reaches the underflow
+    /// floor long before any single factor does.  Said out loud rather than implied by the fixture.
+    #[test]
+    fn a_two_branch_product_survives_in_log_space_where_the_real_product_underflows() {
+        let mut saw_representable = false;
+        let mut saw_underflow = false;
+        for &t in &[1.0e-13_f64, 1e-50, 1e-100, 1e-150, 1e-200] {
+            let p = compute_tkf_indel_logs(0.08, 0.11, t);
+            let joint = build_tkf91_joint_log(&p);
+            let cond = build_tkf91_cond_log(&p);
+
+            let log_product = joint[M][I] + cond[D][D];
+            assert!(log_product.is_finite(), "at t={t:e} the LOG product is {log_product}");
+            assert!(log_product < 0.0, "at t={t:e} the log product is {log_product}, not a log-probability");
+
+            let real_product = joint[M][I].exp() * cond[D][D].exp();
+            if real_product > 0.0 {
+                saw_representable = true;
+                // Where real space CAN hold it, the two agree.
+                assert!(
+                    (log_product.exp() - real_product).abs() <= 1e-9 * real_product.max(f64::MIN_POSITIVE),
+                    "at t={t:e} exp(log product) = {} disagrees with the real product {real_product}",
+                    log_product.exp()
+                );
+            } else {
+                saw_underflow = true;
+                // ⛔ THE CLAIM: the value is NOT zero — real space simply cannot hold it.
+                assert!(
+                    log_product > -1.0e4,
+                    "at t={t:e} the log product {log_product} is implausibly large in magnitude"
+                );
+            }
+        }
+        // ⛔ NON-VACUITY IN BOTH DIRECTIONS: the sweep must cross the floor.  Without the first the
+        //    test could be about a range where everything underflows; without the second it never
+        //    reaches the regime it exists for.
+        assert!(saw_representable, "the sweep never saw a representable real product");
+        assert!(saw_underflow, "the sweep never reached the real-space underflow floor");
+    }
+
+    /// **An IMPOSSIBLE transition is `−∞` in log space, and stays `−∞` under composition.**
+    ///
+    /// ⚠ The complement of the test above: log space must distinguish "unrepresentably small" from
+    /// "exactly zero", and the second must be ABSORBING.  ⛔ A builder that wrote a large negative
+    /// FINITE value for an impossible transition would make it reachable at a long branch — the
+    /// opposite failure, and invisible to any tolerance-based comparison.
+    #[test]
+    fn an_impossible_transition_is_minus_infinity_and_absorbs_under_composition() {
+        let p = compute_tkf_indel_logs(0.08, 0.11, 0.3);
+        let joint = build_tkf91_joint_log(&p);
+        let cond = build_tkf91_cond_log(&p);
+        for (mat, name) in [(&joint, "joint"), (&cond, "cond")] {
+            let mut impossible = 0usize;
+            for i in 0..5 {
+                for j in 0..5 {
+                    let v = mat[i][j];
+                    assert!(!v.is_nan(), "{name}[{i}][{j}] is NaN");
+                    assert!(v <= 0.0 || v == f64::NEG_INFINITY, "{name}[{i}][{j}] = {v} is a log-probability > 0");
+                    if v == f64::NEG_INFINITY {
+                        impossible += 1;
+                        // Composition with ANY finite partner stays impossible.
+                        assert_eq!(v + cond[M][M], f64::NEG_INFINITY, "{name}[{i}][{j}] did not absorb");
+                    }
+                }
+            }
+            // ⛔ NON-VACUITY, PER MATRIX.  ✔ A pooled counter was MEASURED insufficient: replacing the
+            //    JOINT's −∞ entries with a large finite −745 (which exponentiates to a subnormal, so it
+            //    is still "almost zero") left a pooled check green on the conditional's −∞ entries
+            //    alone.  Each matrix must carry its own impossible transition.
+            assert!(impossible > 0, "{name} has no impossible transition — a finite stand-in has crept in");
+        }
+    }
+
+    /// **The JOINT is row-STOCHASTIC; the CONDITIONAL WFST is NOT — and that asymmetry is what
+    /// distinguishes the two builders.**
+    ///
+    /// ⛔⛔ MEASURED, AND THE OPPOSITE OF WHAT I FIRST ASSERTED.  I wrote this test expecting the
+    /// CONDITIONAL rows to sum to 1 (a "proper distribution") and the JOINT to carry a sub-unit `κ`
+    /// factor.  ✔ It is the other way round: every joint row exponentiates to **1.0**, while the
+    /// conditional rows sum to **≈ 1.98** — because the conditional object is a weighted
+    /// TRANSDUCER, whose arc weights are conditional odds and are under no obligation to normalise
+    /// per row.  ⇒ the claim pinned here is the MEASURED asymmetry.
+    ///
+    /// ★ Why it is worth pinning: a port that copied one builder into the other, or "fixed" the
+    /// conditional by normalising its rows, would still produce finite, negative, plausible
+    /// log-matrices — and would silently change every pair-HMM composition that uses them.
+    #[test]
+    fn the_joint_is_row_stochastic_and_the_conditional_transducer_is_not() {
+        let p = compute_tkf_indel_logs(0.08, 0.11, 0.3);
+        let joint = build_tkf91_joint_log(&p);
+        let cond = build_tkf91_cond_log(&p);
+        for i in 0..4 {
+            let jm: f64 = joint[i].iter().map(|v| v.exp()).sum();
+            assert!((jm - 1.0).abs() < 1e-12, "joint row {i} sums to {jm}, not 1");
+            let cm: f64 = cond[i].iter().map(|v| v.exp()).sum();
+            assert!(
+                cm > 1.0 + 1e-6,
+                "conditional row {i} sums to {cm} — it has become a normalised distribution, which \
+                 the transducer is not"
+            );
+            assert!(cm.is_finite(), "conditional row {i} sums to {cm}");
+        }
+        // The E row absorbs in both (no outgoing arcs).
+        assert_eq!(joint[4].iter().map(|v| v.exp()).sum::<f64>(), 0.0, "the joint E row has outgoing mass");
+        assert_eq!(cond[4].iter().map(|v| v.exp()).sum::<f64>(), 0.0, "the conditional E row has outgoing mass");
+        // ⛔ NON-VACUITY: the two builders must differ ENTRYWISE somewhere, or "one was copied into
+        //    the other" is not something this test could detect.
+        let differing = (0..5)
+            .flat_map(|i| (0..5).map(move |j| (i, j)))
+            .filter(|&(i, j)| (joint[i][j] - cond[i][j]).abs() > 1e-9 && joint[i][j].is_finite())
+            .count();
+        assert!(differing >= 3, "only {differing} finite entries differ between the two builders");
+    }
+}
