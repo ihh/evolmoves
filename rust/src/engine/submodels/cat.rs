@@ -813,4 +813,148 @@ mod cat_informed_occupancy_tests {
         let four: f64 = occupancy(&pi, &[0, 1, 2, 3], 0.0).iter().sum();
         assert!(four > one * 2.0, "four columns ({four}) did not accumulate over one ({one})");
     }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/cat-repair.test.ts` — the moving-alignment BORN-COLUMN repair
+    // (`\secref{cat-moving-align}`).
+    // ========================================================================
+
+    fn cat_fixture(n_cols: usize) -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..n_cols).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.5), (2, 3, 0.7)],
+            seq_len: (0..4).map(|k| (k as Node, n_cols)).collect(),
+            seqs: (0..3).map(|k| (k as Node, (0..n_cols).map(|c| ((c + k as usize) % 4) as u32).collect())).collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 3, pairs: ung },
+            ],
+        }
+    }
+
+    fn cat_resident(h: &History, classes: &[usize]) -> CatResident {
+        let keys = cat_coord_keys(h, None);
+        assert_eq!(keys.len(), classes.len(), "one class per column");
+        let z_map: FxHashMap<String, usize> = keys.into_iter().zip(classes.iter().copied()).collect();
+        let k = classes.iter().copied().max().unwrap() + 1;
+        let profiles: Vec<Vec<f64>> = (0..k)
+            .map(|c| {
+                let mut v: Vec<f64> = (0..4).map(|i| 1.0 + ((i + c) % 4) as f64).collect();
+                let s: f64 = v.iter().sum();
+                for x in v.iter_mut() { *x /= s; }
+                v
+            })
+            .collect();
+        CatResident {
+            z_map, profiles, alpha_z: 1.0, rho: None, base_eqm: vec![0.25; 4], a_pi: 1.0,
+            alpha_shape: 1.0, alpha_rate: 1.0, a_rho: 1.0, normalize: true, leaf_names: None,
+            aux_classes: 3, subsample: 1.0, profile_kappa: 50.0, rho_kappa: 50.0, slice_width: 1.0,
+            w_reassign: 0.0, w_alpha: 0.0, w_profile: 0.0, w_rho: 0.0,
+            w_profile_informed: 0.0, profile_informed_conc: 1.0,
+        }
+    }
+
+    /// **AN UNCHANGED HISTORY IS A NO-OP: nothing is born, nothing dies, and the Hastings correction
+    /// is exactly zero.**
+    ///
+    /// ⛔ This is the identity the whole repair rests on. The move fires `onHistoryProposed` on EVERY
+    /// realign, including the many that do not change the column set — and in that case the repair
+    /// must contribute nothing at all to the acceptance ratio, or every ordinary realign would be
+    /// mis-weighted. ⚠ Asserted on the BITS for the two likelihoods, because `l_cat_new − l_cat_old`
+    /// enters the accept directly.
+    #[test]
+    fn an_unchanged_history_makes_the_cat_repair_a_no_op() {
+        let d = cat_fixture(4);
+        let h = History::from_data(&d);
+        let rs = cat_resident(&h, &[0, 1, 0, 1]);
+        let mut rng = MersenneTwister::new(7);
+        let out = cat_column_changing_repair(&h, &rs, &h, &mut rng, &ObsTable::default());
+
+        assert_eq!(out.l_cat_new.to_bits(), out.l_cat_old.to_bits(), "an unchanged history moved the CAT logL");
+        assert_eq!(out.repair_ratio.to_bits(), 0.0f64.to_bits(), "repair_ratio = {} on an unchanged history", out.repair_ratio);
+        assert_eq!(out.fwd_draws.to_bits(), 0.0f64.to_bits(), "a column was born on an unchanged history");
+        assert_eq!(out.rev_draws.to_bits(), 0.0f64.to_bits(), "a column died on an unchanged history");
+
+        // Every column keeps its class, up to the contiguous relabelling.
+        assert_eq!(out.new_z_map.len(), rs.z_map.len(), "the z-map changed size");
+        let mut relabel: FxHashMap<usize, usize> = FxHashMap::default();
+        for (key, &old_c) in rs.z_map.iter() {
+            let new_c = *out.new_z_map.get(key).expect("a column lost its entry");
+            match relabel.get(&old_c) {
+                Some(&m) => assert_eq!(m, new_c, "class {old_c} mapped to two different new ids"),
+                None => { relabel.insert(old_c, new_c); }
+            }
+        }
+        assert_eq!(relabel.len(), 2, "the two classes collapsed to {}", relabel.len());
+        // ⛔ NON-VACUITY: the likelihood must be a REAL number that depends on the classes, or the
+        //    bitwise equality is about two copies of a constant.
+        assert!(out.l_cat_new.is_finite() && out.l_cat_new < 0.0, "l_cat = {}", out.l_cat_new);
+        let single = cat_column_changing_repair(&h, &cat_resident(&h, &[0, 0, 0, 0]), &h, &mut MersenneTwister::new(7), &ObsTable::default());
+        assert!((single.l_cat_new - out.l_cat_new).abs() > 1e-6, "the CAT logL does not depend on the class assignment");
+    }
+
+    /// **A BORN column is seated and PAYS a forward draw; a DESTROYED one is refunded.**
+    ///
+    /// ⛔ The asymmetry is the Hastings correction: a born column draws its class from the CRP prior
+    /// predictive (and, if it opens a NEW class, a profile from `G₀`), and the reverse move would have
+    /// to un-draw it. `fwd_draws`/`rev_draws` are those two densities, and if either were dropped the
+    /// move would be biased toward (or against) column-creating realigns — silently, since both
+    /// histories remain perfectly valid.
+    ///
+    /// ⚠ `repair_ratio` must then be NON-zero: it is what cancels the runner's own Ewens prior delta,
+    /// so a zero there means the CRP term is being counted twice.
+    #[test]
+    fn a_changed_column_set_pays_a_forward_draw_and_moves_the_repair_ratio() {
+        let h = History::from_data(&cat_fixture(4));
+        let h_prime = History::from_data(&cat_fixture(5)); // one more column ⇒ new coord keys
+        let rs = cat_resident(&h, &[0, 1, 0, 1]);
+
+        let old_keys: FxHashSet<String> = cat_coord_keys(&h, None).into_iter().collect();
+        let new_keys: FxHashSet<String> = cat_coord_keys(&h_prime, None).into_iter().collect();
+        // ⛔ NON-VACUITY on the FIXTURE: a column must genuinely be BORN, or the test is the no-op case
+        //    under another name.
+        // ⚠ ONE DIRECTION ONLY, measured: appending a column leaves every existing coord key intact,
+        //   so this fixture has BIRTHS and no deaths. The reverse direction (below) is what exercises
+        //   the refund, and the two are asserted separately rather than pretending one fixture does
+        //   both.
+        assert!(new_keys.difference(&old_keys).count() > 0, "no column was born");
+        assert_eq!(old_keys.difference(&new_keys).count(), 0, "this fixture was expected to be births-only");
+
+        let mut rng = MersenneTwister::new(21);
+        let out = cat_column_changing_repair(&h, &rs, &h_prime, &mut rng, &ObsTable::default());
+        assert_eq!(out.new_z_map.len(), new_keys.len(), "the new z-map does not cover the new columns");
+        for key in &new_keys {
+            assert!(out.new_z_map.contains_key(key), "a born column was not seated");
+        }
+        assert!(out.l_cat_new.is_finite() && out.l_cat_old.is_finite(), "{} {}", out.l_cat_new, out.l_cat_old);
+        assert!(out.repair_ratio.is_finite(), "repair_ratio = {}", out.repair_ratio);
+        assert!(
+            out.repair_ratio != 0.0,
+            "a changed column set left repair_ratio at 0 — the CRP term is not cancelling the Ewens delta"
+        );
+        // ⚠ These are log-densities of CONTINUOUS Dirichlet draws, so they are NOT bounded above by 0
+        //   — ✔ measured, a closing class's reverse draw is +1.79 here. Asserting `<= 0` (my first
+        //   version) confuses a density with a probability.
+        assert!(out.fwd_draws.is_finite() && out.rev_draws.is_finite(), "{} {}", out.fwd_draws, out.rev_draws);
+
+        // ★ DETERMINISM at a fixed seed — the repair runs on the forked CHILD rng mid-move, so a
+        //   non-reproducible seating would desynchronise the accept draw that follows it.
+        let again = cat_column_changing_repair(&h, &rs, &h_prime, &mut MersenneTwister::new(21), &ObsTable::default());
+        assert_eq!(again.l_cat_new.to_bits(), out.l_cat_new.to_bits(), "the repair is not reproducible at a fixed seed");
+        assert_eq!(again.repair_ratio.to_bits(), out.repair_ratio.to_bits(), "repair_ratio is not reproducible");
+
+        // ★ THE REVERSE DIRECTION — columns DESTROYED, which is where the refund lives.
+        let rs5 = cat_resident(&h_prime, &[0, 1, 0, 1, 2]);
+        let back = cat_column_changing_repair(&h_prime, &rs5, &h, &mut MersenneTwister::new(21), &ObsTable::default());
+        assert_eq!(back.new_z_map.len(), old_keys.len(), "the shrunken z-map does not cover the surviving columns");
+        assert!(back.l_cat_new.is_finite() && back.repair_ratio.is_finite());
+        assert!(back.repair_ratio != 0.0, "a destroyed column left repair_ratio at 0");
+        // ⛔ Class 2 was carried by the dying column ALONE, so it CLOSES — and a closing class owes a
+        //    reverse profile draw. That is the term a dropped refund would zero.
+        assert!(back.rev_draws != 0.0, "a closing class paid no reverse draw");
+        assert!(back.rev_draws.is_finite(), "rev_draws = {}", back.rev_draws);
+        assert!(back.new_profiles.len() < rs5.profiles.len(), "the closed class was not removed");
+    }
 }

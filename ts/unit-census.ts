@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 98,
+  ported: 99,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 98,
+  d13Ported: 99,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -903,7 +903,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/submodels/cat.rs — a `mod cat_repair_identity_tests` beside `cat_column_changing_repair` (:376). Every operand of the identity is already in the lib: `cat_log_sub_h` (:54), `cat_log_prior` (:305), `log_sub_history` for the decoupled base, `cat_coord_keys` (:344) for the NNI re-keying cases.',
     size: 'M',
     blockers: 'nothing. Note the last block (`the repair fields are inert when alignment moves are OFF`) is a 400-iteration runMCMC A/B that is unrepresentable in Rust — the…',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/cat.rs::an_unchanged_history_makes_the_cat_repair_a_no_op,a_changed_column_set_pays_a_forward_draw_and_moves_the_repair_ratio',
   },
   {
     suite: 'cat.test.ts',
