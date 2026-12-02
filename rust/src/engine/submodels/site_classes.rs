@@ -1421,3 +1421,103 @@ mod mutsel_sites_tests {
         assert!(branch_omega_foreground_set(&d, &[], false).is_err(), "an empty foreground was accepted");
     }
 }
+
+// ============================================================================
+// ★★ W12 re-expression of `ts/__tests__/branch-site-omega-column-cache.test.ts`.
+//
+// ⛔ NOT A PORT, and that is the measurement.  The TS suite's whole content is a WARM per-column
+// likelihood cache primed on one alignment and then read after a column-changing realign — issue
+// #43's shape.  ✔ MEASURED: BOTH Rust consumers recompute from scratch on every call —
+// `branch_site_omega_log_sub_h` rebuilds the MSA, re-derives the four class generators and peels
+// every column, and `branch_site_reassign_sweep` does the same plus four peels per swept column.
+// There is NO cache, so the suite's fixtures have no subject.
+//
+// ⇒ what is ported is the DEFECT CLASS's absence: the answer must track the ALIGNMENT, so a cache
+// added later that is keyed without it fails here.  A structural source scan alone would be weaker
+// (it would pass a cache spelled some way the scan does not recognise); this is behavioural.
+// ============================================================================
+#[cfg(test)]
+mod branch_site_no_column_cache_tests {
+    use super::*;
+
+    const CODON_FREQS: [f64; 61] = [1.0 / 61.0; 61];
+
+    fn codon_history(n_cols: usize, shift: usize) -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..n_cols).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.5), (3, 5, 0.25), (4, 6, 0.2), (5, 6, 0.35)],
+            seq_len: (0..7).map(|k| (k as Node, n_cols)).collect(),
+            seqs: (0..4)
+                .map(|k| (k as Node, (0..n_cols).map(|c| ((c * 3 + k as usize + shift) % 61) as u32).collect()))
+                .collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        }
+    }
+
+    fn score(d: &HistoryData, z: &[usize]) -> f64 {
+        branch_site_omega_logsub_from_data(d, 2.0, &CODON_FREQS, true, &[(0, 4)], 0.3, 2.5, z)
+    }
+
+    /// **The branch-site likelihood TRACKS THE ALIGNMENT, so a column-blind memo would be caught.**
+    ///
+    /// ⛔ This is issue #43's signature in the one shape a differential gate cannot see: an
+    /// alignment-blind cache returns a STALE but perfectly plausible number, both tiers exit 0, and
+    /// only a test that CHANGES the columns while holding every other input fixed notices.  ⚠ The
+    /// residues are changed (not just permuted), because a permutation of the SAME column multiset
+    /// leaves the summed likelihood invariant and would be invisible here.
+    #[test]
+    fn the_likelihood_tracks_the_alignment_so_a_column_blind_memo_would_be_caught() {
+        let z = vec![0usize, 1, 2, 3, 0, 1];
+        let a = codon_history(6, 0);
+        let b = codon_history(6, 1);
+        let sa = score(&a, &z);
+        let sb = score(&b, &z);
+        assert!(sa.is_finite() && sb.is_finite(), "the fixture scores {sa} / {sb}");
+        assert!(
+            (sa - sb).abs() > 1e-6,
+            "changing every column's residues left the likelihood at {sa} — the answer does not \
+             track the alignment, which is exactly the stale-cache signature"
+        );
+        // Determinism: the SAME input must give the bitwise-same answer, or the comparison above
+        // could be reporting noise rather than a dependency.
+        assert_eq!(score(&a, &z).to_bits(), sa.to_bits(), "the score is not deterministic");
+        // And the COLUMN COUNT must matter too — a memo keyed on the node set alone survives both
+        // checks above if it is rebuilt per call but sized from a stale column list.
+        let shorter = score(&codon_history(4, 0), &z[..4]);
+        assert!((shorter - sa).abs() > 1e-6, "dropping two columns left the likelihood unmoved");
+    }
+
+    /// **And the per-column CLASS allocation is read on every call — the second half of the key.**
+    ///
+    /// ⚠ The alignment test above is satisfied by an implementation that caches on the class vector
+    /// and recomputes on the alignment; this one closes the other direction.  ⛔ Together they say
+    /// the answer is a function of BOTH, which is what makes any future cache's key checkable.
+    #[test]
+    fn the_class_allocation_is_read_on_every_call() {
+        let d = codon_history(6, 0);
+        let base = vec![0usize; 6];
+        let s0 = score(&d, &base);
+        let mut moved = base.clone();
+        moved[2] = 2; // class 2a: background ω0, foreground ω2
+        let s1 = score(&d, &moved);
+        assert!(s0.is_finite() && s1.is_finite());
+        assert!(
+            (s0 - s1).abs() > 1e-6,
+            "moving ONE column to class 2a left the likelihood at {s0} — the allocation is not read"
+        );
+        // ⛔ NON-VACUITY on the fixture: ω0 and ω2 must genuinely differ, or every class agrees.
+        let differently = branch_site_omega_logsub_from_data(&d, 2.0, &CODON_FREQS, true, &[(0, 4)], 0.3, 0.3, &moved);
+        assert!(
+            (differently - s1).abs() > 1e-6,
+            "collapsing ω2 onto ω0 changed nothing — the four classes are indistinguishable here"
+        );
+    }
+}

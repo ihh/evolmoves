@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 111,
+  ported: 112,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 111,
+  d13Ported: 112,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -735,7 +735,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'RE-EXPRESS AS A STRUCTURAL GUARD, not as a port — a #[cfg(test)] source-text guard in the shape of engine/state.rs\'s factor_source_guards, asserting that rust/src/engine/submodels/site_classes.rs\'s branch-site path holds NO per-column likelihood memo, so the defect class cannot re-enter unnoticed. ★ MEASURED, and this is why: both Rust consumers recompute from scratch on every call — :211 branch_site_omega_log_sub_h rebuilds the MSA, re-derives the 4 class_params and peels every column, and :316 branch_site_reassign_sweep does the same plus 4 peels per swept column. There is no cache, so the whole content of this suite (a warm cache primed on H2 must score born-column H3 EXACTLY as a cold cache does, Object.is) is structurally unrepresentable: the defect requires a cache whose signature covers omega0/omega2 and the branch lengths but not the COLUMN SET. ⛔ Not a silent drop, because [[alignment-blind-column-cache-class]] records this as a 4-site class that has already bitten TWICE (rate4site LIVE, codon-site-omega and raser-persite latent), and the repo\'s own precedent for an unrepresentable-rather-than-tested class is the desym ALLOWED list and spellings_differ_so_do_not_merge_them. ⚠ If a Rust memo is ever added for perf, the H2/H3 warm-vs-cold equivalence is the test that must land with it. ⚠ Also record the perf inversion: Rust pays 4 full column peels per swept column where TS pays a cache hit',
     size: 'XS',
     blockers: 'nothing. ⚠ the \'reassignGibbs sweeps H3 without a missing entry\' block is the regression itself and likewise has no Rust failure mode; the \'seats all 3 columns\' assertion is subsumed by branch_site_block_sizes, which is also untested',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/site_classes.rs::the_likelihood_tracks_the_alignment_so_a_column_blind_memo_would_be_caught,the_class_allocation_is_read_on_every_call',
   },
   {
     suite: 'branch-site-omega-repair.test.ts',
