@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 95,
+  ported: 96,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 95,
+  d13Ported: 96,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3208,7 +3208,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '★ THE HIGHEST-VALUE ROW IN THIS BATCH. A new #[cfg(test)] mod in rust/src/engine/align/kernels.rs, next to whole_tree_peel_root (:139) and the WHOLE_TREE_PEEL branch of midpoint_seqm_edge_peel (:250-275). The #115 fix is PRESENT in Rust, verbatim down to the reasoning — root the outside sweep at the MAX-id DEGREE>=2 node, because the max-id node can be an observed leaf whose all-ones aOut seed drops its emission — and it is guarded by NOTHING: grep over rust/src and rust/tests for `whole_tree_peel_root` returns only its definition, and for `WHOLE_TREE_PEEL` only the thread-local plus the RAII WholeTreePeelGuard (engine/align/moves.rs:96-102). Pre-fix this suite failed at worst ~1.5e+0, i.e. 1.5 NATS, so the unguarded surface is a nat-scale wrong answer, not a ULP. The Rust test needs a contracted tree whose max-id surviving node IS an observed leaf (the bug geometry) and a WholeTreePeelGuard around the call; the TS suite reaches that geometry only via a live chain, but Rust can construct it directly, which is strictly better than a 200-iteration chain plus a debug hook.',
     size: 'M',
     blockers: 'nothing. ⚠ but SCOPE the drop-in half rather than porting it at face value — see notes: Rust\'s own comment at engine/align/kernels.rs:250-256 records a MEASURED ~5.8e-4 divergence between the two rootings, so the TS suite\'s unconditional \'<1e-9 for every edge\' is fixture-limited.',
-    ported: 'no',
+    ported: 'rust/src/engine/align/kernels.rs::the_whole_tree_peel_root_is_the_max_id_internal_node_not_a_max_id_leaf,a_degenerate_tree_falls_back_to_the_canonical_root,an_empty_tree_has_no_peel_root_and_says_so',
   },
   {
     suite: 'refusal-register.test.ts',

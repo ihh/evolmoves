@@ -1150,3 +1150,76 @@ pub fn engine_align_nodes(
 // Indel likelihood — port of ts/hmm.ts logGapProb/logPairAlignGapProb +
 // ts/mcmc.ts computeLogIndel (base TKF92, T_indel = 1).
 // ---------------------------------------------------------------------------
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/reattach-wholetree-peel.test.ts` — the #115 whole-tree peel root.
+//
+// ⛔ The defect this pins is SUBTLE and its symptom is a wrong number, not a crash: the outside sweep
+// seeds `aOut[root] = all-ones`, which is correct only at an UNOBSERVED node. On a BMTR contracted
+// tree the max-id node can be an observed LEAF, and seeding all-ones there DROPS that leaf's
+// observation from every non-incident edge's outside message — so `seqm` silently stops equalling
+// `logHistoryRootPSWM` and every batched candidate is mis-weighted.
+// ============================================================================
+#[cfg(test)]
+mod whole_tree_peel_root_tests {
+    use super::*;
+
+    fn tree_of(edges: &[(Node, Node)]) -> Tree {
+        edges.iter().map(|&(a, b)| make_branch_key(a, b)).collect()
+    }
+
+    /// **The root is the MAX-ID node of degree ≥ 2 — never a leaf, even when a leaf holds the max id.**
+    ///
+    /// ⛔ The leaf case is the whole point. ⚠ And MAX-id rather than MIN-id is deliberate: where the
+    /// max-id node is ALREADY internal (the common case) the two coincide, so choosing max keeps the
+    /// result bit-identical to the pre-#115 behaviour on every tree that was not affected — which is
+    /// what let the fix ship without re-baselining anything.
+    #[test]
+    fn the_whole_tree_peel_root_is_the_max_id_internal_node_not_a_max_id_leaf() {
+        // (a) The ORDINARY case: the max id (6) is internal ⇒ unchanged from `canonical_root`.
+        let t = tree_of(&[(0, 4), (1, 4), (2, 5), (3, 5), (4, 6), (5, 6)]);
+        assert_eq!(whole_tree_peel_root(&t), 6, "the max-id internal node was not chosen");
+        assert_eq!(whole_tree_peel_root(&t), canonical_root(&t), "the common case is NOT bit-identical to canonical_root");
+
+        // (b) ⛔ THE #115 CASE: a LEAF holds the max id. The root must skip it and take the max-id
+        //     node of degree ≥ 2 instead — seeding all-ones at an OBSERVED node would drop its
+        //     residue from every non-incident outside message.
+        let t2 = tree_of(&[(0, 4), (1, 4), (2, 5), (3, 5), (4, 5), (9, 5)]);
+        let nodes: Vec<Node> = { let mut v: Vec<Node> = get_tree_nodes(&t2).into_iter().collect(); v.sort_unstable(); v };
+        assert_eq!(*nodes.last().unwrap(), 9, "the fixture's max id is not the leaf");
+        assert_eq!(degree(9, &t2), 1, "node 9 is not a leaf — the fixture does not exercise #115");
+        let r = whole_tree_peel_root(&t2);
+        assert_ne!(r, 9, "the peel root is the max-id LEAF — the #115 defect");
+        assert!(degree(r, &t2) >= 2, "the peel root {r} has degree {}", degree(r, &t2));
+        assert_eq!(r, 5, "expected the max-id degree≥2 node (5), got {r}");
+
+        // ⛔ NON-VACUITY: the two fixtures must DISAGREE with each other's answer, or (a) and (b) are
+        //    the same test. In (a) max-id == max-id-internal; in (b) they differ.
+        assert_ne!(whole_tree_peel_root(&t2), *nodes.last().unwrap(), "(b) did not differ from the plain max id");
+    }
+
+    /// **A DEGENERATE tree with no degree-≥2 node falls back to `canonical_root` rather than panicking.**
+    ///
+    /// ⚠ A two-node tree is reachable: BMTR contracts the pruned subtree away, and on a small history
+    /// the contracted tree can be a single edge. The fallback is what keeps that from being an
+    /// `unwrap` on `None`.
+    #[test]
+    fn a_degenerate_tree_falls_back_to_the_canonical_root() {
+        let t = tree_of(&[(0, 1)]);
+        assert!(get_tree_nodes(&t).iter().all(|&n| degree(n, &t) == 1), "the fixture has an internal node");
+        let r = whole_tree_peel_root(&t);
+        assert_eq!(r, canonical_root(&t), "the degenerate fallback is not canonical_root");
+    }
+
+    /// **An EMPTY tree PANICS — and that is the contract, not a gap.**
+    ///
+    /// ⚠ My first version asserted it must not panic; ✔ measured, it does, through
+    /// `canonical_root`'s own `expect("canonical_root: empty tree")`. That is right: an empty tree has
+    /// no root, so there is no value to return and a silent sentinel would be worse. Pinned so the
+    /// refusal keeps its NAME — the panic message is what tells a caller which invariant it broke.
+    #[test]
+    #[should_panic(expected = "empty tree")]
+    fn an_empty_tree_has_no_peel_root_and_says_so() {
+        let _ = whole_tree_peel_root(&Tree::default());
+    }
+}
