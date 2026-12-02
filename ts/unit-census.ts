@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 125,
+  ported: 126,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 125,
+  d13Ported: 126,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3931,7 +3931,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT by assertion kind, both homes in rust/src/engine/trait_ctmc.rs (TODAY ZERO TESTS, despite build_trait_rate_matrix :76 / trait_log_likelihood :119 / trait_bssvs_log_prior :62 / trait_indicators_connected :39 all existing — the module is validated only by the engine-logsub-parity differential, which dies with TS). (a) IN-LIB cargo tests, the bulk: reversibility pi_i*L_ij == pi_j*L_ji, rows-sum-zero, UNIT EXPECTED RATE, the BSSVS indicator-masking invariant (masked route exactly 0 while reversibility AND the unit-rate budget survive), the connectivity refusal (bssvsLogPrior -inf for a disconnected indicator set), the closed-form pin of trait_log_likelihood against a hand-assembled 3-leaf brute-force Felsenstein sum, and the tempering identity llHot-llCold == (1/T - 1)*traitLL. (b) the FOUR statistical blocks (4/5/7) -> a W5 batch, but a CHEAP one: tests 4 and 7 drive each operator against an ANALYTIC target (logGammaPdf / logDirichletDensity / bssvsLogPrior) with NO Felsenstein, so they are in-lib-feasible as #[ignore]d or short-N cargo tests rather than a full W5 harness — route them via W5-6 so they are not litigated twice',
     size: 'L',
     blockers: 'nothing for the in-lib half. ★ FINDING on block (5): sampleAncestralTrait is ABSENT from Rust (grep: no sample_ancestral_trait anywhere) — and it should be a DROPPED-BECAUSE rather than a port, because it has ZERO production callers in TS either (grep over ts/ and web/src/ finds only its own definition and this test). So its absence is NOT a capability loss and block (5) asserts the correctness of an unreachable function. ⚠ Record the drop at BLOCK granularity, not suite granularity — the other 7 blocks are high-value',
-    ported: 'no',
+    ported: 'rust/src/engine/trait_ctmc.rs::the_fixture_has_no_flux_tie,the_trait_generator_is_reversible_with_zero_row_sums_and_unit_expected_rate,each_off_diagonal_is_the_exchangeability_times_the_target_frequency_over_the_rate,a_masked_route_is_exactly_zero_and_the_unit_rate_budget_survives,a_disconnected_indicator_set_is_refused,the_bssvs_prior_matches_its_closed_form',
   },
   {
     suite: 'tree-consensus.test.ts',

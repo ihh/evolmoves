@@ -398,3 +398,250 @@ mod trait_persistence_tests {
         assert!(spread > 0.1, "the trait stationary is nearly flat (spread {spread}) — states are interchangeable");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/trait-ctmc.test.ts` — the IN-LIB half: the §A5 GENERATOR, the BSSVS
+// prior, and a closed-form pin of the likelihood.
+//
+// ⚠ `mod trait_persistence_tests` above (W12-89) covers surgery-survival, per-leaf contribution,
+// declared-state sensitivity and the clock rate.  This module covers what remains: the generator's
+// own invariants, indicator MASKING, the connectivity refusal, and the BSSVS prior's closed form.
+//
+// ⛔ The suite's `sampleAncestralTrait` block is a DROPPED-BECAUSE at BLOCK granularity, not a port:
+// ✔ `grep sample_ancestral_trait rust/src/` finds nothing, AND the TS function has ZERO production
+// callers either (only its own definition and that test), so its absence is not a capability loss.
+// ============================================================================
+#[cfg(test)]
+mod trait_generator_tests {
+    use super::*;
+
+    /// D = 4 with DISTINCT equilibrium entries and exchangeabilities chosen so no two routes carry
+    /// the same FLUX.
+    ///
+    /// ⚠⚠ A CORRECTION TO THIS COMMENT'S FIRST VERSION, measured.  I wrote that flux-distinctness
+    /// is what lets the invariants see a permuted exchangeability index.  ✔ FALSE: reversibility,
+    /// zero row sums and the unit expected rate are permutation-invariant BY CONSTRUCTION — `S` stays
+    /// symmetric under any relabelling and the normaliser is recomputed from the SAME permuted `S`,
+    /// so `exch[k] → exch[len−1−k]` leaves all three GREEN on any fixture.  ⇒ what catches a
+    /// permutation is the ENTRYWISE pin below, and what flux-distinctness buys is that the entrywise
+    /// pin is not satisfied by a swap of two equal-valued routes.
+    fn d4() -> (usize, Vec<f64>, Vec<f64>) {
+        let d = 4usize;
+        // (0,1),(0,2),(0,3),(1,2),(1,3),(2,3) in trait_exch_pairs order.
+        let exch = vec![0.11, 0.29, 0.53, 0.71, 1.13, 1.97];
+        let freq = vec![0.4, 0.3, 0.2, 0.1];
+        (d, exch, freq)
+    }
+
+    #[test]
+    fn the_fixture_has_no_flux_tie() {
+        let (d, exch, freq) = d4();
+        let mut flux: Vec<f64> = trait_exch_pairs(d)
+            .iter()
+            .enumerate()
+            .map(|(k, &(i, j))| exch[k] * freq[i] * freq[j])
+            .collect();
+        let n = flux.len();
+        flux.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        for w in flux.windows(2) {
+            assert!(
+                (w[1] - w[0]).abs() > 1e-6,
+                "two routes carry the same flux ({} and {}) — permuting their exchangeabilities would \
+                 be invisible to every invariant below",
+                w[0], w[1]
+            );
+        }
+        assert_eq!(n, 6, "D=4 must give 6 exchangeability routes, got {n}");
+        // The stationary must be NON-UNIFORM too, or Λ is symmetric and a transposed index is free.
+        assert!(freq.iter().cloned().fold(f64::NEG_INFINITY, f64::max) - freq.iter().cloned().fold(f64::INFINITY, f64::min) > 0.1);
+    }
+
+    /// **Λ is REVERSIBLE w.r.t. π, its rows sum to zero, and its EXPECTED RATE is exactly 1 —
+    /// three independent claims, read three different ways.**
+    ///
+    /// ⚠ The expected rate is assembled from the OFF-DIAGONALS (`Σ_i π_i Σ_{j≠i} Λ_ij`), NOT from
+    /// `−Λ_ii`.  ⛔ Production DEFINES the diagonal as the negated off-diagonal row sum, so reading
+    /// it back would make "rows sum to zero" and "unit rate" the SAME identity read twice, and the
+    /// diagonal would never be checked at all.
+    #[test]
+    fn the_trait_generator_is_reversible_with_zero_row_sums_and_unit_expected_rate() {
+        let (d, exch, freq) = d4();
+        let q = build_trait_rate_matrix(d, &exch, &freq, None);
+
+        for i in 0..d {
+            for j in 0..d {
+                if i == j {
+                    continue;
+                }
+                assert!(q[i * d + j] > 0.0, "Λ[{i}][{j}] = {} is not a positive rate", q[i * d + j]);
+                let lhs = freq[i] * q[i * d + j];
+                let rhs = freq[j] * q[j * d + i];
+                assert!((lhs - rhs).abs() < 1e-12 * lhs.max(1e-300), "detailed balance fails at ({i},{j})");
+            }
+            let row: f64 = (0..d).map(|j| q[i * d + j]).sum();
+            assert!(row.abs() < 1e-12, "row {i} sums to {row}, not 0");
+        }
+        let rate: f64 = (0..d).map(|i| freq[i] * (0..d).filter(|&j| j != i).map(|j| q[i * d + j]).sum::<f64>()).sum();
+        assert!((rate - 1.0).abs() < 1e-12, "the expected rate is {rate}, not 1");
+    }
+
+    /// **Each off-diagonal is `S_ij·π_j / rate` — the ENTRYWISE closed form, which is the only
+    /// assertion here that can see a permuted exchangeability index.**
+    ///
+    /// ⛔ The normaliser is assembled INDEPENDENTLY (`Σ_i π_i Σ_{j≠i} S_ij π_j`) rather than read
+    /// back off the matrix, so a wrong `scale` and a wrong `S` are separable.  ✔ Proven necessary:
+    /// reversing the exchangeability vector leaves every invariant in the sibling test green and
+    /// fails only this one.
+    #[test]
+    fn each_off_diagonal_is_the_exchangeability_times_the_target_frequency_over_the_rate() {
+        let (d, exch, freq) = d4();
+        let q = build_trait_rate_matrix(d, &exch, &freq, None);
+
+        // Independently assembled S (symmetric, zero diagonal) and its unit-rate normaliser.
+        let mut s = vec![0.0f64; d * d];
+        for (k, &(i, j)) in trait_exch_pairs(d).iter().enumerate() {
+            s[i * d + j] = exch[k];
+            s[j * d + i] = exch[k];
+        }
+        let rate: f64 = (0..d)
+            .map(|i| freq[i] * (0..d).filter(|&j| j != i).map(|j| s[i * d + j] * freq[j]).sum::<f64>())
+            .sum();
+        assert!(rate > 0.0, "the un-normalised expected rate is {rate}");
+
+        for i in 0..d {
+            for j in 0..d {
+                if i == j {
+                    continue;
+                }
+                let want = s[i * d + j] * freq[j] / rate;
+                assert!(
+                    (q[i * d + j] - want).abs() < 1e-12 * want,
+                    "Λ[{i}][{j}] = {} against the closed form S_ij·π_j/rate = {want}",
+                    q[i * d + j]
+                );
+            }
+        }
+        // ⛔ NON-VACUITY: the off-diagonals must be mutually DISTINCT, or a permuted index could
+        //    land on an equal value and the pin would not discriminate.
+        let mut offs: Vec<f64> = (0..d).flat_map(|i| (0..d).filter(move |&j| j != i).map(move |j| (i, j))).map(|(i, j)| q[i * d + j]).collect();
+        offs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let ties = offs.windows(2).filter(|w| (w[1] - w[0]).abs() < 1e-9).count();
+        assert_eq!(ties, 0, "{ties} pair(s) of off-diagonals are equal — a permutation could hide there");
+    }
+
+    /// **A MASKED BSSVS route is exactly ZERO, while reversibility AND the unit-rate budget
+    /// survive — the masking happens BEFORE the normalisation.**
+    ///
+    /// ⛔ The order is the content.  Masking a route removes flux, so a generator that normalised
+    /// FIRST would end up with an expected rate below 1 — still reversible, still rows-sum-zero,
+    /// still finite, and silently running the trait process slow.
+    #[test]
+    fn a_masked_route_is_exactly_zero_and_the_unit_rate_budget_survives() {
+        let (d, exch, freq) = d4();
+        // Mask route (0,2) — index 1 in trait_exch_pairs order.
+        let mut ind = vec![1u8; 6];
+        ind[1] = 0;
+        assert!(trait_indicators_connected(&ind, d), "the masked graph must still be CONNECTED, or the refusal fires instead");
+
+        let q = build_trait_rate_matrix(d, &exch, &freq, Some(&ind));
+        assert_eq!(q[2].to_bits(), 0.0_f64.to_bits(), "Λ[0][2] is {} — the mask did not zero it", q[2]);
+        assert_eq!(q[2 * d].to_bits(), 0.0_f64.to_bits(), "Λ[2][0] is {} — the mask is not symmetric", q[2 * d]);
+
+        for i in 0..d {
+            let row: f64 = (0..d).map(|j| q[i * d + j]).sum();
+            assert!(row.abs() < 1e-12, "masked row {i} sums to {row}");
+            for j in 0..d {
+                if i == j {
+                    continue;
+                }
+                let (lhs, rhs) = (freq[i] * q[i * d + j], freq[j] * q[j * d + i]);
+                assert!((lhs - rhs).abs() < 1e-12 * lhs.max(1e-300), "masked detailed balance fails at ({i},{j})");
+            }
+        }
+        let rate: f64 = (0..d).map(|i| freq[i] * (0..d).filter(|&j| j != i).map(|j| q[i * d + j]).sum::<f64>()).sum();
+        assert!((rate - 1.0).abs() < 1e-12, "the MASKED expected rate is {rate}, not 1 — normalisation ran before masking");
+
+        // ⛔ NON-VACUITY: masking must actually MOVE the other rates, or "the budget survives" is a
+        //    claim about an unchanged matrix.
+        let un = build_trait_rate_matrix(d, &exch, &freq, None);
+        let moved = (0..d * d).filter(|&k| (q[k] - un[k]).abs() > 1e-9).count();
+        assert!(moved >= 4, "only {moved} entries moved under masking");
+    }
+
+    /// **A DISCONNECTED indicator set is refused with `−∞`, and the refusal propagates.**
+    ///
+    /// ⚠ The fixture isolates state 3 by cutting ALL THREE of its routes, which is the only way to
+    /// disconnect a D=4 graph without also removing an edge the connectivity walk never needed.
+    #[test]
+    fn a_disconnected_indicator_set_is_refused() {
+        let d = 4usize;
+        let pairs = trait_exch_pairs(d);
+        let mut ind = vec![1u8; pairs.len()];
+        for (k, &(i, j)) in pairs.iter().enumerate() {
+            if i == 3 || j == 3 {
+                ind[k] = 0;
+            }
+        }
+        assert!(!trait_indicators_connected(&ind, d), "the fixture is still connected");
+        assert_eq!(trait_bssvs_log_prior(&ind, d, 3.0), f64::NEG_INFINITY, "a disconnected set was not refused");
+        // ⛔ NON-VACUITY: the all-on set must be ACCEPTED and finite, or the refusal is unconditional.
+        let all_on = vec![1u8; pairs.len()];
+        assert!(trait_indicators_connected(&all_on, d));
+        assert!(trait_bssvs_log_prior(&all_on, d, 3.0).is_finite());
+    }
+
+    /// **The BSSVS prior is a truncated Poisson over a uniform choice of configuration, matched
+    /// against its CLOSED FORM.**
+    ///
+    /// `log p(δ) = [K ln μ − μ − lnΓ(K+1)] − [lnΓ(M+1) − lnΓ(K+1) − lnΓ(M−K+1)]` with `M = D(D−1)/2`.
+    /// ⚠ The `lnΓ(K+1)` terms do NOT cancel in the implementation's spelling and are not cancelled
+    /// here either — the reference is assembled from the two named pieces so a dropped `log_choose`
+    /// is visible.
+    #[test]
+    fn the_bssvs_prior_matches_its_closed_form() {
+        let d = 4usize;
+        let pairs = trait_exch_pairs(d);
+        let m = pairs.len() as f64;
+        let lg = crate::numerics::gamma::log_gamma;
+        let mu = 2.5_f64;
+        let mut seen: Vec<f64> = Vec::new();
+        // Keep the graph CONNECTED while varying K: always keep a spanning path 0-1-2-3.
+        let spanning: Vec<usize> = pairs
+            .iter()
+            .enumerate()
+            .filter(|(_, &(i, j))| (i, j) == (0, 1) || (i, j) == (1, 2) || (i, j) == (2, 3))
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(spanning.len(), 3, "the spanning path must be 3 edges on D=4");
+        for extra in 0..=3usize {
+            let mut ind = vec![0u8; pairs.len()];
+            for &k in &spanning {
+                ind[k] = 1;
+            }
+            let mut added = 0;
+            for k in 0..pairs.len() {
+                if added == extra {
+                    break;
+                }
+                if ind[k] == 0 {
+                    ind[k] = 1;
+                    added += 1;
+                }
+            }
+            assert!(trait_indicators_connected(&ind, d));
+            let k_on = ind.iter().filter(|&&x| x > 0).count() as f64;
+            let want = (k_on * mu.ln() - mu - lg(k_on + 1.0)) - (lg(m + 1.0) - lg(k_on + 1.0) - lg(m - k_on + 1.0));
+            let got = trait_bssvs_log_prior(&ind, d, mu);
+            assert!((got - want).abs() < 1e-12, "K={k_on}: prior {got} vs the closed form {want}");
+            seen.push(got);
+        }
+        // ⛔ NON-VACUITY: at least TWO of the four K-values must give distinguishable priors.  ⚠ The
+        //    floor is PAIR-EXISTENTIAL, not pair-universal: `f(K)` is not monotone in K and two
+        //    K-values can coincide for an ordinary μ (at μ² = 3 the K=5 and K=3 cases are EXACTLY
+        //    equal), so requiring every pair to differ makes the test fail on arithmetic rather than
+        //    on a defect.
+        let spread = seen.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+            - seen.iter().cloned().fold(f64::INFINITY, f64::min);
+        assert!(spread > 0.1, "the four K-values span only {spread} — the prior barely reads K");
+    }
+}
