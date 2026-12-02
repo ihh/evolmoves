@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 117,
+  ported: 118,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 117,
+  d13Ported: 118,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1970,7 +1970,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/trait_ctmc.rs` — a NEW `#[cfg(test)] mod tests` (the file has ZERO cargo tests today), re-expressing ONLY the second block: drive `surgery.rs delete_branch`/`add_branch` + a realigning chain and assert `trait_log_likelihood` (:119) stays finite with all D leaves still read. ⛔ The FIRST block is UNREPRESENTABLE and must be recorded as such, not ported: Rust `History` (engine/history.rs:43) has no annotation field at all — the leaf→trait map is a RESIDENT (`TraitModel.leaf_trait`, trait_ctmc.rs:17) keyed by Node id, so no surgery op can drop it and the drift the TS test exists to catch cannot occur by construction',
     size: 'S',
     blockers: 'nothing — the native `--trait-data` loader (commands/mcmc.rs:1413) already supplies `leaf_trait`, so the re-expression needs no new capability',
-    ported: 'no',
+    ported: 'rust/src/engine/trait_ctmc.rs::the_trait_factor_survives_a_prune_and_regraft_round_trip,every_declared_leaf_contributes_to_the_trait_factor,the_declared_trait_state_changes_the_likelihood,the_trait_clock_rate_scales_the_branch_lengths',
   },
   {
     suite: 'leaf-annotations-readers.test.ts',

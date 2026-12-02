@@ -232,3 +232,169 @@ pub(crate) fn parse_trait(trait_json: &str) -> Option<TraitModel> {
         rate_win: (0, 0),
     })
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/leaf-annotations-persistence.test.ts` (§A5 trait-CTMC).
+//
+// ⛔⛔ THE SUITE'S FIRST BLOCK IS UNREPRESENTABLE HERE, and that is recorded rather than ported.  Its
+// subject is TS `History.leafAnnotations` — a Map carried ON the history, which a surgery op can DROP
+// — and the suite exists because dropping it silently loses a leaf's deme/trait.  ✔ Rust's `History`
+// (`engine/history.rs`) has NO annotation field at all: the leaf→trait map is a RESIDENT
+// (`TraitModel.leaf_trait`, keyed by `Node` id), so no surgery op can touch it and the drift the TS
+// test guards CANNOT OCCUR BY CONSTRUCTION.
+//
+// ⇒ what IS ported is the second block's claim: after history SURGERY the trait factor still reads
+// every leaf.  ⚠ And the Rust design moves the hazard rather than removing it — a RESIDENT keyed by
+// node id survives surgery, but it also cannot NOTICE a node being renumbered, so the test asserts
+// that every declared leaf is still present and scored.
+// ============================================================================
+#[cfg(test)]
+mod trait_persistence_tests {
+    use super::*;
+
+    fn fixture() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.5), (3, 5, 0.25), (4, 6, 0.2), (5, 6, 0.35)],
+            seq_len: (0..7).map(|k| (k, 4)).collect(),
+            seqs: vec![
+                (0, vec![0, 1, 2, 3]), (1, vec![0, 2, 2, 3]), (2, vec![1, 1, 2, 3]), (3, vec![0, 1, 3, 3]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        }
+    }
+
+    /// D = 3 demes with the four leaves in THREE different states and a NON-flat stationary, so the
+    /// trait factor is a substantive number that a dropped leaf would visibly move.
+    fn model() -> TraitModel {
+        parse_trait(r#"{"d":3,"freq":[0.5,0.3,0.2],"rate":1.3,"leaf_trait":[[0,0],[1,1],[2,2],[3,1]]}"#)
+            .expect("the trait payload is non-empty so parse_trait must yield a model")
+    }
+
+    /// **The trait factor survives history SURGERY: after a prune the remaining leaves are still
+    /// read, and after the matching re-graft the likelihood returns to its original value.**
+    ///
+    /// ★ The round trip is the assertion.  `delete_branch` + `add_branch` is how every topology and
+    /// realign move rebuilds its proposal, and the trait map is a RESIDENT that the surgery never
+    /// sees — so "the factor still works afterwards" is a claim about NODE IDENTITY surviving the
+    /// rebuild, not about the map being copied correctly.  ⛔ A surgery that renumbered a node would
+    /// leave the resident pointing at a node that no longer carries that trait: still finite, still
+    /// plausible, silently scoring the wrong deme.
+    #[test]
+    fn the_trait_factor_survives_a_prune_and_regraft_round_trip() {
+        let h = History::from_data(&fixture());
+        let tm = model();
+        let before = trait_log_likelihood(&h, &tm);
+        assert!(before.is_finite() && before < -0.5, "the trait factor is {before} — too small to discriminate");
+
+        // Prune the leaf 0 at its parent 4.
+        let (h_main, h_sub, l_removed) = delete_branch(&h, 4, 0);
+        assert!(l_removed > 0.0, "the removed branch has length {l_removed}");
+        assert!(
+            !h_main.tree.iter().any(|&bk| { let (a, b) = parse_branch(bk); a == 0 || b == 0 }),
+            "node 0 is still in the pruned tree"
+        );
+        // The pruned subtree is the single leaf 0 — and its TRAIT is still declared on the resident,
+        // which is the structural fact that makes the re-graft safe.
+        assert!(tm.leaf_trait.contains_key(&0), "the resident lost the pruned leaf's trait");
+
+        // Re-graft it where it came from, with the original pairwise alignment.
+        let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+        let regrafted = add_branch(4, 0, &h_main, &h_sub, l_removed, ung);
+        let after = trait_log_likelihood(&regrafted, &tm);
+        assert!(
+            (after - before).abs() < 1e-9,
+            "the prune/re-graft round trip moved the trait factor: {before} → {after}"
+        );
+        // Every declared leaf is back in the tree.
+        let nodes = get_tree_nodes(&regrafted.tree);
+        for (&n, _) in tm.leaf_trait.iter() {
+            assert!(nodes.contains(&n), "leaf {n} is declared on the resident but absent from the tree");
+        }
+    }
+
+    /// **Every declared leaf is READ: dropping one from the resident moves the likelihood.**
+    ///
+    /// ⛔ The round trip above is satisfied by a factor that reads NO leaves at all (a constant is
+    /// perfectly round-trip-stable).  This is the test that says each declaration is consumed — one
+    /// leaf at a time, so a factor that read only the first, or only the leaves of one subtree, fails.
+    #[test]
+    fn every_declared_leaf_contributes_to_the_trait_factor() {
+        let h = History::from_data(&fixture());
+        let full = model();
+        let base = trait_log_likelihood(&h, &full);
+        for drop in 0..4u32 {
+            let mut tm = model();
+            tm.leaf_trait.remove(&drop);
+            let got = trait_log_likelihood(&h, &tm);
+            assert!(got.is_finite(), "dropping leaf {drop} gave {got}");
+            assert!(
+                (got - base).abs() > 1e-6,
+                "dropping leaf {drop} left the trait factor at {base} — that leaf is never read"
+            );
+            // Dropping a leaf can only RAISE the likelihood (one fewer observation to explain).
+            assert!(got > base, "dropping leaf {drop} lowered the likelihood ({base} → {got})");
+        }
+    }
+
+    /// **The trait CLOCK RATE scales the branch lengths — found by a perturbation that did NOT bite.**
+    ///
+    /// ⚠ Added because reverting `*v *= tm.rate` to `*v *= 1.0` left all three tests above GREEN: the
+    /// round trip, the per-leaf drop and the state re-assignment are all insensitive to the overall
+    /// branch scale.  ⛔ A dropped rate is a silent modelling error — the trait process would run at
+    /// the substitution clock instead of its own, with every likelihood still finite.
+    ///
+    /// ★ Pinned by a LIMIT rather than a recorded number: as `rate → 0` every branch becomes length 0,
+    /// the transition matrices approach the identity, and the column likelihood approaches
+    /// `logπ` of the (necessarily single) observed state — which is `−∞` here, because the four
+    /// leaves are NOT all in the same deme and a zero-length tree cannot explain a disagreement.
+    #[test]
+    fn the_trait_clock_rate_scales_the_branch_lengths() {
+        let h = History::from_data(&fixture());
+        let mut slow = model();
+        slow.rate = 0.05;
+        let mut fast = model();
+        fast.rate = 5.0;
+        let (a, b) = (trait_log_likelihood(&h, &slow), trait_log_likelihood(&h, &fast));
+        assert!(a.is_finite() && b.is_finite(), "slow {a} / fast {b}");
+        assert!((a - b).abs() > 1e-3, "a 100× rate change moved the likelihood by only {}", (a - b).abs());
+        // A SLOW clock cannot explain leaves in three different demes, so it must score WORSE.
+        assert!(a < b, "the slow clock ({a}) scored better than the fast one ({b}) on disagreeing leaves");
+        // ⚠ The `rate > 0` guard is a refusal, not a clamp.
+        let mut zero = model();
+        zero.rate = 0.0;
+        assert_eq!(trait_log_likelihood(&h, &zero), f64::NEG_INFINITY, "a zero rate did not refuse");
+        let mut neg = model();
+        neg.rate = -1.0;
+        assert_eq!(trait_log_likelihood(&h, &neg), f64::NEG_INFINITY, "a negative rate did not refuse");
+    }
+
+    /// **A leaf's declared STATE matters, not merely its presence.**
+    ///
+    /// ⚠ The complement of the test above, and it closes the one reading that survives it: a factor
+    /// that counted observations without using them would pass the drop test (fewer observations ⇒
+    /// different number) while being blind to WHICH deme each leaf is in.
+    #[test]
+    fn the_declared_trait_state_changes_the_likelihood() {
+        let h = History::from_data(&fixture());
+        let base = trait_log_likelihood(&h, &model());
+        let mut moved = model();
+        moved.leaf_trait.insert(0, 2); // leaf 0: deme 0 → deme 2
+        let got = trait_log_likelihood(&h, &moved);
+        assert!(got.is_finite());
+        assert!((got - base).abs() > 1e-6, "re-assigning a leaf's deme left the likelihood at {base}");
+        // ⛔ NON-VACUITY on the MODEL: a flat stationary with flat exchangeabilities would make many
+        //    re-assignments equivalent, so the fixture's π is asserted non-uniform.
+        let spread = model().freq.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+            - model().freq.iter().cloned().fold(f64::INFINITY, f64::min);
+        assert!(spread > 0.1, "the trait stationary is nearly flat (spread {spread}) — states are interchangeable");
+    }
+}
