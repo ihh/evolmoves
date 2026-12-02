@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-12-01)
+## Current state (last updated 2026-12-02)
 
 ★ **NEXT STEP — EXECUTE `doc/plans/rust-endgame.md`.** It **SUPERSEDES
 `doc/plans/rust-port-ts-retirement.md`**; ⛔ **do not follow the old one** — it is retained only for its
@@ -129,7 +129,7 @@ the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
 ★ **PHASE B IS UNDER WAY — 15 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).
-★★ **AND THE W12 BURN-DOWN IS RUNNING — 81 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-55"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
+★★ **AND THE W12 BURN-DOWN IS RUNNING — 108 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-79"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
 (*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
 already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
@@ -229,7 +229,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **601 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-01 at the end of the W12 burn-down batch below, +225 over the 376 recorded 2026-11-27; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **665 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-02 at the end of the W12 burn-down batch below, +289 over the 376 recorded 2026-11-27; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -455,9 +455,9 @@ crate; the arrow now points the other way.
   no wasm rebuild, no backstop.
 
 
-### W12 burn-down, increments 14-55 — FIFTY-TWO unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-01)
+### W12 burn-down, increments 14-79 — SEVENTY-SIX unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-02)
 Owner directive (2026-11-29): *"Hold off on web.  Start porting unit suites, then statistical suites.
-Commit and push as you go."*  ⇒ **W9 is DEFERRED**, W12 runs first, W5 after.  **81 of 220 D13 rows
+Commit and push as you go."*  ⇒ **W9 is DEFERRED**, W12 runs first, W5 after.  **108 of 220 D13 rows
 ported**; each increment is its own commit with its own perturbation proof.  ⛔ Every claim below was
 MEASURED; the `ported` field in `ts/unit-census.ts` is CHECKED by `unit-census.test.ts` (the names must
 resolve to `fn` DEFINITIONS in the Rust source, and the counts re-derive exactly).
@@ -628,6 +628,74 @@ resolve to `fn` DEFINITIONS in the Rust source, and the counts re-derive exactly
   individually right at exactly one `K`.
   ⚠ **Four more modules had no `#[cfg(test)]` module at all**: `kernels/holmes_rubin.rs`,
   `analysis/consensus.rs`, `engine/mixdom.rs`, and `engine/timetree/state.rs` (W12-40).
+- **★★ INCREMENTS 56-79 (twenty-four more suites) — and the recurring finding has MOVED: it is no
+  longer "the census over-states coverage" but "a function with an EXISTING test is still untested for
+  the property that matters."**  The clearest case: `rust/src/numerics/math.rs`'s pre-existing
+  `log_hypergeom_2f1_basic` reaches only `a = 0` (the series stops at `k = 0`) and `(−1,−1;1)` (it stops
+  at `k = 1`), so it is satisfied by an implementation whose LOOP NEVER RUNS MORE THAN ONCE — i.e. it
+  cannot see the Pochhammer recurrence, the `k!` divisor or the `zᵏ` power, which are the entire
+  function.  ✔ MEASURED: capping `max_k` at 1 leaves that test **GREEN** while the new
+  `2F1(−3,−2;1;z) = 1 + 6z + 3z²` pin fails.
+- **⛔⛔ A WHOLE AXIS HAD ZERO COVERAGE: `grep temp_indel` across every `rust/src/**` test module
+  returned ZERO.**  No cargo test anywhere exercised `temp_indel != 1.0`, so all THREE independent
+  copies of the MC³ indel tempering (joint pair HMM, triad HMM, root-length law) were reachable only
+  from a replica run and asserted by nothing.  ★ And the axis is deliberately NOT a power posterior —
+  base TKF92 tempers PER TRANSITION, an `'indel-pairhmm'` OVERRIDE tempers RESULT-LEVEL, and the two
+  coincide EXACTLY at `T = 1`, which is the only value anything tested.
+- **★★ "T = 1 IS A NO-OP" HAS NO SECOND IMPLEMENTATION TO COMPARE AGAINST, so it must be expressed as a
+  PROPERTY.**  My first version compared the function to ITSELF (determinism only — near-vacuous).  The
+  separating property is STOCHASTICITY: at `T = 1` every reachable row exponentiates to exactly 1 and
+  the root-length law sums to 1 over `l`, while dividing the logs by any `T ≠ 1` destroys that with the
+  DIRECTION forced (hot ⇒ mass > 1, cold ⇒ mass < 1).  Reusable whenever a "no-op at the default"
+  claim has no oracle.
+- **⛔⛔ A MEASURED CORRECTION TO A CENSUS ROW'S ARITHMETIC: `branch_slide`'s two new lengths do NOT sum
+  to the original "exactly".**  ✔ `u·T + (1−u)·T` fails bit-exact equality with `T` for **5.6 %** of
+  draws (500 000 random `(T, u)` pairs; worst relative error **0.98 ULP**), because `1−u` rounds and the
+  two products round again.  ⇒ the shipped assertion is ≤ 1 ULP, bracketed in BOTH directions so a
+  change that made it exact (the formula moved) fails as loudly as one that degraded it.  ★ The symmetry
+  that makes `logHR = 0` correct is a property of the proposal DENSITY, which rounding does not touch.
+- **★ DRAW-COUNT PINS ARE THE LOAD-BEARING HALF OF A PROPOSAL TEST.**  A proposal's statistics survive
+  an extra or reordered rng draw unnoticed; the STREAM does not, and this project's cross-tier contract
+  is bit-identity of the TRAJECTORY, not of the marginal.  ✔ An extra `rng.random()` in `tree_scale`,
+  and hoisting `branch_slide`'s `u` ahead of its neighbour picks, each fail ONLY the corresponding
+  draw-count test while every value-level assertion stays green.
+- **⚠⚠ A MEASURED NON-ASSERTION worth copying: at every FINITE `T` the `!= NEG_INF` guard in the
+  tempering loops is a NO-OP.**  ✔ Deleting it leaves all five tempering tests green, because `(−∞)·x`
+  is `−∞` for finite positive `x`.  My comment had claimed it defends an underflowed `1/T`; that is
+  wrong at every reachable `T`.  ⇒ a dedicated `T = ∞` test makes the guard FALSIFIABLE at all, while
+  stating plainly that `T = ∞` is not demonstrated reachable, so the guard reads as total-ness insurance
+  rather than a live defence.  ★ The general rule: **if deleting a guard breaks nothing, either find the
+  input where it bites or say out loud that it is unreachable** — do not leave a comment asserting a
+  defence that was never measured.
+- **★★ WHERE THE PRODUCTION `+1` LIVES IN TWO INLINED COPIES, WRITE THE PERTURBATION INTO THE SUITE.**
+  The §X3 local envelope's box corners must be `seqpos + 1` (the spec's anchors are 1-based; a position
+  IS its match cell), and Rust has NO `GetPairwiseEnvelopeCoordinates` — the `+1` is inlined in the STD
+  and DEG frames separately.  ⇒ there is nothing a reviewer could mutate, so the suite BUILDS the same
+  envelope with and without the `+1` and requires the buggy corners to admit an anchor-un-matching
+  alignment while the correct ones admit none.  ⚠ It asserts the BUG's signature, so it must be
+  re-derived (not deleted) if the two box conventions are ever unified.
+- **★ THE REATTACH WEIGHT'S ASSEMBLY, pinned at a HOT rung.**  `history_weight_target` had no test
+  caller.  `t_sub` tempers the substitution term result-level while the indel temperature is already
+  applied per transition, so tempering the WHOLE sum would temper the indel half twice — and at
+  `t_sub == 1` the correct and double-tempered assemblies are EXACTLY EQUAL.  The trait factor is pinned
+  as an EXACT DIFFERENCE (adding a real D=3 trait model must move the weight by precisely
+  `trait_log_likelihood`), and `IndelFactor::ConstantZero` bitwise, which is the `factor_source_guards`
+  class — a weight that re-spelled `IndelFactor::Rates{..}` by hand was found at ELEVEN sites.
+- **⚠ TWO MORE DESCRIBES RECORDED AS NOT PORTED rather than ported**, each with its measurement: the
+  LINEAR `hypergeom2F1` has ZERO definitions under `rust/src/` (the engine uses the log form only, and
+  its validation THROWS have no analogue by design) and `sampleUniformSimplex` has ZERO hits anywhere,
+  its only live TS consumers being benchmarks ⇒ it routes with the benchmark-port decision.
+- **⚠ And the `statistical.test.ts` row is mostly DISCHARGED and re-porting it would WEAKEN the claim:**
+  its forward/reverse density agreements (`logAlignNodesProb` to 8 dp, `logSplitAndAlignProb` to 10 dp)
+  are asserted BIT-EXACTLY (`0.00e+0`) by the existing `engine-logsub-parity` families.  Only the two
+  closed-form proposal pins were owed.
+- **THE TWENTY-FOUR (third batch), ending with:** W12-75 `pga-fast-logsub-parity` (the weight assembly) ·
+  W12-76 `statistical` (the `tree_scale` Jacobian + `branch_slide` symmetry) · W12-77 `mathutil` ·
+  W12-78 `temperature` (the MC³ indel axis) · W12-79 `local-envelope-pins`.
+- **GATES, every increment:** cargo (513 → **665**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · `npx jest unit-census` 13/13.
+  ⛔ ALL of increments 56-79 are TEST-ONLY — no wasm rebuild and no backstop owed, a consequence of the
+  change surface rather than a skipped step.
 ### Rust-endgame Phase B, increment 13 — W8-7 + W8-7b: a sidecar could name an INTERNAL node, and a registry that could not round-trip (2026-11-29)
 Plan `doc/plans/rust-endgame.md` §3 W8-7 (track **B-4**).  The row asks for the FLIP ORDER in writing
 plus a one-commit both-directions window.  Measuring that window found two things the row did not
