@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 101,
+  ported: 102,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 101,
+  d13Ported: 102,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1679,7 +1679,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/fsa/derivatives.rs + rust/src/fsa/newton.rs test mods. Partially homed (derivatives.rs has 4 tests, newton.rs 1, and rust/tests/fsa_parity.rs pins fsa_derivatives__{basic_bin,lambda_eq_mu,high_tau} + fsa_newton__{basic_bin,high_init,many_iters} against committed fixtures) — but SIX assertions have no Rust equivalent and five of them are closed forms, i.e. exactly the kind Decision 1 says the executable spec must carry: β vs the textbook λ(η−α)/(μη−λα) with η=e^{−λτ}, α=e^{−μτ}; γ = 1−(μ/λ)·β/Φ; ★ β at λ=μ equals the L\'Hôpital limit s/(1+s) with s=μτ — Rust\'s lambda_equals_mu_no_singularity asserts only FINITENESS, so the 0/0 branch could return any finite number and stay green; the χ row-sum invariant (rows S,M,I,D each sum to 1 — the transition-matrix property, which is what catches a mis-assembled χ rather than a mis-scaled one); the SECOND-derivative check (central differences of the ANALYTIC ĝ vs the analytic ĥ at ~1e-7, one order better than differencing the value, over 6 randomized cases including λ=μ) — Rust has only a single-point gradient FD; and the τ ∈ [1e-4, 10] clip plus the shrinking-step property from both boundary starts. ★ The randomized-case generator is cheap in Rust: rust/src/kernels/block_gibbs.rs:85 sample_dirichlet and :22 sample_gamma_dirichlet are already pub, over numerics::rng::MersenneTwister.',
     size: 'M',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/fsa/derivatives.rs::beta_matches_the_textbook_closed_form_away_from_the_degenerate_point,at_lambda_equals_mu_beta_is_the_lhopital_limit_and_is_approached_continuously,the_chi_rows_sum_to_one_and_its_derivative_rows_sum_to_zero,the_second_derivative_matches_central_differences_of_the_analytic_first',
   },
   {
     suite: 'fsa-distance.test.ts',

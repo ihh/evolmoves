@@ -398,4 +398,143 @@ mod tests {
         assert!(atoms.gamma1.is_finite());
         assert!(atoms.gamma2.is_finite());
     }
+
+    // ========================================================================
+    // ★★ W12 port of the CLOSED-FORM half of `ts/__tests__/fsa-derivatives.test.ts`.
+    //
+    // ⛔ The existing tests pin FINITENESS and a single-point gradient finite-difference. Finiteness
+    // is the weakest possible statement about a `0/0` branch: `lambda_equals_mu_no_singularity` would
+    // stay green if the λ = μ arm returned ANY finite number.
+    // ========================================================================
+
+    /// **β against the TEXTBOOK closed form `λ(η − α)/(μη − λα)` with `η = e^{−λτ}`, `α = e^{−μτ}`.**
+    ///
+    /// ⛔ The shipped form is written to avoid cancellation, so it shares almost no arithmetic with the
+    /// textbook one — which is what makes this a cross-check rather than a restatement. ⚠ Checked away
+    /// from λ = μ, where the textbook expression is well-conditioned; the degenerate case has its own
+    /// closed form below.
+    #[test]
+    fn beta_matches_the_textbook_closed_form_away_from_the_degenerate_point() {
+        for &(lambda, mu, tau) in &[
+            (0.01f64, 0.011f64, 1.0f64), (0.03, 0.05, 0.4), (0.2, 0.05, 2.5), (0.001, 0.9, 0.7),
+        ] {
+            let a = chi_atoms(lambda, mu, tau);
+            let eta = (-lambda * tau).exp();
+            let alpha = (-mu * tau).exp();
+            let want = lambda * (eta - alpha) / (mu * eta - lambda * alpha);
+            assert!(
+                (a.beta - want).abs() <= 1e-9 * want.abs().max(1e-12),
+                "λ={lambda} μ={mu} τ={tau}: β = {} vs textbook {want}", a.beta
+            );
+            // γ = 1 − (μ/λ)·β/Φ — the identity that ties the third atom to the first two.
+            let gamma_want = 1.0 - (mu / lambda) * a.beta / a.phi;
+            assert!(
+                (a.gamma - gamma_want).abs() <= 1e-9 * gamma_want.abs().max(1e-12),
+                "λ={lambda} μ={mu} τ={tau}: γ = {} vs 1 − (μ/λ)β/Φ = {gamma_want}", a.gamma
+            );
+        }
+    }
+
+    /// **AT λ = μ, β IS THE L'HÔPITAL LIMIT `s/(1+s)` with `s = μτ` — not merely finite.**
+    ///
+    /// ⛔ The textbook form is `0/0` there, so the arm that handles it is a separate branch, and
+    /// `lambda_equals_mu_no_singularity` asserts only that it returns a number. ⚠ And the limit must
+    /// also be APPROACHED continuously from both sides, or the branch is computing a different
+    /// function that happens to be finite — which is exactly what a wrong L'Hôpital expansion looks
+    /// like.
+    #[test]
+    fn at_lambda_equals_mu_beta_is_the_lhopital_limit_and_is_approached_continuously() {
+        for &(mu, tau) in &[(0.03f64, 1.0f64), (0.5, 0.4), (0.011, 7.0)] {
+            let s = mu * tau;
+            let want = s / (1.0 + s);
+            let got = chi_atoms(mu, mu, tau).beta;
+            assert!((got - want).abs() < 1e-12, "μ={mu} τ={tau}: β = {got} vs s/(1+s) = {want}");
+
+            // Continuity: nudging λ off μ must land essentially on the same value.
+            for eps in [1e-7f64, -1e-7, 1e-9, -1e-9] {
+                let near = chi_atoms(mu * (1.0 + eps), mu, tau).beta;
+                assert!(
+                    (near - want).abs() < 1e-6,
+                    "μ={mu} τ={tau} ε={eps}: β = {near} vs the limit {want} — the two branches disagree"
+                );
+            }
+        }
+        // ⛔ NON-VACUITY: `s/(1+s)` must genuinely VARY over the cases, or "β equals the limit" is a
+        //    statement about a constant.
+        let a = 0.03f64 * 1.0 / (1.0 + 0.03 * 1.0);
+        let b = 0.5f64 * 0.4 / (1.0 + 0.5 * 0.4);
+        assert!((a - b).abs() > 1e-3, "the fixtures do not separate the limit values");
+    }
+
+    /// **χ IS A TRANSITION MATRIX: every live row sums to 1.**
+    ///
+    /// ⛔ The row-sum is what catches a MIS-ASSEMBLED χ — a cell routed to the wrong column — which a
+    /// mis-SCALED one would not show. ⚠ The two derivative matrices must then sum to ZERO per row, for
+    /// the same reason: differentiating a constant 1 gives 0, so a derivative that broke the identity
+    /// would be the derivative of something else.
+    #[test]
+    fn the_chi_rows_sum_to_one_and_its_derivative_rows_sum_to_zero() {
+        for &(lambda, mu, r, tau) in &[
+            (0.01f64, 0.011f64, 0.4f64, 1.0f64), (0.03, 0.05, 0.0, 0.4), (0.2, 0.05, 0.8, 2.5),
+        ] {
+            let m = chi_and_derivs(lambda, mu, r, tau);
+            // Rows S(0), M(1), I(2), D(3) are live; E(4) is absorbing.
+            for row in 0..4usize {
+                let s: f64 = (0..5).map(|c| m.chi[row][c]).sum();
+                assert!((s - 1.0).abs() < 1e-9, "λ={lambda} μ={mu} r={r} τ={tau}: χ row {row} sums to {s}");
+                let d1: f64 = (0..5).map(|c| m.chi1[row][c]).sum();
+                let d2: f64 = (0..5).map(|c| m.chi2[row][c]).sum();
+                assert!(d1.abs() < 1e-9, "χ' row {row} sums to {d1}, not 0");
+                assert!(d2.abs() < 1e-9, "χ'' row {row} sums to {d2}, not 0");
+            }
+            // ⛔ NON-VACUITY: χ must have several NON-ZERO entries per live row, or "sums to 1" is
+            //    satisfied by a one-hot matrix that encodes nothing.
+            for row in 0..4usize {
+                let nz = (0..5).filter(|&c| m.chi[row][c].abs() > 1e-12).count();
+                assert!(nz >= 2, "χ row {row} has only {nz} non-zero entries");
+            }
+        }
+    }
+
+    /// **The SECOND derivative against central differences of the ANALYTIC first — one order better
+    /// than differencing the value.**
+    ///
+    /// ⛔ Differencing the VALUE to check `χ''` loses two orders of accuracy and would need a loose
+    /// tolerance that a real error could hide inside. Differencing the analytic `χ'` tests the second
+    /// derivative against an independent quantity at ~1e-7. ⚠ Including λ = μ, which is where the
+    /// derivative branches are most likely to be written separately and so most likely to diverge.
+    #[test]
+    fn the_second_derivative_matches_central_differences_of_the_analytic_first() {
+        let h = 1e-5f64;
+        for &(lambda, mu, r, tau) in &[
+            (0.01f64, 0.011f64, 0.4f64, 1.0f64),
+            (0.03, 0.05, 0.0, 0.4),
+            (0.2, 0.05, 0.8, 2.5),
+            (0.03, 0.03, 0.4, 1.0), // λ = μ — the degenerate branch
+            (0.03, 0.03, 0.0, 0.9),
+            (0.5, 0.5, 0.9, 0.3),
+        ] {
+            let mid = chi_and_derivs(lambda, mu, r, tau);
+            let up = chi_and_derivs(lambda, mu, r, tau + h);
+            let dn = chi_and_derivs(lambda, mu, r, tau - h);
+            let mut worst = 0.0f64;
+            for row in 0..5usize {
+                for col in 0..5usize {
+                    let fd = (up.chi1[row][col] - dn.chi1[row][col]) / (2.0 * h);
+                    let d = (fd - mid.chi2[row][col]).abs();
+                    assert!(
+                        d <= 1e-6 * mid.chi2[row][col].abs().max(1.0),
+                        "λ={lambda} μ={mu} r={r} τ={tau} [{row}][{col}]: χ'' = {} vs FD {fd}", mid.chi2[row][col]
+                    );
+                    worst = worst.max(d);
+                }
+            }
+            // ⛔ NON-VACUITY: the second derivative must be genuinely NON-ZERO somewhere, or the
+            //    comparison is 0 against 0.
+            let mx = (0..5).flat_map(|i| (0..5).map(move |j| (i, j)))
+                .map(|(i, j)| mid.chi2[i][j].abs()).fold(0.0f64, f64::max);
+            assert!(mx > 1e-6, "λ={lambda} μ={mu} τ={tau}: χ'' is essentially zero (max {mx:.3e})");
+            let _ = worst;
+        }
+    }
 }
