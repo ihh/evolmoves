@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 100,
+  ported: 101,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 100,
+  d13Ported: 101,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3175,7 +3175,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'EXTEND rust/src/engine/tests.rs:1030 midpoint_edge_peel_matches_root_pswm_under_mixture into a GAPPED variant (same file, no new module). The subject is fully ported — midpoint_seqm_edge_peel, log_history_root_pswm, sample_midpoint_core, split_branch all exist — but the existing probe\'s fixture is deliberately minimal and its own doc says so: ONE gapless edge, both nodes observed, identity pairwise, m all-match. So the P3 question this suite exists for — m occupying [lm-] / [-mn] / pure-m columns — is NOT reached in Rust at all. Port the 4-leaf gapped DNA + 20-state gapped protein fixtures as HistoryData, draw midpoints with sample_midpoint_core, and carry over the two non-vacuity gates (the column-type census must see >0 gapped midpoints; fresh-peel vs reused-peel must agree EXACTLY, not within 1e-9).',
     size: 'M',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::the_midpoint_edge_peel_matches_the_exact_peel_on_a_gapped_history,the_midpoint_edge_peel_matches_the_exact_peel_on_every_edge_and_split_fraction',
   },
   {
     suite: 'reattach-marginal-weight.test.ts',

@@ -3334,3 +3334,104 @@ mod dated_move_tests {
         assert!(relocated > 0, "no rate was relocated in 200 swap proposals");
     }
 }
+
+/// ★★ W12 port of `ts/__tests__/reattach-marginal-gapped.test.ts` — the midpoint edge-peel on a
+/// history with REAL GAPS.
+///
+/// ⛔ The gapless sibling (`the_midpoint_edge_peel_matches_the_exact_peel_on_every_edge_and_split_fraction`)
+/// runs identity pairwise alignments, so EVERY column is present at EVERY node and the per-column
+/// `present` set never varies. That is the one condition under which a peel that ignored presence —
+/// or that mis-indexed a partially-present column — would still be right. A gapped history is what
+/// makes the per-column `column_peel_inputs` path observable.
+#[test]
+fn the_midpoint_edge_peel_matches_the_exact_peel_on_a_gapped_history() {
+    use crate::kernels::block_gibbs::build_gtr_q;
+
+    let pi = vec![0.1_f64, 0.2, 0.3, 0.4];
+    let exch = vec![1.0_f64, 2.0, 0.5, 1.5, 0.8, 1.2];
+    let q = build_gtr_q(&exch, &pi, true);
+    let table = ObsTable::default();
+
+    // ((0,1)4,(2,3)5)6 with GAPS: each leaf is missing a different column, and node 4 is missing one
+    // that node 6 carries — so the present sets differ by node AND by column.
+    let contracted = History::from_data(&HistoryData {
+        edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+        branch_length: vec![(0, 4, 0.3), (1, 4, 0.45), (2, 5, 0.5), (3, 5, 0.25), (4, 6, 0.2), (5, 6, 0.35)],
+        seq_len: vec![(0, 3), (1, 4), (2, 4), (3, 3), (4, 3), (5, 4), (6, 4)],
+        seqs: vec![
+            (0, vec![0, 1, 2]), (1, vec![1, 2, 3, 0]),
+            (2, vec![2, 3, 0, 1]), (3, vec![3, 0, 1]),
+        ],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 4, pairs: vec![[0, 0], [1, 1], [2, 2]] },
+            PairwiseData { lo: 1, hi: 4, pairs: vec![[0, 0], [2, 1], [3, 2]] }, // leaf 1's pos 1 is unmatched
+            PairwiseData { lo: 2, hi: 5, pairs: vec![[0, 0], [1, 1], [2, 2], [3, 3]] },
+            PairwiseData { lo: 3, hi: 5, pairs: vec![[0, 0], [1, 2], [2, 3]] },  // node 5's pos 1 unmatched
+            PairwiseData { lo: 4, hi: 6, pairs: vec![[0, 0], [1, 1], [2, 3]] },  // node 6's pos 2 unmatched
+            PairwiseData { lo: 5, hi: 6, pairs: vec![[0, 0], [1, 1], [2, 2], [3, 3]] },
+        ],
+    });
+
+    // ⛔ NON-VACUITY on the FIXTURE: it must really be gapped, i.e. some column must be absent at some
+    //    node. A fixture that silently came out rectangular would make this the gapless test again.
+    let n_partial = {
+        let root = canonical_root(&contracted.tree);
+        let dir = directed_topology(&contracted.tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
+        let msa = build_msa(&contracted, root, &dir, &post);
+        let n_nodes = get_tree_nodes(&contracted.tree).len();
+        msa.iter().filter(|c| c.len() < n_nodes).count()
+    };
+    assert!(n_partial > 0, "the fixture is rectangular — this is the gapless test under another name");
+
+    let mixes = [
+        ("trivial", MixtureCfg::trivial()),
+        ("+Γ", MixtureCfg { p_inv: 0.0, gamma_alpha: 0.5, gamma_k: 2, t_sub: 1.0, t_indel: 1.0 }),
+        ("+I+Γ", MixtureCfg { p_inv: 0.3, gamma_alpha: 0.5, gamma_k: 2, t_sub: 1.0, t_indel: 1.0 }),
+    ];
+    let m = 7u32;
+    let (mut worst, mut cells) = (0.0_f64, 0usize);
+    for &(a, b) in &[(0u32, 4u32), (1, 4), (2, 5), (3, 5), (4, 6), (5, 6)] {
+        let ell = *contracted.branch_length.get(&make_branch_key(a, b)).unwrap();
+        // ⚠⚠ The midpoint's halves must COMPOSE BACK to the edge's own alignment — otherwise `h_m` is
+        //   a DIFFERENT history and the two sides legitimately disagree. ✔ MEASURED: identity halves
+        //   sized by `min(|a|,|b|)` (the obvious construction, and correct only when the edge is
+        //   gapless) gave a 6.2-nat difference on edge (1,4). The midpoint carries exactly the MATCHED
+        //   positions, so the a-half is `[a_pos_i → i]` and the b-half `[i → b_pos_i]`.
+        let a_ab: Vec<[usize; 2]> = contracted.pairwise
+            .get(&make_branch_key(a, b)).expect("the edge has no alignment")
+            .iter().map(|p| if a < b { [p[0], p[1]] } else { [p[1], p[0]] }).collect();
+        let lm = a_ab.len();
+        let half_a: Vec<[usize; 2]> = a_ab.iter().enumerate().map(|(i, p)| [p[0], i]).collect();
+        let half_b: Vec<[usize; 2]> = a_ab.iter().enumerate().map(|(i, p)| [i, p[1]]).collect();
+        for &u in &[0.2_f64, 0.5, 0.8] {
+            let h_m = split_branch(a, m, b, &contracted, u * ell, (1.0 - u) * ell, lm, half_a.clone(), half_b.clone());
+            for (name, mix) in &mixes {
+                let got = match midpoint_seqm_edge_peel(
+                    &contracted, a, b, m, &h_m, u, SubSpace::new(&q, &pi, *mix, &table), &mut None,
+                ) {
+                    Some(v) => v,
+                    None => continue, // the peel declines a frame it cannot express — not a failure
+                };
+                let want = log_history_root_pswm(&h_m, m, SubSpace::new(&q, &pi, *mix, &table));
+                assert_eq!(got.len(), want.len(), "edge ({a},{b}) u={u} {name}: row count");
+                for (gr, wr) in got.iter().zip(want.iter()) {
+                    assert_eq!(gr.len(), wr.len(), "edge ({a},{b}) u={u} {name}: row length");
+                    for (&g, &w) in gr.iter().zip(wr.iter()) {
+                        if g == f64::NEG_INFINITY && w == f64::NEG_INFINITY {
+                            continue;
+                        }
+                        let d = (g - w).abs();
+                        assert!(d <= 1e-12, "edge ({a},{b}) u={u} {name}: |Δ| = {d:.3e}");
+                        worst = worst.max(d);
+                        cells += 1;
+                    }
+                }
+            }
+        }
+    }
+    // ⛔ NON-VACUITY: the sweep must have compared real numbers. A gapped fixture can legitimately make
+    //    the peel decline some frames, so this is the floor that stops "every frame declined" passing.
+    assert!(cells > 200, "only {cells} finite entries compared — the gapped sweep is near-empty");
+    println!("gapped midpoint edge-peel: {cells} entries over {n_partial} partial columns, worst |Δ| = {worst:.3e}");
+}
