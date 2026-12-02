@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 102,
+  ported: 103,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 102,
+  d13Ported: 103,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -544,7 +544,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/engine/tests.rs — a new `bmtr_n1_carried_reduces_to_reattach_mtm_k1` next to engine_move_chain_runs_natively. The subject is ported: rust/src/engine/topology/moves.rs:415 batch_reattach_move, dispatched at state.rs:2851-2855 as MT=116 with bmtr_candidates / bmtr_external_carried / bmtr_reach / bmtr_realign / bmtr_beta (state.rs:216-221). ⛔ Keep this in the cargo unit tier rather than folding it into W3.B-5\'s "§BMTR" engine-section freeze: a reduction identity is a COMPUTATION to be re-expressed, not a frozen value, which is W12\'s own stated reason for existing separately from W3.',
     size: 'M',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::bmtr_at_one_candidate_reduces_to_reattach_mtm_at_k_one',
   },
   {
     suite: 'batch-reattach-runmcmc.test.ts',

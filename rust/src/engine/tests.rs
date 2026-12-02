@@ -3435,3 +3435,92 @@ fn the_midpoint_edge_peel_matches_the_exact_peel_on_a_gapped_history() {
     assert!(cells > 200, "only {cells} finite entries compared — the gapped sweep is near-empty");
     println!("gapped midpoint edge-peel: {cells} entries over {n_partial} partial columns, worst |Δ| = {worst:.3e}");
 }
+
+/// ★★ W12 port of `ts/__tests__/batch-reattach-reduction.test.ts` — BMTR at `N = 1` IS `reattachMTM`
+/// at `K = 1`.
+///
+/// ⛔ The REDUCTION is the correctness argument for the whole batched mover: BMTR generalises
+/// `reattachMTM` along the branch axis, so at one candidate with the carried external proposal the two
+/// must take the SAME rng draws in the same order and assemble the SAME acceptance ratio. If they
+/// diverged, every BMTR run would be sampling a law nothing else validates — the batched path has no
+/// independent oracle of its own.
+///
+/// ⚠⚠ **PER-STEP, NOT PER-CHAIN, and that is a measured correction rather than a convenience.** My
+/// first version compared 40-iteration chains and their accept sequences DIVERGED. ✔ The reduction is
+/// not bit-exact — BMTR folds the external proposal `g` into the candidate WEIGHTS while `reattachMTM`
+/// adds it as a separate `logAttach`, so the same terms are summed in a different grouping and agree to
+/// float-summation order (measured worst 2.7e-15). Over a chain that is enough to flip one knife-edge
+/// accept and then diverge permanently. The claim the reduction actually makes is about ONE step, so
+/// that is what is compared.
+#[test]
+fn bmtr_at_one_candidate_reduces_to_reattach_mtm_at_k_one() {
+    let _g = crate::numerics::exec_mode::ExecModeGuard::audit();
+    let ung = vec![[0usize, 0], [1, 1], [2, 2]];
+    let d = HistoryData {
+        edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+        branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.3), (3, 5, 0.4), (4, 6, 0.2), (5, 6, 0.2)],
+        seq_len: vec![(0, 3), (1, 3), (2, 3), (3, 3), (4, 3), (5, 3), (6, 3)],
+        seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 1, 3]), (2, vec![1, 1, 2]), (3, vec![0, 2, 2])],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+            PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+            PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+            PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+            PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+            PairwiseData { lo: 5, hi: 6, pairs: ung },
+        ],
+    };
+    let a = 4usize;
+    let mut q = vec![0.0f64; a * a];
+    for i in 0..a {
+        for j in 0..a {
+            q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+        }
+    }
+    let pi = vec![0.25; a];
+    let beta = 0.1f64;
+
+    let run = |w_mtm: f64, x5: &str, seed: u32| -> MoveChainOut {
+        engine_move_chain(
+            &d, &q, &pi, 0.05, 0.06, 0.4, seed, 1, 0.0, 0.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0,
+            f64::INFINITY, f64::INFINITY, f64::INFINITY, w_mtm, 1, 1.0, Some(beta), 0.0, 0.0, true,
+            f64::INFINITY, false, 0, false, "", x5, "", SubModel::none(), None, None,
+            ObsTable::default(), None, false, None, None, None, None, None, None, None, None,
+            None, None, None, None, None,
+        )
+    };
+    let x5 = r#"{"w_batch_reattach":1,"bmtr_candidates":1,"bmtr_external":"carried","bmtr_reach":1e308,"bmtr_realign":true,"bmtr_beta":0.1}"#;
+
+    let (mut worst, mut compared, mut proposals) = (0.0f64, 0usize, 0usize);
+    for seed in 1u32..40 {
+        let m = run(1.0, "", seed);
+        let b = run(0.0, x5, seed);
+        assert_eq!(m.trace[0].move_type, 9, "the MTM leg ran a different move");
+        assert_eq!(b.trace[0].move_type, 116, "the BMTR leg ran a different move");
+        assert_eq!(
+            m.trace[0].accepted, b.trace[0].accepted,
+            "seed {seed}: the accept decisions differ ({} vs {})", m.trace[0].log_hr, b.trace[0].log_hr
+        );
+        let (hm, hb) = (m.trace[0].log_hr, b.trace[0].log_hr);
+        if hm.is_finite() && hb.is_finite() {
+            let dd = (hm - hb).abs();
+            assert!(dd <= 1e-9 * hm.abs().max(1.0), "seed {seed}: logA {hm} vs {hb} (Δ {dd:.3e})");
+            worst = worst.max(dd);
+            compared += 1;
+        }
+        if m.trace[0].accepted {
+            // The accepted STATE must match too — the proposal itself, not just its weight.
+            let bm: Vec<u64> = m.final_branch_lengths.iter().map(|&(_, _, l)| l.to_bits()).collect();
+            let bb: Vec<u64> = b.final_branch_lengths.iter().map(|&(_, _, l)| l.to_bits()).collect();
+            assert_eq!(bm, bb, "seed {seed}: the accepted branch lengths differ");
+            proposals += 1;
+        }
+    }
+
+    // ⛔ NON-VACUITY, two ways: finite acceptance ratios must have been compared at all, and some
+    //    proposal must have been ACCEPTED — otherwise "the states agree" is a statement about two
+    //    chains that both stood still.
+    assert!(compared >= 10, "only {compared} finite logA comparisons");
+    assert!(proposals > 0, "no proposal was ever accepted — the state comparison never ran");
+    println!("BMTR(N=1) vs reattachMTM(K=1): {compared} logA compared, worst |Δ| = {worst:.3e}, {proposals} accepts");
+}
