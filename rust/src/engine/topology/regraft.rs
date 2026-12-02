@@ -756,3 +756,155 @@ pub fn engine_sample_paths(d: &HistoryData, root: Node, lambda: f64, mu: f64, r_
         .collect();
     serde_json::to_string(&Out { paths: ps, log_prob }).unwrap_or_default()
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/pga-fast-logsub-parity.test.ts` — the reattach WEIGHT's assembly.
+//
+// ⛔ The row's own argument is the W12 thesis verbatim: a cross-tier differential gate cannot see a
+// weight that is assembled wrongly in BOTH tiers. The weight is `temper(logSub) + logIndel [+ trait]`,
+// and the two places it is built — `history_weight_target` for the BASE and `log_lh_prime`'s two arms
+// for `h′` — must assemble the SAME terms, or `new_ll − cur_ll` differences two different targets (the
+// #86/#90D wrong-factor class).
+//
+// ⚠ The fast arm's substitution half is pinned by `carried_clv`'s
+// `the_external_hprime_score_equals_the_from_scratch_peel_of_that_very_history` (W12-66); what is left,
+// and what is pinned here, is the ASSEMBLY around it.
+// ============================================================================
+#[cfg(test)]
+mod weight_assembly_tests {
+    use super::*;
+
+    fn wt_fixture() -> History {
+        let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+        History::from_data(&HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.5), (2, 3, 0.7)],
+            seq_len: vec![(0, 4), (1, 4), (2, 4), (3, 4)],
+            seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![0, 1, 3, 3]), (2, vec![1, 1, 2, 3])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 3, pairs: ung },
+            ],
+        })
+    }
+
+    /// **The weight is `temper(logSub) + logIndel`, with the INDEL half NOT tempered a second time.**
+    ///
+    /// ⛔ The asymmetry is the content. `t_sub` scales the substitution term RESULT-LEVEL, while the
+    /// indel temperature is already applied PER TRANSITION inside `log_indel` — so applying `1/t_sub`
+    /// to the whole sum would temper the indel half twice, and at the cold rung (`t_sub == 1`) that
+    /// mistake is INVISIBLE. ⚠ Which is why the test runs at `t_sub ≠ 1`: the single-chain default is
+    /// exactly the configuration under which the defect cannot be seen.
+    #[test]
+    fn the_reattach_weight_tempers_the_substitution_half_only() {
+        let h = wt_fixture();
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+        let table = ObsTable::default();
+        let indel = IndelFactor::Rates { lambda: 0.05, mu: 0.06, r: 0.4, temp_indel: 1.0 };
+        let log_indel = indel.log_indel(&h);
+        assert!(log_indel.is_finite() && log_indel < 0.0, "the indel half is {log_indel}");
+
+        for &t_sub in &[1.0f64, 2.0, 0.5] {
+            let mix = MixtureCfg { p_inv: 0.0, gamma_alpha: 1.0, gamma_k: 1, t_sub, t_indel: 1.0 };
+            let space = SubSpace::new(&q, &pi, mix, &table);
+            let got = history_weight_target(&h, PeelSpaces::same(space).target(), &indel, None);
+            let log_sub = log_sub_history_space(&h, space);
+            let want = log_sub / t_sub + log_indel;
+            assert!((got - want).abs() < 1e-12, "t_sub={t_sub}: weight {got} != logSub/t + logIndel = {want}");
+            // ⛔ The WRONG assembly — tempering the whole sum — must be DIFFERENT at t_sub ≠ 1.
+            let wrong = (log_sub + log_indel) / t_sub;
+            if (t_sub - 1.0).abs() > 1e-12 {
+                assert!(
+                    (got - wrong).abs() > 1e-6,
+                    "t_sub={t_sub}: the correct and double-tempered assemblies agree — the test cannot discriminate"
+                );
+            } else {
+                // ⚠ At the cold rung they COINCIDE, which is precisely why a single-chain gate is blind
+                //   to this and why the loop must include a hot rung at all.
+                assert!((got - wrong).abs() < 1e-12, "at t_sub=1 the two assemblies should coincide");
+            }
+        }
+    }
+
+    /// **The TRAIT factor is ADDITIVE and UNTEMPERED — it enters the weight exactly once.**
+    ///
+    /// ⛔ The §A5 trait likelihood is a THIRD additive factor, and the reattach WEIGHT omitting it was a
+    /// real, measured defect worth 3-18 NATS: the align/slide moves score through `engine_likelihood`
+    /// (already trait-aware) while the reattach family runs this separate weight path. ⚠ Pinned as an
+    /// EXACT difference — adding a trait model must move the weight by precisely
+    /// `trait_log_likelihood(h)` and by nothing else — so a weight that tempered it, scaled it, or added
+    /// it twice fails even though every such weight is still finite and still plausible.
+    #[test]
+    fn the_trait_factor_enters_the_reattach_weight_exactly_once_and_untempered() {
+        let h = wt_fixture();
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+        let table = ObsTable::default();
+        let indel = IndelFactor::Rates { lambda: 0.05, mu: 0.06, r: 0.4, temp_indel: 1.0 };
+        // D=3 demes with ASYMMETRIC leaf states and a non-flat stationary, so the trait term is a
+        // substantive number rather than something a scaling bug could leave looking right.
+        let tm = parse_trait(
+            r#"{"d":3,"freq":[0.5,0.3,0.2],"rate":1.7,"leaf_trait":[[0,0],[1,1],[2,2]]}"#,
+        )
+        .expect("the trait payload is non-empty so parse_trait must yield a model");
+        let t_ll = trait_log_likelihood(&h, &tm);
+        assert!(t_ll.is_finite() && t_ll < -0.5, "the trait term is {t_ll} — too small to discriminate");
+
+        for &t_sub in &[1.0f64, 2.0, 0.5] {
+            let mix = MixtureCfg { p_inv: 0.0, gamma_alpha: 1.0, gamma_k: 1, t_sub, t_indel: 1.0 };
+            let space = PeelSpaces::same(SubSpace::new(&q, &pi, mix, &table)).target();
+            let without = history_weight_target(&h, space, &indel, None);
+            let with = history_weight_target(&h, space, &indel, Some(&tm));
+            assert!(
+                (with - without - t_ll).abs() < 1e-12,
+                "t_sub={t_sub}: the trait factor moved the weight by {} but trait_log_likelihood is {t_ll}",
+                with - without
+            );
+            // ⛔ The TEMPERED spelling must be a DIFFERENT number at a hot rung, or the equality above
+            //    could be satisfied by a weight that divides the trait term by t_sub.
+            if (t_sub - 1.0).abs() > 1e-12 {
+                assert!(
+                    (with - without - t_ll / t_sub).abs() > 1e-6,
+                    "t_sub={t_sub}: untempered and tempered trait terms agree — the test cannot discriminate"
+                );
+            }
+        }
+        // ⚠ `None` must contribute EXACTLY +0.0 (bitwise, not to a tolerance) — that is the
+        //   byte-neutrality property every non-trait chain rests on.
+        let mix = MixtureCfg::trivial();
+        let space = PeelSpaces::same(SubSpace::new(&q, &pi, mix, &table)).target();
+        let a = history_weight_target(&h, space, &indel, None);
+        let b = temper_logsub(log_sub_history_space(&h, space.sub()), 1.0) + indel.log_indel(&h);
+        assert_eq!(a.to_bits(), b.to_bits(), "a None trait model did not contribute exactly +0.0");
+    }
+
+    /// **The ELECTRIC-MONK indel owner contributes EXACTLY zero, so the weight is purely substitution.**
+    ///
+    /// ⛔ `IndelFactor::ConstantZero` is a proper variant rather than a flag, and the weight must read
+    /// it through the same dispatch as every other factor. ⚠ A weight that re-spelled
+    /// `IndelFactor::Rates{..}` by hand instead of reading the resident one is the exact defect the
+    /// `factor_source_guards` exist for — it was found at ELEVEN sites — and here it would show up as
+    /// a weight that still carries a TKF92 indel term under `--electric-monk`.
+    #[test]
+    fn a_constant_zero_indel_owner_leaves_the_weight_purely_substitutional() {
+        let h = wt_fixture();
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+        let table = ObsTable::default();
+        let space = PeelSpaces::same(SubSpace::new(&q, &pi, MixtureCfg::trivial(), &table)).target();
+        let got = history_weight_target(&h, space, &IndelFactor::ConstantZero, None);
+        let want = log_sub_history_space(&h, SubSpace::new(&q, &pi, MixtureCfg::trivial(), &table));
+        assert_eq!(got.to_bits(), want.to_bits(), "a ConstantZero indel owner left a residue in the weight");
+        // ⛔ NON-VACUITY: the ordinary TKF92 owner must give a DIFFERENT weight, or the equality above
+        //    is about an indel term that is always zero.
+        let rates = history_weight_target(
+            &h, space, &IndelFactor::Rates { lambda: 0.05, mu: 0.06, r: 0.4, temp_indel: 1.0 }, None,
+        );
+        assert!((rates - got).abs() > 1e-6, "the TKF92 indel owner contributes nothing on this fixture");
+    }
+}

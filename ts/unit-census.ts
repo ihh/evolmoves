@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 103,
+  ported: 104,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 103,
+  d13Ported: 104,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2888,7 +2888,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a cargo test module beside the existing sibling pin `midpoint_edge_peel_matches_root_pswm_under_mixture` (rust/src/engine/tests.rs:1031); subject is rust/src/engine/topology/regraft.rs:580 (the `scorer` arm of log_lh_prime) + :378 `use_edge_peel`. W12-4. KERNEL because the header\'s own argument is the W12 thesis verbatim: "A cross-tier…',
     size: 'M',
     blockers: 'nothing — both Rust fast-path gates exist (`score_external_hprime`, `use_edge_peel`) and a mixture edge-peel pin is already in engine/tests.rs; the work is the…',
-    ported: 'no',
+    ported: 'rust/src/engine/topology/regraft.rs::the_reattach_weight_tempers_the_substitution_half_only,the_trait_factor_enters_the_reattach_weight_exactly_once_and_untempered,a_constant_zero_indel_owner_leaves_the_weight_purely_substitutional',
   },
   {
     suite: 'pga-forward-marginal-equivalence.test.ts',
