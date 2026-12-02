@@ -560,3 +560,251 @@ mod summed_out_seq_model_tests {
         assert!(comp.abs() > 1.0, "the per-node compensation is only {comp}");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/ancestral-sampling.test.ts` — the SAMPLER and its DENSITY COMPANION
+// as a MATCHED PAIR.
+//
+// ⛔⛔ THE PAIR IS THE POINT, and it is the gate that was missing.  ✔ MEASURED:
+// `log_ancestral_sequences_prob` has SIX call sites and ZERO tests, and FOUR of those sites are the
+// `log_q_old` / `log_q_new` halves of an MH acceptance ratio (`state.rs:5314/:5316`,
+// `align/moves.rs:591/:593`).  A density that does not score the sampler's OWN draw is a WRONG
+// STATIONARY LAW — every run still exits 0, every number is still finite, and no differential gate
+// can see it, because both tiers would have to be wrong the same way for the bug to exist.
+//
+// ★ The checkable form is the INVERSE IDENTITY this repo uses for every sampler/density pair: draw
+// with the sampler, score with the companion, and require the companion's score to equal the
+// EXACT per-column posterior mass of the drawn configuration.  That is an algebraic identity, not a
+// statistical one, so it needs no chain and no tolerance beyond f64.
+// ============================================================================
+#[cfg(test)]
+mod ancestral_sampler_density_tests {
+    use super::*;
+
+    /// A 3-leaf star over internal node 3, FOUR columns, with one GAP (leaf 1 is absent from
+    /// column 2).
+    ///
+    /// ⛔ The gap is load-bearing: a column in which a node is ABSENT must contribute NOTHING to the
+    /// density, and an implementation that scored absent nodes would still be finite and plausible.
+    /// ⚠ Residues differ across columns so the per-column posteriors are not all the same
+    /// distribution — a fixture of identical columns cannot see a column-indexing slip.
+    fn fixture() -> History {
+        History::from_data(&HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.55), (2, 3, 0.8)],
+            seq_len: vec![(0, 4), (1, 3), (2, 4), (3, 4)],
+            seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![0, 2, 3]), (2, vec![1, 1, 2, 0])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: vec![[0, 0], [1, 1], [2, 2], [3, 3]] },
+                // leaf 1 skips column 2.
+                PairwiseData { lo: 1, hi: 3, pairs: vec![[0, 0], [1, 1], [2, 3]] },
+                PairwiseData { lo: 2, hi: 3, pairs: vec![[0, 0], [1, 1], [2, 2], [3, 3]] },
+            ],
+        })
+    }
+
+    fn dna() -> (Vec<f64>, Vec<f64>) {
+        let pi = vec![0.4, 0.3, 0.2, 0.1];
+        let exch = vec![1.0, 2.6, 0.8, 1.3, 0.9, 1.7];
+        (crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true), pi)
+    }
+
+    /// **The density companion scores the SAMPLER'S OWN DRAW as its exact per-column posterior mass
+    /// — the inverse identity that makes the MH ratio correct.**
+    ///
+    /// ★ The reference is assembled INDEPENDENTLY: for each column, the posterior over the single
+    /// internal node's state is `P(r_I | data) ∝ π(r_I)·Π_leaves P(r_I → r_leaf)`, normalised over
+    /// the four states.  ⛔ That is a closed form on this fixture BECAUSE the tree is a star with
+    /// one internal node — the whole point of choosing it — so the reference shares no bookkeeping
+    /// with the production peel.
+    #[test]
+    fn the_density_companion_scores_the_samplers_own_draw_exactly() {
+        let h = fixture();
+        let (q, pi) = dna();
+        let a = pi.len();
+        let table = ObsTable::default();
+        let rev = crate::numerics::matexp::ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, &q), &pi);
+        // Per-branch log P(parent → child) at this fixture's three branch lengths.
+        let lp: Vec<Vec<f64>> = [0.3f64, 0.55, 0.8]
+            .iter()
+            .map(|&t| {
+                let m = rev.log_exp_at(t);
+                (0..a).flat_map(|i| (0..a).map(move |j| (i, j))).map(|(i, j)| m[(i, j)]).collect()
+            })
+            .collect();
+
+        let mut rng = MersenneTwister::new(4242);
+        let mut checked = 0usize;
+        let mut saw_absent = false;
+        for _ in 0..40 {
+            let anc = sample_ancestral_sequences(&h, &q, &pi, &table, &mut rng);
+            let got = log_ancestral_sequences_prob(&h, &anc, &q, &pi, &table);
+            assert!(got.is_finite(), "the companion scored the sampler's own draw as {got}");
+
+            // Independent reference: Σ_col log P(drawn state | that column's leaves).
+            let seq = anc.get(&3u32).expect("the internal node has no sampled sequence");
+            assert_eq!(seq.len(), 4, "the internal sequence has {} residues, expected 4", seq.len());
+            let mut want = 0.0f64;
+            for col in 0..4usize {
+                // Which leaves are PRESENT in this column, and at which residue.
+                let leaves: Vec<(usize, usize)> = [(0usize, 0usize), (1, 1), (2, 2)]
+                    .iter()
+                    .filter_map(|&(leaf, bi)| {
+                        let pos = match (leaf, col) {
+                            (1, 2) => return None, // the gap
+                            (1, 3) => Some(2usize),
+                            _ => Some(col),
+                        }?;
+                        let r = h.seqs[&(leaf as u32)][pos] as usize;
+                        Some((bi, r))
+                    })
+                    .collect();
+                if leaves.len() < 3 {
+                    saw_absent = true;
+                }
+                let terms: Vec<f64> = (0..a)
+                    .map(|s| pi[s].ln() + leaves.iter().map(|&(bi, r)| lp[bi][s * a + r]).sum::<f64>())
+                    .collect();
+                let z = crate::numerics::math::log_sum_exp(&terms);
+                want += terms[seq[col] as usize] - z;
+            }
+            assert!(
+                (got - want).abs() < 1e-9,
+                "the companion scored {got}; the exact per-column posterior mass of that draw is {want}"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 40);
+        assert!(saw_absent, "the fixture never exercised a column with an ABSENT leaf");
+    }
+
+    /// **The SAMPLER draws from the exact per-column posterior — the half the inverse identity
+    /// CANNOT see.**
+    ///
+    /// ⛔⛔ MEASURED, and it is why this test exists: making the sampler IGNORE THE LEAF EVIDENCE
+    /// entirely (an empty residue list into `column_log_profile_into`) leaves BOTH the identity and
+    /// the normalisation test GREEN.  The identity compares the density against the exact posterior
+    /// mass OF THE DRAWN CONFIGURATION, so it holds for ANY draw — including a uniform one.  ⇒ the
+    /// identity tests the DENSITY; only an empirical-frequency check tests the SAMPLER.
+    ///
+    /// ⚠ The tolerance is DERIVED, not fitted: the per-column state count is multinomial, so a cell
+    /// with true probability `p` has s.e. `√(p(1−p)/N)`, and the bound is 5 s.e. with a Bonferroni
+    /// widening to 6 for the 16 cells tested.  At N = 20 000 that is a few parts in a thousand.
+    #[test]
+    fn the_sampler_draws_from_the_exact_per_column_posterior() {
+        let h = fixture();
+        let (q, pi) = dna();
+        let a = pi.len();
+        let table = ObsTable::default();
+        let rev = crate::numerics::matexp::ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, &q), &pi);
+        let lp: Vec<Vec<f64>> = [0.3f64, 0.55, 0.8]
+            .iter()
+            .map(|&t| {
+                let m = rev.log_exp_at(t);
+                (0..a).flat_map(|i| (0..a).map(move |j| (i, j))).map(|(i, j)| m[(i, j)]).collect()
+            })
+            .collect();
+
+        // The exact per-column posterior over the internal node's state.
+        let exact: Vec<Vec<f64>> = (0..4usize)
+            .map(|col| {
+                let leaves: Vec<(usize, usize)> = [(0usize, 0usize), (1, 1), (2, 2)]
+                    .iter()
+                    .filter_map(|&(leaf, bi)| {
+                        let pos = match (leaf, col) {
+                            (1, 2) => return None,
+                            (1, 3) => Some(2usize),
+                            _ => Some(col),
+                        }?;
+                        Some((bi, h.seqs[&(leaf as u32)][pos] as usize))
+                    })
+                    .collect();
+                let terms: Vec<f64> = (0..a)
+                    .map(|st| pi[st].ln() + leaves.iter().map(|&(bi, r)| lp[bi][st * a + r]).sum::<f64>())
+                    .collect();
+                let z = crate::numerics::math::log_sum_exp(&terms);
+                terms.iter().map(|t| (t - z).exp()).collect()
+            })
+            .collect();
+
+        // ⛔ NON-VACUITY: the posterior must be FAR from uniform, or a uniform sampler passes.
+        let flattest = exact
+            .iter()
+            .map(|c| c.iter().cloned().fold(f64::NEG_INFINITY, f64::max))
+            .fold(f64::INFINITY, f64::min);
+        assert!(flattest > 0.45, "the flattest column's modal mass is {flattest} — too close to uniform");
+
+        let n = 20_000usize;
+        let mut counts = vec![vec![0usize; a]; 4];
+        let mut rng = MersenneTwister::new(99);
+        for _ in 0..n {
+            let anc = sample_ancestral_sequences(&h, &q, &pi, &table, &mut rng);
+            let seq = &anc[&3u32];
+            for (col, &r) in seq.iter().enumerate() {
+                counts[col][r as usize] += 1;
+            }
+        }
+        for col in 0..4usize {
+            for st in 0..a {
+                let p = exact[col][st];
+                let emp = counts[col][st] as f64 / n as f64;
+                let se = (p * (1.0 - p) / n as f64).sqrt().max(1.0 / n as f64);
+                assert!(
+                    (emp - p).abs() < 6.0 * se,
+                    "column {col} state {st}: empirical {emp} vs exact {p} ({:.1} s.e.)",
+                    (emp - p).abs() / se
+                );
+            }
+        }
+    }
+
+    /// **The companion is a PROPER log-probability: it is ≤ 0, and the per-column masses it scores
+    /// SUM TO ONE over the state space.**
+    ///
+    /// ⛔ Separate from the identity above, which compares two assemblies and would survive both
+    /// being un-normalised by the same factor.  ⚠ Exhaustive over all `4^4 = 256` internal
+    /// sequences, so this is a NORMALISATION check, not a sample.
+    #[test]
+    fn the_companion_is_a_normalised_distribution_over_internal_sequences() {
+        let h = fixture();
+        let (q, pi) = dna();
+        let table = ObsTable::default();
+        let mut mass = 0.0f64;
+        let mut worst = f64::NEG_INFINITY;
+        for code in 0..256u32 {
+            let seq: Vec<u32> = (0..4).map(|k| (code >> (2 * k)) & 3).collect();
+            let mut anc: FxHashMap<Node, Vec<u32>> = FxHashMap::default();
+            anc.insert(3u32, seq);
+            let lp = log_ancestral_sequences_prob(&h, &anc, &q, &pi, &table);
+            assert!(lp <= 1e-12, "a log-probability of {lp} is positive");
+            worst = worst.max(lp);
+            mass += lp.exp();
+        }
+        assert!((mass - 1.0).abs() < 1e-9, "the 256 internal sequences carry mass {mass}, not 1");
+        // ⛔ NON-VACUITY: the distribution must not be degenerate — the best configuration must be
+        //    well short of certainty, or "sums to 1" is a statement about a point mass.
+        assert!(worst < -0.05, "the modal configuration already carries mass {}", worst.exp());
+    }
+
+    /// **The sampler returns ONLY internal nodes — the observed leaves are never re-drawn.**
+    ///
+    /// ★ The TS assertion is "observed leaves are sampled at their pinned residue"; the port is the
+    /// STRONGER structural property, because a leaf that is not in the returned map cannot be
+    /// perturbed at all.  ⚠ Stated as the stronger form rather than translated, so a reader does
+    /// not look for a pinned-residue check that would be vacuous here.
+    #[test]
+    fn the_sampler_returns_only_internal_nodes() {
+        let h = fixture();
+        let (q, pi) = dna();
+        let mut rng = MersenneTwister::new(7);
+        let anc = sample_ancestral_sequences(&h, &q, &pi, &ObsTable::default(), &mut rng);
+        assert!(!anc.is_empty(), "the sampler returned nothing");
+        for (&n, seq) in anc.iter() {
+            assert!(!h.seqs.contains_key(&n), "node {n} is OBSERVED but was re-sampled");
+            assert!(degree(n, &h.tree) >= 2, "node {n} has degree {}", degree(n, &h.tree));
+            assert!(seq.iter().all(|&r| (r as usize) < pi.len()), "a sampled residue is out of alphabet");
+        }
+        // ⛔ NON-VACUITY: the fixture must HAVE observed leaves, or "none were re-sampled" is empty.
+        assert_eq!(h.seqs.len(), 3, "the fixture has {} observed nodes", h.seqs.len());
+    }
+}

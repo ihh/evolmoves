@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 128,
+  ported: 129,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 128,
+  d13Ported: 129,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -477,7 +477,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/tests.rs` (no ancestral test exists there today). PORT the substance: the hand-derived exact per-column posterior `P(r_I | data) ∝ Σ_{r_R} π(r_R)·P_RA·P_RI·P_IB·P_IC` is a closed-form pin computable in Rust (`ReversibleExp` / `expm_pade13`), and all three empirical-recovery legs re-express against existing subjects — `rust/src/engine/readouts.rs:488 sample_ancestral_sequences` (the draw), the `ancestral_onhp` reattach hook and the resampleAncestral arm in `rust/src/engine/state.rs`, with the density at `rust/src/engine/summed_out.rs:255 log_ancestral_sequences_prob`. The INVARIANT legs port too and are already half-stated in Rust prose: `with_summed_out_seqs` (`summed_out.rs:237`) documents "Every tree node gets a seqs entry (EMPTY for a zero-length internal) so the per-branch indexing never panics (H1: a hard precondition, not a nicety)" — which is exactly the length-consistency this suite asserts, unguarded by any cargo test. `canonical_root` is `rust/src/tree.rs:52`. DROP the five slot/codec/descriptor blocks (`op.kind === \'gibbs\'`, `op.name`, `term.stateSchema`, `term.logProb === 0`, `realignDecoupledFactors`, and the `getSlotCodec` serialize/deserialize round-trip at :80-86) — DROPPED-BECAUSE the Rust side deliberately has no `StateSlot` codec architecture under the no-closures HARD RULE (it carries `anc: FxHashMap<Node, Vec<u32>>` as a readable struct field), which is W12-4\'s expected drop class. ⚠ Preserve the codec test\'s PURPOSE rather than the test: it existed to prove the PERSISTED path preserves the draw, and the Rust analogue is the `--checkpoint`/`--resume` snapshot round-trip of `anc`, which belongs with W6.D-3\'s snapshot-version work, not here.',
     size: 'M',
     blockers: 'nothing hard. ⚠ One shaping question to settle when the row is taken: the Rust ancestral resident is reachable through `--summed-out-msa`, and the standalone-term path is INC-4\'s reattach-only hook (fires at K=1 on `reattach_mtm_move`), so the three TS legs (operator draw / `sampleInitial` seed / reconcile redraw) map onto two Rust entry points plus a possible small test-only harness for the isolated exact draw.',
-    ported: 'no',
+    ported: 'rust/src/engine/summed_out.rs::the_density_companion_scores_the_samplers_own_draw_exactly,the_sampler_draws_from_the_exact_per_column_posterior,the_companion_is_a_normalised_distribution_over_internal_sequences,the_sampler_returns_only_internal_nodes',
   },
   {
     suite: 'ancestral-target.test.ts',
