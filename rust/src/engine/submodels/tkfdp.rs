@@ -1077,4 +1077,139 @@ mod tkfdp_prior_tests {
         // ⛔ NON-VACUITY: the two partitions must give DIFFERENT CRP densities, or the pin is 0 == 0.
         assert!(want.abs() > 1e-6, "the two partitions have the same CRP density ({want}) — nothing is pinned");
     }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/felsenstein-paired-partial.test.ts` — the PARTIAL-presence pair CTMC
+    // (`\secref{tkfdp-pair-ctmc}` "Partial presence").
+    //
+    // ⛔ `pair_column_log_prob_partial` is the kernel the cap-2 coupling excess is built from, and it is
+    // the one that must handle columns whose present-node sets DIFFER — the ordinary case once the
+    // alignment has gaps. Its only test callers were none.
+    // ========================================================================
+
+    /// `((0,1)3)` as a 3-leaf star with a 4-column alignment; `drop` removes that node from column j so
+    /// the two columns have DIFFERENT presence.
+    fn partial_cols(drop_i: Option<Node>, drop_j: Option<Node>)
+        -> (History, Node, Directed, Vec<(Node, usize)>, Vec<(Node, usize)>)
+    {
+        let d = fixture();
+        let h = History::from_data(&d);
+        let root = canonical_root(&h.tree);
+        let dir = directed_topology(&h.tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
+        let msa = build_msa(&h, root, &dir, &post);
+        let mut col_i = msa[0].clone();
+        let mut col_j = msa[1].clone();
+        if let Some(n) = drop_i {
+            col_i.retain(|&(m, _)| m != n);
+        }
+        if let Some(n) = drop_j {
+            col_j.retain(|&(m, _)| m != n);
+        }
+        (h, root, dir, col_i, col_j)
+    }
+
+    /// A symmetric `A×A` Potts coupling over the RESIDUE alphabet (`scale == 0` ⇒ no coupling).
+    ///
+    /// ⚠ Over RESIDUES, not over cap-2 classes: `pair_column_log_prob_partial`'s `k` is the alphabet
+    /// size (it asserts `q1` is `k×k`), and `h_full` is the residue-level Potts the pair CTMC couples
+    /// with. ✔ Learned from the kernel's own assertion after passing a 2×2 by mistake.
+    fn potts4(scale: f64) -> Vec<f64> {
+        let mut h = vec![0.0f64; 16];
+        for i in 0..4 {
+            for j in 0..4 {
+                h[i * 4 + j] = if i == j { scale } else { -scale / 3.0 };
+            }
+        }
+        h
+    }
+
+    /// **ZERO COUPLING FACTORISES even under PARTIAL presence.**
+    ///
+    /// ⛔ The identity the whole cap-2 construction rests on, here at the kernel level and with the two
+    /// columns present on DIFFERENT node sets — which is the case the partial kernel exists for and the
+    /// one a same-presence test cannot reach. With `H ≡ 0` the pair CTMC decouples, so the union peel
+    /// must return exactly the sum of the two single-column peels.
+    ///
+    /// ⚠ A kernel that mis-handled a node present in one column and absent in the other would still
+    /// return a finite, plausible number — and the `--sample-tkfdp` chain would score every gapped
+    /// column pair slightly wrong, with no crash.
+    #[test]
+    fn the_partial_pair_kernel_factorises_at_zero_coupling() {
+        let (q, pi) = {
+            let pi = vec![0.3, 0.2, 0.25, 0.25];
+            let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+            (crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true), pi)
+        };
+        let empty = ObsTable::default();
+
+        // ⚠⚠ The LAST case is the one the UNION matters for: dropping from BOTH columns at different
+        //   nodes makes neither presence set a SUBSET of the other. ✔ MEASURED — with only
+        //   `p_j ⊂ p_i` cases, replacing `P_i ∪ P_j` by `P_i` leaves every assertion green, because the
+        //   union and `P_i` coincide. The four-case list is what makes the union observable.
+        for drop in [(None, None), (None, Some(0u32)), (None, Some(1u32)), (Some(1u32), Some(0u32))] {
+            let (h, root, dir, col_i, col_j) = partial_cols(drop.0, drop.1);
+            let (p, b) = build_felsenstein_params(&h, root, &q, &pi, &empty);
+            let s_i = tkfdp_col_log_prob_one(&p, &b, &col_i, &h, root, &dir);
+            let s_j = tkfdp_col_log_prob_one(&p, &b, &col_j, &h, root, &dir);
+            let joint = pair_column_log_prob_partial(
+                &h, root, &dir, &col_i, &col_j, &q, &pi, &q, &pi, &potts4(0.0), 4,
+            );
+            assert!(s_i.is_finite() && s_j.is_finite(), "a single-column peel is not finite");
+            assert!(
+                (joint - (s_i + s_j)).abs() < 1e-9,
+                "drop={drop:?}: zero-coupling pair {joint} != singles {} + {} = {}", s_i, s_j, s_i + s_j
+            );
+        }
+
+        // ⛔ NON-VACUITY, two ways. A REAL coupling must move the answer, and the partial cases must
+        //    genuinely have DIFFERENT presence sets — otherwise every case above is the same test.
+        let (h, root, dir, col_i, col_j) = partial_cols(Some(1), Some(0));
+        let p_i: FxHashSet<Node> = col_i.iter().map(|&(n, _)| n).collect();
+        let p_j: FxHashSet<Node> = col_j.iter().map(|&(n, _)| n).collect();
+        assert_ne!(p_i, p_j, "the dropped node did not change the presence set");
+        assert!(p_i.iter().any(|n| p_j.contains(n)), "the two columns no longer OVERLAP — the partial path is bypassed");
+        assert!(!p_j.is_subset(&p_i) && !p_i.is_subset(&p_j), "one presence set contains the other — the UNION is unexercised");
+        let coupled = pair_column_log_prob_partial(
+            &h, root, &dir, &col_i, &col_j, &q, &pi, &q, &pi, &potts4(1.5), 4,
+        );
+        let free = pair_column_log_prob_partial(
+            &h, root, &dir, &col_i, &col_j, &q, &pi, &q, &pi, &potts4(0.0), 4,
+        );
+        assert!(coupled.is_finite() && (coupled - free).abs() > 1e-6, "a coupling of 1.5 moved nothing");
+    }
+
+    /// **DISJOINT columns take the independent fast path, and it AGREES with the coupled kernel.**
+    ///
+    /// ⛔ With no shared present node there is no doubly-matched branch, so the pair CTMC never couples
+    /// anything and the answer cannot depend on `H`. ⚠ That is a stronger statement than the fast
+    /// path's existence: it says the EARLY RETURN is not a shortcut that disagrees with the general
+    /// case, which is exactly the hazard a fast path introduces.
+    #[test]
+    fn disjoint_columns_are_independent_of_the_coupling_matrix() {
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+
+        let d = fixture();
+        let h = History::from_data(&d);
+        let root = canonical_root(&h.tree);
+        let dir = directed_topology(&h.tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
+        let msa = build_msa(&h, root, &dir, &post);
+        // Two columns restricted to DISJOINT leaves.
+        let col_i: Vec<(Node, usize)> = msa[0].iter().copied().filter(|&(n, _)| n == 0).collect();
+        let col_j: Vec<(Node, usize)> = msa[1].iter().copied().filter(|&(n, _)| n == 1).collect();
+        assert!(!col_i.is_empty() && !col_j.is_empty(), "the disjoint fixture is empty");
+        let p_i: FxHashSet<Node> = col_i.iter().map(|&(n, _)| n).collect();
+        let p_j: FxHashSet<Node> = col_j.iter().map(|&(n, _)| n).collect();
+        assert!(p_i.is_disjoint(&p_j), "the two columns are not disjoint");
+
+        let a = pair_column_log_prob_partial(&h, root, &dir, &col_i, &col_j, &q, &pi, &q, &pi, &potts4(0.0), 4);
+        for scale in [0.5f64, 1.5, -2.0] {
+            let b = pair_column_log_prob_partial(&h, root, &dir, &col_i, &col_j, &q, &pi, &q, &pi, &potts4(scale), 4);
+            assert_eq!(b.to_bits(), a.to_bits(), "scale={scale}: a disjoint pair depends on the coupling");
+        }
+        assert!(a.is_finite(), "the disjoint pair is not finite");
+    }
 }

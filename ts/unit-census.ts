@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 92,
+  ported: 93,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 92,
+  d13Ported: 93,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1564,7 +1564,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW #[cfg(test)] mod in rust/src/engine/submodels/tkfdp.rs — the fn is pub(crate) so an in-file test mod is the right home, and ⚠ that file has ZERO #[test] today despite hosting both the partial kernel and the same-presence dispatch. Header states three independent references: (a) same-presence ⇒ equals the joint pairColumnLogProb, (b) H≡0 ⇒ equals ColumnLogProb(i;Q1)+ColumnLogProb(j;Q2) even for a PARTIAL pair, (c) a direct brute-force enumeration of the latent internal states. (c) is the asset: it shares no code with the DP and encodes the A1 conditional-Boltzmann birth convention (a column born on a branch where its partner is present draws from the joint\'s CONDITIONAL log π_J(c0|c2)=logJ−logP2[c2], not the bare equilibrium) — that convention is the thing a freeze cannot check. Plus column-order symmetry under (Q1,Q2,H)→(Q2,Q1,Hᵗ).',
     size: 'M',
     blockers: 'nothing — the subject is already ported and its Rust doc claims bit-identity to TS; the work is porting the latent-state enumerator plus History/Directed fixture construction',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/tkfdp.rs::the_partial_pair_kernel_factorises_at_zero_coupling,disjoint_columns_are_independent_of_the_coupling_matrix; rust/src/kernels/felsenstein_paired.rs::factorable_null_reduction',
   },
   {
     suite: 'felsenstein-paired-wasm-parity.test.ts',
