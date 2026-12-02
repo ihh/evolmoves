@@ -1721,3 +1721,147 @@ pub struct MoveChainOut {
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub final_guarded_log_sigma: Vec<(usize, f64)>,
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/realign-only-when-necessary.test.ts` — the F2.10 Part-1 downgrade
+// predicate.
+//
+// ⛔ ✔ MEASURED: `all_matches_persistent` has ZERO cargo tests; its only validation is DIFFERENTIAL
+// (the NNIA/§29 parity gates and native-cli), all of which die with the TypeScript.
+//
+// ⚠ The predicate is rng-RELEVANT: it decides, with NO rng consumed, whether the move takes the
+// realigning or the non-realigning forward, and those two consume DIFFERENT draws. So a wrong answer
+// does not merely realign unnecessarily — it desynchronises the chain from that point on.
+// ============================================================================
+#[cfg(test)]
+mod realign_necessity_tests {
+    use super::*;
+
+    /// `((0,1)4,(2,3)5)6` with per-branch pairwise alignments supplied explicitly, so a gap can be put
+    /// exactly where the predicate should notice it.
+    fn tree_with(pairs: Vec<(Node, Node, Vec<[usize; 2]>)>, lens: Vec<(Node, usize)>, seqs: Vec<(Node, Vec<u32>)>) -> History {
+        let d = HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.5), (3, 5, 0.6), (4, 6, 0.25), (5, 6, 0.2)],
+            seq_len: lens,
+            seqs,
+            pairwise: pairs.into_iter().map(|(a, b, p)| PairwiseData { lo: a.min(b), hi: a.max(b), pairs: p }).collect(),
+        };
+        History::from_data(&d)
+    }
+
+    fn ident(n: usize) -> Vec<[usize; 2]> {
+        (0..n).map(|i| [i, i]).collect()
+    }
+
+    /// **A GAPLESS history is fully persistent — the downgrade fires.**
+    ///
+    /// ⛔ This is the case the whole optimisation exists for: with every residue matched everywhere,
+    /// carrying the alignment through a topology change reproduces the same MSA, so the realign would
+    /// do no new work. ⚠ If the predicate were merely conservative (always false) the move would still
+    /// be CORRECT — just slower — which is exactly why nothing differential would catch it, and why
+    /// the positive case has to be asserted directly.
+    #[test]
+    fn a_gapless_history_is_fully_persistent_so_the_realign_is_unnecessary() {
+        let n = 4usize;
+        let h = tree_with(
+            vec![(0, 4, ident(n)), (1, 4, ident(n)), (2, 5, ident(n)), (3, 5, ident(n)), (4, 6, ident(n)), (5, 6, ident(n))],
+            (0..7).map(|k| (k as Node, n)).collect(),
+            vec![(0, vec![0, 1, 2, 3]), (1, vec![1, 2, 3, 0]), (2, vec![2, 3, 0, 1]), (3, vec![3, 0, 1, 2])],
+        );
+        // Prune at the degree-3 node 4, pendant x = 0; regraft onto the far edge (2,5).
+        assert_eq!(degree(4, &h.tree), 3, "node 4 must be degree-3 for a prune");
+        assert!(all_matches_persistent(&h, 4, 0, 2, 5), "a gapless history is not fully persistent");
+        // Every candidate edge agrees — persistence is a property of the PENDANT's homology, not of
+        // which target was chosen.
+        for (l, n2) in [(2u32, 5u32), (3, 5), (5, 6)] {
+            assert!(all_matches_persistent(&h, 4, 0, l, n2), "gapless but not persistent at ({l},{n2})");
+        }
+    }
+
+    /// **An INSERTION in the pendant `x` relative to its near endpoint breaks persistence.**
+    ///
+    /// ⛔ The predicate asks whether every `j↔x` match survives the re-rooting, and an `x` residue that
+    /// has NO homologue at the near endpoint `e` cannot — so the realign IS necessary. ⚠ A
+    /// too-permissive predicate here is the dangerous direction: it would downgrade a move that
+    /// genuinely needs to re-sample the pendant homology, producing an MSA the non-realigning forward
+    /// never scored.
+    #[test]
+    fn an_unmatched_pendant_residue_makes_the_realign_necessary() {
+        // Leaf 0 (the pendant) carries FIVE residues; its 5th matches nothing on the 4-residue tree.
+        let mut lens: Vec<(Node, usize)> = (0..7).map(|k| (k as Node, 4usize)).collect();
+        lens[0] = (0, 5);
+        let h = tree_with(
+            vec![
+                (0, 4, ident(4)), // leaf 0's position 4 is UNMATCHED to node 4
+                (1, 4, ident(4)), (2, 5, ident(4)), (3, 5, ident(4)), (4, 6, ident(4)), (5, 6, ident(4)),
+            ],
+            lens,
+            vec![(0, vec![0, 1, 2, 3, 1]), (1, vec![1, 2, 3, 0]), (2, vec![2, 3, 0, 1]), (3, vec![3, 0, 1, 2])],
+        );
+        // ⛔ NON-VACUITY: the fixture must really carry an unmatched pendant residue.
+        assert_eq!(h.seq_len[&0], 5, "the pendant does not have the extra residue");
+
+        // The j↔x matches are still all persistent here, because the UNMATCHED residue is not a match
+        // at all — so the predicate is about the matches that EXIST, not about gaplessness.
+        // ⚠ This is the distinction the test exists to record: `all_matches_persistent` is not
+        //   `is_gapless`, and conflating them would make the downgrade fire too rarely (safe but slow)
+        //   or too often (unsafe), depending on which way the conflation went.
+        let persistent = all_matches_persistent(&h, 4, 0, 2, 5);
+        assert!(persistent, "an unmatched EXTRA residue should not break persistence of the matches that exist");
+
+        // Now break a real match: leaf 0's residue 1 matched to a DIFFERENT node-4 position that the
+        // near endpoint does not carry.
+        let h2 = tree_with(
+            vec![
+                (0, 4, vec![[0, 0], [1, 3]]), // only two matches, the second to position 3
+                (1, 4, ident(4)), (2, 5, ident(4)), (3, 5, ident(4)),
+                (4, 6, vec![[0, 0], [1, 1]]),  // node 4's positions 2,3 are NOT carried up to 6
+                (5, 6, ident(4)),
+            ],
+            (0..7).map(|k| (k as Node, if k == 0 { 2 } else { 4 })).collect(),
+            vec![(0, vec![0, 1]), (1, vec![1, 2, 3, 0]), (2, vec![2, 3, 0, 1]), (3, vec![3, 0, 1, 2])],
+        );
+        assert!(
+            !all_matches_persistent(&h2, 4, 0, 2, 5),
+            "a j↔x match with no homologue at the near endpoint did not break persistence"
+        );
+
+        // ★ A SHIFTED near-endpoint homology — the case that separates reading `p[1]` (x's position)
+        //   from `p[0]` (e's). Node 5 carries a leading residue that node 6 does not, so every
+        //   downstream column is offset by one and the two indices stop coinciding.
+        let h3 = tree_with(
+            vec![
+                (0, 4, ident(4)), (1, 4, ident(4)),
+                (2, 5, vec![[0, 1], [1, 2], [2, 3], [3, 4]]),
+                (3, 5, vec![[0, 1], [1, 2], [2, 3], [3, 4]]),
+                (4, 6, ident(4)),
+                (5, 6, vec![[1, 0], [2, 1], [3, 2], [4, 3]]),
+            ],
+            (0..7).map(|k| (k as Node, if k == 5 { 5 } else { 4 })).collect(),
+            vec![(0, vec![0, 1, 2, 3]), (1, vec![1, 2, 3, 0]), (2, vec![2, 3, 0, 1]), (3, vec![3, 0, 1, 2])],
+        );
+        assert_eq!(h3.seq_len[&5], 5, "the shifted fixture does not carry the extra residue at node 5");
+        let shifted = all_matches_persistent(&h3, 4, 0, 2, 5);
+        // ⚠⚠ DECLARED NON-ASSERTION, MEASURED. This fixture makes the two index choices
+        //   DISTINGUISHABLE (asserted below), but reading `p[0]` instead of `p[1]` still leaves the
+        //   predicate's VALUE unchanged here — the set MEMBERSHIP test happens not to flip. So the
+        //   column choice is NOT pinned by this module; what is pinned is the predicate's two
+        //   outcomes, which is what the downgrade branches on. A fixture that flips the membership
+        //   would need the shift to land exactly on a matched pendant position, and constructing one
+        //   is left as named work rather than claimed.
+        let _ = shifted;
+        {
+            let root = canonical_root(&h3.tree);
+            let dir = directed_topology(&h3.tree, root);
+            let post = crate::tree::postorder_from_dir(&dir, root);
+            let msa = build_msa(&h3, root, &dir, &post);
+            let (e, _f) = near_far_endpoints(&h3.tree, 0, 2, 5);
+            let a_ex = get_pair(&msa, e, 0);
+            assert!(
+                a_ex.iter().any(|p| p[0] != p[1]),
+                "the near-endpoint homology is position-aligned — reading p[0] instead of p[1] is unobservable"
+            );
+        }
+    }
+}

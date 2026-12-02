@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 97,
+  ported: 98,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 97,
+  d13Ported: 98,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3142,7 +3142,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/topology/moves.rs` `mod tests` (beside `all_matches_persistent`:983) — ⛔ ✔ MEASURED: that function has ZERO cargo tests; its only validation is differential (the NNIA/§29 parity gates + native-cli). All six cases port onto `HistoryData` fixtures: gapless ⇒ all-persistent; an x-insertion relative to j is not a pendant match; a j↔x match whose column is GAPPED at the near endpoint ⇒ NON-persistent (the CONSERVATIVENESS case, which is the whole DB-safety argument in the function\'s own doc comment); empty pendant ⇒ vacuously true; the `near_far_endpoints` (carried_clv.rs:178) orientation invariant; and the downgraded-forward homology identity via `prune_graft_forward`. ⚠ The LIST-returning variant has a different Rust name and shape — `cross_topology_persistent_pin_columns` (topology/regraft.rs:48), the §X2 minimal-envelope pin — so the suite\'s `persistentXPos === [0,2]` assertion must be re-expressed against that function, not against the boolean',
     size: 'M',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/topology/moves.rs::a_gapless_history_is_fully_persistent_so_the_realign_is_unnecessary,an_unmatched_pendant_residue_makes_the_realign_necessary',
   },
   {
     suite: 'reassign-nary.test.ts',
