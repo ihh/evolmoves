@@ -1808,3 +1808,139 @@ mod final_target_swap_tests {
         );
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/priors-term-operators.test.ts` — move SELECTION is proportional to
+// the weights, across the BUILTIN/TERM-OP boundary.
+//
+// ⛔ The engine's `selectMove` normaliser is `builtins + Σ(term_axes)` assembled as ONE separate
+// left-fold, and `state.rs` already calls that association load-bearing — but no test read it.  The
+// existing `runner.rs::builtin_and_termop_split` pins only the COUNTER split over op codes, i.e. how
+// a trace is SUMMARISED, not how a move is CHOSEN.
+// ============================================================================
+#[cfg(test)]
+mod move_selection_weight_tests {
+    use super::*;
+
+    fn tiny() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..5).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.5), (2, 3, 0.7)],
+            seq_len: vec![(0, 5), (1, 5), (2, 5), (3, 5)],
+            seqs: vec![(0, vec![0, 1, 2, 3, 0]), (1, vec![0, 1, 3, 3, 1]), (2, vec![1, 1, 2, 3, 0])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 3, pairs: ung },
+            ],
+        }
+    }
+
+    /// `w_tree_scale` (BUILTIN, code 0) against `w_indel_kappa` (TERM-OP, code 2).
+    fn run_with(w_builtin: f64, w_termop: f64, n: usize) -> MoveChainOut {
+        let d = tiny();
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
+        let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = 20261202;
+        c.n = n;
+        c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.w_tree_scale = w_builtin;
+        c.indel_prior_h = 1.0 / 0.05; // the λ-prior rate; >0 ⇒ the indel term-ops are registered
+        c.w_indel_kappa = w_termop;
+        c.record_trace = true;
+        c.thinning = 1;
+        run_mcmc_native(&d, &q, &pi, c)
+    }
+
+    /// ⚠ Read off `trace` (one record per iteration at `thinning = 1`), NOT `per_iter_move_type`:
+    /// that array is gated on the x5-only `record_per_iter` flag, which `NativeRunConfig` does not
+    /// expose — ✔ measured, it comes back EMPTY and every count is 0, which is a silently-passing
+    /// shape for a `== 0` assertion.  The non-vacuity floor (`b + t == n`) is what caught it.
+    fn counts(out: &MoveChainOut) -> (usize, usize) {
+        let b = out.trace.iter().filter(|r| r.move_type == 0).count();
+        let t = out.trace.iter().filter(|r| r.move_type == 2).count();
+        (b, t)
+    }
+
+    /// **EQUAL weights on one builtin and one term-op give a ~50/50 proposal split.**
+    ///
+    /// ⛔ This is the assertion that crosses the boundary.  The builtins and the term-op pool are
+    /// accumulated SEPARATELY and then normalised together; an implementation that normalised them
+    /// independently — or that appended the term-op pool after the draw — would still propose BOTH
+    /// kinds, still run to completion, and still pass the counter-split test, while sampling from the
+    /// wrong move mixture.  ⚠ A WRONG STATIONARY LAW is not the failure here (each move is
+    /// individually valid); the failure is that the chain explores the wrong thing, which no
+    /// likelihood or acceptance check can see.
+    #[test]
+    fn equal_weights_split_proposals_evenly_across_the_builtin_termop_boundary() {
+        let n = 4000usize;
+        let out = run_with(1.0, 1.0, n);
+        let (b, t) = counts(&out);
+        assert_eq!(b + t, n, "{} of {n} iterations proposed neither move (codes {:?})", n - b - t,
+                   out.trace.iter().map(|r| r.move_type).filter(|&m| m != 0 && m != 2).take(3).collect::<Vec<_>>());
+        // ⚠ The tolerance is DERIVED from the binomial s.e. at p = ½: σ = √(n/4) = 31.6 at n = 4000,
+        //   so ±5σ ≈ ±158.  Not a fitted number.
+        let se = (n as f64 / 4.0).sqrt();
+        let dev = (b as f64 - n as f64 / 2.0).abs();
+        assert!(dev < 5.0 * se, "builtin {b} / term-op {t}: {dev:.1} off half, which is {:.1} s.e.", dev / se);
+    }
+
+    /// **A 3:1 weight ratio gives a 3:1 proposal ratio — the split is PROPORTIONAL, not merely
+    /// balanced.**
+    ///
+    /// ⛔ The equal-weight test above is satisfied by an implementation that ignores the weights
+    /// entirely and tosses a fair coin between the two pools.  ⚠ The ratio is checked in BOTH
+    /// directions (builtin-heavy and term-op-heavy) because an implementation that normalised only
+    /// one pool would be right on one side and wrong on the other.
+    #[test]
+    fn the_proposal_split_is_proportional_to_the_weights_in_both_directions() {
+        let n = 4000usize;
+        for &(wb, wt, want) in &[(3.0_f64, 1.0_f64, 0.75_f64), (1.0, 3.0, 0.25)] {
+            let out = run_with(wb, wt, n);
+            let (b, t) = counts(&out);
+            assert_eq!(b + t, n, "weights ({wb},{wt}): {} iterations proposed neither", n - b - t);
+            let p = b as f64 / n as f64;
+            let se = (want * (1.0 - want) / n as f64).sqrt();
+            assert!(
+                (p - want).abs() < 5.0 * se,
+                "weights ({wb},{wt}): builtin share {p:.4}, want {want} ({:.1} s.e. off; counts {b}/{t})",
+                (p - want).abs() / se
+            );
+        }
+    }
+
+    /// **A ZERO weight means the move is never proposed — exactly, not rarely.**
+    ///
+    /// ⚠ The engine builds the term-op pool by PUSHING only the axes whose weight is positive, so a
+    /// zero weight must make the code UNREACHABLE rather than merely improbable.  ⛔ Asserted as an
+    /// exact count, with the complementary direction asserted too, so a chain that proposed nothing
+    /// at all cannot satisfy it.
+    #[test]
+    fn a_zero_weight_move_is_never_proposed() {
+        let n = 500usize;
+        let no_termop = run_with(1.0, 0.0, n);
+        let (b, t) = counts(&no_termop);
+        assert_eq!(t, 0, "a zero-weight term-op was proposed {t} times");
+        assert_eq!(b, n, "the only positive-weight move was proposed {b} of {n} times");
+
+        let no_builtin = run_with(0.0, 1.0, n);
+        let (b2, t2) = counts(&no_builtin);
+        assert_eq!(b2, 0, "a zero-weight builtin was proposed {b2} times");
+        assert_eq!(t2, n, "the only positive-weight move was proposed {t2} of {n} times");
+    }
+}

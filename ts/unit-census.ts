@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 113,
+  ported: 114,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 113,
+  d13Ported: 114,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3064,7 +3064,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'TWO homes. (1) `rust/src/runner.rs` `mod tests` — extend the existing `builtin_and_termop_split` (runner.rs:113), which already pins the builtin-vs-term-op counter split over op codes, with the per-op breakdown the `--move-stats` writer emits. (2) `rust/src/engine/state.rs` `mod tests` — the weight-proportionality assertion over the REAL term-op pool (`term_axes: Vec<(u8,f64)>`, state.rs:2402): equal weights on one builtin and one term-op code give a ~50/50 proposal split, and the normaliser is `builtins + Σ(term_axes)` as one separate left-fold (state.rs:2383 already calls that association load-bearing but no test reads it)',
     size: 'S',
     blockers: 'nothing. ⚠ The toy-operator REGISTRATION contract cannot be re-expressed: Rust has no `Operator` trait and no registry — the pool is hardcoded `if w > 0.0 { term_axes.push((code, w)) }` arms, and the TERM_OPS descriptor table was measured and DECLINED (gate-blindness audit (d)). Port the SEMANTICS over the real op codes, not the interface',
-    ported: 'no',
+    ported: 'rust/src/engine/run.rs::equal_weights_split_proposals_evenly_across_the_builtin_termop_boundary,the_proposal_split_is_proportional_to_the_weights_in_both_directions,a_zero_weight_move_is_never_proposed',
   },
   {
     suite: 'priors_history_hooks.test.ts',
