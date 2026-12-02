@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 107,
+  ported: 108,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 107,
+  d13Ported: 108,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2235,7 +2235,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/kernels/envelope.rs\'s existing `mod tests` (L473) — it has Full/Coord/Banded/StatePath cases and NO LocalAlignmentEnvelope case at all, so the exhaustive-enumeration "both anchors matched in EVERY admitted alignment, interior still free" invariant lands there. ⛔ But the box-corner `+1` half cannot be covered by one test: Rust has NO GetPairwiseEnvelopeCoordinates function — the `+1` derivation is INLINED TWICE (engine/align/triad.rs:563-575 STD frame via aligned_pos, engine/align/moves.rs:1170-1182 DEG frame via col_get), so either write two tests or hoist the pair-resolution into one shared fn first (the hand-maintained-list-drift shape). The TKF92 joint HMM + transition matrix the enumerator needs already exist in Rust (kernels/tkf92.rs).',
     size: 'S',
     blockers: 'nothing hard. STRONGLY PREFERRED first: hoist the two inlined `[kp+1, xp+1]` box derivations into one helper, else the Rust test pins one copy and the other can drift — which is exactly the off-by-one class this suite exists to catch.',
-    ported: 'no',
+    ported: 'rust/src/engine/align/kernels.rs::every_admitted_alignment_keeps_both_anchors_matched_while_the_interior_stays_free,omitting_the_plus_one_lets_the_traceback_un_match_an_anchor',
   },
   {
     suite: 'manifest-builder.test.ts',

@@ -1223,3 +1223,161 @@ mod whole_tree_peel_root_tests {
         let _ = whole_tree_peel_root(&Tree::default());
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/local-envelope-pins.test.ts` — the §X3 local envelope's
+// "flanked by match states" contract (`\localalignmentenvelope`).
+//
+// ⛔ The guarded defect is a BOX-CORNER OFF-BY-ONE.  The spec's anchors are 1-based positions, so
+// a position IS its match cell (the DP has an extra zero row/column); `MSAColumn` positions are
+// 0-based, so the column→box conversion must add `+1`.  A missing `+1` puts the corner one cell
+// BEFORE the match, leaving the anchor's match cell inside the FREE band where the traceback can
+// un-match it — which silently breaks TKF-DP's pinned-pair realign (partition invariance rests on
+// the pins staying matched).
+//
+// ⚠ PLAN CORRECTION to the census row, MEASURED: it says `envelope.rs` has "NO LocalAlignmentEnvelope
+// case at all".  ✔ One now exists (`the_local_envelope_dispatches_to_the_band_inside_the_box_and_the
+// _path_outside`) — but it pins the coordinate SHIFT, not the pin contract, and a shift test cannot
+// see an off-by-one in the corners it is handed.  ⇒ this is the genuinely new coverage.
+//
+// ⚠ And the row's other half stands: Rust has NO `GetPairwiseEnvelopeCoordinates` — the `+1` is
+// INLINED TWICE (`engine/align/triad.rs` STD frame via `aligned_pos`, `engine/align/moves.rs` DEG
+// frame via `col_get`).  This test drives the envelope through the production `band_env`, so it
+// pins the CONSEQUENCE of the `+1` without pretending there is one derivation to pin.
+// ============================================================================
+#[cfg(test)]
+mod local_envelope_pin_tests {
+    use super::*;
+    use crate::kernels::envelope::Envelope;
+    use crate::kernels::tkf92::tkf92_joint_log_transition;
+
+    const S: usize = 0;
+    const M: usize = 1;
+    const I: usize = 2;
+    const D: usize = 3;
+    const E: usize = 4;
+
+    /// Enumerate EVERY alignment the envelope admits (S@(0,0) → E@(Lx,Ly)) as a set of distinct
+    /// match-pair lists.  Deterministic: no rng and no HMM probabilities beyond "is this transition
+    /// representable", which is exactly the property an envelope constrains.
+    fn enumerate(
+        env: &dyn Envelope,
+        log_t: &[[f64; 5]; 5],
+        lx: usize,
+        ly: usize,
+    ) -> std::collections::BTreeSet<Vec<(usize, usize)>> {
+        let mut out = std::collections::BTreeSet::new();
+        // (x, y, state, matches)
+        let mut stack: Vec<(usize, usize, usize, Vec<(usize, usize)>)> = vec![(0, 0, S, Vec::new())];
+        let mut steps = 0usize;
+        while let Some((x, y, st, matches)) = stack.pop() {
+            steps += 1;
+            assert!(steps < 2_000_000, "the enumeration did not terminate — the fixture is too large");
+            if st == E {
+                if x == lx && y == ly {
+                    out.insert(matches);
+                }
+                continue;
+            }
+            for next in 0..5usize {
+                if log_t[st][next] == f64::NEG_INFINITY {
+                    continue;
+                }
+                let (nx, ny) = match next {
+                    M => (x + 1, y + 1),
+                    I => (x, y + 1),
+                    D => (x + 1, y),
+                    E => (x, y),
+                    _ => continue, // S is never re-entered
+                };
+                if nx > lx || ny > ly {
+                    continue;
+                }
+                if next != E && !env.visits(nx as u32, ny as u32, next as u8) {
+                    continue;
+                }
+                let mut m2 = matches.clone();
+                if next == M {
+                    m2.push((nx - 1, ny - 1));
+                }
+                stack.push((nx, ny, next, m2));
+            }
+        }
+        out
+    }
+
+    /// **Every alignment the local envelope admits keeps BOTH anchors MATCHED, while the strict
+    /// interior stays free.**
+    ///
+    /// ★ The two halves are inseparable and that is the design: "pins stay matched" is trivially
+    /// satisfied by an envelope that admits exactly ONE alignment (the guide), so the test asserts
+    /// `> 1` admitted alignments in the same breath.  ⛔ A missing `+1` in the corners is precisely
+    /// what trades the first property for more of the second.
+    #[test]
+    fn every_admitted_alignment_keeps_both_anchors_matched_while_the_interior_stays_free() {
+        let log_t = tkf92_joint_log_transition(0.10, 0.13, 0.35, 0.3, 1.0);
+        // (label, Lx, Ly, guide pairs, left anchor seqpos, right anchor seqpos)
+        let cases: &[(&str, usize, usize, &[[usize; 2]], (usize, usize), (usize, usize))] = &[
+            ("interior anchors", 5, 5, &[[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]], (1, 1), (3, 3)),
+            ("left anchor at start", 3, 3, &[[0, 0], [1, 1], [2, 2]], (0, 0), (2, 2)),
+            ("right anchor at end", 4, 4, &[[0, 0], [1, 1], [2, 2], [3, 3]], (1, 1), (3, 3)),
+        ];
+        for &(label, lx, ly, guide, pl, pr) in cases {
+            // The `+1` the suite exists for: a 0-based seqpos's MATCH cell is `seqpos + 1`.
+            let box_coords = [pl.0 + 1, pl.1 + 1, pr.0 + 1, pr.1 + 1];
+            let env = band_env(lx, ly, Some(guide), f64::INFINITY, None, Some(box_coords))
+                .expect("a box_coords request must always yield a local envelope");
+            let aligns = enumerate(env.as_ref(), &log_t, lx, ly);
+            assert!(
+                aligns.len() > 1,
+                "{label}: the envelope admits only {} alignment(s) — the interior is not free, so \
+                 the pin property is vacuous",
+                aligns.len()
+            );
+            for a in &aligns {
+                for anchor in [pl, pr] {
+                    assert!(
+                        a.contains(&anchor),
+                        "{label}: an admitted alignment {a:?} did not match the anchor {anchor:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// **The off-by-one is DEMONSTRATED: dropping the `+1` admits alignments that un-match an
+    /// anchor.**
+    ///
+    /// ⛔ This is the perturbation written INTO the suite rather than performed once by hand,
+    /// because the production `+1` lives in two inlined copies that no single function owns — so
+    /// there is nothing to mutate in a review and the claim would otherwise be untestable.  ⚠ It
+    /// asserts the BUG's signature, so it fails if a future refactor makes the two box conventions
+    /// agree (at which point the `+1` is no longer the live question and this test must be re-derived
+    /// rather than deleted).
+    #[test]
+    fn omitting_the_plus_one_lets_the_traceback_un_match_an_anchor() {
+        let log_t = tkf92_joint_log_transition(0.10, 0.13, 0.35, 0.3, 1.0);
+        let (lx, ly) = (5usize, 5usize);
+        let guide: &[[usize; 2]] = &[[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]];
+        let (pl, pr) = ((1usize, 1usize), (3usize, 3usize));
+
+        let correct = band_env(lx, ly, Some(guide), f64::INFINITY, None, Some([pl.0 + 1, pl.1 + 1, pr.0 + 1, pr.1 + 1]))
+            .expect("local envelope");
+        let buggy = band_env(lx, ly, Some(guide), f64::INFINITY, None, Some([pl.0, pl.1, pr.0, pr.1]))
+            .expect("local envelope");
+
+        let good = enumerate(correct.as_ref(), &log_t, lx, ly);
+        let bad = enumerate(buggy.as_ref(), &log_t, lx, ly);
+        let unmatched = bad.iter().filter(|a| !a.contains(&pl) || !a.contains(&pr)).count();
+        assert!(
+            unmatched > 0,
+            "the off-by-one box admitted {} alignment(s) and un-matched an anchor in NONE of them — \
+             this fixture cannot demonstrate the defect",
+            bad.len()
+        );
+        assert!(
+            good.iter().all(|a| a.contains(&pl) && a.contains(&pr)),
+            "the correct box already un-matches an anchor — the contrast is meaningless"
+        );
+    }
+}
