@@ -197,6 +197,69 @@ mod tests {
         assert!((log_hypergeom_2f1(-1, -1, 1, z) - (1.0 + z).dln()).abs() < 1e-14);
     }
 
+    // ========================================================================
+    // ★ W12 port of `ts/__tests__/mathutil.test.ts` — the blocks the existing
+    //   `log_hypergeom_2f1_basic` / `log_sum_exp_basic` do NOT reach.
+    //
+    // ⛔ TWO of that suite's four describes are recorded as NOT PORTED rather than ported, because
+    //    their subject does not exist here and is not wanted:
+    //    (1) the LINEAR `hypergeom2F1` — ✔ `grep -rn 'fn hypergeom' rust/src/` returns ZERO hits; the
+    //        engine uses the log form only, and its validation THROWS have no analogue by design
+    //        (`log_hypergeom_2f1` takes `i64` and DOCUMENTS the precondition instead of checking it);
+    //    (2) `sampleUniformSimplex` — ✔ ZERO hits anywhere under `rust/src/`, and its only live TS
+    //        consumers are benchmarks, so it routes with the BENCHMARK-port decision, not the kernel.
+    // ========================================================================
+
+    /// **A TERMINATING `2F1` with TWO non-trivial terms, checked against the hand-expanded
+    /// polynomial.**
+    ///
+    /// ⛔ The existing `log_hypergeom_2f1_basic` only reaches `a = 0` (the series stops at `k = 0`)
+    /// and `(−1,−1;1)` (it stops at `k = 1`), so it is satisfied by an implementation whose LOOP
+    /// never runs more than once — i.e. it cannot see the Pochhammer recurrence, the `k!` divisor
+    /// or the `zᵏ` power, which are the whole function.  `2F1(−3,−2;1;z) = 1 + 6z + 3z²` exercises
+    /// all three, and is a CLOSED FORM rather than a recorded number.
+    #[test]
+    fn a_terminating_hypergeometric_matches_its_hand_expanded_polynomial() {
+        // (−3)_k(−2)_k / ((1)_k k!) : k=0 → 1 ; k=1 → (−3)(−2)/1 = 6 ; k=2 → (−3)₂(−2)₂/((1)₂·2!) = 6·2/(2·2) = 3.
+        for &z in &[0.05_f64, 0.25, 0.5, 0.9] {
+            let want = (1.0 + 6.0 * z + 3.0 * z * z).ln();
+            let got = log_hypergeom_2f1(-3, -2, 1, z);
+            assert!((got - want).abs() < 1e-13, "2F1(-3,-2;1;{z}): got {got}, polynomial says {want}");
+        }
+        // ⛔ NON-VACUITY: the k=2 term must actually matter, or this is the (−1,−1) case again.
+        let z = 0.9;
+        let with_k2 = 1.0_f64 + 6.0 * z + 3.0 * z * z;
+        let without_k2 = 1.0_f64 + 6.0 * z;
+        // ⚠ The floor is DERIVED, not chosen: at z = 0.9 the k=2 term is 2.43 against a linear part
+        //   of 6.4, so truncating the series after k=1 loses ≥ 30 % of the value.
+        assert!(
+            with_k2 / without_k2 > 1.3,
+            "the k=2 term contributes only {}× — the test degenerates to the existing (−1,−1) pin",
+            with_k2 / without_k2
+        );
+        assert!(
+            (log_hypergeom_2f1(-3, -2, 1, z) - without_k2.ln()).abs() > 0.25,
+            "a k=1-truncated implementation would pass — the test cannot see the recurrence"
+        );
+    }
+
+    /// **`log_sum_exp` over an EMPTY slice is `−∞`, and over a SINGLETON is the element itself.**
+    ///
+    /// ⚠ Both are reachable: the pair-HMM and Felsenstein DPs fold over predecessor lists that are
+    /// empty at a boundary cell and one-long at a forced state.  ⛔ The singleton case is pinned
+    /// BITWISE, not to a tolerance — `max + ln(exp(0))` is `x + 0.0`, which is exact, and a
+    /// re-association that made it merely *close* would re-baseline every chain that folds a forced
+    /// transition.
+    #[test]
+    fn log_sum_exp_handles_the_empty_and_singleton_folds() {
+        assert_eq!(log_sum_exp(&[]), NEG_INF, "an empty log-sum is not −∞");
+        for &x in &[0.0_f64, -3.25, 1e3, -1e3] {
+            assert_eq!(log_sum_exp(&[x]).to_bits(), x.to_bits(), "log_sum_exp([{x}]) is not bitwise {x}");
+        }
+        // A singleton −∞ must stay −∞ (the all-(-∞) early return, at length 1).
+        assert_eq!(log_sum_exp(&[NEG_INF]), NEG_INF);
+    }
+
     #[test]
     fn log_sum_exp_basic() {
         assert!((log_sum_exp(&[0.0, 0.0]) - std::f64::consts::LN_2).abs() < 1e-15);

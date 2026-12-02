@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 105,
+  ported: 106,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 105,
+  d13Ported: 106,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2302,7 +2302,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/numerics/math.rs\'s EXISTING `mod tests` — ADD, do not create: the Rust `log_hypergeom_2f1_basic` only checks the trivial a=0 and (−1,−1) cases, so the TS suite\'s (−3,−2;1;z) == 1+6z+3z² two-term polynomial pin is genuinely new coverage, as are the empty-array ⇒ −∞ and single-element log_sum_exp edges. ⛔ Two of the four describes have NO Rust destination and should be recorded as such rather than ported: (1) the LINEAR `hypergeom2F1` does not exist in Rust at all (`grep -rn \'fn hypergeom\' rust/src/` ⇒ 0 hits) — the engine uses the log form only ⇒ DROPPED-BECAUSE no Rust counterpart is wanted; and its validation-throw assertions have no analogue by design (log_hypergeom_2f1 takes i64 and DOCUMENTS the precondition instead of throwing). (2) `sampleUniformSimplex` has 0 hits anywhere under rust/src/ and its only live TS consumers are ts/experiments/benchmarks/{recovery,column-memo-bench,profile-worker,diag-recovery-replica}.ts ⇒ route with the BENCHMARK-port decision, not with the kernel.',
     size: 'XS',
     blockers: 'nothing for the log_sum_exp / log-2F1 half. The sampleUniformSimplex half is blocked on an unanswered scope question — whether ts/experiments/benchmarks/ is ported at all (W10/W6.B), which the census should surface rather than silently absorb.',
-    ported: 'no',
+    ported: 'rust/src/numerics/math.rs::a_terminating_hypergeometric_matches_its_hand_expanded_polynomial,log_sum_exp_handles_the_empty_and_singleton_folds',
   },
   {
     suite: 'mcmc-adaptive-weights.test.ts',
