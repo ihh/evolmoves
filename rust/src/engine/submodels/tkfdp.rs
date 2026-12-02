@@ -1213,3 +1213,120 @@ mod tkfdp_prior_tests {
         assert!(a.is_finite(), "the disjoint pair is not finite");
     }
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/cluster-likelihood-nary.test.ts` — the cluster CODEC and the
+// partition densities.
+//
+// ⛔ The cluster id is a STRING (`sorted(member coord-keys).join(':')`), so the codec is the only
+// thing standing between a partition and its members.  A round trip that is not an involution
+// silently re-partitions the columns: every downstream call still runs, every likelihood is still
+// finite, and the chain samples a different latent space.
+// ============================================================================
+#[cfg(test)]
+mod cluster_codec_tests {
+    use super::*;
+
+    fn ids(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// **`block_members(block_cluster_id(m)) == sorted(m)` — the codec ROUND-TRIPS, and it CANONICALISES.**
+    ///
+    /// ★ Two claims in one, and the second is the load-bearing one: the id is built from the SORTED
+    /// members, so two call sites that happened to enumerate the same block in different orders must
+    /// produce the SAME id.  ⛔ Without that, a cap-2 pair seated as `{b, a}` and looked up as
+    /// `{a, b}` would be two different clusters — the partition would silently fragment and the Potts
+    /// coupling term would score pairs that are not there.
+    #[test]
+    fn the_cluster_id_round_trips_and_is_order_canonical() {
+        let cases: &[&[&str]] = &[
+            &["c7"],
+            &["c3", "c1"],
+            &["c9", "c2", "c5"],
+            &["z", "a", "m", "b"],
+        ];
+        for &m in cases {
+            let id = tkfdp_block_cluster_id(&ids(m));
+            let back = tkfdp_block_members(&id);
+            let mut want: Vec<&str> = m.to_vec();
+            want.sort_unstable();
+            assert_eq!(back, want, "round trip of {m:?} gave {back:?}");
+        }
+        // CANONICALISATION: every permutation of a block maps to ONE id.
+        let a = tkfdp_block_cluster_id(&ids(&["c1", "c2", "c3"]));
+        let b = tkfdp_block_cluster_id(&ids(&["c3", "c1", "c2"]));
+        let c = tkfdp_block_cluster_id(&ids(&["c2", "c3", "c1"]));
+        assert_eq!(a, b, "two orderings of one block gave different ids");
+        assert_eq!(a, c, "two orderings of one block gave different ids");
+        // ⛔ NON-VACUITY: DIFFERENT blocks must give DIFFERENT ids, or canonicalisation is collapse.
+        assert_ne!(a, tkfdp_block_cluster_id(&ids(&["c1", "c2"])), "a 2-block and a 3-block share an id");
+        assert_ne!(a, tkfdp_block_cluster_id(&ids(&["c1", "c2", "c4"])), "two distinct blocks share an id");
+    }
+
+    /// **A SINGLETON id is the member itself, so a singleton costs no encoding.**
+    ///
+    /// ⚠ Load-bearing for the cap-2 reassign sweep, which represents an unseated column by its own
+    /// coord key and relies on `partition.get(key).unwrap_or(key)` being consistent with the encoded
+    /// form.  ⛔ If a singleton encoded as `"key:"` or `"key"`-with-a-separator the two spellings
+    /// would denote the same block while comparing unequal.
+    #[test]
+    fn a_singleton_block_encodes_to_its_own_key() {
+        let k = "col42";
+        assert_eq!(tkfdp_block_cluster_id(&ids(&[k])), k);
+        assert_eq!(tkfdp_block_members(k), vec![k]);
+    }
+
+    /// **The CRP density is a function of the block-size MULTISET, not of the labelling or the order.**
+    ///
+    /// ★ `logΓ(α) + K·ln α + Σ_c logΓ(s_c) − logΓ(α+M)` is symmetric in the sizes, which is what makes
+    /// the sorted-ascending convention a FORMATTING choice rather than a modelling one — but the sum
+    /// is still f64, so "symmetric in exact arithmetic" and "bitwise equal" are different claims.
+    /// ⚠ Both are asserted here, and the fixture is checked to have DISTINCT sizes so a permutation is
+    /// a real permutation.
+    #[test]
+    fn the_crp_density_depends_only_on_the_block_size_multiset() {
+        let alpha = 1.7_f64;
+        let sizes = [1usize, 2, 3, 5];
+        let a = crp_log_density(&sizes, alpha);
+        let mut perm = sizes;
+        perm.reverse();
+        let b = crp_log_density(&perm, alpha);
+        assert!(a.is_finite(), "the CRP density is {a}");
+        assert!((a - b).abs() < 1e-12, "permuting the sizes moved the density: {a} vs {b}");
+        // ⛔ NON-VACUITY: a DIFFERENT multiset must give a different density.
+        let c = crp_log_density(&[1usize, 1, 4, 5], alpha);
+        assert!((a - c).abs() > 1e-6, "two different partitions give the same CRP density");
+        // And the α-dependence must be real (a density that ignored α would pass everything above).
+        assert!((a - crp_log_density(&sizes, 0.3)).abs() > 1e-6, "the CRP density ignores α");
+    }
+
+    /// **All-singletons and one-big-block are the two CRP extremes, and the formula places them
+    /// correctly relative to α.**
+    ///
+    /// ★ A closed-form check that does not re-spell the implementation: with `M` items, the
+    /// all-singleton partition has `K = M` and every `logΓ(1) = 0`, so its density is
+    /// `logΓ(α) + M·ln α − logΓ(α+M)`; the single-block partition has `K = 1` and one `logΓ(M)` term.
+    /// ⛔ At α < 1 the CRP favours FEWER blocks and at α > 1 MORE — asserted in both directions, which
+    /// is the sign the concentration parameter is wired the right way round.
+    #[test]
+    fn the_crp_extremes_move_the_right_way_with_the_concentration() {
+        let m = 6usize;
+        let singles = vec![1usize; m];
+        let one_block = vec![m];
+        for &(alpha, singles_should_win) in &[(0.2_f64, false), (5.0, true)] {
+            let s = crp_log_density(&singles, alpha);
+            let o = crp_log_density(&one_block, alpha);
+            // Closed forms, assembled independently.
+            let lg = crate::numerics::gamma::log_gamma;
+            let want_s = lg(alpha) + (m as f64) * alpha.ln() - lg(alpha + m as f64);
+            let want_o = lg(alpha) + alpha.ln() + lg(m as f64) - lg(alpha + m as f64);
+            assert!((s - want_s).abs() < 1e-10, "all-singleton: {s} vs the closed form {want_s}");
+            assert!((o - want_o).abs() < 1e-10, "single-block: {o} vs the closed form {want_o}");
+            assert_eq!(
+                s > o, singles_should_win,
+                "at α={alpha} the all-singleton partition scores {s} against the single block's {o}"
+            );
+        }
+    }
+}

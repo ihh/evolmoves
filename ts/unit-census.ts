@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 116,
+  ported: 117,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 116,
+  d13Ported: 117,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -970,7 +970,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT. The CAP-2 half → rust/src/engine/submodels/tkfdp.rs: `tkfdp_block_cluster_id` (:498) / `tkfdp_block_members` (:356) carry the codec round-trip and the `pairClusterId == size-2 blockClusterId` identity, and `crp_log_density` (submodels/cat.rs:39) carries the `crpLogDensity(blockSizes) == crpCap2LogDensity(partitionSummary)` reducti…',
     size: 'S',
     blockers: 'nothing. ⚠ Do not file this suite under the blanket dynfield drop: two thirds of its blocks are cap-2 TKF-DP assertions on code that IS ported, and tkfdp.rs:55…',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/tkfdp.rs::the_cluster_id_round_trips_and_is_order_canonical,a_singleton_block_encodes_to_its_own_key,the_crp_density_depends_only_on_the_block_size_multiset,the_crp_extremes_move_the_right_way_with_the_concentration',
   },
   {
     suite: 'coalescent-heterochronous.test.ts',
