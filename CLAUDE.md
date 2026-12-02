@@ -129,7 +129,7 @@ the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
 ★ **PHASE B IS UNDER WAY — 15 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).
-★★ **AND THE W12 BURN-DOWN IS RUNNING — 59 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-43"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
+★★ **AND THE W12 BURN-DOWN IS RUNNING — 81 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-55"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
 (*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
 already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
@@ -225,7 +225,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **555 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-01 at the end of the W12 burn-down batch below, +179 over the 376 recorded 2026-11-27; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **601 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-01 at the end of the W12 burn-down batch below, +225 over the 376 recorded 2026-11-27; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -451,9 +451,9 @@ crate; the arrow now points the other way.
   no wasm rebuild, no backstop.
 
 
-### W12 burn-down, increments 14-43 — THIRTY unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-01)
+### W12 burn-down, increments 14-55 — FIFTY-TWO unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-01)
 Owner directive (2026-11-29): *"Hold off on web.  Start porting unit suites, then statistical suites.
-Commit and push as you go."*  ⇒ **W9 is DEFERRED**, W12 runs first, W5 after.  **59 of 220 D13 rows
+Commit and push as you go."*  ⇒ **W9 is DEFERRED**, W12 runs first, W5 after.  **81 of 220 D13 rows
 ported**; each increment is its own commit with its own perturbation proof.  ⛔ Every claim below was
 MEASURED; the `ported` field in `ts/unit-census.ts` is CHECKED by `unit-census.test.ts` (the names must
 resolve to `fn` DEFINITIONS in the Rust source, and the counts re-derive exactly).
@@ -583,7 +583,47 @@ resolve to `fn` DEFINITIONS in the Rust source, and the counts re-derive exactly
   configs (base, `--gamma 4`, `--sample-cat`, `--sample-raser`, `--sample-raser-persite`; 33-64 distinct
   logL each) byte-identical on `-o` AND the full `--trace --thinning 1`, plus a wasm rebuild and the
   7 owner suites 41/41.
-
+- **★★ INCREMENTS 44-55 (thirty more suites) — the pattern that recurs is a test that CANNOT BITE,
+  caught by perturbing rather than by reading.**
+  **(44)** The Holmes-Rubin E-step had ZERO tests; its outputs are SUFFICIENT STATISTICS with no closed
+  form on a general tree, so what is pinned is the CONSERVATION LAWS (root occupancy sums to the column
+  count; dwell times to `n_cols × total tree length`; transition counts off-diagonal only — with a
+  POSITIVE-mass floor, because "off-diagonal only" is satisfied perfectly by the all-zero matrix a
+  broken E-step returns).
+  **(45) ⛔⛔ PERTURBING FOUND A DUPLICATED DERIVATION:** `tkfdp_log_prior` does NOT call
+  `tkfdp_block_sizes` — it carries its own verbatim copy of the same loop, so the prior scores sizes
+  that function never produced.  My first perturbation hit the copy and left the real one green.  Now
+  pinned as a checked fact (`Δprior == Δcrp_log_density`); merging the two is a behaviour-risk refactor
+  and was NOT done.  ⚠ Process note: a `perl -0p s///` without `/g` replaces only the FIRST match, so a
+  perturbation can silently land on a different call site than the one you are reading.
+  **(47)** The TS `SamplePaths` suite is **VACUOUS as shipped** — its last lines are a comment saying no
+  assertion is made.  The port WRITES the assertion, and the normalisation came out EXACT: the fixture's
+  support is the `C(5,2) = 10` interleavings of one gap, all 10 are visited, and
+  `Σ exp(logProb) = 1.000000`.  ⚠ The first fixture was DETERMINISTIC (1 distinct path in 400 draws) —
+  a gap needs BOTH unmatched ancestor AND unmatched descendant positions.
+  **(48)** Three fixtures could not bite: invariance under relabelling cannot distinguish "ordered by
+  leaf NAME" from "by node id" where the two agree; a 3-leaf STAR has no sibling SUBTREES whose visit
+  order is observable; and a ONE-ULP generator nudge leaves `log_exp_at` BIT-IDENTICAL (0 of 16 entries
+  move at 1e-17 AND 1e-16, 14 of 16 at 1e-15), so a one-ULP cache-key fixture is satisfied by a TOLERANT
+  key.
+  **(49) ⚠ A DECLARED NON-ASSERTION that is a CORRECTNESS statement:** Hirschberg's CUT POSITION must
+  NOT be pinned — the algorithm is optimal for ANY cut, so the split point is a PERFORMANCE choice and
+  pinning it would pin an implementation detail as the algorithm.  What IS load-bearing is the
+  crossing-STATE set `{M, D}`.
+  **(51) ⚠ Neither of the FSA annealer's two guards is individually load-bearing** on any input I could
+  construct — deleting the same-sequence check, the cycle check, or BOTH leaves every test green,
+  because the greedy edge ordering declines the conflicting merge before either is consulted.  The
+  OUTCOME (the alignment invariant) is asserted; the mechanism is not, and the test says so.
+  **(52)** The ledger determinism gate needs the SEED varied AND the first divergence required to be
+  EARLY — "they differ somewhere" is satisfied by a chain whose seed barely matters.
+  **(53/54/55)** Degeneracy limits are the COMMON path, not edge cases: the growth coalescent's `g → 0`
+  is a `0/0` that a mean-zero prior visits most (checked against midpoint quadrature, which shares no
+  algebra with the `expm1` closed form); FBD is checked against its own ODE by central differences, with
+  `E(0) = 1 − ρ` as a definition a `c2` sign error would move; and the #163 `1/(1−p_inv)` rescale must be
+  asserted across `p_inv` AND `K`, because it and the `(1−p_inv)/K` weight are a pair that is
+  individually right at exactly one `K`.
+  ⚠ **Four more modules had no `#[cfg(test)]` module at all**: `kernels/holmes_rubin.rs`,
+  `analysis/consensus.rs`, `engine/mixdom.rs`, and `engine/timetree/state.rs` (W12-40).
 ### Rust-endgame Phase B, increment 13 — W8-7 + W8-7b: a sidecar could name an INTERNAL node, and a registry that could not round-trip (2026-11-29)
 Plan `doc/plans/rust-endgame.md` §3 W8-7 (track **B-4**).  The row asks for the FLIP ORDER in writing
 plus a one-commit both-directions window.  Measuring that window found two things the row did not
