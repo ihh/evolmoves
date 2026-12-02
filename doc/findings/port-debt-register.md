@@ -1,0 +1,221 @@
+# The port-debt register — everything PINNED, DEFERRED or DECLARED but not fixed
+
+**Status:** living register.  **Opened 2026-12-02** (Ian: *"I hope you're tracking all emergent bugs
+and possible code improvements so that you can address them once we have a working port with a
+complete test base"*).
+
+## What this file is for
+
+The Rust port has, by design, accumulated a class of item that is neither a bug report nor a
+completed fix: **a defect or improvement that was MEASURED, then deliberately not acted on**, because
+acting on it would have re-baselined a sampler, widened a guard's predicate for every row, or
+smuggled an unreviewed behaviour change into an unrelated increment.  Each one was recorded where it
+was found — in a commit message, a code comment, or a plan row — and **that is exactly how such
+items get lost**: commit messages are not greppable by subject, code comments are scattered across
+~40 files, and `doc/plans/rust-endgame.md`'s tables are archived when the endgame completes.
+
+⛔ **This file is NOT a plan.** It does not schedule anything.  It is the single place to look when
+the port is complete and the question becomes *"what did we decide not to do, and why?"*
+
+⚠ **It is also not yet CHECKED.**  The repo's register convention (the W10-5 refusal register, the
+W12-0 unit census, the W5-6 successor register) derives its population from the source and fails when
+a row goes stale.  This one is hand-maintained, so treat a row as *"true when written"* and re-measure
+before acting.  Making it checked — a census over `DEFERRED-BY-NAME` + the "NOT fixed" idiom in
+`rust/src/`, compared to these rows as SETS — is itself an item (**D-9**).
+
+## How to read a row
+
+Each row says WHAT was measured, WHY it was not fixed, and WHAT UNBLOCKS it.  The *why* is the
+load-bearing part: several of these are deliberate and should STAY deferred until a specific gate
+exists.
+
+---
+
+## A. Duplicated derivations (a value computed in two places)
+
+**A-1 · `log_sub_history` carries an inline copy of `column_peel_inputs`.**
+✔ MEASURED (W12-86, 2026-12-02): perturbing the shared helper `column_peel_inputs`
+(`engine/likelihood.rs`) to drop observed INTERNAL nodes from `leaf_residues` left the
+sampled-ancestor factorisation test GREEN — the production `log_sub_history` loop re-spells the same
+five lines inline and never calls the helper.
+⛔ NOT MERGED: the inline copy is the hot per-column path of every peel in the engine, so collapsing
+them is a behaviour-risk refactor.
+→ PINNED by `engine/indel.rs::the_inline_column_peel_inputs_copy_agrees_with_the_shared_helper`.
+→ UNBLOCKED BY: a byte-neutrality A/B over the standard config sweep (the W6.A-9 shape).
+
+**A-2 · `tkfdp_log_prior` does not call `tkfdp_block_sizes`.**
+✔ MEASURED (W12-45): it carries its own verbatim copy of the same loop, so the prior scores sizes
+that function never produced.  The first perturbation hit the copy and left the real one green.
+⛔ NOT MERGED, same reason as A-1.
+→ PINNED as a checked fact (`Δprior == Δcrp_log_density`).
+
+**A-3 · `log_gamma_pdf` and `log_gamma_density` are two spellings that MUST NOT be unified.**
+✔ MEASURED (W12-15): the TypeScript reference carries TWO disagreeing copies — `block-gibbs.ts`
+(unguarded at `x ≤ 0`) with eleven call sites, and `goldman-yang.ts` (guarded) with nine.  Rust
+routed all twenty through the unguarded form, giving a log-prior of **+∞** at `shape < 1, x = 0`.
+⛔ The fix was NOT "add the guard": guarding in place would have fixed nine call sites by breaking
+eleven.  Both behaviours are now pinned separately so a future "unification" fails loudly.
+→ See `[[reference-may-have-two-disagreeing-copies]]`.
+
+**A-4 · Four `OWNER_CAPS`-adjacent descriptor keys are carried but their behaviour is hand-written
+per flag.**  `requiresLeafAnnotations`, `requiresBinaryTree`, `ingestGapsAsMissing`,
+`impliesTimeTreeMessage` (W8-7b).  ✔ Each measured to agree cross-tier today; each is a drift site.
+→ UNBLOCKED BY: plan row **W8-8** (derive the behaviour from the descriptor).
+
+---
+
+## B. Float-order and numerics items deliberately left in place
+
+**B-1 · The four K=1 reattach weight-prior sites fold in a non-canonical order.**
+✔ MEASURED (W6.A-9, `engine/topology/moves.rs`): they fold `E(bl folded IN) + (T + O)` where the
+canonical accept-path order is `E(no bl) + O + bl + T`; **8.5 %** of randomised f64 trials differ,
+worst `|Δ| = 4.55e-13`.
+⛔ NOT a regression — the ordering PRE-DATES the fix and `reattach_mtm_move` already carried a
+DEFERRED-BY-NAME note.  Re-ordering would re-baseline all six sites at once.
+→ OPENED AS: plan row **W6.A-9b / §A5g** (the gate that would see it).
+
+**B-2 · `fsa/amap.rs:99-101,162-170` is the crate's last uncanonicalised float-over-hash-map sum.**
+Warm-start only, off the Audit target path (W11-1/O5).
+→ UNBLOCKED BY: nothing; it is a small, self-contained canonicalisation.
+
+**B-3 · The lossy `√π` multiply-divide round-trip in `matexp.rs` is removable for EVERY generator.**
+✔ MEASURED (the `+I` zero-generator finding): taking `p[(i,i)] = p_sym[(i,i)]` directly is
+mathematically identical and removes a 1-ULP error on 3 of 20 LG08 states.
+⛔ NOT DONE: TypeScript reaches that same Rust code, so it would shift `exp(Q·t)` by up to 1 ULP for
+every model on BOTH tiers at once — a broad deliberate re-baseline.
+→ UNBLOCKED BY: the TS retirement (after which only one tier moves).
+
+**B-4 · Float formatting at an exact tie differs cross-tier.**
+✔ MEASURED (W6.A-6): Rust `{:.3}` rounds half-to-EVEN, JS `toFixed(3)` half-AWAY-from-zero, so
+`4.0625` prints `4.062` vs `4.063`.  **30** `{:.N}` sites make it a CLASS.
+⛔ Invisible today (no golden cell freezes a rendered table) but becomes a false "ENGINE CHANGED"
+the moment one does.
+→ MUST BE DECIDED BEFORE: W3.A freezes a subcommand table.
+
+**B-5 · `Math.max` NaN propagation differs from the port's `if x > max` scan.**
+✔ MEASURED (W11-1/O5): an ALL-NaN input gives `−∞` natively and `NaN` in the reference.
+⛔ A FAITHFULNESS question, not an ORDER one — recorded because `−∞` is a silently-plausible
+log-probability where NaN is loud, i.e. the port is the WORSE tier here.
+
+**B-6 · The A=61 ECM eigensolve is ~1e-6 relative-wrong at ordinary π and ordinary `t`.**
+Task #191.  ✔ Re-measured and DOWNGRADED the same day: the worst ABSOLUTE error is 1.198e-11 and the
+error reaching one peel step is ~7× the ULP floor, not nine orders of magnitude.
+⛔ LAPACK is NOT an available fix (it cannot run in wasm, and the Audit tier's premise is
+native⇔wasm bit-identity).  Owner call (2026-11-19): *easy win only*.
+
+---
+
+## C. Guards that are narrower than their subject
+
+**C-1 · The refusal register sees only the `die()` idiom — ~73 % of the refusal surface.**
+✔ MEASURED (W5-1): there are **94** `eprintln!(…); exit(1)` refusals in
+`bin/evolmoves/commands/` that the extractor cannot see, and that set contains at least one DECLARED
+CAPABILITY NARROWING (`init`'s codon/multi-char-alphabet deferral).
+⛔ NOT fixed as a rider: widening an extractor is a behaviour change for every existing row (T-15).
+→ OPENED AS: plan row **W10-5b**.
+
+**C-2 · The `ObsTable` "table WIDER than the spec" direction is unasserted by necessity.**
+Batch C ⑧.  Closing it needs `ObsTable` to carry its own `block_count` through 17 construction
+sites, including wasm entries fed from JS arrays that do not know it.
+⛔ DEFERRED-BY-NAME.  (B3 step 1 closed the other direction by making `aug` a private field.)
+
+**C-3 · `common_clock_rate` reads an arbitrary hash entry.**
+Safe ONLY while the strict-clock all-equal invariant holds.  → PINNED by
+`tree.rs::the_strict_clock_rates_are_all_equal_which_is_what_makes_the_pick_safe`, which asserts the
+INVARIANT and states plainly that the pick itself is arbitrary once it breaks.
+
+**C-4 · The positional-pick lint covers `rust/src/engine/` and `tree.rs` only.**
+Not repo-wide (W12-90).  `fsa/` and the `[[bin]]` are outside it; their two `.next()` sites are
+measured benign.
+
+---
+
+## D. Instruments and coverage
+
+**D-1 · 18 of 21 WGSL GPU scripts still take their oracle from the TS kernel**, and ~19 hardcoded
+`1e-3`/`1e-4` tolerances are CHOSEN rather than `Bound::Derived` (W2-8).  The tier now RUNS; it is
+not yet independently oracled.
+
+**D-2 · `set_gpu_fels_min_cols` has no caller and no flag** (W6.A-3), so the GPU Felsenstein
+crossover cannot be lowered for a measurement.
+
+**D-3 · 29 owner-specific numeric wasm exports have a DECLARED but not PROVEN oracle** (W2-6).  They
+need a golden CELL that turns that owner on, not new machinery.
+
+**D-4 · `chain` coverage in the export census covers the COMPUTATION, not the WRAPPER** — a bug in a
+`#[wasm_bindgen]` shim (argument order, a units conversion) moves no trajectory digest (W2-6).
+→ This is why **W2-3**'s localising probes are NOT made redundant by W2-2.
+
+**D-5 · 240 census fields across 117 rows have NO SURVIVING SOURCE** after the truncation incident
+(W12-0 review).  Declared in `TRUNCATED_PROSE_UNRECOVERABLE`, guarded in both directions.  Those 117
+suites are *classified, not yet briefed*.
+
+**D-6 · W12-0's review completeness critic was cut off by a usage limit.**  Four named, UNVERIFIED
+candidates remain (9 live tier-1 suites under `ts/wasm/__test__/` in neither register; the `_diag_`
+exclusion's count; the drop detector's scope; `d13PortableToday`'s prefix regex).
+
+**D-7 · `web/node_modules` is absent in this environment**, so `cd web && npm run build` and the
+web vitest suite have never been run against the W8-2 / W8-4 work.
+
+**D-8 · The `--features "cli gpu"` cargo test count in CLAUDE.md is STALE and self-contradictory.**
+⛔ Re-measure before quoting; a gpu build overwrites the same binary the 73 `native-cli-*` suites
+spawn, so it cannot be measured casually.
+
+**D-9 · This register is not CHECKED.**  Making it a census over the `DEFERRED-BY-NAME` (54 sites)
+and "NOT fixed" idioms in `rust/src/`, compared to these rows as SETS in both directions, is the
+house pattern and would stop it going stale.
+
+---
+
+## E. Capability gaps and cross-tier divergences
+
+**E-1 · `mcmc --output` ARITY** — an imported manifest cannot `launch`, because `import` writes
+`outputAbsPath: null` and the native `mcmc` declares `--output` REQUIRED (W1-5).  Three sinks need
+the reference measured.  → W6.B PORT row.
+
+**E-2 · `marginal-likelihood` differs cross-tier in VALUE** (native `-304.830604` vs TS `-171.8375`
+on the same input; the `-` control differs identically, so it is unrelated to gap characters).
+Pre-existing, unattributed.
+
+**E-3 · `evolmovesVersion` disagrees between `Cargo.toml` (0.1.0) and `package.json` (1.0.0)**, and
+`App.tsx` stamps it into every web-built manifest (W8-4).  Which is canonical is a
+release-engineering decision nobody has made.
+
+**E-4 · A non-BMP character diverges cross-tier in residue COUNT** (W6.A-22) — the port is
+ASCII/BMP-faithful by declaration; matching would mean porting UTF-16 indexing through the encoder.
+DECLARED, not a gap.
+
+**E-5 · TS-side reference defects are tracked as GitHub issues #67–#70**, pinned by gates so they
+cannot regress but NOT fixed: duplicate internal Newick names silently merge clades (#67); codon
+`--resume` decodes against the nucleotide alphabet (#68); `--summed-out-msa --checkpoint` writes an
+unresumable checkpoint (#69); `-m lg-c10.json --gtr` dies with a raw wasm trap instead of refusing
+(#70).
+
+---
+
+## F. Code-quality follow-ups (no measured defect)
+
+**F-1 · Option-spec field types are `&'static str`.**  Real Rust enums for `kind` / `manifestRole` /
+`command` would make a typo a compile error — the one thing a JSON blob could never offer.  Named in
+`options_spec_table.rs`'s header; deliberately NOT bundled into the authorship flip, which had to be
+provably behaviour-neutral (W8-1b).
+
+**F-2 · The 82 TS-referential order comments** still cite `ts/…` line numbers.  The self-standing
+spec now exists for them to point at (`numerics/audit_order.rs`); repointing is a bulk edit belonging
+with the retirement (W10).
+
+**F-3 · The §A2 reconcile seam has FOUR bespoke arms, not one generic hook** —
+`align_branch_move_mixdom`, `cat_realign_fold`, `branch_site_realign_fold`, `ancestral_onhp`.  The
+DRY unification is tracked as **#32**.
+
+**F-4 · A `models/` → `engine/` layering edge was introduced by a TEST module** (W12-96): the two
+gap-probability reductions in `models/mixfrag.rs` call `engine::log_pair_align_gap_prob`.  Compiles;
+arguably they belong in `engine/tests.rs`.
+
+**F-5 · A stale self-refuting header comment in `engine/submodels/cat.rs`** claims the file has no
+`#[cfg(test)]` module, inside a `#[cfg(test)]` module.  Pattern 8 in miniature.
+
+**F-6 · `ancestral_onhp` is not reachable from `run_mcmc_native`** — it is settable only through the
+raw x5 JSON used by the jest `engine-logsub-parity` suite, which dies with TypeScript.  ⚠ So the §A2
+ancestral hook will lose its only driver at retirement unless a `NativeRunConfig` passthrough is
+added.

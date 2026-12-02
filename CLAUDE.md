@@ -165,6 +165,16 @@ over 100 is probably a task.  ★ TS-side REFERENCE DEFECTS now go to GitHub (#6
 table is archived when the endgame completes, and a defect pinned by a gate still needs a durable record
 to ACT on.  ⇒ pinning stops a regression; an issue is what lets someone fix it.
 
+★ **THE PORT-DEBT REGISTER — `doc/findings/port-debt-register.md` (opened 2026-12-02, Ian's ask).**
+Everything MEASURED but deliberately NOT fixed now has ONE home: duplicated derivations, float-order
+items left in place to avoid a re-baseline, guards narrower than their subject, instrument gaps,
+capability divergences, and code-quality follow-ups.  ⛔ It is NOT a plan and schedules nothing — it is
+what you read when the port is complete and the question is *"what did we decide not to do, and why?"*
+⚠ It is HAND-MAINTAINED, so a row is *true when written*; re-measure before acting.  Making it a
+CHECKED census (over the 54 `DEFERRED-BY-NAME` sites + the "NOT fixed" idiom, compared as SETS) is
+itself row **D-9**.  ⇒ when you pin-rather-than-fix something, add a row THERE, not only in the commit
+message.
+
 ⛔ **DO NOT TAKE WORK FROM THE PENDING-TASK LIST.** It predates this plan and points the wrong way: `#169`
 still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the SUPERSEDED plan's structure — and
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
