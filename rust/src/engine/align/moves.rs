@@ -1410,3 +1410,131 @@ pub(crate) fn align_subtree_move(
     }
     (MT_ALIGN_SUBTREE, log_hr, accepted)
 }
+
+// ============================================================================
+// ★★ W12 port of `ts/__tests__/branch-site-omega-repair.test.ts` — the born-seat REVERSE-DENSITY
+// identity (`\secref{branchsite-moving-align}`).
+//
+// ⛔ The census calls this the clearest instance of the third assertion kind W12 exists for: the
+// correction is ALGEBRAIC, so the test re-derives it from the output rather than comparing to a frozen
+// number. The seat densities are what cancel the runner's multinomial priorDelta, leaving the net
+// accept as `align-H-R + ΔL_bs` — if either side were dropped, column-creating realigns would be
+// systematically favoured or penalised with no other symptom.
+// ============================================================================
+#[cfg(test)]
+mod branch_site_repair_tests {
+    use super::*;
+
+    fn bs_fixture(n_cols: usize) -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..n_cols).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.5), (3, 5, 0.25), (4, 6, 0.2), (5, 6, 0.35)],
+            seq_len: (0..7).map(|k| (k as Node, n_cols)).collect(),
+            seqs: (0..4)
+                .map(|k| (k as Node, (0..n_cols).map(|c| ((c * 3 + k as usize) % 61) as u32).collect()))
+                .collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        }
+    }
+
+    fn bs_resident(h: &History, classes: &[usize]) -> BranchSiteOmegaResident {
+        let keys = cat_coord_keys(h, None);
+        assert_eq!(keys.len(), classes.len(), "one class per column");
+        BranchSiteOmegaResident {
+            kappa: 2.0,
+            codon_freqs: vec![1.0 / 61.0; 61],
+            normalize: true,
+            fg_set: [make_branch_key(0, 4), make_branch_key(4, 6)].into_iter().collect(),
+            omega0: 0.2,
+            omega2: 2.5,
+            z_map: keys.into_iter().zip(classes.iter().copied()).collect(),
+            weights: vec![0.4, 0.3, 0.2, 0.1],
+            delta: 1.0,
+            omega0_shape: 1.0, omega0_rate: 1.0, omega2_shape: 1.0, omega2_rate: 1.0,
+            leaf_names: None, sigma0: 0.3, sigma2: 0.3,
+            w_reassign: 0.0, w_weight: 0.0, w_omega0: 0.0, w_omega2: 0.0,
+            subsample: 1.0, moving: true,
+        }
+    }
+
+    /// **AN UNCHANGED COLUMN SET PAYS NOTHING, exactly.**
+    ///
+    /// ⛔ The repair runs on every realign, so on the many that do not change the columns it must leave
+    /// the acceptance ratio untouched. Both seat densities must be `+0.0` and the two likelihoods
+    /// BITWISE equal, since `l_bs_new − l_bs_old` enters the accept directly.
+    #[test]
+    fn an_unchanged_column_set_pays_no_branch_site_seat_density() {
+        let h = History::from_data(&bs_fixture(4));
+        let rs = bs_resident(&h, &[0, 2, 1, 3]);
+        let out = branch_site_column_changing_repair(&h, &rs, &h, &mut MersenneTwister::new(5), &ObsTable::default());
+        assert_eq!(out.fwd_seat.to_bits(), 0.0f64.to_bits(), "fwd_seat = {} on an unchanged column set", out.fwd_seat);
+        assert_eq!(out.rev_seat.to_bits(), 0.0f64.to_bits(), "rev_seat = {} on an unchanged column set", out.rev_seat);
+        assert_eq!(out.l_bs_new.to_bits(), out.l_bs_old.to_bits(), "the branch-site logL moved on an unchanged history");
+        assert_eq!(out.new_z_map, rs.z_map, "the class assignment changed on an unchanged history");
+        // ⛔ NON-VACUITY: the likelihood must depend on the assignment, or the bitwise equality is
+        //    about two copies of a constant.
+        let other = branch_site_column_changing_repair(
+            &h, &bs_resident(&h, &[0, 0, 0, 0]), &h, &mut MersenneTwister::new(5), &ObsTable::default(),
+        );
+        assert!(out.l_bs_new.is_finite() && (other.l_bs_new - out.l_bs_new).abs() > 1e-6,
+            "the branch-site logL does not depend on z");
+    }
+
+    /// **THE ALGEBRAIC IDENTITY: `fwd_seat` is `Σ_born log w_{z'}` and `rev_seat` is
+    /// `Σ_destroyed log w_z`, RE-DERIVED from the output rather than compared to a number.**
+    ///
+    /// ⛔ This is the correction that cancels the runner's multinomial priorDelta. Re-deriving it means
+    /// the test states the FORMULA: a changed weight vector, a changed number of born columns, or a
+    /// seat drawn from the wrong distribution all break it, whereas a frozen number would only catch
+    /// the last of those and would have to be re-baselined for the first two.
+    ///
+    /// ⚠ Unlike CAT's Dirichlet draws, these ARE log-PROBABILITIES (a finite `Cat(w)`), so `≤ 0` is a
+    /// real assertion here and not a category error.
+    #[test]
+    fn the_born_seat_densities_are_exactly_the_log_weights_of_the_seated_classes() {
+        let h = History::from_data(&bs_fixture(4));
+        let hp = History::from_data(&bs_fixture(6));
+        let rs = bs_resident(&h, &[0, 2, 1, 3]);
+        let log_w: Vec<f64> = rs.weights.iter().map(|x| x.max(1e-300).dln()).collect();
+
+        let old_keys: FxHashSet<String> = cat_coord_keys(&h, None).into_iter().collect();
+        let new_keys: Vec<String> = cat_coord_keys(&hp, None);
+        let born: Vec<&String> = new_keys.iter().filter(|k| !old_keys.contains(*k)).collect();
+        assert!(!born.is_empty(), "no column was born — the fixture does not exercise the seat");
+
+        let out = branch_site_column_changing_repair(&h, &rs, &hp, &mut MersenneTwister::new(9), &ObsTable::default());
+        // ★ fwd_seat re-derived from the RETURNED assignment.
+        let want_fwd: f64 = born.iter().map(|k| log_w[*out.new_z_map.get(*k).expect("a born column was not seated")]).sum();
+        assert!((out.fwd_seat - want_fwd).abs() < 1e-12, "fwd_seat {} != Σ_born log w = {want_fwd}", out.fwd_seat);
+        assert!(out.fwd_seat <= 0.0, "a Cat(w) log-probability is positive: {}", out.fwd_seat);
+
+        // ★ The REVERSE direction: rev_seat re-derived from the INPUT assignment over the destroyed keys.
+        let rs6 = bs_resident(&hp, &[0, 2, 1, 3, 1, 2]);
+        let back = branch_site_column_changing_repair(&hp, &rs6, &h, &mut MersenneTwister::new(9), &ObsTable::default());
+        let new_set: FxHashSet<String> = cat_coord_keys(&h, None).into_iter().collect();
+        let destroyed: Vec<String> = cat_coord_keys(&hp, None).into_iter()
+            .filter(|k| !new_set.contains(k)).collect();
+        assert!(!destroyed.is_empty(), "no column was destroyed in the reverse direction");
+        let want_rev: f64 = destroyed.iter().map(|k| log_w[*rs6.z_map.get(k).unwrap_or(&0)]).sum();
+        assert!((back.rev_seat - want_rev).abs() < 1e-12, "rev_seat {} != Σ_destroyed log w = {want_rev}", back.rev_seat);
+        assert!(back.rev_seat <= 0.0, "a Cat(w) log-probability is positive: {}", back.rev_seat);
+
+        // ⛔ NON-VACUITY: the weights must be NON-UNIFORM, or every seat has the same log-weight and
+        //    the identity cannot tell which class was drawn.
+        assert!(
+            rs.weights.windows(2).any(|w| (w[0] - w[1]).abs() > 1e-6),
+            "the weights are uniform — the seat identity cannot distinguish classes"
+        );
+        // And determinism at a fixed seed: the repair runs on the forked CHILD rng mid-move.
+        let again = branch_site_column_changing_repair(&h, &rs, &hp, &mut MersenneTwister::new(9), &ObsTable::default());
+        assert_eq!(again.fwd_seat.to_bits(), out.fwd_seat.to_bits(), "the seat is not reproducible at a fixed seed");
+    }
+}

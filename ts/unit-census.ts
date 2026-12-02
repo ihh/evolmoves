@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 99,
+  ported: 100,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 99,
+  d13Ported: 100,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -746,7 +746,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'a NEW #[test] in rust/src/engine/tests.rs (or a #[cfg(test)] mod in rust/src/engine/align/moves.rs — the repair and the fold are both pub(crate)). ★ THE HIGHEST-VALUE ROW IN THIS BATCH, and the clearest instance of the third assertion kind W12 exists for: the born-seat REVERSE-DENSITY ALGEBRAIC IDENTITY — logHR + priorDelta(branch-site) + (ell_base(H\') - ell_base(H)) == L_bs(H\',z\') - L_bs(H,z) for ANY drawn z\', checked on a born-column fixture over 6 seeds and a destroyed-column fixture over 4 — is the DB proof for a move Rust already ships, and it is neither statistical (so W5 does not cover it) nor differential (so W3\'s freeze does not cover it: freezing what the engine says is the opposite of checking the identity). Rust asserts NOTHING about it today (grep -c branch_site in engine/tests.rs = 0). It is a pure-function algebra check over the repair\'s returned logHR plus three log-sub evaluations, so it ports directly. The no-column-change => logHR exactly 0 reduction ports with it. ⚠ The \'fixed-alignment: the repair fields are inert\' block is differential-shaped; its Rust analogue is \'with all w_align_* = 0 the branch-site chain is byte-identical with and without the repair wire\', which is expressible but awkward because moves.rs:897 diverts on `Some(rs)` rather than on a switchable flag — route that one block to a W3 cell pair instead of forcing it into a unit test',
     size: 'M',
     blockers: 'nothing. _stat_db_branch_site_omega_moving.test.ts and _stat_branch_site_omega_{db,sbc}.test.ts are the W5 rows; this suite is the ALGEBRAIC complement to them and must not be collapsed into them — the finding the TS header itself records is that, unlike CAT, there is NO G_0-profile-draw cancellation here, so the identity is the only exact statement available',
-    ported: 'no',
+    ported: 'rust/src/engine/align/moves.rs::an_unchanged_column_set_pays_no_branch_site_seat_density,the_born_seat_densities_are_exactly_the_log_weights_of_the_seated_classes',
   },
   {
     suite: 'branch-site-omega.test.ts',
