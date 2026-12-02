@@ -2129,4 +2129,85 @@ mod mixture_decomposition_tests {
              invariable class is contributing nothing"
         );
     }
+
+    // ========================================================================
+    // ★★ W12 port of `ts/__tests__/substmodels-invariable.test.ts` — the +I composition and the #163
+    // MrBayes rescale.
+    // ========================================================================
+
+    /// **THE #163 RESCALE: the overall mean rate is INDEPENDENT of `p_inv`.**
+    ///
+    /// ⛔ This is the whole content of the invariable-sites parameterisation and it is three lines from
+    /// the code it pins. The invariant class contributes rate 0 with weight `p_inv`, so without the
+    /// `1/(1−p_inv)` rescale on the variable classes the tree's effective length would SHRINK as
+    /// `p_inv` rises — and the chain would compensate by inflating every branch, silently trading one
+    /// parameter for another. With the rescale, `Σ_b w_b · rate_b == 1` for every `p_inv`.
+    ///
+    /// ⚠ Asserted across `p_inv` AND across `K`, because the rescale and the `(1−p_inv)/K` weight are a
+    /// pair: either one alone gives a mean rate that is right at exactly one `K`.
+    #[test]
+    fn the_invariable_sites_rescale_keeps_the_mean_rate_at_one() {
+        for &pv in &[0.0f64, 0.1, 0.35, 0.8] {
+            for &k in &[1usize, 2, 4, 8] {
+                let mix = MixtureCfg { p_inv: pv, gamma_alpha: 0.5, gamma_k: k, t_sub: 1.0, t_indel: 1.0 };
+                let blocks = mix.blocks();
+                let mut mean = 0.0f64;
+                let mut mass = 0.0f64;
+                for b in &blocks {
+                    mass += b.weight;
+                    mean += b.weight * match b.kind {
+                        RateBlockKind::Invariant => 0.0,
+                        RateBlockKind::Scaled(r) => r,
+                    };
+                }
+                assert!((mass - 1.0).abs() < 1e-12, "p_inv={pv} K={k}: weights sum to {mass}");
+                assert!((mean - 1.0).abs() < 1e-9, "p_inv={pv} K={k}: mean rate {mean} != 1");
+            }
+        }
+        // ⛔ NON-VACUITY: the rescale must actually CHANGE the per-class rates, or "mean = 1" would
+        //    hold trivially because nothing was scaled.
+        let no_inv = MixtureCfg { p_inv: 0.0, gamma_alpha: 0.5, gamma_k: 4, t_sub: 1.0, t_indel: 1.0 };
+        let with_inv = MixtureCfg { p_inv: 0.5, gamma_alpha: 0.5, gamma_k: 4, t_sub: 1.0, t_indel: 1.0 };
+        let rate_of = |m: &MixtureCfg| -> Vec<f64> {
+            m.blocks().iter().filter_map(|b| match b.kind {
+                RateBlockKind::Scaled(r) => Some(r),
+                _ => None,
+            }).collect()
+        };
+        let (a, b) = (rate_of(&no_inv), rate_of(&with_inv));
+        assert_eq!(a.len(), b.len(), "the two mixtures have different class counts");
+        assert!(a.iter().zip(b.iter()).any(|(x, y)| (x - y).abs() > 1e-6), "p_inv=0.5 did not rescale any rate");
+        // And the scaling is exactly 1/(1−p_inv).
+        for (x, y) in a.iter().zip(b.iter()) {
+            assert!((y - x / 0.5).abs() < 1e-9, "rescale {y} != {x}/(1−0.5)");
+        }
+    }
+
+    /// **The BLOCK STRUCTURE: the invariant class comes FIRST, and only when `p_inv > 0`.**
+    ///
+    /// ⛔ Order is load-bearing, not cosmetic: the blocks index the augmented `C·A` alphabet, so the
+    /// observation table's state numbering and every leaf light-up are written against this order.
+    /// ⚠ And `p_inv == 0` must produce NO invariant block at all rather than one at weight zero —
+    /// a zero-weight block would still widen `C`, changing the augmented alphabet size and therefore
+    /// the obs table, for a class that contributes nothing.
+    #[test]
+    fn the_invariant_block_is_first_and_absent_at_zero_p_inv() {
+        for &k in &[1usize, 4] {
+            let none = MixtureCfg { p_inv: 0.0, gamma_alpha: 0.5, gamma_k: k, t_sub: 1.0, t_indel: 1.0 };
+            let blocks = none.blocks();
+            assert_eq!(blocks.len(), k, "p_inv=0 K={k}: {} blocks, expected {k}", blocks.len());
+            assert!(
+                !blocks.iter().any(|b| matches!(b.kind, RateBlockKind::Invariant)),
+                "p_inv=0 K={k} still carries an invariant block"
+            );
+
+            let some = MixtureCfg { p_inv: 0.3, gamma_alpha: 0.5, gamma_k: k, t_sub: 1.0, t_indel: 1.0 };
+            let blocks = some.blocks();
+            assert_eq!(blocks.len(), k + 1, "p_inv>0 K={k}: {} blocks, expected {}", blocks.len(), k + 1);
+            assert!(matches!(blocks[0].kind, RateBlockKind::Invariant), "the invariant block is not FIRST");
+            assert!((blocks[0].weight - 0.3).abs() < 1e-12, "the invariant weight is {}", blocks[0].weight);
+            // The block count is what `peel_blocks()` reports — the canonical `C`.
+            assert_eq!(some.peel_blocks(), k + 1, "peel_blocks disagrees with blocks()");
+        }
+    }
 }

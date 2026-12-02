@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 79,
+  ported: 81,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 79,
+  d13Ported: 81,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3586,7 +3586,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW `#[cfg(test)] mod tests` in `rust/src/kernels/block_gibbs.rs` — ✔ measured ZERO tests in that file today, and it holds every pure function under test: `sample_dirichlet`:85, `log_dirichlet_density`:93, `gtr_params_from_rate_matrix`:270, `build_gtr_q`:292 (whose `normalize: bool` arg IS the #163 lever). The operator-proposes-valid-state half → `rust/src/engine/tests.rs` driving exchBlockGibbs(14)/freqBlockGibbs(15), which is also where the W5 successors of `_stat_hr_blockgibbs_db` and `_stat_hr_freqblock_db` are headed per `ts/stat-successor-register.ts` — land them together so the fixture is built once.',
     size: 'M',
     blockers: 'nothing. One re-expression: there is no `gtr.normalize` SLOT in Rust (it is `build_gtr_q`\'s boolean argument), so the suite\'s \'absent slot ⇒ normalize, and the default is bit-identical to explicit [1]\' pair becomes `build_gtr_q(..,true)` vs `(..,false)` plus a default-resolution check at the CLI boundary (`--no-gtr-normalize`), not a slot test. Note also that the `sampleDirichlet` large-N empirical-mean case is the one STATISTICAL assertion in this suite (N=2000, |mean − 1/k| < 0.02) — it belongs with the pure-function module, not W5, because its reference is the closed-form Dirichlet mean.',
-    ported: 'no',
+    ported: 'rust/src/kernels/block_gibbs.rs::the_gtr_builder_and_extractor_round_trip_up_to_the_unit_rate_scale,the_exchangeability_pairs_are_the_canonical_upper_triangle,the_sub_simplex_block_alpha_renormalises_to_the_requested_concentration,the_uniformization_alpha_reduces_to_the_count_posterior_at_zero_dwell_time',
   },
   {
     suite: 'substmodels-holmes-rubin-mixture.test.ts',
@@ -3631,7 +3631,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/likelihood.rs`\'s existing `#[cfg(test)]` region for the composition + #163 half — ✔ `engine/likelihood.rs:1004-1005` IS the #163 rescale (`inv_scale = 1/(1−pv)`, `w = (1−pv)/k`), so \'the overall mean rate is independent of p_inv\' lands three lines from the code it pins, which is where the load-bearing assertion of this suite belongs. The block-count claims (+I alone ⇒ 2 blocks, +I+Γ ⇒ K+1, augmented eqm sums to 1) go over `MixtureCfg::peel_blocks()`/`PeelSpec`; the pInvSlide logit Jacobian and the Beta(1,1)/Beta(2,3) prior closed forms go to `rust/src/engine/tests.rs` driving arm pInvSlide(12).',
     size: 'M',
     blockers: 'nothing blocking, but ONE assertion has no Rust subject: `p_inv ∈ [0,1)` out-of-range THROWS in TS, and ✔ measured there is NO p_inv range guard anywhere in Rust (`grep` over `engine/submodels/config.rs` + `bin/evolmoves/commands/mcmc.rs` finds none). It is near-unreachable natively — `--invariable` is a BOOLEAN flag, p_inv is seeded internally and the logit-RW arm-12 keeps it strictly inside (0,1) — so re-express it as the INTERNAL invariant (p_inv ∈ (0,1) after every arm-12 accept), which is strictly stronger than the TS throw. The one thin reachability path is a hand-edited `--resume` snapshot (args.rs:91 restores the folded `[p_inv, gamma_alpha]`), which is the natural home for a guard if one is wanted. The four `runMCMC` smokes are subsumed by the native-cli tier.',
-    ported: 'no',
+    ported: 'rust/src/engine/likelihood.rs::the_invariable_sites_rescale_keeps_the_mean_rate_at_one,the_invariant_block_is_first_and_absent_at_zero_p_inv',
   },
   {
     suite: 'substmodels-mixfrag-sampling.test.ts',
