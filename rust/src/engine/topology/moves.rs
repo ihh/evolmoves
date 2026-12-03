@@ -1534,6 +1534,22 @@ pub struct MoveChainOut {
     /// §I1 R3 — the thinned post-burn-in sampled-History snapshots (TS `result.sampledHistories`), in
     /// thinned-record order.  Empty unless `record_sampled` (x5_json) is on ⇒ byte-identical by default.
     pub sampled_histories: Vec<HistoryRecord>,
+    /// ★★ **The per-sampled-draw DATED STATE** — `(node, age)` and `(lo, hi, clock rate)` per thinned
+    /// post-burn-in sample, index-parallel to `sampled_histories` and under the SAME `record_sampled`
+    /// gate.  Empty for a Mode-1 chain, and empty unless recording is on ⇒ byte-neutral when off.
+    ///
+    /// ⛔⛔ **ADDED 2026-12-03 (W5-3) because the dated chain's PRIMARY STATE was untraceable.**  Node
+    /// ages and clock rates were observable only at `final_node_times` / `final_clock_rates`, i.e.
+    /// once per run.  ✔ MEASURED, that is not a gap one can work around: the `upDown` move scales
+    /// times by `s` and rates by `1/s`, so every BRANCH LENGTH — and therefore `thinned_tree_height`,
+    /// which `trace_tree_height` computes from lengths — is INVARIANT under it.  A statistical gate
+    /// reading ages off the derived lengths is structurally blind to the one mover it is testing.
+    ///
+    /// ★ The TypeScript analogue is `MCMCConfig.recordSampledExtras` feeding `result.sampledExtras`
+    /// (`tree.nodeTimes` / `tree.clockRates`), which the `_stat_timetree_*` suites read directly; this
+    /// is the channel the Rust side was missing.
+    pub sampled_node_times: Vec<Vec<(Node, f64)>>,
+    pub sampled_clock_rates: Vec<Vec<(Node, Node, f64)>>,
     /// §A4 T2.8 — per-thinned-post-burn-in `(gamma_alpha, p_inv)`, index-parallel to `sampled_histories`
     /// (same `record_sampled` gate).  Lets `--rate4site` under `--gamma` read each draw's SAMPLED α
     /// (matching TS `resolveGrid`, which reads `rates.gammaAlpha` off each sample's extra).  Empty unless

@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 3,
+  ported: 7,
   /** …and the ones whose `blockers` field says `nothing`. */
   portableToday: 53,
 } as const;
@@ -1258,7 +1258,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test driving EngineState::step() (rust/src/engine/state.rs:1549) with a hand-written mode2_json (ucln:false, w_node_height=w_times_scaling=w_up_down=1, w_root_height=w_clock_rate_slide=w_clock_rate_swap=w_ne_gibbs=0) and beta_power: 0 (adapt.rs:299 temper returns exactly 0.0 at β=0), reading s.mode2 node_times/clock_rates each step',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/tests/stat_timetree_priors.rs::the_up_down_jacobian_recovers_the_prior_under_both_clock_models',
   },
   {
     suite: '_stat_timetree_clock_prior.test.ts',
@@ -1269,7 +1269,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Same cargo home as _stat_strict_clock_prior, with ucln:true and w_clock_rate_slide/w_clock_rate_swap = 1. Both suites are one parameterised cargo test with the ucln flag flipped; porting them together is cheaper than separately and keeps the κ↓ contrast (the thing either one can get wrong) visible in one file',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/tests/stat_timetree_priors.rs::the_up_down_jacobian_recovers_the_prior_under_both_clock_models',
   },
   {
     suite: '_stat_timetree_mode2_recovery.test.ts',
@@ -1291,7 +1291,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Same cargo home; mode2_json with w_node_height=w_times_scaling=1, everything else 0, beta_power: 0',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/tests/stat_timetree_priors.rs::node_height_and_times_scaling_recover_the_kingman_prior',
   },
   {
     suite: '_stat_timetree_root_height_prior.test.ts',
@@ -1302,7 +1302,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Same cargo home as the node-age sibling — but it MUST write mode2_json directly rather than go through rust/src/engine/timetree/state.rs:1682 derive_mode2_wire, because that deriver hardcodes w_node_height=w_times_scaling=w_root_height=w_up_down=1.0 (state.rs:1781). Routing this suite through the deriver silently re-enables times-scaling, which makes root-height-slide no longer the sole t_R mover and turns the gate vacuous while it still passes',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/tests/stat_timetree_priors.rs::root_height_slide_recovers_the_kingman_prior',
   },
   {
     suite: '_stat_tkfdp_sbc.test.ts',
