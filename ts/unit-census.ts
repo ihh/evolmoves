@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 132,
+  ported: 133,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 132,
+  d13Ported: 133,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3752,7 +3752,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'The calibration-mandate half → `rust/src/bin/evolmoves/commands/mcmc.rs` (where `derive_mode2_wire_from_data` is called, :1741) as a mandate check + a cargo test in the `[[bin]]`\'s existing test module (the `commands::mcmc::fingerprint_tests` precedent — the only tests in the native crate). ✔ MEASURED: `grep -rn \'calibration source|cal…',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/tests/calibration_mandate.rs::the_clock_rate_prior_is_live_in_every_dated_run',
   },
   {
     suite: 'timetree-strict-clock.test.ts',
