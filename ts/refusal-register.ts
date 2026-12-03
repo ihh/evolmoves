@@ -208,16 +208,16 @@ export const DECLARED_DROPS: readonly string[] = [
  */
 export const STATED_COUNTS = {
   /** `die()` call sites in the native binary. */
-  sites: 243,
+  sites: 245,
   /** Distinct `file + message` keys — the register's row count. */
-  rows: 219,
+  rows: 221,
   byClass: {
     'argument-validation': 56,
     'composition-guard': 7,
     'dropped-because': 3,
     'error-propagation': 45,
     'internal-invariant': 2,
-    'mirrored-refusal': 11,
+    'mirrored-refusal': 13,
     'native-only-tooling': 20,
     port: 45,
     precondition: 30,
@@ -233,6 +233,33 @@ export const STATED_COUNTS = {
  * future edit is local to the refusal that changed.
  */
 export const REFUSAL_REGISTER: readonly RefusalRow[] = [
+  {
+    file: 'commands/mcmc.rs',
+    lines: [1766],
+    message: '{term}: logSd must be positive finite, got {sd}',
+    cls: 'mirrored-refusal',
+    w6b: W6B_NOT_APPLICABLE,
+    why:
+      'ADDED 2026-12-02 because the native was the PERMISSIVE tier — the more dangerous direction. ' +
+      '✔ MEASURED: `--time-tree --clock-sd 0` exited 0 natively and ran a COMPLETELY FROZEN chain ' +
+      '(20 iterations, ONE distinct logL) writing a plausible output file, while the reference throws ' +
+      '`uclnClockTerm: logSd must be positive finite, got 0` at term construction. MECHANISM: ' +
+      '`lognormal_log_density` returns −∞ for sigma ≤ 0, so the clock prior is −∞ at every state and ' +
+      'every proposal rejects. The refusal MIRRORS ts/timetree/clocks.ts:118 word for word, so no ' +
+      'capability is narrowed; it replaces a silent frozen chain with the reference\'s own message.',
+  },
+  {
+    file: 'commands/mcmc.rs',
+    lines: [1771],
+    message: '{term}: logMean must be finite, got {m}',
+    cls: 'mirrored-refusal',
+    w6b: W6B_NOT_APPLICABLE,
+    why:
+      'The sibling of the logSd guard above, mirroring ts/timetree/clocks.ts:121. ⚠ Both messages ' +
+      'carry the REFERENCE term name (strictClockTerm under --strict-clock, uclnClockTerm otherwise) ' +
+      'because that is the string a user grepping for the TS error will have, and because an exit code ' +
+      'cannot say which guard fired.',
+  },
   {
     file: 'util.rs',
     lines: [],

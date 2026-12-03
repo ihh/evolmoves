@@ -1762,6 +1762,33 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 out
             }
         };
+        // ⛔⛔ MIRROR the reference's CLOCK-TERM VALIDATION, which the native was missing.
+        //
+        // ✔ MEASURED 2026-12-02: `--time-tree --clock-sd 0` exited 0 natively and ran a COMPLETELY
+        // FROZEN chain — 20 iterations, ONE distinct logL — writing a plausible output file, while
+        // the reference REFUSES by name (`uclnClockTerm: logSd must be positive finite, got 0`).
+        // MECHANISM: `lognormal_log_density` returns `−∞` for `sigma ≤ 0`, so the clock prior is
+        // `−∞` at every state and every proposal rejects.  ⇒ an UNFAITHFUL-PERMISSIVE gap of the
+        // same class as the `--checkpoint × --adapt-weights` and non-conforming-`--constraint`
+        // mirrors: the native accepted what the reference refuses, and produced a file from a chain
+        // that could not move.
+        //
+        // ⚠ The MESSAGE carries the reference's term name (`strictClockTerm` / `uclnClockTerm`)
+        // because that is what a user grepping for the TS error will have, and because an exit code
+        // cannot say WHICH guard fired.
+        {
+            let term = if strict_clock { "strictClockTerm" } else { "uclnClockTerm" };
+            if let Some(sd) = clock_sd {
+                if !(sd > 0.0) || !sd.is_finite() {
+                    die(format!("{term}: logSd must be positive finite, got {sd}"));
+                }
+            }
+            if let Some(m) = clock_mean {
+                if !m.is_finite() {
+                    die(format!("{term}: logMean must be finite, got {m}"));
+                }
+            }
+        }
         let base = derive_mode2_wire_from_data(&parsed.history, &leaf_dates, strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1, overlay)
             .unwrap_or_else(|e| die(format!("--time-tree: {e}")));
         // S36 --constraint + --calibrate: inject monophyly_clades (the engine's Inc-17 candidate filter +
