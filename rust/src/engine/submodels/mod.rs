@@ -6,6 +6,7 @@ mod cat;
 mod partition;
 mod cmixture;
 mod tkfdp;
+mod cap2_crp;
 
 pub use self::config::*;
 pub use self::site_classes::*;

@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 136,
+  ported: 137,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 136,
+  d13Ported: 137,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -857,7 +857,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'NEW rust/src/engine/submodels/cap2_crp.rs (sibling of cat.rs / tkfdp.rs) + its own `#[cfg(test)] mod tests`. ★ SHARE THE PORT WITH W5: ts/stat-successor-register.ts:316 already names this exact set as the blocker for the `_stat_column_crp_gibbs_invariance` DB gate ("port the cap-2 PARTITION ENUMERATOR and its key/summary trio … enumerate…',
     size: 'M',
     blockers: 'nothing material — the RNG is already bit-compatible (ts/rng.ts:92 `seededRNG = mersenneTwisterRNG`, and rust/src/numerics/rng.rs:131 documents `random()` as e…',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/cap2_crp.rs::partition_summary,crp_cap2_log_density,block_sizes_from_block_id,sample_full_crp_blocks,sample_crp_cap2,sample_crp_conditional,enumerate_cap2_partitions,cap2_key',
   },
   {
     suite: 'carried-clv-external-hprime.test.ts',
