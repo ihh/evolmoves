@@ -26,6 +26,7 @@ import {
   ASSERT_NOTHING_TODAY,
   STAT_SUCCESSOR_REGISTER,
   STAT_STATED_COUNTS,
+  WROTE_THE_MISSING_ASSERTION,
   type StatSuccessorRow,
 } from '../stat-successor-register';
 import { auditCitedPaths, danglingCitationMessage } from './__test_helpers__/cited-paths';
@@ -269,10 +270,31 @@ describe('the W5 burn-down cannot overstate itself', () => {
    * The nine in `ASSERT_NOTHING_TODAY` need a THRESHOLD decided first, which is new work, not
    * translation; claiming one as ported would record that decision as already made.
    */
-  test('no suite in ASSERT_NOTHING_TODAY is marked ported', () => {
-    const bad = STAT_SUCCESSOR_REGISTER.filter(
-      (r) => r.ported !== 'no' && ASSERT_NOTHING_TODAY.includes(r.suite),
+  test('a ported ASSERT_NOTHING_TODAY suite must DECLARE what assertion it supplied', () => {
+    const undeclared = STAT_SUCCESSOR_REGISTER.filter(
+      (r) =>
+        r.ported !== 'no' &&
+        ASSERT_NOTHING_TODAY.includes(r.suite) &&
+        !(r.suite in WROTE_THE_MISSING_ASSERTION),
     ).map((r) => r.suite);
-    expect(bad).toEqual([]);
+    expect(undeclared).toEqual([]);
+
+    // ⛔ ...and the declaration must be SUBSTANTIVE — a placeholder would make the list worse than
+    //    absent, which is this repo's standing rule for every register field.
+    for (const [suite, why] of Object.entries(WROTE_THE_MISSING_ASSERTION)) {
+      expect(why.trim().length).toBeGreaterThan(80);
+      expect(ASSERT_NOTHING_TODAY).toContain(suite);
+    }
+  });
+
+  /**
+   * ⛔ The declaration list must not OUTLIVE its reason: an entry for a suite nobody has ported yet
+   * is a claim about work that has not happened.
+   */
+  test('the declaration list carries no entry for an unported suite', () => {
+    const stale = Object.keys(WROTE_THE_MISSING_ASSERTION).filter(
+      (suite) => STAT_SUCCESSOR_REGISTER.find((r) => r.suite === suite)?.ported === 'no',
+    );
+    expect(stale).toEqual([]);
   });
 });

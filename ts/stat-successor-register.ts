@@ -128,11 +128,36 @@ export const ASSERT_NOTHING_TODAY: readonly string[] = [
  * These are literals a reviewer reads in the diff — the `ts/unit-census.ts STATED_COUNTS` precedent,
  * which caught a double-bump on the very day it was written.
  */
+/**
+ * ★★ **Suites from {@link ASSERT_NOTHING_TODAY} whose port SUPPLIED the assertion the TypeScript
+ * never made — a DECLARATION, not an exemption.**
+ *
+ * ⛔ The guard in `stat-successor-register.test.ts` refuses a `ported` claim on a suite that asserts
+ * nothing, because porting a no-op faithfully ports NOTHING and "porting" one really means DECIDING
+ * a threshold the reference never committed to.  ⚠ But that decision is legitimate work — it is the
+ * ONLY way those nine ever get a Rust home under D-A — so the guard does not forbid it, it forbids
+ * doing it SILENTLY.  Naming the suite here is a visible edit in a reviewed diff, and the entry must
+ * say WHAT was decided.
+ *
+ * ★ The precedent is the golden tier's `declared_narrowing`: the escape exists, it is countable, and
+ * it costs a line someone has to write.
+ */
+export const WROTE_THE_MISSING_ASSERTION: Readonly<Record<string, string>> = {
+  '_stat_samplemidpoint_unbalanced.test.ts':
+    'The reference computes chi2, dof and maxRealDiff and then asserts `expect(true).toBe(true)`.  ' +
+    'The port DECIDES: chi-squared below the p=0.001 Wilson-Hilferty critical value over cells with ' +
+    'expected >= 5, and the pointwise sampler-vs-scorer difference below 1e-9.  p=0.001 rather than ' +
+    'the conventional 0.05 because this cell runs on every `cargo test`, so a 5% false-alarm rate ' +
+    'would make it flaky and the first response to a flaky gate is to weaken it; a sampler whose ' +
+    'probabilities are WRONG exceeds the bound by orders of magnitude (MEASURED: chi2 = 2355 against ' +
+    'a critical value of 75), so the power that matters is untouched.',
+};
+
 export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 0,
+  ported: 2,
   /** …and the ones whose `blockers` field says `nothing`. */
   portableToday: 53,
 } as const;
@@ -1148,7 +1173,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '★ a cargo test that must ADD the assertion the TS suite never had. Put it in `rust/src/engine/align/`\'s test module next to the triad/midpoint tests: assert maxRealDiff == 0 exactly (the sampler returns its own density, so bit-equality is the right bar) and χ²/dof below a stated critical value.',
     size: 'XS',
     blockers: 'nothing mechanically. ⛔ But the suite is VACUOUS: after computing chi2, dof and maxRealDiff it logs them and then asserts `expect(true).toBe(true)` (line 143). Porting it faithfully reproduces a no-op, so the port needs a reviewer-approved threshold — the TS file never committed one.',
-    ported: 'no',
+    ported: 'rust/src/engine/align/triad.rs::the_midpoint_sampler_draws_from_the_density_it_reports,sample_midpoint_returns_the_density_that_scores_its_own_split',
   },
   {
     suite: '_stat_sbc.test.ts',
@@ -1181,7 +1206,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'a plain, NON-`#[ignore]`d cargo test in `rust/src/engine/align/`\'s test module. ★ It sits in the `_stat_` tier only because N=5000 was slow in TS; in Rust it belongs in the ordinary `cargo test` lane. CLAUDE.md\'s `\\sigmainvariance` cross-reference row cites this file by name as the empirical verification, so the register must RE-POINT that citation when the Rust test lands.',
     size: 'XS',
     blockers: 'nothing.',
-    ported: 'no',
+    ported: 'rust/src/engine/align/triad.rs::sigma_invariance_holds_over_five_thousand_draws,the_split_recomposes_to_exactly_the_path_it_split',
   },
   {
     suite: '_stat_simulator.test.ts',

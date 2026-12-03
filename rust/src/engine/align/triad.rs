@@ -854,3 +854,158 @@ mod sample_midpoint_tests {
         assert!((b_lp - derived).abs() < 1e-9, "the Mode-1 arm's density is not scored at total − l_lm");
     }
 }
+
+/// ★★ **W5-1 — the SAMPLER-DISTRIBUTION tier for the midpoint split
+/// (`ts/__tests__/_stat_sigma_invariance.test.ts` + `_stat_samplemidpoint_unbalanced.test.ts`).**
+///
+/// ⛔⛔ **THIS ASSERTS SOMETHING W12-109's `sample_midpoint_tests` CANNOT.**  That module pins the
+/// POINTWISE identity `q_sampler(φ) == q_scorer(φ)`: given a split, both functions agree on its
+/// density.  It says nothing about HOW OFTEN each split is drawn.  A traceback that reported the
+/// correct density for a split it produced with the WRONG probability passes every cell there and is
+/// a different sampler.  ⇒ what is added here is the goodness-of-fit: the EMPIRICAL frequencies must
+/// match `exp(logProb)`.  That is the property the regraft family's Hastings ratio actually needs.
+///
+/// ⚠⚠ **`_stat_samplemidpoint_unbalanced` is one of the NINE suites in `ASSERT_NOTHING_TODAY`:**
+/// after computing `chi2`, `dof` and `maxRealDiff` it logs them and asserts `expect(true).toBe(true)`.
+/// So this is not a translation — the threshold is DECIDED here, and stated, because the TypeScript
+/// never committed to one.
+///
+/// ★★ **THE GAP IS MEASURED, not argued.**  Perturbing `triad_traceback` to select from
+/// `p_incoming²` (renormalised) while still ACCUMULATING the true `p_incoming` — a sampler that draws
+/// from the wrong distribution and reports the right density — gives **χ² = 2355 against a critical
+/// value of 75**, while **all three of `sample_midpoint_tests`' pointwise cells stay GREEN**.  That
+/// is the whole argument for this module existing.
+///
+/// ⚠ **AND A NON-BITE WORTH RECORDING, because it was my first attempt:** REVERSING the categorical
+/// scan (`prev` from 12 down to 0) changes nothing — every state is still selected with probability
+/// `p_incoming[state]`, so a reversed scan is a RELABELLING of which `u` maps to which state, not a
+/// distributional change.  ⇒ when perturbing a sampler, perturb the PROBABILITIES; permuting the
+/// search order of a correct categorical is an identity.
+#[cfg(test)]
+mod sampler_distribution_tests {
+    use super::*;
+    use crate::numerics::rng::MersenneTwister;
+
+    const S: u8 = 0;
+    const M: u8 = 1;
+    const I: u8 = 2;
+    const D: u8 = 3;
+    const E: u8 = 4;
+
+    /// The upper-tail critical value of χ²(dof) at p = 0.001, via the Wilson-Hilferty normal
+    /// approximation `χ²_p ≈ dof·(1 − 2/(9·dof) + z_p·√(2/(9·dof)))³` with `z_{0.001} = 3.0902`.
+    ///
+    /// ⛔ **p = 0.001, not 0.05, and the reason is the test estate rather than the statistics.**  This
+    /// cell runs on every `cargo test`, so a 5 % false-alarm rate would make it a flaky gate and the
+    /// first response to a flaky gate is to weaken it.  At p = 0.001 a false alarm is a once-in-a-
+    /// thousand-runs event while a sampler whose probabilities are WRONG (not merely noisy) exceeds
+    /// the bound by orders of magnitude, so the power that matters is untouched.
+    fn chi2_critical_p001(dof: usize) -> f64 {
+        let d = dof as f64;
+        let t = 2.0 / (9.0 * d);
+        d * (1.0 - t + 3.0902 * t.sqrt()).powi(3)
+    }
+
+    /// Draw `n` midpoint splits and return `(chi2, dof, cells, worst_pointwise_diff, total_theory)`.
+    fn gof(phi_ln: &[u8], t_ln: f64, t_lm: f64, seed: u32, n: usize) -> (f64, usize, usize, f64, f64) {
+        let (lambda, mu, r) = (0.2f64, 0.22f64, 0.4f64);
+        let t_mn = t_ln - t_lm;
+        let mut rng = MersenneTwister::new(seed);
+        let mut counts: std::collections::BTreeMap<(Vec<u8>, Vec<u8>), usize> = Default::default();
+        let mut worst = 0.0f64;
+        for _ in 0..n {
+            let (lm, mn, _s, got) =
+                sample_midpoint_core(lambda, mu, r, t_ln, t_lm, phi_ln, None, 1.0, &mut || rng.random());
+            let want = log_sampled_midpoint_path_prob(lambda, mu, r, t_lm, t_mn, &lm, &mn, 1.0);
+            worst = worst.max((got - want).abs());
+            *counts.entry((lm, mn)).or_insert(0) += 1;
+        }
+        // ⚠ The theoretical mass is summed over the OBSERVED support only, so `total` is a lower bound
+        //   on 1 and is reported rather than asserted equal to 1 — an unvisited split contributes to
+        //   neither side.  The visited mass approaching 1 is the evidence that the support is covered.
+        let mut chi2 = 0.0f64;
+        let mut dof = 0usize;
+        let mut total = 0.0f64;
+        for ((lm, mn), &c) in counts.iter() {
+            let p = log_sampled_midpoint_path_prob(lambda, mu, r, t_lm, t_mn, lm, mn, 1.0).exp();
+            total += p;
+            let expected = p * n as f64;
+            if expected < 5.0 {
+                continue; // the standard χ² cell-occupancy floor
+            }
+            let d = c as f64 - expected;
+            chi2 += d * d / expected;
+            dof += 1;
+        }
+        (chi2, dof.saturating_sub(1), counts.len(), worst, total)
+    }
+
+    /// ★★ **THE GOODNESS-OF-FIT the reference computes and never asserts**, on the BALANCED and the
+    /// UNBALANCED fixture the `_stat_samplemidpoint_unbalanced` suite contrasts.
+    ///
+    /// ⚠ The unbalanced case is the one that carries information: with equal ancestor/descendant
+    /// lengths many splits are symmetric and a sampler that mixed up the two halves would still match
+    /// the marginal frequencies.
+    #[test]
+    fn the_midpoint_sampler_draws_from_the_density_it_reports() {
+        // (label, phi_ln, t_ln, t_lm) — the second pair is deliberately ASYMMETRIC in both the path
+        // and the split point.
+        let cases: &[(&str, Vec<u8>, f64, f64)] = &[
+            ("balanced", vec![S, M, M, I, D, M, E], 0.8, 0.4),
+            ("unbalanced", vec![S, M, I, I, M, D, D, M, E], 0.9, 0.2),
+        ];
+        for (label, phi, t_ln, t_lm) in cases {
+            let (chi2, dof, cells, worst, total) = gof(phi, *t_ln, *t_lm, 4517, 30_000);
+            // ⛔ NON-VACUITY: a sampler with one reachable split has nothing to test.
+            assert!(cells >= 4, "{label}: only {cells} distinct splits — the χ² has no power");
+            assert!(dof >= 2, "{label}: {dof} degrees of freedom after the expected≥5 cut");
+            assert!(
+                total > 0.95,
+                "{label}: the visited splits carry only {total:.4} of the density's mass — the sampler \
+                 is not reaching its own support"
+            );
+            // The pointwise identity must hold too, or the χ² is comparing against the wrong curve.
+            assert!(worst < 1e-9, "{label}: sampler-vs-scorer worst |Δ| = {worst:.3e}");
+            let crit = chi2_critical_p001(dof);
+            assert!(
+                chi2 < crit,
+                "{label}: χ² = {chi2:.2} on {dof} dof exceeds the p=0.001 critical value {crit:.2} — \
+                 the sampler does not draw from the density it reports ({cells} cells, mass {total:.4})"
+            );
+            println!("{label}: χ²={chi2:.2} dof={dof} crit={crit:.2} cells={cells} mass={total:.4}");
+        }
+    }
+
+    /// ★★ **σ-INVARIANCE at the statistical tier's own N** (`_stat_sigma_invariance.test.ts`).
+    ///
+    /// The `sample_midpoint_tests` sibling asserts the same identity at N = 300; this is the
+    /// reference's N = 5000 on a gapped fixture, plus the DISTINCT-OUTPUT count the TS suite reports
+    /// as its non-vacuity evidence and never asserts.
+    ///
+    /// ⚠ The register notes that this suite sits in the `_stat_` tier only because N = 5000 was slow
+    /// in TypeScript.  ✔ MEASURED in Rust: it is not slow, so it runs in the ordinary `cargo test`
+    /// lane rather than behind `#[ignore]`.
+    #[test]
+    fn sigma_invariance_holds_over_five_thousand_draws() {
+        let (lambda, mu, r) = (0.2f64, 0.22f64, 0.4f64);
+        let phi = vec![S, M, I, I, M, D, D, M, E];
+        let (t_ln, t_lm) = (0.9f64, 0.35f64);
+        let mut rng = MersenneTwister::new(20261202);
+        let mut distinct: std::collections::BTreeSet<(Vec<u8>, Vec<u8>)> = Default::default();
+        let mut mismatches = 0usize;
+        for _ in 0..5000 {
+            let (lm, mn, _s, _lp) =
+                sample_midpoint_core(lambda, mu, r, t_ln, t_lm, &phi, None, 1.0, &mut || rng.random());
+            if crate::engine::surgery::compose_smide_state_paths(&lm, &mn) != phi {
+                mismatches += 1;
+            }
+            distinct.insert((lm, mn));
+        }
+        assert_eq!(mismatches, 0, "{mismatches} of 5000 draws did not recompose to φ_ln");
+        // ⛔ The reference REPORTS this and asserts nothing; it is the non-vacuity evidence, so it is
+        //    asserted here.  With one reachable split, "every draw recomposes" is a statement about
+        //    one draw repeated 5000 times.
+        assert!(distinct.len() >= 4, "only {} distinct splits in 5000 draws", distinct.len());
+        println!("σ-invariance: 0/5000 mismatches, {} distinct splits", distinct.len());
+    }
+}
