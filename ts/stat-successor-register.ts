@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 7,
+  ported: 8,
   /** …and the ones whose `blockers` field says `nothing`. */
   portableToday: 53,
 } as const;
@@ -1324,7 +1324,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test driving tree_scale + branch_slide with bl_prior_rate = Some(0.5) and an in-test empirical CDF / KS statistic (pure arithmetic, nothing to port)',
     size: 'S',
     blockers: 'nothing substantive, one fixture detail: the 4-leaf fixture has EMPTY (length-0) leaf sequences — deliberately, so the likelihood is constant in branch lengths — which no parse_tree_and_msa path produces. The cargo test must construct the HistoryData/History struct directly (empty seqs, empty PairwiseAlignment per branch). The near-zero substitution rate (0.001) is a second, redundant safeguard and can be kept as-is',
-    ported: 'no',
+    ported: 'rust/tests/stat_branch_length_prior.rs::tree_scale_alone_recovers_the_exponential_branch_length_prior,tree_scale_with_branch_slide_recovers_the_iid_exponential_marginal',
   },
   {
     suite: '_stat_yule_sbc.test.ts',
