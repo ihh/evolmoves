@@ -3696,3 +3696,145 @@ mod seir_structured_core_tests {
         assert!(ok.is_finite(), "the feasible control scored {ok}");
     }
 }
+
+/// ★★ **W5-7 — `_stat_bd_db.test.ts`: do the crBD `(d, ε)` slides sample their own posterior?**
+///
+/// The subject is the constant-rate birth-death term's two Metropolis slides: `d` (net
+/// diversification, MULTIPLICATIVE — so it needs `log(d′/d)`) and `ε` (turnover, a LOGIT walk — so it
+/// needs the logit Jacobian).  ⛔ Two different Jacobians, two different ways to be silently wrong,
+/// and both leave a chain that moves, accepts and reports plausible rates.
+///
+/// ★ **PRIOR-ONLY by construction**: the fixture is a fixed 6-leaf TIMED tree with no sequences, so
+/// there is no substitution or indel likelihood and the target is exactly the crBD density times the
+/// two priors.  That is what makes a reference computable at all.
+///
+/// ⚠ **The reference is self-normalised IMPORTANCE SAMPLING, not a grid, and that is a recorded
+/// decision**: the `(d, ε)` posterior is RIDGED (the two trade off against each other), and an exact
+/// Riemann grid is resolution-unstable on a ridge
+/// ([[exact-grid-unreliable-for-ridge-posteriors]]).  Drawing from the priors and weighting by the
+/// term's own density is stable and shares no quadrature with the chain.
+///
+/// ⚠ The reference calls `birth_death_log_density` — the TERM'S OWN function — deliberately: this
+/// gate isolates the MOVE from the density, which `birth_death` pins separately.  A re-implemented
+/// density here would test two of my own functions against each other.
+///
+/// ⛔⛔ **A `mode2_json` TRAP, hit while writing this and worth the warning:** `TreePriorKind` is
+/// `#[serde(rename_all = "snake_case")]`, so the wire spelling is `birth_death` and NOT
+/// `birth-death`.  A wrong spelling makes `parse_mode2_json` return `None`, the whole Mode-2 config
+/// is DROPPED, and the chain runs Mode-1 with every weight zero — which surfaces as the
+/// selectMove "total move weight must be positive" panic, a diagnosis three steps from the cause.
+#[cfg(test)]
+mod bd_slide_recovery_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::numerics::rng::MersenneTwister;
+    use crate::stat_harness::{assert_importance_reference_is_usable, assert_recovers_importance,
+                              assert_sample_is_live, importance_reference};
+
+    const N_LEAVES: usize = 6;
+    const D_PRIOR_RATE: f64 = 1.0;
+    const RHO: f64 = 1.0;
+
+    /// The 6-leaf timed tree `(((0,1)6,(2,3)7)9,(4,5)8)10`, leaves contemporaneous at age 0.
+    /// Internal ages ASCENDING — the order `birth_death_log_density` expects.
+    const AGES: [f64; 5] = [0.30, 0.45, 0.62, 0.95, 1.40];
+
+    fn fixture() -> HistoryData {
+        // Ages: 6→0.30, 7→0.45, 8→0.62, 9→0.95, 10→1.40 (root).
+        let t = |n: u32| -> f64 {
+            match n { 6 => 0.30, 7 => 0.45, 8 => 0.62, 9 => 0.95, 10 => 1.40, _ => 0.0 }
+        };
+        let edges: Vec<[u32; 2]> = vec![[0, 6], [1, 6], [2, 7], [3, 7], [4, 8], [5, 8], [6, 9], [7, 9], [8, 10], [9, 10]];
+        HistoryData {
+            branch_length: edges.iter().map(|&[a, b]| (a, b, (t(b) - t(a)).abs())).collect(),
+            // ⛔ EMPTY sequences: no substitution likelihood AND no indel likelihood to confound the
+            //    prior.  Present-but-empty, since a leaf absent from `seqs` is an invalid history.
+            seq_len: (0..11).map(|k| (k, 0usize)).collect(),
+            seqs: (0..6).map(|k| (k, Vec::new())).collect(),
+            pairwise: edges.iter().map(|&[a, b]| PairwiseData { lo: a, hi: b, pairs: Vec::new() }).collect(),
+            edges,
+        }
+    }
+
+    /// ⚠⚠ **A POSITIVE `bd_root_age_prior_rate` is MANDATORY here, and it is not a tuning choice.**
+    /// ✔ MEASURED: at `0.0` this chain takes **ZERO accepts** — a zero Exp rate is not "no prior", it
+    /// is a DEGENERATE one whose log-density is −∞ (the reference's term-op reports a NaN logAccept).
+    /// Same shape as the `--clock-sd 0` defect: a zero rate parameter silently freezes the chain.
+    /// The harness's non-vacuity floor is what caught it.
+    ///
+    /// ⛔ And the JSON is a RAW STRING: a `//` comment written inside it becomes part of the payload,
+    /// `parse_mode2_json` returns `None`, and the symptom is the selectMove "total move weight must be
+    /// positive" panic — three steps from the cause.  (Yes, I did this.)
+    fn mode2_json(d: f64, eps: f64) -> String {
+        format!(
+            r#"{{"root":10,"tree_prior_kind":"birth_death",
+                "node_times":[[0,0.0],[1,0.0],[2,0.0],[3,0.0],[4,0.0],[5,0.0],
+                              [6,0.30],[7,0.45],[8,0.62],[9,0.95],[10,1.40]],
+                "clock_rates":[[0,6,1.0],[1,6,1.0],[2,7,1.0],[3,7,1.0],[4,8,1.0],[5,8,1.0],
+                               [6,9,1.0],[7,9,1.0],[8,10,1.0],[9,10,1.0]],
+                "ne":1.0,"sample_ne":false,"ne_hyper_rate":1.0,
+                "clock_log_mean":0.0,"clock_log_sd":0.5,
+                "w_node_height":0.0,"w_times_scaling":0.0,"w_root_height":0.0,
+                "w_up_down":0.0,"w_ne_gibbs":0.0,
+                "time_log_scale_bound":0.3,"ud_log_scale_bound":0.3,
+                "bd_diversification":{d},"bd_turnover":{eps},"sample_bd":true,
+                "bd_diversification_prior_rate":{D_PRIOR_RATE},"bd_rho":{RHO},
+                "bd_condition_on_survival":true,"bd_root_age_prior_rate":1.0,
+                "bd_slide_sigma":0.8,
+                "w_bd_diversification_slide":1.0,"w_bd_turnover_slide":1.0}}"#
+        )
+    }
+
+    /// ★★ The chain's `(d, ε)` marginals must match a self-normalised IS reference built from the
+    /// SAME density.
+    #[test]
+    fn the_crbd_slides_sample_their_own_posterior() {
+        // ⛔ The TREE is fixed, so the density depends on (d, ε) alone — which is what lets the IS
+        //    reference draw from the priors and weight by the density.
+        let mut rr = MersenneTwister::new(20261203);
+        let r = importance_reference(
+            400_000,
+            || {
+                // d ~ Exp(rate) by inversion; ε ~ U(0,1).  ⚠ The d-prior CANCELS against the
+                // proposal (both are the prior), so the weight is the density alone.
+                let d = -(1.0 - rr.random()).ln() / D_PRIOR_RATE;
+                vec![d, rr.random()]
+            },
+            |th| {
+                let (lambda, mu) = lambda_mu_from_diversification_turnover(th[0], th[1]);
+                birth_death_log_density(&AGES, N_LEAVES, lambda, mu, RHO, true)
+            },
+        );
+        assert_importance_reference_is_usable("crBD", &r, 0.01);
+
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05; c.mu = 0.06; c.r = 0.4;
+        c.seed = 4517; c.n = 200_000; c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY; c.max_seq_length = f64::INFINITY; c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY; c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 0.0; // prior-only; the fixture has no sequences anyway, so this is belt AND braces
+        c.temperature_sub = 1.0; c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5; c.reattach_attach_beta = 0.1;
+        c.record_trace = true; c.thinning = 20;
+        c.mode2_json = mode2_json(0.5, 0.5);
+        let pi = vec![0.25; 4];
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 { for j in 0..4 { q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 }; } }
+        let out = run_mcmc_native(&fixture(), &q, &pi, c);
+
+        // The sampled tree-prior parameters ride `final_tree_prior_params` per run; the TRACE comes
+        // from the Mode-2 resume state captured per sample.
+        let draws: Vec<Vec<f64>> = out
+            .sampled_tree_prior_params
+            .iter()
+            .map(|p| vec![p[0], p[1]])
+            .collect();
+        assert!(!draws.is_empty(), "sampled_tree_prior_params is EMPTY — the (d, ε) trace is missing");
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        let col_d: Vec<f64> = draws.iter().map(|x| x[0]).collect();
+        assert_sample_is_live("crBD d", &col_d, accepted, 5_000);
+
+        assert_recovers_importance("crBD", &["d", "ε"], &draws, &r, 0.15, 0.25);
+    }
+}

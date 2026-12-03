@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 10,
+  ported: 11,
   /** …and the ones whose `blockers` field says `nothing`. */
   portableToday: 53,
 } as const;
@@ -268,7 +268,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d `rust/tests/stat_treeprior_db.rs`. Reference already Rust-side: `birth_death_log_density` `rust/src/engine/timetree/densities.rs:362` + `lambda_mu_from_diversification_turnover` `:403`. NOTE the drive shape differs: TS cycles `ops[it % ops.length]` (systematic scan) calling `op.propose` directly, whereas the Rust arms live inside the `run_move` match, so the port drives `EngineState::step` with ONLY the two slide weights nonzero (random scan — same stationary law, DB holds for a random mixture of DB kernels) and reads `EngineState::log_prior_full` (`rust/src/engine/state.rs:1482`). New harness code: Exp/Uniform prior draws off `MersenneTwister` (`rust/src/numerics/rng.rs:29`), weighted mean, binned TV.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::the_crbd_slides_sample_their_own_posterior',
   },
   {
     suite: '_stat_bd_sbc.test.ts',

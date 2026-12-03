@@ -282,3 +282,115 @@ mod tests {
     }
 
 }
+
+/// ★★ **Self-normalised IMPORTANCE SAMPLING against the term's own density** — the reference shape
+/// the four phylodynamic DB suites share (`_stat_bd_db`, `_stat_bdsky_db`, `_stat_bdsir_db`,
+/// `_stat_phydyn_db`).
+///
+/// ⛔ **Why IS and not a grid here**: these posteriors are 2-D or 3-D over parameters with a RIDGE
+/// (`d`/`ε` trade off against each other), and this project has already recorded that an exact
+/// Riemann grid is resolution-UNSTABLE on a ridged posterior
+/// ([[exact-grid-unreliable-for-ridge-posteriors]]).  Drawing from the PRIOR and weighting by the
+/// likelihood is stable there and shares no quadrature with the chain.
+///
+/// ⚠ **The reference calls the TERM'S OWN density function.**  That is deliberate and is what the
+/// gate is for: it isolates the MOVE — the proposal, its Jacobian and the accept — from the density,
+/// which is pinned separately by its own unit tests.  A re-implemented density here would test two of
+/// my own functions against each other and blame the wrong one when they disagreed.
+pub(crate) struct ImportanceRef {
+    pub mean: Vec<f64>,
+    pub sd: Vec<f64>,
+    /// Kish effective sample size — the diagnostic that says whether the reference means anything.
+    pub ess: f64,
+    pub n: usize,
+}
+
+/// Draw `n` prior samples via `draw`, weight each by `exp(log_w(θ))`, and summarise each coordinate.
+///
+/// ⚠ Both closures are consumed immediately and store nothing durable — the no-closures rule targets
+/// closures that bury configuration, not transient arguments.
+pub(crate) fn importance_reference(
+    n: usize,
+    mut draw: impl FnMut() -> Vec<f64>,
+    log_w: impl Fn(&[f64]) -> f64,
+) -> ImportanceRef {
+    let mut thetas: Vec<Vec<f64>> = Vec::with_capacity(n);
+    let mut lw: Vec<f64> = Vec::with_capacity(n);
+    for _ in 0..n {
+        let t = draw();
+        lw.push(log_w(&t));
+        thetas.push(t);
+    }
+    let mx = lw.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    assert!(mx.is_finite(), "every importance weight is non-finite — the proposal misses the support");
+    let w: Vec<f64> = lw.iter().map(|l| (l - mx).exp()).collect();
+    let z: f64 = w.iter().sum();
+    let z2: f64 = w.iter().map(|x| x * x).sum();
+    let d = thetas[0].len();
+    let mut mean = vec![0.0f64; d];
+    for (t, wi) in thetas.iter().zip(&w) {
+        for k in 0..d {
+            mean[k] += wi * t[k];
+        }
+    }
+    for m in mean.iter_mut() {
+        *m /= z;
+    }
+    let mut var = vec![0.0f64; d];
+    for (t, wi) in thetas.iter().zip(&w) {
+        for k in 0..d {
+            var[k] += wi * (t[k] - mean[k]) * (t[k] - mean[k]);
+        }
+    }
+    ImportanceRef {
+        sd: var.iter().map(|v| (v / z).sqrt()).collect(),
+        mean,
+        ess: z * z / z2,
+        n,
+    }
+}
+
+/// ⛔ An importance reference is only as good as its EFFECTIVE sample size: with a few dominating
+/// weights the "reference" is a handful of draws wearing a mean.  This is the diagnostic the TS
+/// suites print and do not assert.
+pub(crate) fn assert_importance_reference_is_usable(label: &str, r: &ImportanceRef, min_ess_frac: f64) {
+    let frac = r.ess / r.n as f64;
+    assert!(
+        frac > min_ess_frac,
+        "{label}: importance ESS is {:.0} of {} draws ({:.3}%) — the reference is a few draws, not a \
+         distribution",
+        r.ess, r.n, 100.0 * frac
+    );
+    for (k, s) in r.sd.iter().enumerate() {
+        assert!(*s > 1e-6, "{label}: coordinate {k} has sd {s:.3e} — a degenerate reference");
+    }
+}
+
+/// Compare a chain's per-coordinate marginals to an importance reference.
+///
+/// ⚠ Tolerances are fractions of the REFERENCE sd per coordinate, as for the grid version.
+pub(crate) fn assert_recovers_importance(
+    label: &str,
+    names: &[&str],
+    samples: &[Vec<f64>],
+    r: &ImportanceRef,
+    mean_tol: f64,
+    sd_tol: f64,
+) {
+    for (k, name) in names.iter().enumerate() {
+        let col: Vec<f64> = samples.iter().map(|s| s[k]).collect();
+        let (m, s) = (mean(&col), sd(&col));
+        assert!(
+            (m - r.mean[k]).abs() < mean_tol * r.sd[k],
+            "{label} {name} mean: chain {m:.4}, IS {:.4} (Δ {:.4} vs {mean_tol}·sd = {:.4})",
+            r.mean[k], (m - r.mean[k]).abs(), mean_tol * r.sd[k]
+        );
+        assert!(
+            (s - r.sd[k]).abs() < sd_tol * r.sd[k],
+            "{label} {name} sd: chain {s:.4}, IS {:.4} (Δ {:.4} vs {sd_tol}·sd = {:.4})",
+            r.sd[k], (s - r.sd[k]).abs(), sd_tol * r.sd[k]
+        );
+        println!("{label} {name}: chain {m:.4}/{s:.4} | IS {:.4}/{:.4}", r.mean[k], r.sd[k]);
+    }
+    println!("{label}: importance ESS {:.0}/{} ({:.1}%)", r.ess, r.n, 100.0 * r.ess / r.n as f64);
+}

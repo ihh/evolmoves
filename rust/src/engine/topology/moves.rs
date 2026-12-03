@@ -1562,6 +1562,14 @@ pub struct MoveChainOut {
     /// pair per sample would allocate a `String` per scalar per draw; a bespoke `sampled_gy94`,
     /// `sampled_raser`, … would be one more field for every future owner.  Extending this is ONE line
     /// in the push block below.
+    /// ★★ **The per-sampled-draw TREE-PRIOR parameters** — `tree_prior_sampled_params(mode2)` once
+    /// per thinned sample, same `record_sampled` gate, empty for a Mode-1 chain.
+    ///
+    /// ⛔ ADDED 2026-12-03 (W5-7) alongside the other two trace channels, and it generalises where a
+    /// per-prior field would not: the extractor already flattens whichever of the TWELVE tree priors
+    /// is active, so the four phylodynamic DB suites (`_stat_bd_db`, `_stat_bdsky_db`,
+    /// `_stat_bdsir_db`, `_stat_phydyn_db`) read the SAME channel with no further engine change.
+    pub sampled_tree_prior_params: Vec<Vec<f64>>,
     pub scalar_param_names: Vec<String>,
     pub sampled_scalar_params: Vec<Vec<f64>>,
     pub sampled_node_times: Vec<Vec<(Node, f64)>>,
