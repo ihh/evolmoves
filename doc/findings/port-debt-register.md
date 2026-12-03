@@ -246,8 +246,18 @@ under D-B ("Again: all of them") — it means their ORDER is forced.
 **G-1 · THIRTEEN rows are blocked on a named, MEASURED, UNPORTED capability.**  Each of these is a
 D-C question ("no capability losses"), not merely a missing test, and the census rows carry the
 measurement:
-  · `proposal-models` — **mtREV and HIVb are UNPORTED**; `models/protein_matrices.rs:144` returns an
-    error naming them.  A model the reference supports and the port does not.
+  · `proposal-models` — ⚠⚠ **CORRECTED 2026-12-02, by measurement: this is NOT a standalone
+    capability loss, and the census row's wording over-states it.**  mtREV/HIVb are indeed absent
+    from `models/protein_matrices.rs:144` (it errors by name).  ✔ But they are reachable in TS ONLY
+    through `proposalModelRegistry` (`ts/proposal-models.ts:200-201`), whose sole CLI door is
+    `--subst-model` — already DEFERRED-BY-NAME natively, with a refusal that names the concrete
+    flags to use instead.  ✔ The TS `model-finder` menu is the SAME four as the native's
+    (`lg/wag/jtt/dayhoff`, both at `PROTEIN_MENU`), and TS's `-m` is a FILE path only, so the
+    native's `-m <name>` is already a SUPERSET.  ⇒ it is a SUB-ITEM of the `--subst-model` deferral,
+    not its own W6.B row.  A reader scheduling from the census row would open a protein-matrix port
+    when the real blocker is the name→flags resolver.  ⚠ Adding the two PAML tables is nonetheless
+    CHEAP (the machinery exists) and would make `-m mtrev` work — an optional native-only widening,
+    NOT required by D-C.
   · `raser-persite` — the per-site READOUT subject is unported; the row calls it "a CAPABILITY GAP,
     not just a test gap".
   · `electric-monk-input` — the TREE-LESS `--electric-monk` native ingest is a measured gap
@@ -263,8 +273,10 @@ measurement:
   · `alignnodesprob-envelope-guard` — the chain-level sweep needs an observation point the engine lacks.
   · `trait-ctmc-masco-compose` — the `--trait-kind` custom-annotation INGEST is unported.
 ⇒ this list IS a derived W6.B work-list, and it is derived from MEASUREMENTS rather than from the
-plan's prose.  ⚠ Each should be re-measured before being scheduled — a census row's blocker is a
-reading, and this burn-down has found 17 of 17 coverage claims over-stated.
+plan's prose.  ⚠⚠ EACH MUST BE RE-MEASURED BEFORE BEING SCHEDULED — a census row's blocker is a READING, not
+evidence.  ✔ The very first one checked (`proposal-models`) turned out to be a sub-item of an
+already-declared deferral rather than its own capability loss; see its entry above.  This burn-down
+has also found 17 of 17 coverage claims over-stated.
 
 ---
 
