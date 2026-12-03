@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 9,
+  ported: 10,
   /** …and the ones whose `blockers` field says `nothing`. */
   portableToday: 53,
 } as const;
@@ -1159,7 +1159,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'a cargo test (`rust/src/engine/submodels/site_classes.rs` test module, or `rust/tests/stat_raser_nu_db.rs`). ★ In Rust the interpolant is UNNECESSARY: driving arm 59 against the REAL likelihood for 20k iterations is cheap at A=4 / m=4 / 14 columns, which is a strictly STRONGER gate than the TS one — and it need not be `#[ignore]`d.',
     size: 'S',
     blockers: 'nothing — `build_raser_compound_q`, the per-column peel (`column_log_prob`, rust/src/kernels/felsenstein.rs:168), `yang_gamma_rates` (rust/src/numerics/gamma.rs:145) and the Gamma prior (`raser_scalar_prior`, rust/src/engine/submodels/config.rs:498; `log_gamma_pdf`, rust/src/kernels/block_gibbs.rs:112) are all Rust-side. Only the grid + Riemann normaliser are new, and they are trivial.',
-    ported: 'no',
+    ported: 'rust/src/models/raser.rs::the_nu_slide_samples_its_own_posterior',
   },
   {
     suite: '_stat_raser_persite_db.test.ts',
