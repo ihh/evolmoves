@@ -327,8 +327,16 @@ describe('the W12-0 unit census cannot drift from the filesystem', () => {
     expect(byRc.get('n/a-not-kernel') ?? 0).toBe(0);
 
     expect(kp.filter(r => /^nothing\b/i.test(r.blockers.trim())).length).toBe(
-      STATED_COUNTS.d13PortableToday,
+      STATED_COUNTS.d13UnblockedRows,
     );
+    // ★ The number that schedules work, kept SEPARATE from the one above: unported, not a declared
+    //   drop, and unblocked.  The two differed by 142 at the moment the distinction was drawn, which
+    //   is why the old single field was renamed rather than reused.
+    expect(
+      kp.filter(
+        (r) => r.ported === 'no' && !D13_DROPS.includes(r.suite) && /^nothing\b/i.test(r.blockers.trim()),
+      ).length,
+    ).toBe(STATED_COUNTS.d13UnportedAndUnblocked);
     expect(D13_DROPS.length).toBe(STATED_COUNTS.d13Drops);
   });
 

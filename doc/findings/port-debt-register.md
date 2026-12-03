@@ -180,7 +180,7 @@ suites are *classified, not yet briefed*.
 
 **D-6 · W12-0's review completeness critic was cut off by a usage limit.**  Four named, UNVERIFIED
 candidates remain (9 live tier-1 suites under `ts/wasm/__test__/` in neither register; the `_diag_`
-exclusion's count; the drop detector's scope; `d13PortableToday`'s prefix regex).
+exclusion's count; the drop detector's scope; `d13UnblockedRows`'s prefix regex (renamed 2026-12-03 from `d13PortableToday`)).
 
 **D-7 · `web/node_modules` is absent in this environment**, so `cd web && npm run build` and the
 web vitest suite have never been run against the W8-2 / W8-4 work.

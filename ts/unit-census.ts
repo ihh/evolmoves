@@ -319,8 +319,25 @@ export const STATED_COUNTS = {
   },
   /** Within the D13 population only — the field that separates re-express from port-the-subject. */
   d13ByRustCounterpart: { exists: 109, partial: 70, absent: 41 },
-  /** Within the D13 population: rows whose `blockers` is `nothing` — where a burn-down can start. */
-  d13PortableToday: 142,
+  /**
+   * Within the D13 population: EVERY row whose `blockers` is `nothing` — including rows ALREADY
+   * PORTED.  A census statistic about the estate, not about the work left.
+   *
+   * ⚠⚠ **RENAMED 2026-12-03 from `d13PortableToday`, which invited exactly one misreading and got
+   * it.**  That name reads as "rows a burn-down could start on today", and it is not: 142 of the 220
+   * carry no blocker, but 139 rows are ported, and the genuinely unblocked-and-unported set is
+   * {@link d13UnportedAndUnblocked} — measured **0**.  A reader scheduling from the old name would
+   * conclude W12 had 142 rows ready to go when it has none.  ⇒ both numbers are now stated, because
+   * the gap between them IS the reachability wall and hiding it behind one field is what let the
+   * wall go unnoticed.
+   */
+  d13UnblockedRows: 142,
+  /**
+   * The number that actually schedules work: D13 rows that are UNPORTED, not a declared drop, and
+   * carry no blocker.  ⛔ **0 as of 2026-12-03** — see `doc/findings/port-debt-register.md` §G.  When
+   * this is 0, the next productive increment is not a W12 increment.
+   */
+  d13UnportedAndUnblocked: 0,
   /** The declared drops; `D13_DROPS` is the list, this is its length, asserted against it. */
   d13Drops: 9,
   /** Rows carrying at least one field the emit truncated and no journal could restore. */

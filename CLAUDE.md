@@ -1837,7 +1837,7 @@ any one row: no single row reads as wrong, and every reader of any batch hits it
   ★ Named candidates worth starting from: the census predicate scans only `ts/__tests__/`, so **9 live
   tier-1 suites under `ts/wasm/__test__/` are in NEITHER register**; the `_diag_` exclusion is annotated
   *"W2's second population"* but W2 may claim only 5 of the 11 on disk; the drop detector is scoped to
-  `kernel-plugin-unit`, so a `DROPPED-BECAUSE` on any non-D13 row is unguarded; and `d13PortableToday` is
+  `kernel-plugin-unit`, so a `DROPPED-BECAUSE` on any non-D13 row is unguarded; and `d13UnblockedRows` (renamed 2026-12-03 from `d13PortableToday`) is
   derived by a PREFIX regex over free prose (`/^nothing\b/i`), so a row that starts *"nothing for half…"*
   counts as portable.  ⛔ None of these is verified — they are the review's output, not findings.
 
