@@ -1006,8 +1006,10 @@ mod omega_recovery_tests {
         use super::build_gy94_rate_matrix;
     use crate::engine::Gy94ModelWire;
         use crate::engine::likelihood_log_sub_history_for_tests as log_sub_history;
+    use crate::stat_harness::{assert_recovers, assert_reference_is_usable, assert_sample_is_live, grid_reference, log_gamma_density};
 
     const KAPPA: f64 = 2.0;
+    const PARAM: &str = "codon.omega";
     const PRIOR_SHAPE: f64 = 2.0;
     const PRIOR_RATE: f64 = 2.0;
     const LO: f64 = 1e-3;
@@ -1043,34 +1045,6 @@ mod omega_recovery_tests {
         vec![1.0 / 61.0; 61]
     }
 
-    /// `log Γ(ω; shape, rate)` — written out so the reference shares nothing with the engine's prior.
-    fn log_gamma_density(x: f64, shape: f64, rate: f64) -> f64 {
-        if x <= 0.0 {
-            return f64::NEG_INFINITY;
-        }
-        shape * rate.ln() - ln_gamma(shape) + (shape - 1.0) * x.ln() - rate * x
-    }
-
-    /// Lanczos `ln Γ`.  ⚠ Independent of `numerics::gamma` on purpose: a reference that called the
-    /// engine's own special function could not catch a defect in it.
-    fn ln_gamma(x: f64) -> f64 {
-        const G: [f64; 9] = [
-            0.999_999_999_999_809_93, 676.520_368_121_885_1, -1259.139_216_722_402_8,
-            771.323_428_777_653_1, -176.615_029_162_140_6, 12.507_343_278_686_905,
-            -0.138_571_095_265_720_12, 9.984_369_578_019_572e-6, 1.505_632_735_149_311_6e-7,
-        ];
-        if x < 0.5 {
-            return (std::f64::consts::PI / (std::f64::consts::PI * x).sin()).ln() - ln_gamma(1.0 - x);
-        }
-        let x = x - 1.0;
-        let mut a = G[0];
-        let t = x + 7.5;
-        for (i, &g) in G.iter().enumerate().skip(1) {
-            a += g / (x + i as f64);
-        }
-        0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + a.ln()
-    }
-
     /// The unnormalised log posterior of ω on the fixture.
     fn log_post(h: &History, omega: f64) -> f64 {
         let (q, pi) = build_gy94_rate_matrix(omega, KAPPA, &codon_freqs(), true).expect("GY94");
@@ -1079,55 +1053,6 @@ mod omega_recovery_tests {
             + log_gamma_density(omega, PRIOR_SHAPE, PRIOR_RATE)
     }
 
-    struct Ref {
-        mean: f64,
-        sd: f64,
-        q25: f64,
-        q50: f64,
-        q75: f64,
-        tail_frac: f64,
-    }
-
-    /// A midpoint-rule Riemann summary of the grid posterior, plus the mass in the top 1 % of the range
-    /// — the truncation diagnostic.
-    fn grid_reference(h: &History) -> Ref {
-        let dx = (HI - LO) / GRID_N as f64;
-        let xs: Vec<f64> = (0..GRID_N).map(|i| LO + (i as f64 + 0.5) * dx).collect();
-        let lp: Vec<f64> = xs.iter().map(|&x| log_post(h, x)).collect();
-        let mx = lp.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-        let w: Vec<f64> = lp.iter().map(|l| (l - mx).exp()).collect();
-        let z: f64 = w.iter().sum();
-        let p: Vec<f64> = w.iter().map(|x| x / z).collect();
-
-        let mean: f64 = xs.iter().zip(&p).map(|(x, q)| x * q).sum();
-        let var: f64 = xs.iter().zip(&p).map(|(x, q)| (x - mean) * (x - mean) * q).sum();
-        // ⛔⛔ **THE QUANTILE IS INTERPOLATED, and that is not a refinement — it is a BIAS FIX.**
-        //     Returning the first grid point whose CDF clears the target quantises the answer to the
-        //     cell width.  ✔ MEASURED: at `GRID_N = 250` over [0.001, 8] that step is 0.032, which on
-        //     this posterior is **0.18·sd**, and it showed up as the chain's median sitting
-        //     0.07-0.14·sd BELOW the grid's on all FIVE probe seeds — a systematic offset I first
-        //     read as a chain defect.  A 1500-point grid gives q50 = 0.222 against the chain's 0.220,
-        //     confirming the grid was the biased party.  Linear interpolation of the CDF across the
-        //     cell removes it without paying for 6x the eigendecompositions.
-        let quant = |target: f64| -> f64 {
-            let mut acc = 0.0f64;
-            for (k, q) in p.iter().enumerate() {
-                let prev = acc;
-                acc += q;
-                if acc >= target {
-                    if k == 0 || *q <= 0.0 {
-                        return xs[k];
-                    }
-                    let frac = (target - prev) / q;
-                    return xs[k - 1] + frac * (xs[k] - xs[k - 1]);
-                }
-            }
-            *xs.last().unwrap()
-        };
-        let cut = GRID_N - GRID_N / 100;
-        Ref { mean, sd: var.sqrt(), q25: quant(0.25), q50: quant(0.5), q75: quant(0.75),
-              tail_frac: p[cut..].iter().sum() }
-    }
 
     fn run_chain(n: usize, seed: u32, thinning: usize) -> MoveChainOut {
         let mut c = NativeRunConfig { ..Default::default() };
@@ -1154,7 +1079,7 @@ mod omega_recovery_tests {
         //    posterior the grid is a reference for — the grid is conditional on THIS fixture.
         c.gy94 = Some(Gy94ModelWire {
             omega: 1.0, kappa: KAPPA, codon_freqs: codon_freqs(), normalize: true,
-                // ⚠ σ = 1.2, not the production 0.3, and deliberately: σ is a MIXING knob, so detailed
+            // ⚠ σ = 1.2, not the production 0.3, and deliberately: σ is a MIXING knob, so detailed
             // balance must hold at ANY width, and a wider proposal both decorrelates faster (the
             // binding constraint on this cell's cost) and makes a MISSING Jacobian louder, since the
             // omitted `log(ω′/ω)` grows with the jump.  ✔ MEASURED: at σ = 0.3 and 8 000 samples the
@@ -1168,66 +1093,25 @@ mod omega_recovery_tests {
         run_mcmc_native(&fixture(), &q, &pi, c)
     }
 
-    fn quantile(sorted: &[f64], t: f64) -> f64 {
-        sorted[((t * sorted.len() as f64) as usize).min(sorted.len() - 1)]
-    }
-
     /// ★★ The chain's ω marginal must reproduce the grid posterior on mean, sd and the three quartiles.
     #[test]
     fn the_omega_slide_samples_its_own_posterior() {
         let h = History::from_data(&fixture());
-        let r = grid_reference(&h);
+        let r = grid_reference(LO, HI, GRID_N, |x| log_post(&h, x));
 
-        // ⛔ THE TRUNCATION DIAGNOSTIC, asserted not assumed.  The reference's interpolant trick cancels
-        //    the tail by construction; this cell instead compares against the REAL posterior, so the
-        //    grid must actually cover it.  If the top 1 % of the range carried real mass the chain could
-        //    sit where the reference cannot see it and the comparison would be meaningless.
-        assert!(
-            r.tail_frac < 1e-6,
-            "the grid's top 1% carries {:.3e} of the mass — [{LO}, {HI}] does not cover the posterior",
-            r.tail_frac
-        );
-        // ...and the posterior must be non-degenerate, or every tolerance below (a fraction of sd) is
-        // vacuous.
-        assert!(r.sd > 0.02, "the reference posterior is a spike (sd {:.4})", r.sd);
+        // ⛔ The truncation diagnostic and the live-sample floors are the HARNESS's
+        //    (`crate::stat_harness`): the reference's interpolant trick cancels the tail by
+        //    construction, while this cell compares against the REAL posterior and so must prove the
+        //    mesh covers it.
+        assert_reference_is_usable("ω", &r, 0.02);
 
         let out = run_chain(16_000, 20261203, 2);
         let i = out.scalar_param_names.iter().position(|n| n == "codon.omega")
             .expect("no codon.omega in the scalar-param schema");
-        let mut v: Vec<f64> = out.sampled_scalar_params.iter().map(|row| row[i]).collect();
-        assert!(v.len() >= 6_000, "only {} samples", v.len());
-
+        let v: Vec<f64> = out.sampled_scalar_params.iter().map(|row| row[i]).collect();
         let accepted = out.trace.iter().filter(|r| r.accepted).count();
-        assert!(accepted > 100, "only {accepted} accepts — the slide barely moved");
-        let distinct = { let mut b: Vec<u64> = v.iter().map(|x| x.to_bits()).collect(); b.sort_unstable(); b.dedup(); b.len() };
-        assert!(distinct > v.len() / 10, "only {distinct} distinct ω in {} samples", v.len());
-
-        let mean = v.iter().sum::<f64>() / v.len() as f64;
-        let sd = (v.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / v.len() as f64).sqrt();
-        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-
-        // Tolerances as a FRACTION OF THE REFERENCE SD, following the reference: an absolute bound would
-        // be arbitrary and would not scale with how peaked the posterior happens to be.
-        let checks: [(&str, f64, f64, f64); 5] = [
-            ("mean", mean, r.mean, 0.15),
-            ("sd", sd, r.sd, 0.20),
-            ("q25", quantile(&v, 0.25), r.q25, 0.20),
-            ("q50", quantile(&v, 0.50), r.q50, 0.20),
-            ("q75", quantile(&v, 0.75), r.q75, 0.20),
-        ];
-        for (label, got, want, tol) in checks {
-            assert!(
-                (got - want).abs() < tol * r.sd,
-                "{label}: chain {got:.4}, grid {want:.4} (Δ {:.4} vs {tol}·sd = {:.4}) — the ω-slide is \
-                 not sampling its own posterior",
-                (got - want).abs(), tol * r.sd
-            );
-        }
-        println!(
-            "ω: chain mean {mean:.4} sd {sd:.4} | grid mean {:.4} sd {:.4} q25/50/75 {:.3}/{:.3}/{:.3} | \
-             tail {:.2e} | n={} accepts {accepted}",
-            r.mean, r.sd, r.q25, r.q50, r.q75, r.tail_frac, v.len()
-        );
+        assert_sample_is_live("ω", &v, accepted, 6_000);
+        assert_recovers("ω", &v, &r, 0.15, 0.20);
     }
 
 }

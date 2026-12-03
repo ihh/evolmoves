@@ -36,6 +36,8 @@ pub mod analysis;
 pub mod cli;
 pub mod iupac;
 pub mod runner;
+#[cfg(test)]
+pub(crate) mod stat_harness;
 pub mod sequence;
 pub mod tree;
 

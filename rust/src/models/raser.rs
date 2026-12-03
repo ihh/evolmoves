@@ -184,10 +184,12 @@ mod raser_tests {
 mod nu_recovery_tests {
     use crate::engine::{run_mcmc_native, History, HistoryData, NativeRunConfig, ObsTable, PairwiseData};
     use crate::engine::likelihood_log_sub_history_for_tests as log_sub_history;
+    use crate::stat_harness::{assert_recovers, assert_reference_is_usable, assert_sample_is_live, grid_reference, log_gamma_density};
     use crate::engine::RaserModelWire;
 
     const M: usize = 4;
     const ALPHA: f64 = 0.8;
+    const PARAM: &str = "raser.nu";
     const PRIOR_SHAPE: f64 = 2.0;
     const PRIOR_RATE: f64 = 2.0;
     const LO: f64 = 1e-3;
@@ -224,33 +226,6 @@ mod nu_recovery_tests {
         (crate::kernels::block_gibbs::build_gtr_q(&[1.0, 2.6, 0.8, 1.3, 0.9, 1.7], &pi, true), pi)
     }
 
-    /// `log Γ(x; shape, rate)` with its own `ln Γ` — independent of `numerics::gamma` so the
-    /// reference cannot inherit a defect from the engine's special functions.
-    fn log_gamma_density(x: f64, shape: f64, rate: f64) -> f64 {
-        if x <= 0.0 {
-            return f64::NEG_INFINITY;
-        }
-        shape * rate.ln() - ln_gamma(shape) + (shape - 1.0) * x.ln() - rate * x
-    }
-
-    fn ln_gamma(x: f64) -> f64 {
-        const G: [f64; 9] = [
-            0.999_999_999_999_809_93, 676.520_368_121_885_1, -1259.139_216_722_402_8,
-            771.323_428_777_653_1, -176.615_029_162_140_6, 12.507_343_278_686_905,
-            -0.138_571_095_265_720_12, 9.984_369_578_019_572e-6, 1.505_632_735_149_311_6e-7,
-        ];
-        if x < 0.5 {
-            return (std::f64::consts::PI / (std::f64::consts::PI * x).sin()).ln() - ln_gamma(1.0 - x);
-        }
-        let x = x - 1.0;
-        let mut a = G[0];
-        let t = x + 7.5;
-        for (i, &g) in G.iter().enumerate().skip(1) {
-            a += g / (x + i as f64);
-        }
-        0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + a.ln()
-    }
-
     fn log_post(h: &History, nu: f64) -> f64 {
         let (bq, bpi) = base();
         let rates = crate::numerics::gamma::yang_gamma_rates(M, ALPHA);
@@ -263,49 +238,12 @@ mod nu_recovery_tests {
         log_sub_history(h, &q, &pi, &table) + log_gamma_density(nu, PRIOR_SHAPE, PRIOR_RATE)
     }
 
-    struct Ref { mean: f64, sd: f64, q25: f64, q50: f64, q75: f64, tail: f64 }
-
-    fn grid_reference(h: &History) -> Ref {
-        let dx = (HI - LO) / GRID_N as f64;
-        let xs: Vec<f64> = (0..GRID_N).map(|i| LO + (i as f64 + 0.5) * dx).collect();
-        let lp: Vec<f64> = xs.iter().map(|&x| log_post(h, x)).collect();
-        let mx = lp.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-        let w: Vec<f64> = lp.iter().map(|l| (l - mx).exp()).collect();
-        let z: f64 = w.iter().sum();
-        let p: Vec<f64> = w.iter().map(|x| x / z).collect();
-        let mean: f64 = xs.iter().zip(&p).map(|(x, q)| x * q).sum();
-        let var: f64 = xs.iter().zip(&p).map(|(x, q)| (x - mean) * (x - mean) * q).sum();
-        // The CDF is INTERPOLATED across the cell — see `models/codon.rs`'s note: the step form
-        // quantises the answer to the cell width and shows up as a systematic offset.
-        let quant = |target: f64| -> f64 {
-            let mut acc = 0.0f64;
-            for (k, q) in p.iter().enumerate() {
-                let prev = acc;
-                acc += q;
-                if acc >= target {
-                    if k == 0 || *q <= 0.0 {
-                        return xs[k];
-                    }
-                    return xs[k - 1] + ((target - prev) / q) * (xs[k] - xs[k - 1]);
-                }
-            }
-            *xs.last().unwrap()
-        };
-        let cut = GRID_N - GRID_N / 100;
-        Ref { mean, sd: var.sqrt(), q25: quant(0.25), q50: quant(0.5), q75: quant(0.75),
-              tail: p[cut..].iter().sum() }
-    }
-
-    fn quantile(sorted: &[f64], t: f64) -> f64 {
-        sorted[((t * sorted.len() as f64) as usize).min(sorted.len() - 1)]
-    }
 
     #[test]
     fn the_nu_slide_samples_its_own_posterior() {
         let h = History::from_data(&fixture());
-        let r = grid_reference(&h);
-        assert!(r.tail < 1e-6, "the grid's top 1% carries {:.3e} of the mass — [{LO}, {HI}] is too narrow", r.tail);
-        assert!(r.sd > 0.05, "the reference posterior is a spike (sd {:.4})", r.sd);
+        let r = grid_reference(LO, HI, GRID_N, |x| log_post(&h, x));
+        assert_reference_is_usable("ν", &r, 0.05);
 
         let (bq, bpi) = base();
         let mut c = NativeRunConfig { ..Default::default() };
@@ -331,30 +269,9 @@ mod nu_recovery_tests {
         let out = run_mcmc_native(&fixture(), &bq, &bpi, c);
 
         let i = out.scalar_param_names.iter().position(|n| n == "raser.nu").expect("no raser.nu in the schema");
-        let mut v: Vec<f64> = out.sampled_scalar_params.iter().map(|row| row[i]).collect();
-        assert!(v.len() >= 6_000, "only {} samples", v.len());
+        let v: Vec<f64> = out.sampled_scalar_params.iter().map(|row| row[i]).collect();
         let accepted = out.trace.iter().filter(|r| r.accepted).count();
-        assert!(accepted > 100, "only {accepted} accepts");
-        let distinct = { let mut b: Vec<u64> = v.iter().map(|x| x.to_bits()).collect(); b.sort_unstable(); b.dedup(); b.len() };
-        assert!(distinct > v.len() / 10, "only {distinct} distinct ν in {} samples", v.len());
-
-        let mean = v.iter().sum::<f64>() / v.len() as f64;
-        let sd = (v.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / v.len() as f64).sqrt();
-        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        for (label, got, want, tol) in [
-            ("mean", mean, r.mean, 0.15f64),
-            ("sd", sd, r.sd, 0.20),
-            ("q25", quantile(&v, 0.25), r.q25, 0.20),
-            ("q50", quantile(&v, 0.50), r.q50, 0.20),
-            ("q75", quantile(&v, 0.75), r.q75, 0.20),
-        ] {
-            assert!(
-                (got - want).abs() < tol * r.sd,
-                "{label}: chain {got:.4}, grid {want:.4} (Δ {:.4} vs {tol}·sd = {:.4})",
-                (got - want).abs(), tol * r.sd
-            );
-        }
-        println!("ν: chain mean {mean:.4} sd {sd:.4} | grid {:.4}/{:.4} q25/50/75 {:.3}/{:.3}/{:.3} | tail {:.2e} n={}",
-                 r.mean, r.sd, r.q25, r.q50, r.q75, r.tail, v.len());
+        assert_sample_is_live("ν", &v, accepted, 6_000);
+        assert_recovers("ν", &v, &r, 0.15, 0.20);
     }
 }

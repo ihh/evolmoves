@@ -1,0 +1,284 @@
+//! ★★ **The W5 statistical-gate harness** — the shared reference machinery for the
+//! parameter-RECOVERY family (`_stat_*_db` / `_stat_*_prior`).
+//!
+//! ⛔ **TEST-ONLY, and extracted BEFORE a third copy existed.**  `models/codon.rs`
+//! (`omega_recovery_tests`) and `models/raser.rs` (`nu_recovery_tests`) each carried their own
+//! Lanczos `ln Γ`, their own Riemann grid, their own interpolated quantile and their own
+//! tolerance loop — the same five functions, twice.  ~18 further W5 rows share that shape, so a
+//! third copy would have made this a duplicated derivation of the kind the port already tracks as
+//! debt (register rows A-1, A-2).
+//!
+//! ## What a recovery gate asserts, and why it is built this way
+//!
+//! A sampled scalar's MARGINAL under the chain must match its posterior.  Three decisions here are
+//! load-bearing and were each measured rather than assumed:
+//!
+//! 1. **The reference is a mesh of the REAL posterior**, with the truncated tail ASSERTED negligible
+//!    — not the TypeScript suites' trick of driving the chain against a linear interpolant of the
+//!    grid.  That trick makes the comparison exact at any resolution, but it tests the move against a
+//!    SURROGATE likelihood.  Rust has no seam for substituting the target, and the real-posterior
+//!    comparison is the stronger claim anyway.
+//! 2. **The quantile interpolates the CDF across the cell, ANCHORED AT CELL EDGES.**  ✔ MEASURED: the
+//!    step form (first grid point whose CDF clears the target) quantises the answer to the cell
+//!    width, which on a typical posterior here was **0.18·sd** and appeared as a systematic median
+//!    offset on ALL five probe seeds — a grid artefact I first read as a chain defect.
+//!
+//!    ⛔⛔ **AND MY FIRST FIX WAS ITSELF WRONG, by exactly half a cell.**  Interpolating between
+//!    MIDPOINTS is the natural-looking form and is a REGRESSION under a midpoint rule: measured
+//!    worse than the step form at every mesh size (ratios 0.97 / 0.96 / 0.47 / 0.68 / 0.53 at
+//!    n = 60 … 4000).  Edge-anchored is **54 / 227 / 179 / 1529 / 577** better.  ★ The decisive
+//!    confirmation came from converting the two already-shipped users: every reference quantile moved
+//!    by EXACTLY `dx/2` — 0.005 on a 0.01 mesh (ν) and 0.002 on a 0.004 mesh (ω) — which is the
+//!    half-cell the midpoint anchoring was displacing them by, in both files independently.
+//! 3. **`ln Γ` is written out here, not taken from `numerics::gamma`.**  A reference that called the
+//!    engine's own special function could not catch a defect in it.
+
+/// Lanczos `ln Γ(x)` for `x > 0`, independent of `crate::numerics::gamma` by design (see the module
+/// doc).
+///
+/// ⛔ **`x > 0` is a PRECONDITION, asserted, and the assertion is there because I got this wrong.**
+/// The reflection branch is `ln(π / sin(πx)) − ln Γ(1−x)`, which is correct on `0 < x < 0.5` where
+/// `sin(πx) > 0` — and returns **NaN** for `x < 0`, where `sin(πx)` can be negative and `Γ` itself
+/// is negative on half the intervals.  ✔ My first test case was `ln Γ(−0.5)`, which silently produced
+/// NaN rather than `ln|Γ(−0.5)| = ln(2√π)`.  A density shape is always positive, so the fix is to
+/// REFUSE the input rather than to grow a `ln|Γ|` branch nothing calls.
+pub(crate) fn ln_gamma(x: f64) -> f64 {
+    assert!(x > 0.0, "ln_gamma: x must be positive (got {x}); the reflection branch is NaN for x < 0");
+    const G: [f64; 9] = [
+        0.999_999_999_999_809_93, 676.520_368_121_885_1, -1259.139_216_722_402_8,
+        771.323_428_777_653_1, -176.615_029_162_140_6, 12.507_343_278_686_905,
+        -0.138_571_095_265_720_12, 9.984_369_578_019_572e-6, 1.505_632_735_149_311_6e-7,
+    ];
+    if x < 0.5 {
+        return (std::f64::consts::PI / (std::f64::consts::PI * x).sin()).ln() - ln_gamma(1.0 - x);
+    }
+    let x = x - 1.0;
+    let mut a = G[0];
+    let t = x + 7.5;
+    for (i, &g) in G.iter().enumerate().skip(1) {
+        a += g / (x + i as f64);
+    }
+    0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + a.ln()
+}
+
+/// `log Γ(x; shape, rate)` — the rate parameterisation, matching the engine's priors.
+pub(crate) fn log_gamma_density(x: f64, shape: f64, rate: f64) -> f64 {
+    if x <= 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    shape * rate.ln() - ln_gamma(shape) + (shape - 1.0) * x.ln() - rate * x
+}
+
+/// A summarised Riemann reference posterior.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GridRef {
+    pub mean: f64,
+    pub sd: f64,
+    pub q25: f64,
+    pub q50: f64,
+    pub q75: f64,
+    /// The mass in the top 1 % of `[lo, hi]` — the TRUNCATION diagnostic.  A gate must assert this
+    /// is negligible, or the chain can sit where the reference cannot see it.
+    pub tail: f64,
+}
+
+/// Midpoint-rule Riemann summary of `exp(log_post(x))` over `[lo, hi]`.
+///
+/// ⚠ `log_post` is an inline closure CONSUMED IMMEDIATELY — never stored — so this does not engage
+/// the no-closures rule, which targets closures that bury durable configuration.
+pub(crate) fn grid_reference(lo: f64, hi: f64, n: usize, log_post: impl Fn(f64) -> f64) -> GridRef {
+    let dx = (hi - lo) / n as f64;
+    let xs: Vec<f64> = (0..n).map(|i| lo + (i as f64 + 0.5) * dx).collect();
+    let lp: Vec<f64> = xs.iter().map(|&x| log_post(x)).collect();
+    let mx = lp.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    let w: Vec<f64> = lp.iter().map(|l| (l - mx).exp()).collect();
+    let z: f64 = w.iter().sum();
+    let p: Vec<f64> = w.iter().map(|x| x / z).collect();
+
+    let mean: f64 = xs.iter().zip(&p).map(|(x, q)| x * q).sum();
+    let var: f64 = xs.iter().zip(&p).map(|(x, q)| (x - mean) * (x - mean) * q).sum();
+    // ⛔⛔ **THE CDF IS INTERPOLATED ACROSS THE CELL, AND IT IS ANCHORED AT THE CELL EDGES — which
+    //     is the whole correctness of this helper, and which I got wrong twice.**
+    //
+    //     This is a MIDPOINT rule: `xs[k]` is the CENTRE of `[lo + k·dx, lo + (k+1)·dx]` and `p[k]`
+    //     is that whole cell's mass.  So the running sum AFTER adding `p[k]` is the CDF at the
+    //     cell's RIGHT EDGE, not at `xs[k]`.
+    //
+    //     ✔ MEASURED: interpolating between the MIDPOINTS (my first version) is systematically
+    //     shifted left by `dx/2` and is WORSE than the plain step form at every mesh size — ratios
+    //     0.97 / 0.96 / 0.47 / 0.68 / 0.53 at n = 60 … 4000, i.e. the "fix" was a regression the
+    //     original tests were too coarse to see.  Anchoring at the edges and solving for `x` inside
+    //     the cell (where the density is `p[k]/dx`) is the version that actually converges.
+    let quant = |target: f64| -> f64 {
+        let mut cum = 0.0f64; // the CDF at the LEFT edge of cell k
+        for (k, q) in p.iter().enumerate() {
+            if cum + q >= target {
+                if *q <= 0.0 {
+                    return lo + k as f64 * dx;
+                }
+                return lo + k as f64 * dx + ((target - cum) / q) * dx;
+            }
+            cum += q;
+        }
+        hi
+    };
+    let cut = n - n / 100;
+    GridRef { mean, sd: var.sqrt(), q25: quant(0.25), q50: quant(0.5), q75: quant(0.75),
+              tail: p[cut..].iter().sum() }
+}
+
+/// The empirical quantile of an ALREADY-SORTED sample.
+pub(crate) fn quantile(sorted: &[f64], t: f64) -> f64 {
+    sorted[((t * sorted.len() as f64) as usize).min(sorted.len() - 1)]
+}
+
+pub(crate) fn mean(v: &[f64]) -> f64 {
+    v.iter().sum::<f64>() / v.len() as f64
+}
+
+pub(crate) fn sd(v: &[f64]) -> f64 {
+    let m = mean(v);
+    (v.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / v.len() as f64).sqrt()
+}
+
+/// ⛔ The reference must be USABLE before anything is compared to it: the mesh must cover the
+/// posterior, and the posterior must not be a spike (every tolerance below is a fraction of `sd`, so
+/// a degenerate reference makes them all vacuous).
+pub(crate) fn assert_reference_is_usable(label: &str, r: &GridRef, min_sd: f64) {
+    assert!(
+        r.tail < 1e-6,
+        "{label}: the grid's top 1% carries {:.3e} of the mass — the mesh does not cover the posterior",
+        r.tail
+    );
+    assert!(r.sd > min_sd, "{label}: the reference posterior is a spike (sd {:.4})", r.sd);
+}
+
+/// ⛔ The SAMPLE must be live: a chain that barely moved, or that returned the same value over and
+/// over, can still pass a mean test by luck of where it started.
+pub(crate) fn assert_sample_is_live(label: &str, v: &[f64], accepted: usize, min_samples: usize) {
+    assert!(v.len() >= min_samples, "{label}: only {} samples", v.len());
+    assert!(accepted > 100, "{label}: only {accepted} accepts — the chain barely moved");
+    assert!(v.iter().all(|x| x.is_finite()), "{label}: a non-finite draw");
+    let distinct = {
+        let mut b: Vec<u64> = v.iter().map(|x| x.to_bits()).collect();
+        b.sort_unstable();
+        b.dedup();
+        b.len()
+    };
+    assert!(distinct > v.len() / 10, "{label}: only {distinct} distinct values in {} samples", v.len());
+}
+
+/// Compare a chain's marginal to the reference on mean, sd and the three quartiles.
+///
+/// ⚠ Tolerances are FRACTIONS OF THE REFERENCE SD, following the TypeScript suites: an absolute
+/// bound would be arbitrary and would not scale with how peaked the posterior happens to be.
+/// `(mean_tol, spread_tol)` — the spread bound applies to the sd and all three quartiles.
+pub(crate) fn assert_recovers(label: &str, samples: &[f64], r: &GridRef, mean_tol: f64, spread_tol: f64) {
+    let mut v = samples.to_vec();
+    v.sort_by(|a, b| a.partial_cmp(b).expect("NaN in the sample"));
+    let (m, s) = (mean(samples), sd(samples));
+    let checks: [(&str, f64, f64, f64); 5] = [
+        ("mean", m, r.mean, mean_tol),
+        ("sd", s, r.sd, spread_tol),
+        ("q25", quantile(&v, 0.25), r.q25, spread_tol),
+        ("q50", quantile(&v, 0.50), r.q50, spread_tol),
+        ("q75", quantile(&v, 0.75), r.q75, spread_tol),
+    ];
+    for (what, got, want, tol) in checks {
+        assert!(
+            (got - want).abs() < tol * r.sd,
+            "{label} {what}: chain {got:.4}, grid {want:.4} (Δ {:.4} vs {tol}·sd = {:.4}) — the move \
+             is not sampling its own posterior",
+            (got - want).abs(),
+            tol * r.sd
+        );
+    }
+    println!("{label}: chain mean {m:.4} sd {s:.4} | grid {:.4}/{:.4} q25/50/75 {:.3}/{:.3}/{:.3} | tail {:.2e} n={}",
+             r.mean, r.sd, r.q25, r.q50, r.q75, r.tail, samples.len());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ★ `ln Γ` against values that are EXACT in closed form, so the harness's own reference is
+    /// anchored to arithmetic rather than to another implementation.
+    #[test]
+    fn ln_gamma_matches_its_closed_forms() {
+        // Γ(n) = (n−1)!
+        let mut fact = 1.0f64;
+        for n in 1..=12usize {
+            assert!((ln_gamma(n as f64) - fact.ln()).abs() < 1e-10, "ln Γ({n})");
+            fact *= n as f64;
+        }
+        // Γ(1/2) = √π — and this is the case that exercises the REFLECTION branch (x < 0.5).
+        assert!((ln_gamma(0.5) - std::f64::consts::PI.sqrt().ln()).abs() < 1e-12);
+        // Γ(1/4)·Γ(3/4) = π/sin(π/4) = π√2 — a reflection identity that needs BOTH branches and so
+        // cannot be satisfied by a one-sided implementation.
+        let refl = ln_gamma(0.25) + ln_gamma(0.75);
+        assert!((refl - (std::f64::consts::PI * 2.0f64.sqrt()).ln()).abs() < 1e-10, "reflection {refl}");
+    }
+
+    /// ★★ The grid reference must reproduce a law whose moments are known in closed form, or every
+    /// gate built on it is comparing a chain to an unvalidated curve.
+    #[test]
+    fn the_grid_reference_recovers_a_known_gamma() {
+        let (shape, rate) = (3.0f64, 2.0f64);
+        let r = grid_reference(1e-4, 20.0, 4000, |x| log_gamma_density(x, shape, rate));
+        assert!((r.mean - shape / rate).abs() < 1e-4, "mean {:.6}", r.mean);
+        assert!((r.sd - shape.sqrt() / rate).abs() < 1e-4, "sd {:.6}", r.sd);
+        assert!(r.tail < 1e-12, "tail {:.3e}", r.tail);
+        // ⛔ The quartiles of Gamma(3,2), obtained by BISECTING the exact closed-form CDF
+        //    `1 − e^(−2x)(1 + 2x + 2x²)` to 1e-12.  ⚠ My first version quoted these as "from an
+        //    independent high-resolution evaluation" and had INVENTED two of the three — a
+        //    Pattern-8 claim inside the one place a reader cannot check by reading.  They are now
+        //    what bisection actually returns.
+        for (q, want) in [(r.q25, 0.863_650f64), (r.q50, 1.337_030), (r.q75, 1.960_201)] {
+            assert!((q - want).abs() < 2e-3, "quantile {q:.4} vs {want:.4}");
+        }
+    }
+
+    /// ★★ **The interpolated quantile must beat the step form by ORDERS OF MAGNITUDE, and the bound
+    /// is a RATIO rather than an absolute error** — an absolute bound would pass for a version that
+    /// was merely not catastrophic.
+    ///
+    /// ⛔ This cell exists because my FIRST interpolation was a REGRESSION.  Anchoring at cell
+    /// MIDPOINTS (the natural-looking form) is shifted left by `dx/2` under a midpoint rule and is
+    /// WORSE than the step form at every mesh size — measured ratios 0.97 / 0.96 / 0.47 / 0.68 /
+    /// 0.53 at n = 60 … 4000.  Edge-anchored: **54 / 227 / 179 / 1529 / 577**.  A test asserting only
+    /// "interpolated is close to the truth" would have passed the broken version on a fine mesh.
+    #[test]
+    fn interpolating_the_quantile_beats_the_step_form_by_orders_of_magnitude() {
+        let (shape, rate) = (3.0f64, 2.0f64);
+        let (lo, hi) = (1e-4f64, 20.0f64);
+        let fine = grid_reference(lo, hi, 20_000, |x| log_gamma_density(x, shape, rate));
+        for n in [60usize, 150, 400, 1000] {
+            let coarse = grid_reference(lo, hi, n, |x| log_gamma_density(x, shape, rate));
+            let interp_err = (coarse.q50 - fine.q50).abs();
+
+            // The step form, reproduced inline for the comparison.
+            let dx = (hi - lo) / n as f64;
+            let xs: Vec<f64> = (0..n).map(|i| lo + (i as f64 + 0.5) * dx).collect();
+            let lp: Vec<f64> = xs.iter().map(|&x| log_gamma_density(x, shape, rate)).collect();
+            let mx = lp.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+            let w: Vec<f64> = lp.iter().map(|l| (l - mx).exp()).collect();
+            let z: f64 = w.iter().sum();
+            let (mut acc, mut step) = (0.0f64, *xs.last().unwrap());
+            for (x, q) in xs.iter().zip(w.iter().map(|x| x / z)) {
+                acc += q;
+                if acc >= 0.5 {
+                    step = *x;
+                    break;
+                }
+            }
+            let step_err = (step - fine.q50).abs();
+            assert!(
+                step_err > 20.0 * interp_err,
+                "n={n}: the step form ({step_err:.6}) is only {:.1}x worse than the interpolated one \
+                 ({interp_err:.6}) — the quantile is anchored at cell MIDPOINTS again",
+                step_err / interp_err.max(1e-15)
+            );
+        }
+    }
+
+}
