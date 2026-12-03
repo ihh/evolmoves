@@ -226,8 +226,29 @@ unresumable checkpoint (#69); `-m lg-c10.json --gtr` dies with a raw wasm trap i
 **G-0 · ⛔⛔ MEASURED 2026-12-02: the W12 test burn-down has nearly reached its REACHABLE limit, and
 what remains is mostly W6.B capability work, not test work.**
 
-Of the **80 owed D13 rows** (89 unported minus the 9 declared `D13_DROPS`), only **7 are portable
-today**.  The rest break down as:
+⚠ **RE-MEASURED 2026-12-02 after increments 103-110** — the wall is now REACHED, not approaching:
+
+| | 2026-12-02 (first) | after W12-110 |
+|---|---|---|
+| owed D13 rows, unported | 80 | **49** |
+| …of which portable TODAY | 7 | **0** |
+| …blocked citing **W6.B** | 31 | **21 (43 %)** |
+
+⇒ **every one of the 7 "portable today" rows has been ported**, and the only rows a `blockers`
+field now describes as unblocked are the **seven dynfield suites — which are DECLARED DROPS**
+(omitted from the port by owner directive, `[[port-omits-dynfield]]`), i.e. not work at all.  ★ So
+the burn-down's next increment is **not a W12 increment**: it is whichever W6.B capability unblocks
+the most rows.  ⚠ Four rows claim `rustCounterpart: 'exists'` and are still blocked; three of those
+four turned out to be blocked on a MEASUREMENT or to be partially portable (`partition-rate` was
+ported as W12-110 once its "measure the bound first" blocker was discharged), so a `blockers` field
+is a lead, not a verdict — the same lesson the routing prose taught in increments 14-35.
+
+By size, the 49: **L 19 · M 18 · S 11 · XL 1**.  By counterpart: **partial 23 · absent 22 ·
+exists 4**.
+
+The ORIGINAL (2026-12-02, pre-103) breakdown, kept because it is what the ordering argument below
+was derived from — of the **80 owed D13 rows** (89 unported minus the 9 declared `D13_DROPS`), only
+**7 were portable**:
 
 | blocked on | rows |
 |---|---|
