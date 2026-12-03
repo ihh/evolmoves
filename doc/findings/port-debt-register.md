@@ -280,17 +280,22 @@ has also found 17 of 17 coverage claims over-stated.
 
 ---
 
-## F. Code-quality follow-ups (no measured defect)
+**E-6 · ✔ MEASURED AND CLOSED (`cf2e0ce8`, 2026-12-02) — the agent's report was RIGHT.**
+`--time-tree --clock-sd 0` exited **0** natively and wrote a plausible file from a chain with **ONE
+distinct logL over 20 iterations**, where the reference refuses by name.  `lognormal_log_density`
+returns `−∞` for σ ≤ 0 ⇒ the clock prior is `−∞` at every state ⇒ every proposal rejects.  Mirrored
+as two `die()` sites (term name selected by `--strict-clock`), 2 refusal-register rows, and
+`native-cli-clock-validation.test.ts` (5).
+⚠ **A REFERENCE DEFECT surfaced and was DECLARED, not mirrored:** with the SD left to its empirical
+default a NaN `--clock-mean` contaminates the reference's own sigma formula, so it refuses blaming
+`logSd` — the flag the user did not set.  The native names the right flag; the mis-diagnosis is
+pinned so a reference fix is a visible test change.
+⬜ **The BROADER mandate is still unenforced on both tiers** and stays open as a W6.B question: a
+dated run with no tip dates, no node-age calibration AND an uninformative clock prior is
+unidentifiable, and neither tier refuses it.  That is a MODELLING decision (what counts as
+"informative"), not a port gap — it would narrow both tiers together.
 
-**E-6 · ⚠ UNVERIFIED: does the native binary enforce the dated-run CALIBRATION MANDATE?**
-A parallel design agent (2026-12-02) reported that `--time-tree --clock-sd 0` *"exited 0 having
-written a plausible file from a chain that could never move"* — but its own risk note concedes it
-ran NEITHER the CLI nor cargo, so the claim is UNMEASURED and may be false (`lognormal_log_density`
-at σ=0 may already refuse).  ⛔ Recorded here as a QUESTION, not a finding.  A dated run needs at
-least one calibration source — tip dates, a node-age calibration, or an informative clock prior —
-or it is unidentifiable.
-→ FIRST STEP: measure it.  If the gap is real it is a PRODUCTION change (a new `die()` site plus a
-refusal-register row), i.e. NOT a W12 test-only increment, and belongs in W6.B.
+## F. Code-quality follow-ups (no measured defect)
 
 **F-1 · Option-spec field types are `&'static str`.**  Real Rust enums for `kind` / `manifestRole` /
 `command` would make a typo a compile error — the one thing a JSON blob could never offer.  Named in
