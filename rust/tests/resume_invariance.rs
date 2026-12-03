@@ -398,3 +398,172 @@ fn a_resume_must_restore_the_indel_slide_adaptation_state() {
     let proposed: u32 = first.final_indel_window.iter().map(|w| w.0).sum();
     assert!(proposed > 0, "no indel slide was ever proposed");
 }
+
+/// ★★ **W12-107 — the TWO remaining blocks of `ts/__tests__/priors-extra-state.test.ts`.**
+///
+/// The census routes that suite here: its transferable half is *"a SAMPLED latent survives the
+/// snapshot boundary"*.  Two of its four blocks are already discharged above and by
+/// `rust/tests/onhistoryproposed_wire.rs` (`onHistoryProposed` patches survive accept; a term with
+/// no hook leaves the state unchanged).  These are the other two.
+///
+/// ⚠ The row names *"`--sample-indel` **or** `--sample-gtr`"*; the indel axis is covered by
+/// `a_resume_must_restore_the_indel_slide_adaptation_state`.  GTR is a materially different channel
+/// — a 6-vector, a 4-simplex and TWO independent block-Gibbs adaptation controllers — so it is
+/// carried rather than treated as the same assertion twice.
+mod extra_state_boundary {
+    use super::*;
+    use evolmoves::engine::GtrModelWire;
+
+    fn gtr_cfg(n: usize) -> NativeRunConfig {
+        let mut c = base_cfg(n);
+        c.gtr = Some(GtrModelWire {
+            exch: vec![1.0, 2.6, 0.8, 1.3, 0.9, 1.7],
+            freq: vec![0.3, 0.2, 0.25, 0.25],
+            normalize: true,
+            w_freq: 1.0,
+            freq_k: 4,
+            freq_s: 8.0,
+            a_pi: 1.0,
+            w_exch: 1.0,
+            exch_k: 4,
+            a_rho: 1.0,
+            b_rho: 1.0,
+        });
+        c.record_trace = true;
+        c.thinning = 1;
+        c
+    }
+
+    /// **The GTR latent survives the boundary.**  Both block-Gibbs samplers run, the exchangeability
+    /// 6-vector and the frequency simplex drift, and a resume carrying `resume_gtr` reproduces the
+    /// straight leg's tail bit-for-bit.
+    #[test]
+    fn a_resume_restores_the_gtr_block_gibbs_state() {
+        let d = fixture();
+        let (q, pi) = dna();
+        let n = 240usize; // past the iteration-99 adaptation boundary
+        let half = n / 2;
+
+        let straight = run_mcmc_native(&d, &q, &pi, gtr_cfg(n));
+        let first = run_mcmc_native(&d, &q, &pi, gtr_cfg(half));
+
+        let mid = HistoryData {
+            edges: first.final_history.edges.clone(),
+            branch_length: first.final_history.branch_length.clone(),
+            seq_len: first.final_history.seq_len.clone(),
+            seqs: first.final_history.seqs.clone(),
+            pairwise: first
+                .final_history
+                .pairwise
+                .iter()
+                .map(|(a, b, p)| PairwiseData { lo: *a, hi: *b, pairs: p.clone() })
+                .collect(),
+        };
+        let mut c2 = gtr_cfg(n - half);
+        c2.resume_rng_hex =
+            Some(MersenneTwister::from_state(&first.final_rng_state.0, first.final_rng_state.1).save_state_hex());
+        c2.resume_iter = half;
+        c2.resume_gtr = first.final_gtr_resume.clone();
+        let resumed = run_mcmc_native(&mid, &q, &pi, c2);
+
+        for (k, r) in resumed.trace.iter().enumerate() {
+            let sref = &straight.trace[half + k];
+            assert_eq!(
+                r.log_hr.to_bits(),
+                sref.log_hr.to_bits(),
+                "iteration {} scored logHR {} against the straight leg's {}",
+                half + k,
+                r.log_hr,
+                sref.log_hr
+            );
+        }
+        let (se, re) = (straight.final_gtr.clone().expect("straight gtr"), resumed.final_gtr.clone().expect("resumed gtr"));
+        assert_eq!(
+            se.0.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            re.0.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            "the exchangeabilities ended elsewhere"
+        );
+        assert_eq!(
+            se.1.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            re.1.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            "the frequencies ended elsewhere"
+        );
+
+        // ⛔ NON-VACUITY: the GTR parameters must genuinely have MOVED, or "restore the GTR state"
+        // is a claim about the constants the config supplied.
+        let g = first.final_gtr.clone().expect("gtr after the first leg");
+        let exch_moved = g.0.iter().zip([1.0, 2.6, 0.8, 1.3, 0.9, 1.7]).any(|(a, b)| (a - b).abs() > 1e-9);
+        let freq_moved = g.1.iter().zip([0.3, 0.2, 0.25, 0.25]).any(|(a, b)| (a - b).abs() > 1e-9);
+        assert!(exch_moved && freq_moved, "the GTR block-Gibbs never moved (exch {exch_moved}, freq {freq_moved})");
+    }
+
+    /// ★★ **TS `snapshot without extra field is back-compat (re-walks sampleInitial)` — and it is
+    /// ALSO the non-vacuity proof for every "a resume restores X" cell in this file.**
+    ///
+    /// A resume that OMITS the latent channel must not error: the engine re-seeds that term from its
+    /// initial config, exactly as the reference re-walks `sampleInitial` when a snapshot predates the
+    /// `extra` field.  ⛔ But it must then produce a DIFFERENT tail — because the adaptation state
+    /// really was lost.  Those two halves together are what make the restore channel load-bearing:
+    /// without the second, "the resumed leg matches" would be satisfied by an engine that ignored the
+    /// channel entirely and happened to re-derive the same σ.
+    #[test]
+    fn a_resume_that_omits_the_latent_channel_re_seeds_instead_of_failing() {
+        let d = fixture();
+        let (q, pi) = dna();
+        let sampling = |mut c: NativeRunConfig| {
+            c.indel_prior_h = 1.0 / 0.05;
+            c.w_indel_kappa = 1.0;
+            c.w_indel_rate = 1.0;
+            c.w_indel_r = 1.0;
+            c.record_trace = true;
+            c.thinning = 1;
+            c
+        };
+        let n = 240usize;
+        let half = n / 2;
+
+        let straight = run_mcmc_native(&d, &q, &pi, sampling(base_cfg(n)));
+        let first = run_mcmc_native(&d, &q, &pi, sampling(base_cfg(half)));
+
+        let mid = HistoryData {
+            edges: first.final_history.edges.clone(),
+            branch_length: first.final_history.branch_length.clone(),
+            seq_len: first.final_history.seq_len.clone(),
+            seqs: first.final_history.seqs.clone(),
+            pairwise: first
+                .final_history
+                .pairwise
+                .iter()
+                .map(|(a, b, p)| PairwiseData { lo: *a, hi: *b, pairs: p.clone() })
+                .collect(),
+        };
+        let mut c2 = sampling(base_cfg(n - half));
+        c2.resume_rng_hex =
+            Some(MersenneTwister::from_state(&first.final_rng_state.0, first.final_rng_state.1).save_state_hex());
+        c2.resume_iter = half;
+        c2.lambda = first.final_indel_rates[0];
+        c2.mu = first.final_indel_rates[1];
+        c2.r = first.final_indel_rates[2];
+        // ...and DELIBERATELY NOT `resume_indel_sigma` / `resume_indel_window`.
+        let reseeded = run_mcmc_native(&mid, &q, &pi, c2);
+
+        // (a) It RUNS — a missing channel is a back-compat case, not an error.
+        assert_eq!(reseeded.trace.len(), n - half, "the re-seeded resume did not complete");
+        assert!(
+            reseeded.trace.iter().any(|r| r.log_hr.is_finite()),
+            "the re-seeded resume produced no finite proposal — it did not re-walk the initial seeding"
+        );
+
+        // (b) ...and it is a DIFFERENT chain, because the adaptation state really was lost.
+        let same = reseeded
+            .trace
+            .iter()
+            .enumerate()
+            .all(|(k, r)| r.log_hr.to_bits() == straight.trace[half + k].log_hr.to_bits());
+        assert!(
+            !same,
+            "dropping the σ channel changed NOTHING — the restore path is inert, so every \
+             'a resume restores X' cell in this file is vacuous"
+        );
+    }
+}

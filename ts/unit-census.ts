@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 135,
+  ported: 136,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 135,
+  d13Ported: 136,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3031,7 +3031,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W3.A-9 (the plan\'s funded cargo resume-CONTINUITY gate, §3 row W3.A-9: `straight-N == N/2 + resume-N/2` byte-for-byte over the 11 shipped families, zero-hop). The transferable assertion is ONLY the round-trip half — require at least one family in that gate to carry a SAMPLED latent (`--sample-indel` / `--sample-gtr`) so the gate covers \'latent state survives the boundary\', not just the structural state. The toy-counter mechanism and the `snap.extra === undefined` legacy-shape back-compat are TS-format-specific and have no Rust subject (Rust\'s `Snapshot` is its own versioned format, already gated by `rust/src/bin/evolmoves/snapshot.rs::version_tests`)',
     size: 'S',
     blockers: 'nothing — W3.A-9 is already scheduled; this row only pins which families it must include',
-    ported: 'no',
+    ported: 'rust/tests/resume_invariance.rs::a_resume_restores_the_gtr_block_gibbs_state,a_resume_that_omits_the_latent_channel_re_seeds_instead_of_failing,a_resume_must_restore_the_indel_slide_adaptation_state',
   },
   {
     suite: 'priors-onHistoryProposed-wire.test.ts',
