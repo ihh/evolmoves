@@ -2211,3 +2211,106 @@ mod mixture_decomposition_tests {
         }
     }
 }
+
+/// ★ **W12-105 — the observed→augmented INVERSION (`ts/__tests__/sequence.test.ts`).**
+///
+/// THE SUBJECT: `ts/sequence.ts:403 invertObservedSym` and `:422 LatentAlphabetMapping` — the two
+/// halves of "which augmented states project to this observed residue?", which is what a leaf
+/// light-up needs.  ⛔ **Neither NAME exists in Rust, and that is correct rather than a gap**: the
+/// port carries the inversion as DATA ([`ObsTable`], a CSR) instead of as a function to be inverted
+/// at use, so `ObsTable::compound(m, a)` IS `LatentAlphabetMapping(alph, m)` already inverted.  The
+/// reference inverts a closure; this crate's HARD RULE forbids storing one.
+///
+/// ⇒ what is ported is the SEMANTICS, pinned against the reference's own expected values.
+///
+/// ⚠⚠ **TWO of the suite's blocks are DECLARED NOT PORTED, on a MEASUREMENT: `lookupSymIndex` and
+/// `symbolsToSequence` are DEAD TypeScript.**  ✔ `grep` across `ts/` excluding `__tests__` and
+/// `sequence.ts` itself finds their only mention in `ts/unit-census.ts` — i.e. in the register that
+/// schedules this port, and nowhere else.  ⛔ Synthesising a Rust twin would be ADDING surface to the
+/// port on the strength of a test, which is the opposite of what D13 asks for; and it is not filed as
+/// a `DROPPED-BECAUSE` because the row is only PARTLY dead (`invertObservedSym` and
+/// `LatentAlphabetMapping` both have live consumers — `felsenstein.ts`/`gamma.ts` and `raser.ts`).
+/// The measurement is recorded here so the next reader does not re-derive it.
+#[cfg(test)]
+mod observed_inversion_tests {
+    use super::*;
+
+    /// Expand a CSR row: the augmented states observed residue `x` lights up, IN TABLE ORDER.
+    fn row(t: &ObsTable, x: usize) -> Vec<u32> {
+        let (lo, hi) = (t.offsets[x] as usize, t.offsets[x + 1] as usize);
+        t.flat[lo..hi].to_vec()
+    }
+
+    /// TS `invertObservedSym: should correctly invert the observedSym function` — VERBATIM.  The
+    /// reference inverts `j => j % 3` over an augmented alphabet of 9 and expects
+    /// `{0:[0,3,6], 1:[1,4,7], 2:[2,5,8]}`; `ObsTable::compound(3, 3)` is that table.
+    ///
+    /// ⚠ The ORDER is asserted, not just the set.  A leaf light-up sums over the row, and f64 `+` is
+    /// not associative, so re-ordering a row is a re-baseline of every chain that lights a degenerate
+    /// or compound leaf — invisible to a set comparison.
+    #[test]
+    fn the_inversion_of_j_mod_three_matches_the_references_expected_map() {
+        let t = ObsTable::compound(3, 3);
+        assert_eq!(row(&t, 0), vec![0, 3, 6]);
+        assert_eq!(row(&t, 1), vec![1, 4, 7]);
+        assert_eq!(row(&t, 2), vec![2, 5, 8]);
+        assert_eq!(t.aug(), 9, "the table must declare the augmented size the reference passed");
+    }
+
+    /// TS `LatentAlphabetMapping: creates an augmented alphabet and map` — the behavioural half.
+    /// The reference builds `['A1','C1','G1','T1','A2','C2','G2','T2']` with
+    /// `observedSym(j) = j % 4`; the port keeps no augmented NAMES (they are display-only and nothing
+    /// reads them), so what is checked is the projection those names encode.
+    #[test]
+    fn the_latent_mapping_projects_each_augmented_state_to_its_base_residue() {
+        let (m, a) = (2usize, 4usize);
+        let t = ObsTable::compound(m, a);
+        // Reconstruct the reference's `observedSym` FROM the table: residue x lights j ⟺ observedSym(j)=x.
+        let mut observed_of = vec![usize::MAX; m * a];
+        for x in 0..a {
+            for &j in row(&t, x).iter() {
+                assert_eq!(observed_of[j as usize], usize::MAX, "state {j} is claimed by two residues");
+                observed_of[j as usize] = x;
+            }
+        }
+        // The reference's eight explicit expectations: A1..T1 → 0..3, A2..T2 → 0..3.
+        assert_eq!(observed_of, vec![0, 1, 2, 3, 0, 1, 2, 3]);
+    }
+
+    /// ⛔ **THE PARTITION PROPERTY, which the reference's fixtures do not state and which is what a
+    /// leaf light-up actually depends on**: every augmented state is claimed by EXACTLY ONE observed
+    /// residue.  A table that dropped a state would under-light a leaf (a silently smaller
+    /// likelihood, never an error); one that double-claimed would double-count it.
+    ///
+    /// ⚠ This holds for `compound` by construction but NOT for `iupac`, where a degenerate code
+    /// legitimately lights several base states — so the property is asserted over the family it is
+    /// true of, and the IUPAC family's own coherence is `b3_obs_coherence_tests`' business.
+    #[test]
+    fn the_compound_inversion_partitions_the_augmented_alphabet() {
+        for (m, a) in [(1usize, 4usize), (2, 4), (3, 3), (4, 20), (7, 2)] {
+            let t = ObsTable::compound(m, a);
+            let mut seen = vec![0usize; m * a];
+            for x in 0..a {
+                for &j in row(&t, x).iter() {
+                    seen[j as usize] += 1;
+                }
+            }
+            assert!(
+                seen.iter().all(|&c| c == 1),
+                "m={m} a={a}: the inversion is not a partition ({seen:?})"
+            );
+            assert_eq!(t.aug(), m * a);
+        }
+    }
+
+    /// ★ **m = 1 REDUCES to the identity**, which is the anchor the whole compound family rests on:
+    /// a one-class RASER chain must light exactly the residue it observed, or every non-mixture peel
+    /// through this table would be wrong.
+    #[test]
+    fn one_latent_class_is_the_identity_inversion() {
+        let t = ObsTable::compound(1, 20);
+        for x in 0..20 {
+            assert_eq!(row(&t, x), vec![x as u32], "residue {x} does not light itself alone");
+        }
+    }
+}

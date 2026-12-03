@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 133,
+  ported: 134,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 133,
+  d13Ported: 134,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3385,7 +3385,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '⛔ MEASURED 2026-11-30 — PARTIAL, and WORSE than `rustCounterpart: partial` suggests: FOUR of the six subject functions DO NOT EXIST IN RUST AT ALL. ✔ grep for lookup_sym_index / symbols_to_sequence / invert_observed_sym returns ZERO definitions. So blocks 3-9 (lookupSymIndex present/absent/EMPTY-STRING, symbolsToSequence incl. the EMPTY-ARRAY and one-bad-symbol cases, LatentAlphabetMapping + the 8-value observedSym table, invertObservedSym) need the SUBJECT ported first, not just the test. Covered today: index_of_residue_parity, parse_alphabet_parity, alphabet_presets_parity (the last weaker in kind — it compares the preset STRING, not the parsed token list). ORIGINAL ROUTING: MOSTLY ALREADY DONE — SPLIT. (a) indexOfResidue (case-folding both directions + the -1 miss) and parseAlphabet (char-string vs comma-token-list, `\\,` escape, empty reject, non-prefix-code reject, fixed-width codons) and ALPHABET_PRESETS are ALREADY ported, fixture-driven, at rust/src/sequence.rs:317-376 reading rust/src/testdata/i5_sequ…',
     size: 'XS',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/likelihood.rs::the_inversion_of_j_mod_three_matches_the_references_expected_map,the_latent_mapping_projects_each_augmented_state_to_its_base_residue,the_compound_inversion_partitions_the_augmented_alphabet,one_latent_class_is_the_identity_inversion',
   },
   {
     suite: 'simulator-regression.test.ts',
