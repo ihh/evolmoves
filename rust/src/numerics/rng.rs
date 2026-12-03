@@ -131,6 +131,29 @@ impl MersenneTwister {
     pub fn random(&mut self) -> f64 {
         (self.next_u32() as f64) * (1.0 / 4_294_967_296.0)
     }
+
+    /// Fork a deterministic CHILD stream — the port of `ts/rng.ts:160 forkRng`.
+    ///
+    /// Consumes exactly **ONE** draw from `self` (so the parent's own stream stays deterministic) and
+    /// uses it to seed a fresh, independent MT19937.  This is the single derivation of the per-move
+    /// child stream; before W12-103 the same three lines were re-spelled at **13** call sites in
+    /// `engine/state.rs`, which is this repo's most-repeated defect shape
+    /// ([[hand-maintained-list-drift-class]]) applied to the one thing a chain cannot survive getting
+    /// wrong — a desynchronised rng stream is a DIFFERENT CHAIN, not a rounding difference.
+    ///
+    /// ⛔ **The expression is load-bearing and must stay `(random() * 2³²).floor() as u32`**, because
+    /// that is what the reference computes (`Math.floor(parent() * 0x100000000) >>> 0`).  ★ It is
+    /// also, measured, EXACTLY `next_u32()`: `random()` is `k · 2⁻³²` for an integer `k < 2³²`, both
+    /// the scaling and its inverse are exact powers of two, so the round trip recovers `k` with no
+    /// rounding and the `floor` is the identity.  That equivalence is PINNED
+    /// (`the_fork_seed_is_exactly_the_parents_raw_next_u32`) rather than exploited: writing
+    /// `next_u32()` here would be bit-identical today but would stop tracking the reference if
+    /// `random()`'s resolution ever changed.
+    #[inline]
+    pub fn fork(&mut self) -> MersenneTwister {
+        let seed = (self.random() * 4_294_967_296.0).floor() as u32;
+        MersenneTwister::new(seed)
+    }
 }
 
 #[cfg(test)]
@@ -248,5 +271,159 @@ mod tests {
             seen.len() >= 3,
             "the offsets collapse to {seen:?} distinct mti values — they no longer straddle a refill"
         );
+    }
+}
+
+/// ★ **W12-103 — the FORK (`ts/__tests__/rng-fork.test.ts`).**
+///
+/// The per-move child stream.  `engine/state.rs` forks one child per proposal so the move's draws
+/// cannot interleave with the chain's; before this increment the three-line idiom was re-spelled at
+/// **13** sites, and a desynchronised rng stream is a DIFFERENT CHAIN — not a rounding difference,
+/// which is why the routing is pinned by source text as well as by value.
+///
+/// ⚠ **TWO of the reference suite's six assertions are DECLARED NOT PORTED, with the reason:**
+/// `type: ForkedRng ⊆ RandomNumberGenerator` pins a TypeScript BRANDED TYPE whose whole purpose is
+/// to make "fork before handing the rng to an async consumer" a compile-time obligation — Rust gets
+/// that from `&mut` exclusivity for free, so there is nothing to assert; and
+/// `concurrency-safety: per-op forks are order-independent` pins that two `setTimeout` promises
+/// drawing forked streams agree regardless of resolution order.  The hazard it guards is
+/// **unrepresentable here**: two concurrent consumers cannot hold `&mut` to one `MersenneTwister`,
+/// so a shared-stream interleave does not compile.  ⛔ Writing a thread-based analogue would assert
+/// a property of `std::thread`, not of this crate.
+#[cfg(test)]
+mod fork_tests {
+    use super::*;
+
+    /// TS `is deterministic: same parent state → identical child stream`.
+    #[test]
+    fn two_parents_at_the_same_seed_fork_identical_children() {
+        let mut p1 = MersenneTwister::new(42);
+        let mut p2 = MersenneTwister::new(42);
+        let (mut c1, mut c2) = (p1.fork(), p2.fork());
+        for i in 0..20 {
+            let (a, b) = (c1.random(), c2.random());
+            assert_eq!(a.to_bits(), b.to_bits(), "child draw {i} differs: {a} vs {b}");
+        }
+    }
+
+    /// TS `advances the parent by exactly one draw` — the DRAW-COUNT half.  ⛔ This is the
+    /// load-bearing one: a fork that consumed two parent draws would still produce a deterministic,
+    /// distinct child and pass every value-level assertion above, while silently re-phasing the
+    /// chain stream from the first proposal onward.
+    #[test]
+    fn forking_costs_the_parent_exactly_one_draw() {
+        let mut p = MersenneTwister::new(7);
+        let _child = p.fork();
+        let after_fork = p.random();
+
+        let mut reference = MersenneTwister::new(7);
+        reference.random(); // draw #1 — what the fork consumed
+        let draw2 = reference.random();
+
+        assert_eq!(
+            after_fork.to_bits(),
+            draw2.to_bits(),
+            "the parent is at draw #3 (or #1) after forking, not #2 — the fork's stream cost moved"
+        );
+    }
+
+    /// TS `sibling forks are distinct, independent streams`.
+    #[test]
+    fn sibling_forks_are_distinct_streams() {
+        let mut p = MersenneTwister::new(99);
+        let (mut a, mut b) = (p.fork(), p.fork());
+        let av: Vec<u64> = (0..10).map(|_| a.random().to_bits()).collect();
+        let bv: Vec<u64> = (0..10).map(|_| b.random().to_bits()).collect();
+        assert_ne!(av, bv, "consecutive parent draws seeded the SAME child stream");
+    }
+
+    /// TS `forkRngN: n deterministic, mutually-distinct children`.  Rust has no `forkRngN` — `n`
+    /// forks in a loop IS it (the reference's own body is `Array.from({length:n}, () => forkRng(p))`)
+    /// — so what is asserted is the property that function exists for: `n` children, reproducible as
+    /// a GROUP and mutually distinct.
+    #[test]
+    fn n_forks_are_reproducible_as_a_group_and_mutually_distinct() {
+        let draw_n = |seed: u32, n: usize| -> Vec<Vec<u64>> {
+            let mut p = MersenneTwister::new(seed);
+            (0..n)
+                .map(|_| {
+                    let mut c = p.fork();
+                    (0..5).map(|_| c.random().to_bits()).collect()
+                })
+                .collect()
+        };
+        assert_eq!(draw_n(5, 3), draw_n(5, 3), "a group of 3 forks is not reproducible");
+        let kids = draw_n(5, 3);
+        assert_ne!(kids[0], kids[1]);
+        assert_ne!(kids[1], kids[2]);
+        assert_ne!(kids[0], kids[2]);
+    }
+
+    /// ★ The seed expression is EXACTLY the parent's raw `next_u32`, and that is a measured fact
+    /// about IEEE-754 rather than a coincidence: `random()` returns `k · 2⁻³²` with `k < 2³²`, and
+    /// scaling by a power of two is exact in both directions, so the `floor` is the identity.
+    ///
+    /// ⛔ The production code deliberately does NOT write `next_u32()` — see `fork`'s doc.  This test
+    /// is what makes the two forms' agreement a CHECKED claim, so a future change to `random()`'s
+    /// resolution fails here instead of silently re-seeding every child stream in the engine.
+    #[test]
+    fn the_fork_seed_is_exactly_the_parents_raw_next_u32() {
+        for seed in [0u32, 1, 42, 7, 99, 123, 4_294_967_295] {
+            let mut via_fork = MersenneTwister::new(seed);
+            let child = via_fork.fork();
+
+            let mut via_u32 = MersenneTwister::new(seed);
+            let raw = via_u32.next_u32();
+            let expected = MersenneTwister::new(raw);
+
+            assert_eq!(
+                child.save_state_hex(),
+                expected.save_state_hex(),
+                "at parent seed {seed} the fork seed is not the raw next_u32 ({raw})"
+            );
+        }
+    }
+
+    /// ⛔ **BYTE-NEUTRALITY of the 13-site routing, as a THEOREM rather than an A/B.**  The inline
+    /// form each call site used to spell is reproduced here verbatim and required to give the
+    /// bit-identical child.  Without this, "the refactor is byte-neutral by construction" is prose.
+    #[test]
+    fn fork_reproduces_the_inline_expression_the_call_sites_used_to_spell() {
+        for seed in [3u32, 11, 2026, 1_000_003] {
+            let mut a = MersenneTwister::new(seed);
+            let via_method = a.fork();
+
+            let mut b = MersenneTwister::new(seed);
+            #[allow(clippy::unnecessary_cast)]
+            let inline_seed = (b.random() * 4294967296.0).floor() as u32;
+            let via_inline = MersenneTwister::new(inline_seed);
+
+            assert_eq!(via_method.save_state_hex(), via_inline.save_state_hex());
+            // ...and the PARENT is left in the same place by both forms.
+            assert_eq!(a.save_state_hex(), b.save_state_hex(), "the two forms cost different parent draws");
+        }
+    }
+
+    /// ★ **THE ROUTING PIN — source text, because no value test can see a 14th site written the old
+    /// way.**  A new proposal arm that re-spells the idiom would be correct today and would drift the
+    /// moment `fork` changes; this is the same shape as the `factor_source_guards` and
+    /// `neighbours_of` canonicalisation censuses.
+    #[test]
+    fn no_call_site_re_spells_the_fork_idiom_by_hand() {
+        let state = include_str!("../engine/state.rs");
+        let forks = state.matches("rng.fork()").count();
+        assert!(
+            forks >= 13,
+            "engine/state.rs forks at only {forks} sites — the routing was partially reverted"
+        );
+        for (i, line) in state.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            assert!(
+                !code.contains("4294967296.0"),
+                "engine/state.rs:{} re-spells the fork idiom by hand; call `rng.fork()` instead:\n  {}",
+                i + 1,
+                line.trim()
+            );
+        }
     }
 }

@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 131,
+  ported: 132,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 131,
+  d13Ported: 132,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3308,7 +3308,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'rust/src/numerics/rng.rs — add `MersenneTwister::fork(&mut self) -> MersenneTwister` as the ONE derivation, then route the ~16 inline replicas (`let seed = (rng.random() * 4294967296.0).floor() as u32; MersenneTwister::new(seed)`) in engine/state.rs:2701/2708/2733/2741/2749/2757/2763/2830/2836/2844/2854/2864/2872, engine/target.rs:328, e…',
     size: 'S',
     blockers: 'nothing — the single-sourcing must preserve `(rng.random()*2^32).floor() as u32` bit-for-bit, which is a mechanical move; it is byte-neutral by construction an…',
-    ported: 'no',
+    ported: 'rust/src/numerics/rng.rs::fork',
   },
   {
     suite: 'root-binary.test.ts',

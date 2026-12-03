@@ -2741,15 +2741,13 @@ impl EngineState {
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
+            let mut child = rng.fork();
             return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, &ctx, local_envelope, cat.as_mut(), mode2.as_ref(), mixdom_term.as_mut(), summed_out.as_mut());
         }
         acc_w += *w_align_branch;
         if sel < acc_w {
             // alignBranch: fork the move rng from the chain rng (1 chain draw), then run the move.
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
+            let mut child = rng.fork();
             // MixDom (slice 2b): the ordering-coupled alignBranch (ψ reconcile + telescoped ordered target).
             if let Some(so) = summed_out.as_mut() {
                 return align_branch_move_summed_out(history, cur_ll, &mut child, so, &ctx);
@@ -2773,38 +2771,33 @@ impl EngineState {
         }
         acc_w += *w_align_node;
         if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
+            let mut child = rng.fork();
             return align_node_move(history, cur_ll, &mut child, &ctx, cat.as_mut(), mode2.as_ref(), branch_site_omega.as_mut(), mixdom_term.as_mut(), summed_out.as_mut());
         }
         // §X5a pruneGraftAlign (SPRA, wPGA) — selectMove order: after the align moves (wABF/wANF are 0),
         // BEFORE pruneGraft.  Forks a child rng (1 chain draw), then the K=1 realigning SPR under cfgAttach.
         acc_w += w_prune_graft_align;
         if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
+            let mut child = rng.fork();
             return prune_graft_align_move(history, cur_ll, &mut child, &ctx, spra_realign_only, spra_minimal_env);
         }
         // pruneGraft (wPG) — selectMove order: after the align moves (wABF/wANF/wPGA are 0 here),
         // before treeScale.  Forks a child rng (1 chain draw), then runs the K=1 non-realigning SPR.
         acc_w += *w_prune_graft;
         if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
+            let mut child = rng.fork();
             return prune_graft_move(history, cur_ll, &mut child, &ctx);
         }
         // NNIA (wNNIA) then NNI (wNNI) — selectMove order: after pruneGraft, before treeScale.  Both fork
         // a child rng (1 chain draw) then run the K=1 inherited-pendant nn-attach move (realign=true/false).
         acc_w += w_nnia;
         if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
+            let mut child = rng.fork();
             return nni_move_impl(history, cur_ll, &mut child, &ctx, true, realign_only_when_necessary, minimal_realign_envelope, minimal_env_flank_erode);
         }
         acc_w += w_nni;
         if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
+            let mut child = rng.fork();
             // NNI is non-realigning ⇒ realign_only_when_necessary is inert (use_realign=false regardless).
             return nni_move_impl(history, cur_ll, &mut child, &ctx, false, realign_only_when_necessary, minimal_realign_envelope, minimal_env_flank_erode);
         }
@@ -2870,22 +2863,19 @@ impl EngineState {
         }
         acc_w += w_slide_node;
         if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
+            let mut child = rng.fork();
             return slide_node_move(history, cur_ll, &mut child, &ctx, false, slide_reach, slide_decay);
         }
         acc_w += w_slide_node_align;
         if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
+            let mut child = rng.fork();
             return slide_node_move(history, cur_ll, &mut child, &ctx, true, slide_reach, slide_decay);
         }
         // reattachMtm (wSPM) — the DEFAULT topology mover; selectMove order places it AFTER branchSlide
         // and the §X5 slice/slide moves.  Forks a child rng (1 chain draw).
         acc_w += *w_reattach_mtm;
         if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
+            let mut child = rng.fork();
             return reattach_mtm_move(history, cur_ll, &mut child, &ctx, reattach_k, pendant_sigma, minimal_realign_envelope, minimal_env_flank_erode, mutsel.as_ref(), raser.as_ref(),
                 if *ancestral_onhp { Some(&mut *ancestral_resident) } else { None });
         }
@@ -2894,8 +2884,7 @@ impl EngineState {
         // DEFERRED-BY-NAME).  Forks a child rng (1 chain draw), like reattachMtm.
         acc_w += w_batch_reattach;
         if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
+            let mut child = rng.fork();
             return batch_reattach_move(history, cur_ll, &mut child, &ctx, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, pendant_sigma, bmtr_beta, mutsel.as_ref(), raser.as_ref());
         }
         // Dated-topology moves (Mode-2, UCLN): timeValidSlideMtm (wTVSM, MT=54, K=pendant_tries, reach=slide_reach)
@@ -2904,16 +2893,14 @@ impl EngineState {
         // rng (1 chain draw), like reattachMtm.  Both share `attach_likelihood` (reattachAttach/-Beta config).
         acc_w += m2_tvsm;
         if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
+            let mut child = rng.fork();
             let m2 = mode2.as_mut().unwrap();
             let (k_tries, reach) = (m2.pendant_tries, m2.slide_reach);
             return time_valid_slide_move(history, cur_ll, &mut child, m2, &ctx, k_tries, reach, 54);
         }
         acc_w += m2_tvs;
         if sel < acc_w {
-            let seed = (rng.random() * 4294967296.0).floor() as u32;
-            let mut child = MersenneTwister::new(seed);
+            let mut child = rng.fork();
             let m2 = mode2.as_mut().unwrap();
             return time_valid_slide_move(history, cur_ll, &mut child, m2, &ctx, 1, f64::INFINITY, 55);
         }
