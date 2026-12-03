@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 137,
+  ported: 138,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 137,
+  d13Ported: 138,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2368,7 +2368,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'W12-4 (state+moves) — a new `mod tests` beside rust/src/engine/align/triad.rs + engine/align/kernels.rs + engine/topology/moves.rs, sharing ONE H_abcdefgmxyz fixture builder (surgery::delete_branch + surgery::merge_branches already exist, engine/surgery.rs:32/:227). Every numeric subject exists: sample_paths/log_sampled_paths_prob (align…',
     size: 'L',
     blockers: 'nothing for the move battery. The validity half is blocked on W12-4 FIRST ADDING a Rust `is_valid_history` + a path/seqLen consistency predicate — neither exis…',
-    ported: 'no',
+    ported: 'rust/src/engine/align/triad.rs::sample_midpoint_returns_the_density_that_scores_its_own_split,the_split_recomposes_to_exactly_the_path_it_split;rust/src/engine/history.rs::is_valid_history,every_mover_leaves_a_structurally_valid_history,every_structural_fault_is_detected_by_name',
   },
   {
     suite: 'mcp-run-host.test.ts',

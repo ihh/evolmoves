@@ -295,6 +295,18 @@ dated run with no tip dates, no node-age calibration AND an uninformative clock 
 unidentifiable, and neither tier refuses it.  That is a MODELLING decision (what counts as
 "informative"), not a port gap — it would narrow both tiers together.
 
+**D-10 · ⬜ `log_split_and_align_prob` has NO inverse-density identity.**
+W12-109 ported the SampleMidpoint identity (`sample_midpoint_core` returns the density
+`log_sampled_midpoint_path_prob` evaluates) into `engine/align/triad.rs`, which had no test module at
+all.  Its SIBLING — `split_and_align` vs `log_split_and_align_prob` — is still unasserted: the
+reference tests both, and the regraft family's Hastings ratio adds the forward and subtracts the
+reverse, so a disagreement does NOT cancel.
+⚠ Why it was not done in the same increment: `split_and_align` needs a full `History` + `SubSpace` +
+four nodes, where `sample_midpoint_core` takes a path and three scalars.  That is a fixture-building
+job, not a reading job.
+→ UNBLOCKED BY: nothing.  Reuse `engine/tests.rs`'s `pair_history()` shape, extended to the
+`(l, m, n, x)` four-node arrangement `split_and_align` requires.
+
 ## F. Code-quality follow-ups (no measured defect)
 
 **F-1 · Option-spec field types are `&'static str`.**  Real Rust enums for `kind` / `manifestRole` /

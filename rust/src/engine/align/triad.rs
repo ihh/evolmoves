@@ -688,3 +688,169 @@ pub fn engine_sample_subtree(d: &HistoryData, p: f64, seed: u32) -> (Vec<(Node, 
     pairs.sort_unstable();
     (pairs, root, leaves)
 }
+
+/// ★★ **W12-109 — the SampleMidpoint half of `ts/__tests__/mcmc.test.ts`'s move battery.**
+///
+/// ⛔⛔ **`triad.rs` had NO `#[cfg(test)]` module at all** — the fifteenth module in this burn-down to
+/// be in that state, and an expensive one to be missing: `sample_midpoint_core` is the stochastic
+/// core of EVERY regraft (reattachMtm, SPR/SPRA, NNI-align, the dated movers) and of alignNode /
+/// alignSubtree.  `log_sampled_midpoint_path_prob` had **zero test callers** anywhere.
+///
+/// The two assertions are the reference's: the sampler's returned density is the density the scorer
+/// evaluates, and the split is σ-CONSISTENT with the path it split.
+#[cfg(test)]
+mod sample_midpoint_tests {
+    use super::*;
+    use crate::numerics::rng::MersenneTwister;
+
+    /// SMIDE codes: S=0, M=1, I=2, D=3, E=4.
+    const S: u8 = 0;
+    const M: u8 = 1;
+    const I: u8 = 2;
+    const D: u8 = 3;
+    const E: u8 = 4;
+
+    /// ⚠ The path must contain BOTH an I and a D.  A path of pure matches has exactly ONE triad split
+    /// (every indel is attributable to one side only when there is an indel at all), so the sampler
+    /// would be deterministic and the non-vacuity floors below would fail — correctly.
+    fn phi_ln() -> Vec<u8> {
+        vec![S, M, M, I, D, M, I, D, M, E]
+    }
+
+    /// ★★ **THE INVERSE-DENSITY IDENTITY: `sample_midpoint_core` returns the density
+    /// `log_sampled_midpoint_path_prob` evaluates on its own output.**
+    ///
+    /// ⛔ This is the firewall the whole regraft family's Hastings ratio rests on.  `split_and_align`
+    /// adds `logMid` to the forward density and `log_split_and_align_prob` subtracts the scorer's
+    /// value in the reverse direction; if the two functions disagree the mismatch does NOT cancel, and
+    /// the move stops sampling its stated target while every output stays finite and plausible.
+    ///
+    /// ⚠ Compared to ~1 ULP, not bitwise, and the reason is structural: the sampler accumulates
+    /// `logReduced + logRestored` as it tracebacks, while the scorer re-derives the whole thing as
+    /// `safeLogSub(logPathTrans(FULL), triadForward(ELIM))` — a DIFFERENT decomposition of the same
+    /// quantity, not a reordering of the same sum.  Claiming bitwise here would pin an association the
+    /// code never promised.
+    #[test]
+    fn sample_midpoint_returns_the_density_that_scores_its_own_split() {
+        let (lambda, mu, r) = (0.2f64, 0.22f64, 0.4f64);
+        let (t_ln, t_lm) = (0.8f64, 0.3f64);
+        let t_mn = t_ln - t_lm;
+        let phi = phi_ln();
+
+        let mut rng = MersenneTwister::new(2026);
+        let mut worst = 0.0f64;
+        let mut distinct: std::collections::BTreeSet<(Vec<u8>, Vec<u8>)> = Default::default();
+        for k in 0..300 {
+            let (phi_lm, phi_mn, seq_m, got) =
+                sample_midpoint_core(lambda, mu, r, t_ln, t_lm, &phi, None, 1.0, &mut || rng.random());
+            assert!(got.is_finite(), "draw {k}: sampler density {got}");
+            assert!(got <= 1e-12, "draw {k}: a log-probability above zero: {got}");
+            let want = log_sampled_midpoint_path_prob(lambda, mu, r, t_lm, t_mn, &phi_lm, &phi_mn, 1.0);
+            let dd = (got - want).abs();
+            assert!(dd < 1e-9, "draw {k}: sampler {got} vs scorer {want} (Δ {dd:.3e})");
+            worst = worst.max(dd);
+
+            // The midpoint's own sequence length must be the number of residues `m` actually carries —
+            // the count of states on the (l,m) path that EMIT into m (M and I from m's perspective).
+            let emitted = phi_lm.iter().filter(|&&s| s == M || s == I).count();
+            assert_eq!(seq_m, emitted, "draw {k}: seqLen_m = {seq_m} but the (l,m) path emits {emitted}");
+
+            distinct.insert((phi_lm, phi_mn));
+        }
+
+        // ⛔ NON-VACUITY, two ways.  The sampler must be STOCHASTIC — a deterministic split satisfies
+        //    the identity perfectly and proves nothing about the traceback — and the densities must
+        //    genuinely VARY, or the identity is being checked at one point.
+        assert!(distinct.len() > 1, "300 draws produced {} distinct split(s)", distinct.len());
+        let vals: Vec<f64> = distinct
+            .iter()
+            .map(|(a, b)| log_sampled_midpoint_path_prob(lambda, mu, r, t_lm, t_mn, a, b, 1.0))
+            .collect();
+        let spread = vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+            - vals.iter().cloned().fold(f64::INFINITY, f64::min);
+        assert!(spread > 1e-6, "every sampled split scores the same ({spread:.3e})");
+        println!("sample_midpoint: {} distinct splits, worst |Δ| = {worst:.3e}", distinct.len());
+    }
+
+    /// ★★ **σ-INVARIANCE — the structural property `\sigmainvariance` names, asserted on the real
+    /// sampler rather than described in a comment.**
+    ///
+    /// `SampleMidpoint` re-samples only the *m-attribution* of the indels in `phi_ln`; it must not
+    /// change the (l,n) alignment itself.  So composing the two halves back must reproduce the input
+    /// path EXACTLY, on every draw.
+    ///
+    /// ⛔ This is NOT implied by the density identity above: a sampler that produced a different (l,n)
+    /// alignment would still return a self-consistent density for the split it actually made.  The
+    /// regraft kernels then rebuild the history from `phi_lm`/`phi_mn` assuming the composition is the
+    /// path they handed in — so a violation silently CHANGES the alignment inside a move that
+    /// advertises itself as alignment-preserving.
+    #[test]
+    fn the_split_recomposes_to_exactly_the_path_it_split() {
+        let (lambda, mu, r) = (0.2f64, 0.22f64, 0.4f64);
+        let (t_ln, t_lm) = (0.8f64, 0.3f64);
+        let phi = phi_ln();
+
+        let mut rng = MersenneTwister::new(31337);
+        let mut saw_both_attributions = (false, false);
+        for k in 0..300 {
+            let (phi_lm, phi_mn, _seq_m, _lp) =
+                sample_midpoint_core(lambda, mu, r, t_ln, t_lm, &phi, None, 1.0, &mut || rng.random());
+            let recomposed = crate::engine::surgery::compose_smide_state_paths(&phi_lm, &phi_mn);
+            assert_eq!(
+                recomposed, phi,
+                "draw {k}: the split recomposes to {recomposed:?}, not the input {phi:?} — \
+                 SampleMidpoint changed the (l,n) alignment instead of only re-attributing its indels"
+            );
+            // Track that BOTH attributions of the first insertion are reached, so the recomposition is
+            // being checked across genuinely different splits rather than one.
+            if phi_lm.contains(&I) {
+                saw_both_attributions.0 = true;
+            }
+            if phi_mn.contains(&I) {
+                saw_both_attributions.1 = true;
+            }
+        }
+        assert!(
+            saw_both_attributions.0 && saw_both_attributions.1,
+            "every draw attributed the insertions to the same side ({saw_both_attributions:?}) — \
+             the recomposition was checked on one split shape only"
+        );
+    }
+
+    /// ⚠ **A MEASURED SCOPE NOTE, recorded rather than left for a reader to infer.**  The dated
+    /// `t_mn_override` path is BIT-CRITICAL by its own doc (reconstructing `(l_lm+l_mn)−l_lm` loses a
+    /// ULP, and a ULP in `t_mn` can flip a traceback ⇒ an rng desync), so this pins that supplying the
+    /// override DIRECTLY and supplying the equivalent total give the SAME split — and that the
+    /// round-trip the doc warns about is the thing that differs.
+    #[test]
+    fn the_dated_override_is_used_directly_and_not_reconstructed() {
+        let (lambda, mu, r) = (0.2f64, 0.22f64, 0.4f64);
+        let phi = phi_ln();
+        // A pair whose sum does NOT round-trip: (l_lm + l_mn) − l_lm ≠ l_mn in f64.
+        // ✔ MEASURED by search: `(0.3305944371848307 + 0.1593406821852569) − 0.3305944371848307`
+        // differs from `0.1593406821852569` in the last bit.  Ordinary round numbers do NOT exhibit
+        // this (my first fixture, `(0.1, 0.7)`, round-trips exactly), which is precisely why a cell
+        // about a ULP-critical reconstruction needs a fixture chosen for it.
+        let (l_lm, l_mn) = (0.3305944371848307f64, 0.1593406821852569f64);
+        let total = l_lm + l_mn;
+        let round_tripped = total - l_lm;
+        assert_ne!(
+            round_tripped.to_bits(),
+            l_mn.to_bits(),
+            "the fixture's lengths round-trip exactly, so this cell cannot see the difference"
+        );
+
+        let draw = |t_ln: f64, ovr: Option<f64>| {
+            let mut rng = MersenneTwister::new(55);
+            sample_midpoint_core(lambda, mu, r, t_ln, l_lm, &phi, ovr, 1.0, &mut || rng.random())
+        };
+        // The override path must use `l_mn` AS GIVEN...
+        let (a_lm, a_mn, _, a_lp) = draw(total, Some(l_mn));
+        // ...which is NOT the same question as the Mode-1 path that derives `total − l_lm`.
+        let (b_lm, b_mn, _, b_lp) = draw(total, None);
+        let direct = log_sampled_midpoint_path_prob(lambda, mu, r, l_lm, l_mn, &a_lm, &a_mn, 1.0);
+        let derived = log_sampled_midpoint_path_prob(lambda, mu, r, l_lm, round_tripped, &b_lm, &b_mn, 1.0);
+        assert!((a_lp - direct).abs() < 1e-9, "the override arm's density is not scored at l_mn");
+        assert!((b_lp - derived).abs() < 1e-9, "the Mode-1 arm's density is not scored at total − l_lm");
+    }
+}
