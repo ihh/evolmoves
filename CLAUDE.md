@@ -129,7 +129,23 @@ the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
 ★ **PHASE B IS UNDER WAY — 15 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).
-★★ **AND THE W12 BURN-DOWN IS RUNNING — 137 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-108"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
+★★★ **W12 HAS HIT ITS REACHABILITY WALL AND **W5 HAS STARTED** (2026-12-02).  ✔ MEASURED after
+increment 110: of the **49 owed-and-unported D13 rows, ZERO are portable today** — every one of the
+7 that were has been ported, and the only rows whose `blockers` now read as unblocked are the seven
+**dynfield** suites, which are DECLARED DROPS (omitted by owner directive, not work at all).  **21 of
+the 49 (43 %) cite W6.B**, i.e. a CAPABILITY must be ported before the assertion can be written.
+⇒ the owner's ordering (*"unit suites, then statistical suites"*) continues at **W5**, where **53 of
+the 114 are portable today**; pushing further on W12 alone would stall.  ⚠ This does NOT mean W12 is
+nearly done — the 49 are still owed under D-B — it means their ORDER is forced.  Detail:
+`doc/findings/port-debt-register.md` §G (re-measured, with the before/after table).
+★ **The W5 register had NO `ported` field until 2026-12-02** — D12 is checked against it, so there
+was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_COUNTS` + three guards
+mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
+what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
+statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
+TypeScript never committed to.  **W5 is 3 of 114.**
+
+★★ **AND THE W12 BURN-DOWN IS RUNNING — 139 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-110"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
 (*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
 already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
@@ -241,7 +257,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **785 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-02 at the end of the W12 burn-down batch below, +409 over the 376 recorded 2026-11-27 — i.e. the burn-down has DOUBLED the cargo estate; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **804 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-02 at the end of the W12 burn-down batch below, +428 over the 376 recorded 2026-11-27 — i.e. the burn-down has DOUBLED the cargo estate; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -467,7 +483,46 @@ crate; the arrow now points the other way.
   no wasm rebuild, no backstop.
 
 
-### W12 burn-down, increments 14-108 — ONE HUNDRED AND FIVE unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-02)
+### W5 burn-down begins — the SAMPLER'S DISTRIBUTION, not just its density (2026-12-02)
+The statistical tier, entered because W12 hit its reachability wall (see the landmark at the top).
+**3 of 114**, plus the register repair that made the burn-down measurable at all.
+- **W5-6b — the register had NO `ported` field.**  D-A says ALL 114 get a Rust home and **D12 is
+  CHECKED AGAINST `ts/stat-successor-register.ts`** — but with no field there was nothing to check
+  progress against: it could describe the work and never track it.  Added the field (114 rows),
+  hand-written `STAT_STATED_COUNTS`, and three guards mirroring `unit-census.test.ts`'s.
+  ★ **One guard W12 does not need:** a ported `ASSERT_NOTHING_TODAY` suite must DECLARE what
+  assertion the port SUPPLIED.  Nine of the 114 compute a real statistic and then assert
+  `expect(true).toBe(true)`, so porting one faithfully would port a NO-OP — "porting" it means
+  DECIDING a threshold the reference never committed to.  The escape exists
+  (`WROTE_THE_MISSING_ASSERTION`), is countable, and costs a line someone has to write (the golden
+  tier's `declared_narrowing` precedent).  ⚠ **It fired on its own first real use** — my own W5-1
+  commit — and was resolved by declaring, not by loosening.
+- **★★ THE ASSERTION THE W12 CELLS STRUCTURALLY CANNOT MAKE, and it is MEASURED.**  W12-109's
+  pointwise cells pin `q_sampler(φ) == q_scorer(φ)`: given a path, sampler and scorer agree on its
+  density.  They say NOTHING about how often each path is drawn.  ⇒ W5-1/W5-2 add the
+  goodness-of-fit — empirical frequencies vs `exp(logProb)` over 30 000 draws — for the TRIAD
+  traceback (`sample_midpoint_core`) and the SMIDE one (`align_nodes`).
+  ✔ **DECISIVE on both:** a sampler drawing from the SQUARED-and-renormalised step probabilities
+  while still reporting the true density gives **χ² = 2355 vs crit 75** (triad) and **13 804 vs
+  crit 64** (SMIDE), while **every pointwise cell stays GREEN**.
+- **⚠ A NON-BITE WORTH COPYING:** my first perturbation REVERSED the categorical scan.  It changes
+  nothing — each state is still selected with probability `p[state]`, so a reversed scan is a
+  RELABELLING of which `u` maps to which state.  **When perturbing a sampler, perturb the
+  PROBABILITIES**; permuting the search order of a correct categorical is an identity.
+- **⚠ CALIBRATION MEASURED, because one committed seed looked borderline.**  `align_nodes` gives
+  χ² = 121.4 on 94 dof — the ~3 % tail.  Across four seeds: **121.4 / 99.9 / 83.3 / 86.0** on 93-94
+  dof, mean ≈ dof, i.e. exactly a correct fit; the committed run is the high draw of four.  Recorded
+  in the test so nobody re-runs the same check.
+- **The threshold is p = 0.001 (Wilson-Hilferty), not 0.05**, and the reason is the test estate
+  rather than the statistics: these run on every `cargo test`, so a 5 % false-alarm rate would make
+  them flaky and the first response to a flaky gate is to weaken it.  A WRONG sampler overshoots by
+  31-216×, so the power that matters is untouched.
+- ⚠ The register calls these `_stat_` only because N = 5000/30 000 was slow in TypeScript.  ✔ In Rust
+  the modules are 0.5-1.0 s, so they run in the ORDINARY cargo lane, not behind `#[ignore]`.
+- **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
+  `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
+
+### W12 burn-down, increments 14-110 — ONE HUNDRED AND SEVEN unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-02)
 Owner directive (2026-11-29): *"Hold off on web.  Start porting unit suites, then statistical suites.
 Commit and push as you go."*  ⇒ **W9 is DEFERRED**, W12 runs first, W5 after.  **131 of 220 D13 rows
 ported**; each increment is its own commit with its own perturbation proof.  ⛔ Every claim below was
