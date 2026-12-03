@@ -113,3 +113,9 @@ pub use self::run::*;
 
 #[cfg(test)]
 mod tests;
+
+/// ⚠ A TEST-ONLY re-export: `likelihood` is a private module, but `rust/src/models/codon.rs`'s
+/// `omega_recovery_tests` needs the production `log_sub_history` as its grid reference — comparing a
+/// chain against a RE-IMPLEMENTED likelihood would test two of my own functions against each other.
+#[cfg(test)]
+pub(crate) use self::likelihood::log_sub_history as likelihood_log_sub_history_for_tests;

@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 8,
+  ported: 9,
   /** …and the ones whose `blockers` field says `nothing`. */
   portableToday: 53,
 } as const;
@@ -983,7 +983,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An in-lib `#[cfg(test)]` cargo module driving axis 16 against a Rust grid+linear interpolant; ingredients all Rust-side (`models/codon.rs build_gy94_rate_matrix`, the single-class `log_sub` peel, `kernels::block_gibbs::log_gamma_pdf:112`). Probably does NOT need `#[ignore]`: ~50 exact A=61 evals + 20k interpolant steps was ~3 min under jest and should be far cheaper in Rust (a D-A performance datum worth recording).',
     size: 'S',
     blockers: 'nothing (same `pub(crate)` placement constraint as its branch-ω sibling).',
-    ported: 'no',
+    ported: 'rust/src/models/codon.rs::the_omega_slide_samples_its_own_posterior',
   },
   {
     suite: '_stat_growth_coalescent_db.test.ts',

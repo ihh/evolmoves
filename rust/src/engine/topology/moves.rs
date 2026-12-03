@@ -1548,6 +1548,22 @@ pub struct MoveChainOut {
     /// ★ The TypeScript analogue is `MCMCConfig.recordSampledExtras` feeding `result.sampledExtras`
     /// (`tree.nodeTimes` / `tree.clockRates`), which the `_stat_timetree_*` suites read directly; this
     /// is the channel the Rust side was missing.
+    /// ★★ **The per-sampled-draw SCALAR PARAMETER trace** — a schema in [`Self::scalar_param_names`]
+    /// plus one index-parallel `Vec<f64>` per thinned post-burn-in sample.  Same `record_sampled`
+    /// gate, empty when off ⇒ byte-neutral.
+    ///
+    /// ⛔⛔ **ADDED 2026-12-03 (W5-5) for the same reason as `sampled_node_times`: the chain's sampled
+    /// MODEL parameters were observable only at the `final_*` fields, i.e. once per run.**  Every
+    /// parameter-recovery gate in the W5 estate — ~20 suites comparing a sampled scalar's marginal to
+    /// a grid or closed form — needs the TRACE, not the endpoint.  The reference gets it from
+    /// `MCMCConfig.recordSampledExtras` → `result.sampledExtras`; this is the Rust channel.
+    ///
+    /// ⚠ **A SCHEMA + a flat row, deliberately, rather than a field per owner.**  A `(name, value)`
+    /// pair per sample would allocate a `String` per scalar per draw; a bespoke `sampled_gy94`,
+    /// `sampled_raser`, … would be one more field for every future owner.  Extending this is ONE line
+    /// in the push block below.
+    pub scalar_param_names: Vec<String>,
+    pub sampled_scalar_params: Vec<Vec<f64>>,
     pub sampled_node_times: Vec<Vec<(Node, f64)>>,
     pub sampled_clock_rates: Vec<Vec<(Node, Node, f64)>>,
     /// §A4 T2.8 — per-thinned-post-burn-in `(gamma_alpha, p_inv)`, index-parallel to `sampled_histories`
