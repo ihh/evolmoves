@@ -98,7 +98,7 @@ pub fn run_mcmc_minimal(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma: false, gamma_k: 0, w_gamma_alpha: 0.0, gamma_alpha_sigma: 0.0, gamma_alpha_prior_rate: 0.0,
         has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.0, beta_a: 0.0, beta_b: 0.0,
         gtr: None,
@@ -296,6 +296,16 @@ pub struct NativeRunConfig {
     /// (mirroring the GTR-resume override); serde-default so a wasm-JSON caller that omits it is byte-neutral.
     #[serde(default)] pub final_target_sub: Option<(Vec<f64>, Vec<f64>)>,
     #[serde(default)] pub w_resample_ancestral: f64,
+    /// §A2 INC-4 — the STANDALONE ancestral `onHistoryProposed` plain hook (the reattachMtm K=1 redraw of
+    /// `ancestral.sequences` on the selected candidate; `logHR = 0`).
+    ///
+    /// ⛔ **Added at the config boundary 2026-12-02 because the capability had NO surviving entry point.**
+    /// ✔ MEASURED: the flag is read only from the raw `x5_json` (`engine/adapt.rs`), the native CLI never
+    /// sets it, and `NativeRunConfig` did not carry it — so the ONLY driver that could reach §A2 INC-4 was
+    /// `engine-logsub-parity`'s hand-built `x5_json`, which dies with TypeScript.  Under **D-C** ("no
+    /// capability losses") a feature reachable solely from a retiring test tier is a loss waiting to
+    /// happen.  `false` ⇒ the key is OMITTED from `x5_json` ⇒ byte-identical.
+    #[serde(default)] pub ancestral_onhp: bool,
     // CO-5 S37 --adapt-weights: the §X4a/b/c adaptive-move-weight controller config, as the `adapt_json`
     // AdaptCfg ({objective, interval, gain0, count0, raw_weights:[(code,m_i)], class_weights:[(code,C)]}).
     // Empty ⇒ absent ⇒ byte-identical.  run_mcmc_native passes it verbatim to EngineState::new.  ★ The native
@@ -694,6 +704,11 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     if let Some(m) = cfg.summed_out_model {
         x5_parts.push(format!(r#""summed_out_model":{},"w_resample_ancestral":{}"#, m, cfg.w_resample_ancestral));
     }
+    // §A2 INC-4 the standalone ancestral hook.  Pushed ONLY when true, so an omitting caller is
+    // byte-identical (the engine's own serde default is false).
+    if cfg.ancestral_onhp {
+        x5_parts.push(r#""ancestral_onhp":true"#.to_string());
+    }
     let ess_needs_sigs = cfg.target_ess.is_some() && cfg.ess_metric != "logL";
     if let Some(te) = cfg.target_ess {
         x5_parts.push(format!(
@@ -1026,7 +1041,7 @@ pub fn run_mcmc_minimal_mix(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
         has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
         gtr: None,
@@ -1393,7 +1408,13 @@ mod dump_engine_config_contract {
     /// ✔ MEASURED 2026-11-27 from a real `--dump-engine-config` run: the serialised config has this many
     /// top-level fields. ⛔ If this changes, a field was added to or removed from the engine's question —
     /// which is exactly when someone should re-read whether the wasm harness still asks the same thing.
-    const SERIALISED_FIELD_COUNT: usize = 107;
+    ///
+    /// ⚠ 107 → 108 on 2026-12-02 (W12-106): `ancestral_onhp` was added so §A2 INC-4 has a
+    /// config-boundary entry point at all — it had been reachable ONLY from a jest-built raw
+    /// `x5_json`, which dies with TypeScript.  The key is OMITTED unless true, so the wasm oracle's
+    /// bytes are unchanged for every existing cell; this literal moved because the DEFAULT config
+    /// serialises the new `false`.
+    const SERIALISED_FIELD_COUNT: usize = 108;
 
     /// The JSON-in-a-string channels. They are compared BYTE-WISE rather than parsed, because their
     /// contents are what the engine literally receives; a re-serialisation that changed key order inside

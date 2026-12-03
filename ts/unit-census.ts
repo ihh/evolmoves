@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 134,
+  ported: 135,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 134,
+  d13Ported: 135,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -3042,7 +3042,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: '`rust/src/engine/align/moves.rs` `mod tests` — re-expressed over a LIVE consumer instead of a toy term, because Rust has no generic seam (the §A2 consumers are BESPOKE arms: `align_branch_move_mixdom`, `cat_realign_fold`, `branch_site_realign_fold`, `ancestral_onhp`; the DRY unification is deferred as #32). Two assertions survive: (a) hook-free ⇒ the chain is BIT-identical to the no-owner chain (the `None ⇒ +0.0` byte-neutrality every owner arm claims and that only the differential §A2 gates check today); (b) the additive fold, measured on the simplest live consumer — `ancestral_onhp` fires on reattachMtm at K=1 only, so its contribution is isolatable',
     size: 'S',
     blockers: 'nothing. ⚠ The constant-offset-toy-term half has no Rust subject and should NOT be synthesised; if #32 ever builds the generic seam, re-port that half then',
-    ported: 'no',
+    ported: 'rust/tests/onhistoryproposed_wire.rs::a_zero_log_hr_hook_does_not_change_the_acceptance_arithmetic,the_hook_draws_from_the_child_stream_and_leaves_the_chain_stream_alone,the_redrawn_ancestral_slot_is_adopted_only_in_the_hook_arm,the_hook_bearing_mover_actually_fires_and_accepts',
   },
   {
     suite: 'priors-sampled-params.test.ts',
