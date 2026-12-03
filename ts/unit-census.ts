@@ -326,9 +326,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 138,
+  ported: 139,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 138,
+  d13Ported: 139,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2855,7 +2855,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'TWO new `mod tests`, NEITHER file has any test today. (a) rust/src/engine/submodels/config.rs next to :1383 parse_partition_spec (its doc says "Port of TS parsePartition + contiguify") — the codon-position and explicit-range label tables, the <3-column drop, the trailing \'rest\' category, and all four malformed-spec refusals (bad spec, hi<lo, empty name, nCols=0). (b) rust/src/engine/submodels/partition.rs next to :19 partition_log_sub_h (both linked and unlinked arms) and :62 partition_log_prior — the three reduction identities. ★ These are the highest-value rows in the batch and exactly what W12-2 is about: K=1 with r=1 and K=3 with all rates 1 are Object.is-BIT-IDENTICAL to base computeLogSub, and the all-categories-share-one-GTR unlinked case equals the shared-GTR score. Both --partition-model values are natively wired (bin/.../commands/mcmc.rs:1155), so nothing is unreachable',
     size: 'M',
     blockers: '⚠ MEASURE before freezing the bound: partition_log_sub_h builds one prefels per distinct category from a branch-length-SCALED History clone, so r_k == 1.0 reproduces the base lengths bit-exactly only if the scale is literally `l * 1.0` (bit-identical in IEEE) — confirm that in the Rust loop before pinning the reduction as `Exact` rather than `Derived`. Separately, the term-WIRING assertions (slot names, operator names, `kind: \'mh\'`, seeded q=p) are closure-term architecture with no Rust analogue; re-express against PartitionResident\'s readable fields and the run_move arm codes (e.g. w_freq/w_exch are zero under linked-rate), not as a schema list',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/partition.rs::every_rate_at_one_is_bit_identical_to_the_base_likelihood,genuine_per_category_rates_move_the_likelihood,the_relative_rates_preserve_the_total_rate_at_any_point_on_the_simplex,the_partition_prior_is_a_dirichlet_on_the_rate_mass;rust/src/engine/submodels/config.rs::a_codon_partition_labels_by_column_modulo_three,an_underfull_codon_partition_relabels_contiguously,explicit_ranges_are_one_based_inclusive_and_numbered_by_first_appearance,uncovered_columns_fall_into_a_trailing_category,every_malformed_spec_is_refused,the_labelling_is_always_a_surjection_onto_zero_to_k_minus_one',
   },
   {
     suite: 'peeled-branch-logsub-bit-identical.test.ts',

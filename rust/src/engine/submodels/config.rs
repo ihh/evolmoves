@@ -1562,3 +1562,112 @@ pub fn parse_cmixture_json(s: &str) -> Option<CMixtureResident> {
     }
     serde_json::from_str::<CMixtureWire>(s).ok().map(|w| w.to_resident())
 }
+
+/// ★★ **W12-110 — the partition SPEC PARSER (`ts/__tests__/partition-rate.test.ts`'s
+/// `parsePartition` describe).**
+///
+/// ⛔ `config.rs` had no test module for this; `parse_partition_spec` had zero test callers, despite
+/// being the function that decides which COLUMN gets which rate — a mis-parse silently assigns the
+/// wrong evolutionary rate to every site and still produces a finite, plausible likelihood.
+///
+/// ⚠ The port returns `(labels, k)` where the reference returns `{labels, names}`.  The NAMES are a
+/// display concern the engine has no use for, so what is asserted is the label VECTOR (the thing the
+/// likelihood reads) plus the CATEGORY COUNT — and the count is what carries the reference's
+/// contiguous-relabel and first-appearance-order claims, since both are statements about how many
+/// distinct categories survive and in what order the labels number them.
+#[cfg(test)]
+mod partition_spec_tests {
+    use super::*;
+
+    /// TS `codon-position: column i → i mod 3`.
+    #[test]
+    fn a_codon_partition_labels_by_column_modulo_three() {
+        let (labels, k) = parse_partition_spec("codon", 9).expect("codon/9");
+        assert_eq!(labels, vec![0, 1, 2, 0, 1, 2, 0, 1, 2]);
+        assert_eq!(k, 3);
+        // All three documented spellings must agree — they are one behaviour, not three.
+        for alias in ["codon-position", "codon123"] {
+            assert_eq!(parse_partition_spec(alias, 9).expect(alias), (labels.clone(), 3), "alias {alias}");
+        }
+    }
+
+    /// TS `codon-position with < 3 columns drops empty positions (contiguous relabel)`.
+    ///
+    /// ⛔ The CONTIGUITY is the point: an empty category would leave a gap in the label space, and
+    /// every consumer (`p_k = m_k/m`, the length-K rate simplex, the per-category prefels map) indexes
+    /// by label.  A non-contiguous labelling gives a category with `p_k = 0`, hence `r_k = q_k/0`.
+    #[test]
+    fn an_underfull_codon_partition_relabels_contiguously() {
+        assert_eq!(parse_partition_spec("codon", 2).expect("codon/2"), (vec![0, 1], 2));
+        assert_eq!(parse_partition_spec("codon", 1).expect("codon/1"), (vec![0], 1));
+    }
+
+    /// TS `explicit ranges: 1-based inclusive, first-appearance category order`.
+    ///
+    /// ⚠ 1-BASED INCLUSIVE is load-bearing and silent if wrong: an off-by-one shifts every category
+    /// boundary by one column, which no likelihood check would flag.
+    #[test]
+    fn explicit_ranges_are_one_based_inclusive_and_numbered_by_first_appearance() {
+        let (labels, k) = parse_partition_spec("1-3:gene1,4-6:gene2,7-9:gene1", 9).expect("ranges");
+        assert_eq!(labels, vec![0, 0, 0, 1, 1, 1, 0, 0, 0]);
+        assert_eq!(k, 2, "the re-used name gene1 opened a second category");
+    }
+
+    /// TS `uncovered columns fall into a trailing "rest" category`.
+    #[test]
+    fn uncovered_columns_fall_into_a_trailing_category() {
+        let (labels, k) = parse_partition_spec("1-2:stem,5-6:stem", 6).expect("stem");
+        assert_eq!(labels, vec![0, 0, 1, 1, 0, 0]);
+        assert_eq!(k, 2, "the uncovered columns did not form their own category");
+        // ...and a spec that covers EVERYTHING opens no trailing category.
+        let (_, k_full) = parse_partition_spec("1-6:all", 6).expect("all");
+        assert_eq!(k_full, 1, "a fully-covered spec invented a trailing category");
+    }
+
+    /// TS `rejects malformed range specs` — all four, each asserted to FAIL rather than to produce a
+    /// degenerate labelling.
+    ///
+    /// ⛔ A parser that silently treated `5-1:x` as empty, or `abc` as "one category covering
+    /// everything", would run a chain with the wrong partition and no diagnostic anywhere.
+    #[test]
+    fn every_malformed_spec_is_refused() {
+        for bad in ["abc", "5-1:x", "1-2:"] {
+            assert!(parse_partition_spec(bad, 4).is_err(), "spec {bad:?} was accepted");
+        }
+        assert!(parse_partition_spec("codon", 0).is_err(), "nCols = 0 was accepted");
+
+        // ⚠ **THE EMPTY SPEC IS *NOT* MALFORMED, and I had to measure the reference to find out.**
+        // I added `""` to the list above on the assumption that an empty spec is a user error; ✔ the
+        // reference ACCEPTS it, returning one all-covering `rest` category
+        // (`{labels:[0,0,0,0], names:['rest']}`).  That falls straight out of its
+        // uncovered-columns rule — with no ranges given, every column is uncovered — so refusing it
+        // here would be a NARROWING, not a tightening.  Pinned at the agreeing value so neither tier
+        // can drift onto my wrong assumption.
+        assert_eq!(
+            parse_partition_spec("", 4).expect("the empty spec must be ACCEPTED, as the reference accepts it"),
+            (vec![0, 0, 0, 0], 1)
+        );
+    }
+
+    /// ★ **EVERY LABEL IS IN RANGE AND EVERY CATEGORY IS OCCUPIED, on every spec form.**  The
+    /// reference does not state this; it is the invariant the four cells above collectively imply and
+    /// that every consumer depends on (`p_k = 0` ⇒ a division by zero in the rate reparameterisation).
+    #[test]
+    fn the_labelling_is_always_a_surjection_onto_zero_to_k_minus_one() {
+        let cases: &[(&str, usize)] = &[
+            ("codon", 9), ("codon", 2), ("codon", 1),
+            ("1-3:gene1,4-6:gene2,7-9:gene1", 9),
+            ("1-2:stem,5-6:stem", 6),
+            ("1-6:all", 6),
+            ("3-4:mid", 7),
+        ];
+        for &(spec, n) in cases {
+            let (labels, k) = parse_partition_spec(spec, n).unwrap_or_else(|e| panic!("{spec}/{n}: {e}"));
+            assert_eq!(labels.len(), n, "{spec}/{n}: {} labels for {n} columns", labels.len());
+            assert!(labels.iter().all(|&l| l < k), "{spec}/{n}: a label is >= k = {k}");
+            for c in 0..k {
+                assert!(labels.contains(&c), "{spec}/{n}: category {c} is EMPTY — p_c would be 0");
+            }
+        }
+    }
+}
