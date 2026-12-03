@@ -2878,6 +2878,97 @@ mod sampler_vs_density_tests {
         assert!(spread > 1e-6, "every sampled path scores the same ({spread:.3e})");
         println!("align_nodes: {} distinct paths, worst |Δ| = {worst:.3e}", distinct.len());
     }
+
+    /// ★★ **W5-1 — `_stat_alignnodes_unbalanced.test.ts`: the GOODNESS-OF-FIT for `align_nodes`.**
+    ///
+    /// ⛔⛔ The cell directly above pins the POINTWISE identity — given a path, sampler and scorer
+    /// agree on its density.  It cannot see a sampler that draws the right paths with the WRONG
+    /// probabilities.  This is the other half: the empirical frequencies over 30 000 draws must match
+    /// `exp(log_align_nodes_prob)`.
+    ///
+    /// ⚠⚠ **The reference computes exactly this and asserts NOTHING** — `_stat_alignnodes_unbalanced`
+    /// is one of the nine `ASSERT_NOTHING_TODAY` suites: it buckets 30 000 draws, computes a χ² and a
+    /// `max |returned − recomputed|`, `console.log`s both, and ends on `expect(true).toBe(true)`.  So
+    /// the threshold is DECIDED here (p = 0.001, Wilson-Hilferty), and declared in
+    /// `ts/stat-successor-register.ts WROTE_THE_MISSING_ASSERTION`.
+    ///
+    /// ⚠ The reference contrasts a BALANCED (m = AC, x = AC) fixture with an UNBALANCED one
+    /// (m = ACGT, x = AC).  The fixture here is already unbalanced — `seq_len` 5 vs 4 with a gap
+    /// region carrying unmatched positions on BOTH sides — which is the shape that gives the
+    /// traceback a genuine choice; a fully-matched pair has ONE path and no distribution to test.
+    ///
+    /// ★★ **PROVEN TO BITE, and the separation is the point:** perturbing `smide_traceback` to select
+    /// from the SQUARED-and-renormalised step probabilities while still accumulating the true ones
+    /// gives **χ² = 13 804 against a critical value of 64** — a 216× overshoot — while the pointwise
+    /// cell above stays GREEN.
+    ///
+    /// ⚠ **CALIBRATION, measured rather than assumed.**  The committed seed gives χ² = 121.4 on 94
+    /// dof, which is the ~3 % tail and could look like a mild misfit.  ✔ Across four seeds the values
+    /// are **121.4 / 99.9 / 83.3 / 86.0** on 93-94 dof — mean ≈ dof, which is exactly what a CORRECT
+    /// sampler produces.  The committed run is the high draw of four, not a signal.  Recorded so the
+    /// next reader does not re-run the same check.
+    #[test]
+    fn align_nodes_draws_from_the_density_it_reports() {
+        let (d, q, pi) = pair_history();
+        let h = History::from_data(&d);
+        let table = ObsTable::default();
+        let space = SubSpace::new(&q, &pi, MixtureCfg::trivial(), &table);
+        let (lambda, mu, r) = (0.2f64, 0.22f64, 0.4f64);
+        const N: usize = 30_000;
+
+        let mut rng = MersenneTwister::new(4517);
+        let mut counts: std::collections::BTreeMap<Vec<u8>, usize> = Default::default();
+        let mut worst = 0.0f64;
+        for _ in 0..N {
+            let (phi, log_prob, _fwd) = align_nodes(
+                &h, 0, &h, 1, 0.8, space, lambda, mu, r, None, None, f64::INFINITY, None, None,
+                &mut || rng.random(),
+            );
+            let want = log_align_nodes_prob(
+                &h, 0, &h, 1, 0.8, &phi, space, lambda, mu, r, None, None, f64::INFINITY, None, None,
+            );
+            worst = worst.max((log_prob - want).abs());
+            *counts.entry(phi).or_insert(0) += 1;
+        }
+
+        let (mut chi2, mut cells_used, mut mass) = (0.0f64, 0usize, 0.0f64);
+        for (phi, &c) in counts.iter() {
+            let p = log_align_nodes_prob(
+                &h, 0, &h, 1, 0.8, phi, space, lambda, mu, r, None, None, f64::INFINITY, None, None,
+            )
+            .exp();
+            mass += p;
+            let expected = p * N as f64;
+            if expected < 5.0 {
+                continue; // the standard χ² cell-occupancy floor
+            }
+            let dd = c as f64 - expected;
+            chi2 += dd * dd / expected;
+            cells_used += 1;
+        }
+        let dof = cells_used.saturating_sub(1);
+
+        // ⛔ NON-VACUITY, three ways: enough distinct paths for a χ² to mean anything, enough cells
+        //    surviving the expected≥5 cut, and the visited paths carrying essentially all the mass —
+        //    a sampler reaching only part of its own support would otherwise look like a good fit on
+        //    the part it reaches.
+        assert!(counts.len() >= 4, "only {} distinct paths in {N} draws", counts.len());
+        assert!(dof >= 2, "{dof} degrees of freedom after the expected≥5 cut");
+        assert!(mass > 0.95, "the visited paths carry only {mass:.4} of the density's mass");
+        assert!(worst < 1e-9, "sampler-vs-scorer worst |Δ| = {worst:.3e}");
+
+        // p = 0.001 via Wilson-Hilferty; see the sibling in engine/align/triad.rs for why not 0.05.
+        let dd = dof as f64;
+        let t = 2.0 / (9.0 * dd);
+        let crit = dd * (1.0 - t + 3.0902 * t.sqrt()).powi(3);
+        assert!(
+            chi2 < crit,
+            "χ² = {chi2:.2} on {dof} dof exceeds the p=0.001 critical value {crit:.2} — align_nodes \
+             does not draw from the density it reports ({} cells, mass {mass:.4})",
+            counts.len()
+        );
+        println!("align_nodes GOF: χ²={chi2:.2} dof={dof} crit={crit:.2} paths={} mass={mass:.4}", counts.len());
+    }
 }
 
 /// ★★ W12 port of `ts/__tests__/mascot-skyline.test.ts` — the MASCO skyline arm.

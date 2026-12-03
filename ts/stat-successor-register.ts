@@ -143,6 +143,14 @@ export const ASSERT_NOTHING_TODAY: readonly string[] = [
  * it costs a line someone has to write.
  */
 export const WROTE_THE_MISSING_ASSERTION: Readonly<Record<string, string>> = {
+  '_stat_alignnodes_unbalanced.test.ts':
+    'The reference buckets 30 000 draws, computes a chi-squared and a max |returned - recomputed|, ' +
+    'console.logs both, and ends on `expect(true).toBe(true)`.  The port DECIDES the same bar as its ' +
+    'midpoint sibling: chi-squared below the p=0.001 Wilson-Hilferty critical value over cells with ' +
+    'expected >= 5, plus a visited-mass floor of 0.95 so a sampler reaching only part of its own ' +
+    'support cannot look like a good fit on the part it reaches.  MEASURED calibration: across four ' +
+    'seeds chi-squared is 121.4 / 99.9 / 83.3 / 86.0 on 93-94 dof (mean ~ dof, a correct fit), while ' +
+    'a sampler drawing from squared step probabilities gives 13 804 against a critical value of 64.',
   '_stat_samplemidpoint_unbalanced.test.ts':
     'The reference computes chi2, dof and maxRealDiff and then asserts `expect(true).toBe(true)`.  ' +
     'The port DECIDES: chi-squared below the p=0.001 Wilson-Hilferty critical value over cells with ' +
@@ -157,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 2,
+  ported: 3,
   /** …and the ones whose `blockers` field says `nothing`. */
   portableToday: 53,
 } as const;
@@ -172,7 +180,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d heavy lane beside the existing `align_nodes` cases — `rust/src/engine/align/kernels.rs` tests, or a new `rust/tests/stat_align_q_density.rs`. Drives `align_nodes` + `log_align_nodes_prob` over a `delete_branch` (`rust/src/engine/surgery.rs:32`) split of a `parse_tree_and_msa` history. The port must WRITE the chi-2 assertion the TS version never made; `engine-logsub-parity`\'s AlignNodes fwd/rev gates already pin both legs bit-identical, so the only new power here is the distributional one.',
     size: 'XS',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/tests.rs::align_nodes_draws_from_the_density_it_reports,align_nodes_returns_the_density_that_scores_its_own_path',
   },
   {
     suite: '_stat_alignsubtree_always_accept.test.ts',
