@@ -70,6 +70,22 @@ export interface StatSuccessorRow {
   size: 'XS' | 'S' | 'M' | 'L' | 'XL';
   /** What must land first, or `nothing`. */
   blockers: string;
+  /**
+   * ★★ **The W5 BURN-DOWN field** — `'no'`, or `'<rust path>::<fn>[,<fn>][; <path>::<fn>…]'` naming
+   * the cargo tests that carry this suite's assertion.
+   *
+   * ⛔ Added 2026-12-02, and it was MISSING, which is a hole in the register's own stated purpose:
+   * owner decision **D-A** is that ALL 114 of these suites are ported (no "drop it" option), and
+   * **D12 is CHECKED AGAINST THIS FILE** — but with no `ported` field there was nothing to check
+   * progress against, so the register could only ever describe the work, never track it.  Its
+   * sibling `ts/unit-census.ts` has carried the field since W12 began; this closes the asymmetry.
+   *
+   * ⚠ Resolved against the Rust source by `stat-successor-register.test.ts`, which requires each
+   * named fn to be a DEFINITION (`fn <name>(`) and not a mention in a comment — so a row cannot
+   * claim a port that does not exist, and a renamed or deleted port turns the register red rather
+   * than silently overstating progress.
+   */
+  ported: string;
 }
 
 export type StatAssertKind =
@@ -104,6 +120,23 @@ export const ASSERT_NOTHING_TODAY: readonly string[] = [
   '_ultrastat_db_3leaf_Kinf.test.ts',
 ];
 
+/**
+ * ★★ **HAND-WRITTEN counts, re-derived EXACTLY by `stat-successor-register.test.ts`.**
+ *
+ * ⛔ Deliberately NOT computed from the rows at load: a derived constant always agrees with itself,
+ * so a suite reclassified out of the portable set would move the number with no diff and no failure.
+ * These are literals a reviewer reads in the diff — the `ts/unit-census.ts STATED_COUNTS` precedent,
+ * which caught a double-bump on the very day it was written.
+ */
+export const STAT_STATED_COUNTS = {
+  /** Every `_stat_`/`_ultrastat_` suite. */
+  suites: 114,
+  /** …of those, the ones with a Rust home already built. */
+  ported: 0,
+  /** …and the ones whose `blockers` field says `nothing`. */
+  portableToday: 53,
+} as const;
+
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
   {
     suite: '_stat_alignnodes_unbalanced.test.ts',
@@ -114,6 +147,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d heavy lane beside the existing `align_nodes` cases — `rust/src/engine/align/kernels.rs` tests, or a new `rust/tests/stat_align_q_density.rs`. Drives `align_nodes` + `log_align_nodes_prob` over a `delete_branch` (`rust/src/engine/surgery.rs:32`) split of a `parse_tree_and_msa` history. The port must WRITE the chi-2 assertion the TS version never made; `engine-logsub-parity`\'s AlignNodes fwd/rev gates already pin both legs bit-identical, so the only new power here is the distributional one.',
     size: 'XS',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: '_stat_alignsubtree_always_accept.test.ts',
@@ -124,6 +158,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Needs W5-2 AND a proposal/accept SPLIT in Rust. `align_subtree_move` performs the accept internally (`accepted = accept_draw < log_hr && respects_length_cap(...)`, ~`rust/src/engine/align/moves.rs:1400`) and applies it to `&mut History`, so "force logHR = 0" is not expressible against the shipped move — it needs an `always_accept` escape or a separated propose step. (The TS kernel/runner split is what makes this cheap in TS: `AlignSubtree` RETURNS `[proposed, logHR]` and the runner accepts.) Then an `#[ignore]`d `rust/tests/stat_alignsubtree.rs`.',
     size: 'L',
     blockers: 'W5-2 (incl. `parseColumnToken` `boss-dp.ts:345` for the frozen-fixture token bucketing) + a Rust proposal/accept split in `align_subtree_move`',
+    ported: 'no',
   },
   {
     suite: '_stat_alignsubtree_bias_quick_chain.test.ts',
@@ -134,6 +169,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d `rust/tests/stat_alignsubtree.rs`. `align_subtree_move` already does its own accept, which is what this suite wants; the two states come from `parse_tree_and_msa` (`rust/src/io/mod.rs:283`) and the ratio from `engine_likelihood` (`rust/src/engine/target.rs:349`) + `engine_log_indel` (`rust/src/engine/indel.rs:117`). Its per-state key is the FINE local `historyKey` (per-branch pairwise pair list + per-node seqLen), NOT the boss lumping, so it is independent of W5-2. Port must add the bias assertion.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: '_stat_alignsubtree_db_visit_ratio.test.ts',
@@ -144,6 +180,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d `rust/tests/stat_alignsubtree.rs` plus a `visit_ratio_intervals` helper in `rust/src/analysis/trace_diag.rs` — the heavy statistic is ALREADY there: `lugsail_batch_means_variance` at `rust/src/analysis/trace_diag.rs:155`, currently a private `fn` that needs `pub(crate)`. Uses the FINE local `historyKey` lumping, so NOT W5-2.',
     size: 'M',
     blockers: 'nothing (one visibility widening: `lugsail_batch_means_variance` -> `pub(crate)`)',
+    ported: 'no',
   },
   {
     suite: '_stat_alignsubtree_envelope_consistency.test.ts',
@@ -154,6 +191,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Needs W5-2\'s `multiLeafMatchKey` plus `build_msa` (`rust/src/engine/history.rs:328`); then an `#[ignore]`d `rust/tests/stat_envelope_consistency.rs` driving `run_mcmc_native` twice with `band_width` 4 and Infinity and only `w_align_subtree` nonzero. NOTE the port TARGET is the EXPERIMENT SCRIPT, not the jest file — the jest file contains no chain code at all. Only the lumping is TS-side; the comparison is engine-vs-engine, so this is the cheapest of the four boss-lumped suites.',
     size: 'M',
     blockers: 'W5-2 (`multiLeafMatchKey` only — no boss-token parsing needed, the key is built from the MSA)',
+    ported: 'no',
   },
   {
     suite: '_stat_alignsubtree_hr_consistency.test.ts',
@@ -164,6 +202,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'BLOCKED on an engine surface. `align_subtree_move` (`rust/src/engine/align/moves.rs:1227`) returns only `(u8, f64, bool)` and computes then DISCARDS the five components internally; there is no Rust `AlignSubtreeBreakdown` anywhere (grepped). Needs that struct exposed, then an `#[ignore]`d `rust/tests/stat_alignsubtree.rs` driving `simulate_history` (`rust/src/analysis/simulator.rs:294`) for the start states. NOT W5-1: `simulate_history` is already in-crate and callable in-process, so no `evolmoves simulate` subcommand is required.',
     size: 'L',
     blockers: 'needs a Rust `AlignSubtreeBreakdown` exposed from `align_subtree_move` (the five logHR components)',
+    ported: 'no',
   },
   {
     suite: '_stat_alignsubtree_mh_vs_exact.test.ts',
@@ -174,6 +213,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Needs W5-2 plus the boss COLUMN-TOKEN parser; then an `#[ignore]`d `rust/tests/stat_mh_vs_exact.rs` driving `run_mcmc_native` with only `w_align_subtree` nonzero and reading the committed fixture JSON via serde. The reference VALUES need no port (frozen, in-repo, readable from Rust) — the TS-only part is `parseColumnToken` (`boss-dp.ts:345`) + `tokensToMultiLeafPartialOrder` (`:374`) + `multiLeafMatchKey` (`:395`), ~60 lines. Given its stated power this should be an EARLY W5-5 batch.',
     size: 'M',
     blockers: 'W5-2 + `parseColumnToken` (the frozen boss fixtures encode each alignment as a column-TOKEN list; W5-2\'s plan wording names only `multiLeafMatchKey` + the BuildMSA/parseBranch assembly)',
+    ported: 'no',
   },
   {
     suite: '_stat_atomic_alignnodes_gibbs.test.ts',
@@ -184,6 +224,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Needs W5-2 + `parseColumnToken`; then an `#[ignore]`d `rust/tests/stat_alignnodes_gibbs.rs`. Every engine piece is already Rust-side and `state_path_to_pair_align` takes just `&[u8]` (no pair-HMM object needed, unlike TS which constructs a `TKF92JointPairHMM` to call `StatePathToPairAlign`), so this is a harness port plus WRITING the TV assertion the TS version never made.',
     size: 'M',
     blockers: 'W5-2 + `parseColumnToken`',
+    ported: 'no',
   },
   {
     suite: '_stat_bd_db.test.ts',
@@ -194,6 +235,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d `rust/tests/stat_treeprior_db.rs`. Reference already Rust-side: `birth_death_log_density` `rust/src/engine/timetree/densities.rs:362` + `lambda_mu_from_diversification_turnover` `:403`. NOTE the drive shape differs: TS cycles `ops[it % ops.length]` (systematic scan) calling `op.propose` directly, whereas the Rust arms live inside the `run_move` match, so the port drives `EngineState::step` with ONLY the two slide weights nonzero (random scan — same stationary law, DB holds for a random mixture of DB kernels) and reads `EngineState::log_prior_full` (`rust/src/engine/state.rs:1482`). New harness code: Exp/Uniform prior draws off `MersenneTwister` (`rust/src/numerics/rng.rs:29`), weighted mean, binned TV.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: '_stat_bd_sbc.test.ts',
@@ -204,6 +246,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Port the SNIS truth-draw harness (`drawTreePriorTruthSNIS`, `caterpillarTree`, `intervalAgesAsc`, `intervalTreeLen`, `snisResample` — ~150 lines of `tree-prior-sbc.ts`) plus `histogramRanks`/`chiSquaredUniformity` into Rust (a shared `rust/tests/common/` module, or `rust/src/analysis/sbc.rs` alongside `trace_diag.rs`), then an `#[ignore]`d `rust/tests/stat_treeprior_sbc.rs`. The density half is already Rust-side (`birth_death_log_density` `:362`, `root_age_log_prior` `rust/src/engine/timetree/densities.rs:211`). ★ It does NOT need W5-1 — see blockers.',
     size: 'M',
     blockers: 'nothing. ★ Explicitly NOT W5-1, despite being an SBC: both the suite header and `tree-prior-sbc.ts`\'s module header REFUTE a forward-simulator SBC for this family — the crown-conditioned density\'s times-normaliser `Z_times(theta)` is (d,eps)-dependent ("verified numerically"), so a naive `theta0 ~ hyperprior, tree0 ~ forward process` recipe would target the WRONG joint. The port is of the SNIS harness, not of a simulator.',
+    ported: 'no',
   },
   {
     suite: '_stat_bdmm_db.test.ts',
@@ -214,6 +257,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d `rust/tests/stat_treeprior_db.rs`, same `EngineState::step`-with-selected-weights shape as `_stat_bd_db`. Reference already Rust-side: `bdmm_log_density_skyline` `rust/src/engine/timetree/densities.rs:1664` + `bdmm_esystem_skyline` `:1390` + `bdmm_flow_branch` `:1486`. CAVEAT: Rust carries ONLY the skyline form (`grep` finds no `bdmm_log_density`), so the port calls it with single-interval vectors — CLAUDE.md records TS L=1 as Object.is-identical to the constant `bdmmLogDensity`, so that is a reduction, not a re-baseline. Also needs the leaf type map, which TS supplies through `history.leafAnnotations[\'phylogeography.deme\']`. Two describes ⇒ two cases.',
     size: 'M',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: '_stat_bdsir_db.test.ts',
@@ -224,6 +268,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d `rust/tests/stat_treeprior_db.rs`, same shape as `_stat_bd_db`. The ENTIRE reference is already Rust-side: `bdsir_log_density` `rust/src/engine/timetree/densities.rs:1171`, `bdsir_rates` `:1152`, `sir_susceptible_vector` `:1094`, `bdsky_tree_stats` `:1062`, `equidistant_change_times` `:845`. Only the harness is new (Box-Muller, weighted mean, binned TV) and it is shared with the other three tree-prior rows.',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: '_stat_bdsky_db.test.ts',
@@ -234,6 +279,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'an #[ignore]d heavy lane in-crate (rust/src/engine/tests.rs style): `bdsky_log_density` is rust/src/engine/timetree/densities.rs:955, `bdsky_tree_stats` :1062, `equidistant_change_times` :845, `lambda_mu_psi_from_re_delta_s` :826; the Bdsky prior assembly (density + rePrior + Exp(δ) + rootAgePrior) is rust/src/engine/timetree/dispatch.rs:160-172; the three slides are term-op codes 35/36/37 (rust/src/engine/state.rs:4439, all in GUARDED_SLIDE_CODES).',
     size: 'S',
     blockers: 'nothing — but it is the FIRST of its kind, so it must create the shared stat harness (prior-draw helpers: Box-Muller gauss, Exp inverse-CDF; a weighted-marginal-TV helper). Two adaptations: (a) the TS suite scores an EMPTY history (`emptyHistory()`, no seqs, no branchLength) which `EngineState` cannot hold ⇒ use a 1-column fixture with `beta_power = 0` (`temper(0, ll) == 0.0` exactly, rust/src/engine/adapt.rs:300) and every node-time/clock move weight 0 so the tree stays fixed and the constant indel/bl prior terms cancel in the accept ratio; (b) the root-age prior that the Rust arm adds and the TS IS reference omits is a CONSTANT under a fixed tree, so it cancels on both legs.',
+    ported: 'no',
   },
   {
     suite: '_stat_branch_site_omega_db.test.ts',
@@ -244,6 +290,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d lane. Per-class per-column f_h = `branch_site_build_class_params` (rust/src/engine/submodels/site_classes.rs:176, the Route-A branch-masked merge, incl. the error-prone class-2b-background cell pinned at config.rs:1028 `site_class_gridq`) + `column_log_prob_probspace`; the sweep is `branch_site_reassign_sweep` (site_classes.rs:316), the weight Gibbs + ω slides are term-op codes 71/72/73/74 (rust/src/engine/state.rs:3454 and :3474); `build_gy94_rate_matrix` is rust/src/models/codon.rs:170; the whole-history value gate `branch_site_omega_logsub_from_data` (site_classes.rs:263) is `pub` but gives only the SUM, not per-column per-class values.',
     size: 'M',
     blockers: 'Gate A: nothing. Gate B is blocked on the TARGET-INJECTION decision (see notes): it drives the production ω slides against a bilinear INTERPOLANT, and Rust\'s slides are arms of `run_move` that accept against the engine\'s own `cur_ll`/`log_prior_full` with no injection point. Either expose a test-only target seam, or re-point Gate B at the engine\'s real target (which changes the gate\'s question from \'matches the grid\' to \'matches an on-the-fly grid\'), or re-implement the 2-line multiplicative log-slide in the test (vacuity hazard: it then exercises no production code).',
+    ported: 'no',
   },
   {
     suite: '_stat_branch_site_omega_sbc.test.ts',
@@ -254,6 +301,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d heavy lane; the chain side is already expressible (branch-site resident + term-op codes 71-74 at nonzero weight, every core move weight 0 — the `native-cli-zero-move-weight` precedent), `sample_dirichlet` is rust/src/kernels/block_gibbs.rs:85.',
     size: 'L',
     blockers: 'TWO new pieces, neither covered by W5-1. (1) An SBC RANK HARNESS: `histogramRanks` (ts/experiments/sbc.ts:797) and `chiSquaredUniformity` (:813) have NO Rust twin (grep for `chi_squared_uniformity`/`histogram_ranks` in rust/src returns nothing). (2) A FIXED-ALIGNMENT SUBSTITUTION-ONLY forward column simulator with per-site class dispatch over branch-masked generators. ⛔ `rust/src/analysis/simulator.rs`\'s `simulate_history` (:294) / `simulate_history_capped` (:383) — i.e. W5-1\'s subject — is the TKF92 JOINT simulator (samples a root LENGTH from the equilibrium length distribution, then indel paths per branch), so it cannot produce the gapless L=24-column per-class codon fixture this SBC needs. W5-1 does NOT unblock this row.',
+    ported: 'no',
   },
   {
     suite: '_stat_calibration_recovery.test.ts',
@@ -264,6 +312,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d lane driving `EngineState::step()` with `beta_power = 0` and only the dated node-time move weights nonzero, reading the root age off `mode2.node_times` each iteration. Both reference densities are ALREADY Rust: `calibration_log_density` rust/src/engine/timetree/state.rs:279, `coalescent_root_age_marginal_log_density` :356 (and the non-root `coalescent_monophyletic_clade_age_marginal_log_density` :411); the correction toggle is the per-spec `hd_correction` flag consumed at rust/src/engine/timetree/dispatch.rs:942-971, so BOTH arms of the test are expressible today.',
     size: 'S',
     blockers: 'nothing. One adaptation: the TS suite reads `current.branchLength.get(bkCR)` through an `onIterStart` callback; the Rust lane reads `self.mode2.node_times` directly between `step()` calls (no hook needed).',
+    ported: 'no',
   },
   {
     suite: '_stat_cat_db.test.ts',
@@ -274,6 +323,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d lane: `cat_reassign_sweep` rust/src/engine/submodels/cat.rs:506, `cat_log_sub_h` :54, `cat_log_prior` :305, `crp_log_density` :39, the F81/Poisson generator `build_cat_class_q(pi, None, normalize)` :19 (`rho: None ⇒ F81/Poisson`, config.rs:1189), `CatResident` carries `aux_classes`/`profile_kappa`/`a_pi` (config.rs:1197-1199), profileSlide is term-op code 80; `sample_dirichlet` for the G_0 draws is block_gibbs.rs:85.',
     size: 'M',
     blockers: 'nothing. One semantic note: the TS suite hand-rolls the accept with the substitution OVERRIDE only (`override(history, {}, extra)` + `term.logProb`), whereas the Rust arms accept against the engine\'s full `cur_ll`; on this FIXED-alignment FIXED-tree fixture the extra `log_indel` term is constant and cancels, so the Rust chain targets the same conditional. The deterministic reassign→profile CYCLE is not expressible (see notes).',
+    ported: 'no',
   },
   {
     suite: '_stat_cluster_moves.test.ts',
@@ -284,6 +334,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d lane; the shell-out disappears entirely (no `npx tsx` child, which is a net simplification). `crp_log_density` rust/src/engine/submodels/cat.rs:39, `log_gamma_pdf` in rust/src/kernels/block_gibbs.rs, `tkfdp_block_sizes` tkfdp.rs:741, the cluster-aware substitution LL is `tkfdp_sub_logl` tkfdp.rs:364 (plus the `pub` whole-value entry `tkfdp_sub_logl_from_data` :626), `tkfdp_log_prior` :440 carries the Potts N(0,σ) prior, `potts_to_slot`/`tkfdp_slot_to_potts` :332/:342, `tkfdp_potts_sigma` :714; the two moves are term-op codes 110 (pottsSlide) / 111 (alphaZSlice, slice sampler at rust/src/engine/state.rs:5314 using `slice_sample` cat.rs:289).',
     size: 'M',
     blockers: 'nothing blocking, but the Potts gate\'s REFERENCE chain (the 3-entry Gaussian RW) must be hand-written over `tkfdp_sub_logl` + the Potts prior — trivial arithmetic, no TS port. ★ QUOTE ITS HEADER, it saves a wrong decision: a brute-force grid is the UNRELIABLE reference here — "the cap-2 likelihood depends on H only through DIFFERENCES of entries … the per-entry posterior has a flat, prior-controlled ridge along (1,1,1). A uniform 3-D Riemann grid mis-integrates that ridge: its per-entry mean is resolution-unstable (−0.33 at G=31 vs ~0 at G=41) while two independent MCMC samplers agree to ~0.01." Do not \'improve\' this gate into a grid.',
+    ported: 'no',
   },
   {
     suite: '_stat_cmixture_db.test.ts',
@@ -294,6 +345,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d lane: the target\'s substitution LL is `holmes_rubin_mixture_estep` rust/src/kernels/holmes_rubin.rs:651 (the production mixture LL `cmixture_log_sub_h` is rust/src/engine/submodels/cmixture.rs:45, prior `cmixture_log_prior` :64, and `cmixture_logsub_from_data` :79 is `pub`); `class_weight` :34; the three moves are term-op codes 85/86/87 (rust/src/engine/state.rs:3836 onward); `sample_dirichlet`/`log_dirichlet_density` block_gibbs.rs:85/:93 give the reference proposals\' densities.',
     size: 'M',
     blockers: 'the three REFERENCE chains need a substitute-target drive, which is fine in-crate (they are hand-written proposals over `cmixture_logsub_from_data`/`cmixture_log_prior` and touch no production move); the PRODUCTION side is unblocked. ★ TWO load-bearing details that must port or the gate silently changes meaning: (1) the mixProfile statistic is canonicalised by LABEL (the class with larger π[0] first) because the two label-permuted modes are near-degenerate at w=[0.45,0.55] — a raw per-class mean is NOT a DB statistic; (2) `normalize:false` is required so each class Q_c = ρ·π_c reproduces the fixture\'s generating matrices exactly.',
+    ported: 'no',
   },
   {
     suite: '_stat_codon_site_omega_db.test.ts',
@@ -304,6 +356,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d lane: `site_omega_reassign_sweep` rust/src/engine/submodels/site_classes.rs:411 (two-phase rng order), `SiteOmegaResident::log_sub` site_classes.rs:659 with its `grid_omegas`/`weights`/`delta` fields (config.rs:644-656), weight Gibbs = term-op code 66 and reassign = 65 (rust/src/engine/state.rs:3287), `build_gy94_rate_matrix` rust/src/models/codon.rs:170, `column_log_prob_probspace` for the per-cell f_h.',
     size: 'S',
     blockers: 'nothing — this is the cheapest row in the batch and the right first W5-5 increment for the per-column-mixture family. ★ Its header\'s claim is TRUE and worth quoting: "Because the ω-grid is FIXED and finite, the exact 2-column posterior over the class pair (z_0,z_1) is CLOSED FORM (no Monte-Carlo reference, stronger than CAT\'s)" — i.e. unlike its sibling `_stat_cat_db` it needs no base-measure MC integral at all.',
+    ported: 'no',
   },
   {
     suite: '_stat_column_crp_gibbs_invariance.test.ts',
@@ -314,6 +367,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d lane driving `tkfdp_reassign_sweep` (rust/src/engine/submodels/tkfdp.rs:513, term-op code 109 at rust/src/engine/state.rs:5277) against the enumerated posterior, scored with `tkfdp_sub_logl` (tkfdp.rs:364) + `crp_log_density` (cat.rs:39) + `tkfdp_block_sizes` (:741) + `tkfdp_block_cluster_id` (:498).',
     size: 'M',
     blockers: 'port the cap-2 PARTITION ENUMERATOR and its key/summary trio from ts/cluster/cap2-crp.ts — `enumerateCap2Partitions` (:237), `partitionSummary` (:32), `cap2Key` (:258), and `crpCap2LogDensity` (:41) if the cap-2 form differs from Rust\'s `crp_log_density(block_sizes, α)`. ✔ MEASURED: grep for `enumerate_cap2_partitions`/`partition_summary`/`cap2_key` across rust/src returns NOTHING, so this is the one row in my batch whose REFERENCE is genuinely TS-only code that must be written in Rust. The enumerator is small (26 partitions at M=5) but it is the reference\'s whole backbone.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_batch_reattach.test.ts',
@@ -324,6 +378,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d lane (`batch_reattach_move` is `pub(crate)`, rust/src/engine/topology/moves.rs:415, MT=116); `external_carried`/`n_candidates`/`reach`/`realign`/`beta` and the Exp bl prior (`bl_prior_rate` in `MoveCtx`) all map 1:1; `build_msa` + `parse_branch` exist for the lumping.',
     size: 'L',
     blockers: 'TWO. (1) **W5-2** — the state lumping (`multiLeafMatchKey` + the `BuildMSA`/`parseBranch` key assembly) has no Rust twin (grep for `multi_leaf_match_key`/`topology_key`/`alignment_key` in rust/src returns nothing). (2) ⛔ **An INHERITED-PENDANT arm for the Rust BMTR, which does not exist.** Gates 1, 2 and 4 pass `pendant:\'inherited\'`, which in TS means no draw and q=0 (ts/mcmc-runner.ts:2903-2905); Rust\'s `batch_reattach_move` takes only `pendant_sigma: f64` and ALWAYS draws `log_normal_multiplier_sample` + scores `log_normal_multiplier_log_density` (moves.rs:531-533, same as `reattach_mtm_move` :291-293), so σ=0 would give `ln 0` in the density. Only Gate 3 (`pendant:{sigma:1.0}`) is expressible today. (`prune_graft_move`/NNI/SPRA/slideNode DO have the inherited arm — moves.rs:50-59, :1041 — so the pattern to copy exists.)',
+    ported: 'no',
   },
   {
     suite: '_stat_db_batch_reattach_dated.test.ts',
@@ -334,6 +389,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs DATED BMTR first — there is no Rust subject to test. The nearest existing Rust pieces are `batch_reattach_move` (Mode-1 only, rust/src/engine/topology/moves.rs:415) and the dated single-target movers `dated_wrapper` (:622) + timeValidSlide/-Mtm (MT 55/54, :661), which is exactly the material a dated BMTR would compose.',
     size: 'XL',
     blockers: '⛔ **THE SUBJECT IS AN OPEN, NAMED DEFERRAL — this is the one row in my batch with NO Rust subject at all.** rust/src/engine/topology/moves.rs:410 states it in the source: "Phase-1: Mode-1 sampled-pendant only (dated BMTR + deferred-pendant RB + usePeelBatch forEdge sweep are DEFERRED-BY-NAME; doc/plans/rust-port-bmtr-port-spec.md Part 4)". So this suite blocks on (a) porting dated BMTR (that spec\'s Part 4), (b) the inherited-pendant arm (both gates use `pendant:\'inherited\'` — see the sibling row), and (c) a Rust flux lumping, though NOT W5-2\'s `multiLeafMatchKey` specifically, since this suite\'s lumping is self-contained inline code.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_bdmm_skyline.test.ts',
@@ -344,6 +400,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d heavy lane: `bdmm_log_density_skyline` is rust/src/engine/timetree/densities.rs:1664 and ALREADY takes the per-interval `mig_offdiag_sky: Option<&[Vec<f64>]>` argument gate 2 needs; the Bdmm prior assembly is rust/src/engine/timetree/dispatch.rs:343-374; `Mode2State` carries `bdmm_skyline_delta`/`_s`/`_mig` + `bdmm_change_times` + `bdmm_leaf_types` (read at rust/src/engine/state.rs:1198-1199, 372); the four slides are term-op codes 49/50/51/52 (52 = the unguarded `PositiveVectorSlide` for migration, which adapts ALWAYS unlike 49-51).',
     size: 'M',
     blockers: 'nothing — same shape and same two adaptations as `_stat_bdsky_db` (β=0 1-column fixture because the TS suite scores an EMPTY history; a shared prior-draw + weighted-TV harness). The cost here is RUNTIME, not port effort: gate 2 is 1.6M iterations × an RK4 ODE solve, and it is already env-tunable (`BDMM_SKYLINE_DB_ITERS`/`BDMM_SKYD_DB_ITERS`/`..._IS_N`), so the Rust lane should keep an equivalent knob rather than hardcode the full budget.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_branch_site_omega_moving.test.ts',
@@ -354,6 +411,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'cargo heavy lane (#[ignore]d, 200k iters) in rust/src/engine/align/moves.rs tests or a new rust/tests/stat_branch_site.rs: the engine already has every piece — branch_site_column_changing_repair, branch_site_omega_log_sub_h, engine_log_indel, numerics::gamma::log_gamma (rust/src/numerics/gamma.rs:11) for the Dirichlet-multinomial. The synthetic H2<->H3 column toggle + the DirMult reference are the new code.',
     size: 'M',
     blockers: 'nothing — portable today. ⚠ Candidate UPGRADE (unmeasured): the TS suite uses a SYNTHETIC toggle only because of a TS-side codon realign crash ([[codon-alignment-rewind-bug]], AlignSubtreeRewindSplits/rewindIterDeg); the native `--branch-site-omega-moving` IS wired with the REAL alignBranch+alignNode (bin/evolmoves/commands/mcmc.rs:2243-2247), so the Rust successor may be able to drive the real kernel and be strictly stronger. Verify before relying on it.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_cat_informed_profile.test.ts',
@@ -364,6 +422,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'cargo test (likely #[ignore]d; 150k iters) next to the arm in rust/src/engine/state.rs or in engine/submodels/cat.rs tests. Both reference primitives are already Rust: the CAT-Poisson F81 class generator (submodels/cat.rs:15, documented bit-identical to TS buildF81PoissonQ) and the column peel (build_felsenstein_params_spec / peel_columns_sum). The lattice loop is ~30 lines.',
     size: 'S',
     blockers: 'nothing — the move AND its reference are both already Rust-side.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_cat_moving_align.test.ts',
@@ -374,6 +433,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'cargo #[ignore]d heavy lane; the IS ESTIMATOR itself must be ported (it is the only TS-only construction here). Its primitives already exist in Rust: sample_dirichlet / log_dirichlet_density (rust/src/kernels/block_gibbs.rs:85/:93), crp_log_density (rust/src/engine/submodels/cat.rs:39), log_sum_exp, and the F81 peel. ⛔ The port must reproduce the DEFENSIVE MIXTURE, not a plain π~Dir(a_π) average — doc/findings/cat-moving-align-oracle-blocksum-is-2026-07-10.md records that the plain form is severely downward-biased in log-space for peaked blocks and inflated TV to ≈0.63 against a chain that was in fact DB-correct.',
     size: 'M',
     blockers: 'nothing — the engine side and every IS primitive are already Rust; the work is the ~40-line estimator plus the state key (buildClusterContext colHash ⊕ class partition, whose core column_coords_key is already Rust at engine/coord_keys.rs:70).',
+    ported: 'no',
   },
   {
     suite: '_stat_db_cat_topology.test.ts',
@@ -384,6 +444,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs the tkfdpTopology MOVE ported to the Rust engine first (a W6.B PORT row under D-C: it is a by-name refusal today, not a capability the native has) AND the joint-key lumping ported. Once both land: a cargo #[ignore]d heavy lane driving run_mcmc_native in-process. The lumping\'s column half is cheap (engine/coord_keys.rs:70 column_coords_key already exists); the bipartition half needs canonicalize_tree/directed_topology, also present.',
     size: 'L',
     blockers: '(1) the tkfdpTopology engine port — natively refused at commands/mcmc.rs:916; (2) the joint-key lumping — ⚠ NOT the lumping W5-2 names (W5-2 says multiLeafMatchKey + BuildMSA/parseBranch; this is the CAT colHash ⊕ class-partition key, a second one).',
+    ported: 'no',
   },
   {
     suite: '_stat_db_deferred_reattach.test.ts',
@@ -394,6 +455,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs the deferred-pendant weight ported (doc/plans/rust-port-bmtr-port-spec.md Part 4, the refusal message\'s own pointer) + W5-2 for the lumping; then a cargo #[ignore]d heavy lane. Rust already has the BMTR scaffolding (batch_reattach_move) and the pendant-marginal Forward (align/kernels.rs), so the port is the Rao-Blackwellised weight + winner-pendant Gibbs, not the whole move.',
     size: 'L',
     blockers: '(1) the deferred-pendant BMTR engine port — natively refused at commands/mcmc.rs:913; (2) W5-2 (multiLeafMatchKey has NO Rust peer — grep for multi_leaf_match_key over rust/src/ returns nothing).',
+    ported: 'no',
   },
   {
     suite: '_stat_db_dynfield_column_changing.test.ts',
@@ -404,6 +466,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield (`--sample-dynfield` and its 26-flag `--dynfield-*` / `--weight-dynfield-*` family) is OMITTED FROM THE PORT BY PRE-EXISTING OWNER DIRECTIVE — rust-endgame.md §0 "Stays" table (line 104), reaffirmed as the ONE standing exception to D-C at line 42 and to W5-5\'s no-write-off rule at line 780, and recorded as the DEFAULT disposition for this population at W12-5 (line 1519: "record it once, not per suite"). This is the only admissible empty cell in the batch.',
     size: 'XS',
     blockers: 'nothing — the row is the deliverable, not a port.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_electric_monk_topology.test.ts',
@@ -414,6 +477,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'cargo #[ignore]d heavy lane driving run_mcmc_native in-process with gaps_as_missing + IndelFactor::ConstantZero + w_nni only; the bipartition lumping is pure tree code and Rust already has canonical_root / directed_topology / canonicalize_tree (engine/coord_keys.rs:20).',
     size: 'S',
     blockers: 'nothing — ★ this is the ONE suite in the batch portable TODAY with no prerequisite at all: no multiLeafMatchKey, no unported move, no TS-side reference computation. A good first cell for W5-5\'s flux family.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_engine_reattach.test.ts',
@@ -424,6 +488,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs W5-2 — this is the plan\'s own named instrument (rust-endgame.md:765-771, "T4.1\'s one \'already shipped\' instrument is TS-kernel-hosted"). The engine side is already Rust for BOTH lanes; once the lumping is Rust-side the spawn+parse+Stockholm round-trip collapses into an in-process cargo test (and W5-4b\'s throughput re-proof reuses the identical harness).',
     size: 'S',
     blockers: 'W5-2 (the state lumping). Nothing else — no reference computation to port.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_epiinf.test.ts',
@@ -434,6 +499,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'cargo test (likely #[ignore]d; 240k MCMC iters + 300k IS draws) beside epiinf_log_density in rust/src/engine/timetree/densities.rs. The density is dual-implemented already; the IS harness is ~25 lines of prior draws + weights and Rust has MersenneTwister plus the same Box-Muller used by the engine\'s slides.',
     size: 'S',
     blockers: 'nothing — portable today; the reference\'s only non-trivial component is already Rust.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_fbd_sa.test.ts',
@@ -444,6 +510,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'cargo #[ignore]d heavy lane in rust/src/engine/timetree/densities.rs tests. ⛔ MUST be driven IN-PROCESS: the native CLI REFUSES `--weight-fbd-sa > 0` under `--fbd` (bin/evolmoves/commands/mcmc.rs:283, mirroring TS fbdSampledAncestorUnsupportedReason), so no CLI-spawn successor exists. The backend pin translates to pinning ExecMode::Audit via ExecModeGuard so both modes share one peel.',
     size: 'M',
     blockers: 'nothing — both the toggle and the SA density are already Rust. Two cells plus a quadrature; cell 2 additionally needs the degree-2 observed-internal likelihood path exercised, which the engine supports.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_finiteK_permove.test.ts',
@@ -454,6 +521,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs W5-2; then a cargo #[ignore]d heavy lane with the same 8 cells. The engine side is complete — every one of the four moves already honours band_width and the native binary already exposes --band-width, so no engine work at all.',
     size: 'M',
     blockers: 'W5-2 (multiLeafMatchKey). Nothing else.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_isolation_no_brlen.test.ts',
@@ -464,6 +532,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs W5-2; then a cargo #[ignore]d heavy lane. ⚠ The port should ADD the assertion the TS suite never had (maxDev < 0.5, the house flux threshold its siblings all use) — transcribing it faithfully yields a cargo test that cannot fail, which is the T-3 hazard reproduced inside the replacement tier.',
     size: 'S',
     blockers: 'W5-2 (multiLeafMatchKey). Note the port is also a decision, not just a transcription: whether to keep it as a (now-asserting) flux cell or fold it into the general mixed-move flux family — its original premise ("if THIS test\'s DB is clean but mixed is broken, the issue is in TreeScaling/BranchSliding") refers to a condition that is resolved.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_masco_skyline.test.ts',
@@ -474,6 +543,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An ORDINARY cargo test (not a heavy lane — no likelihood is in the loop, so 60k iterations of 4-entry arithmetic is milliseconds in Rust), next to the Mode-2 code in `rust/src/engine/timetree/`. But it must drive the PRODUCTION arm 57, which is a `match` arm, not a callable fn ⇒ needs a propose-only seam factored out of state.rs:5022 (`fn mascot_positive_vector_slide(&mut Vec<f64>, sigma, rng) -> (idx, logHR)`), else the gate tests a hand-written replica. Fallback if the seam is refused: freeze the Ne marginal as a W3 golden cell.',
     size: 'S',
     blockers: 'An operator-level propose seam for arm 57. ⛔ This is the ONE suite in the batch where re-pointing the gate at the ENGINE\'s own target is NOT an escape: `mode2_log_prior`\'s Ne hyperprior is `ln(rate) − rate/Ne − 2·ln Ne` (rust/src/engine/timetree/dispatch.rs:387) = InverseGamma(1, rate), whose MEAN IS INFINITE, and the Mode-2 prior always adds `masco_log_density(tree,…)` (dispatch.rs:409) on top, so no analytic marginal survives. Seam, replica, or frozen golden — there is no fourth option.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_minimal_envelope.test.ts',
@@ -484,6 +554,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d cargo heavy lane built on W5-2\'s lumping helper. ★ The non-vacuity `it` (lines 142-163) ports TODAY as an ordinary cargo test with no blocker — `propose_attachment_point` (topology/attach.rs:135) + `cross_topology_persistent_pin_columns` are both Rust. ⛔ Deliverables 5 and 6 (lines 219-256) have NO Rust home as written — see blockers.',
     size: 'M',
     blockers: 'W5-2 (the (topology, alignment) flux lumping + the maxZ/maxDev reduction — `grep -rn \'flux|maxZ|detailed_balance\' rust/src rust/tests` returns ZERO, so no Rust flux harness exists). PLUS an attach-policy gap: Deliverables 5/6 pass `attach: {reach: Infinity, decay: 0.5}` (a `DistanceWeightConfig`) at K=4 + σ-pendant + minimal-env, and Rust\'s distance-weighted attach is wired ONLY into `slide_node_move`, which is hard-wired to K=1/inherited-pendant and threads neither minimal-env flag (moves.rs:1182-1186), while `reattach_mtm_move` supports only uniform or `attach_likelihood`. Resolve by re-pointing those two cells to `attach: \'likelihood\'` — which is what their own comments already claim they use.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_mixed_labeled_brlen.test.ts',
@@ -494,6 +565,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A NEW `#[ignore]`d cargo heavy lane on W5-2\'s lumping, plus a bipartition-keyed branch-length-bin key (small: Rust already has `bipartitions_leaf_id`, state.rs:14). The port is the moment to DECIDE the threshold this file has never had — otherwise the successor is a 100k-iteration Rust test that cannot fail.',
     size: 'M',
     blockers: 'W5-2. (The engine side needs nothing new: every move, weight, prior and cap in the config has a Rust field.)',
+    ported: 'no',
   },
   {
     suite: '_stat_db_mixed_labeled_long.test.ts',
@@ -504,6 +576,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d cargo heavy lane on W5-2\'s lumping, plus a RESUME-capable driver: the native binary already has `--checkpoint`/`--resume` (bit-identical straight==resume is gated), but there is no cargo-test equivalent of `runOrResumeMCMC`, which this file depends on to survive a kill/restart mid-run.',
     size: 'M',
     blockers: 'W5-2, plus a resumable heavy-lane driver (a cargo-side `runOrResumeMCMC` analogue, or re-expressing the lane as a `native-cli`-style invocation of the binary\'s own `--checkpoint`/`--resume`).',
+    ported: 'no',
   },
   {
     suite: '_stat_db_mixed_moves.test.ts',
@@ -514,6 +587,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d cargo heavy lane on W5-2\'s lumping. This is the cheapest of the three `mixed_*` rows and should land FIRST — it is the one that carries a threshold, so it is the one that validates the shared lumping helper.',
     size: 'S',
     blockers: 'W5-2.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_monophyly_constrained.test.ts',
@@ -524,6 +598,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d cargo heavy lane driving the Mode-2 dated topology move (MT 54 timeValidSlideMtm at K=4, reach ∞) with `Mode2State.monophyly_clades` populated and the Ne-Gibbs weight at 0 (the fixed-Ne coalescent the suite uses), on W5-2\'s lumping. The non-vacuity control is the same lane with `monophyly_clades` empty — which the Rust code already documents as the inert case (moves.rs:698).',
     size: 'M',
     blockers: 'W5-2. The monophyly machinery itself needs nothing — it is fully Rust-side and was gated non-vacuously by §29 Inc 17.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_mutsel.test.ts',
@@ -534,6 +609,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An ordinary cargo test, same (a)/(b) route choice as `_stat_db_mutsel_codon`: (a) keep the interpolant behind an arm-63 propose seam, or (b) quadrature the exact posterior and drive the production arm (sound because the indel factor is fitness-independent — the suite says so itself). Route (b) preferred.',
     size: 'M',
     blockers: 'Nothing on route (b). Route (a) needs the arm-63 propose seam. ⚠ Costing note I could not measure: under (b) each iteration rebuilds a 61×61 eigendecomposition (π depends on fitness), so 40k iterations may push this into an `#[ignore]`d lane — unverified, since I was not permitted to build.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_mutsel_codon.test.ts',
@@ -544,6 +620,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An ordinary cargo test. ★ Two routes, and the choice is substantive. (a) Keep the interpolant ⇒ needs a propose-only seam for arm 63 (today proposal + `engine_likelihood` + accept are one block). (b) DROP the interpolant and quadrature the EXACT posterior, driving the production arm — sound precisely because of the suite\'s own header argument that the indel factor is fitness-independent and cancels from every acceptance ratio, so the engine\'s extra terms are constant in the sampled coordinate. Route (b) is strictly stronger (it tests the production target, not a 9×9 interpolant of it) and needs no engine change.',
     size: 'S',
     blockers: 'Nothing on route (b) — `build_mutsel_rate_matrix_codon` (models/codon.rs:303) and `engine_log_sub` (rust/src/engine/likelihood.rs:73) both exist, and Rust\'s `parse_tree_and_msa` tokenises fixed-width codon rows (rust/src/io/mod.rs:321). Route (a) needs the arm-63 propose seam. Either way the tolerances (`0.15·sd + 0.05` etc.) must be re-derived under (b), since "exact at any grid resolution" stops holding.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_mutsel_sites.test.ts',
@@ -554,6 +631,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'TWO cargo tests. ★ Part 1 ports TODAY with NO seam and no interpolant decision — it is the ONLY slide-free row in this batch: both ops are kind:\'gibbs\' (always-accept) and both already exist as standalone Rust fns (`mutsel_sites_reassign_sweep`, `sample_dirichlet`), and the per-(column, profile) `f_h(k)` comes straight from `column_log_prob_probspace` (rust/src/kernels/felsenstein_probspace.rs:252) + `build_mutsel_rate_matrix` (models/codon.rs:391). Part 2 inherits the route (a)/(b) choice from `_stat_db_mutsel`.',
     size: 'L',
     blockers: 'Nothing for Part 1. Part 2: as `_stat_db_mutsel` — route (b) needs nothing, route (a) needs the arm-77 propose seam. Sizing is L because the file is two gates with two DIFFERENT references, not one gate twice.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_nni.test.ts',
@@ -564,6 +642,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d cargo heavy lane on W5-2\'s lumping, two cells (realign off / on) over `nni_move_impl`. The topology-only key needs no new code at all — Rust\'s `bipartitions_leaf_id` (state.rs:14) IS it; only the NNIA cell needs the multi-leaf alignment half. Rust accepts the trifurcating fixture (`reject_multifurcating`, rust/src/io/mod.rs:36, refuses only degree > 3).',
     size: 'S',
     blockers: 'W5-2 (and only its alignment half, for the NNIA cell).',
+    ported: 'no',
   },
   {
     suite: '_stat_db_partition_rate.test.ts',
@@ -574,6 +653,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An ordinary cargo test. Both halves of the reference are already Rust (`partition_log_sub_h`, `block_gibbs::log_dirichlet_density`); the quadrature + bisection quantile is ~60 lines of arithmetic. Route (b) is sound here too and for a non-obvious reason worth recording: `partition_log_sub_h` scales a History CLONE\'s branch lengths by r_k, so the REAL history\'s lengths never move ⇒ the indel factor and the bl prior are both q-independent and cancel, exactly as the suite\'s header asserts.',
     size: 'M',
     blockers: 'Nothing on route (b). Route (a) (keeping the piecewise-linear interpolant) needs the arm-82 propose seam.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_partition_unlinked.test.ts',
@@ -584,6 +664,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An ordinary cargo test, and the EASIEST row in the batch: portable TODAY with no seam and no interpolant decision, because the suite already targets the exact likelihood the production arm computes. Drive arms 83/84 with `w_freq`/`w_exch` > 0 and `w_rate` = 0, read `rs.freqs`/`rs.exch` per iteration; the engine\'s extra terms (indel, bl prior, the q-Dirichlet) are all constant in the sampled coordinate, so the partition-only grid stays the right reference.',
     size: 'M',
     blockers: 'Nothing. ⚠ Unmeasured: Part 2 runs 30k iterations each recomputing `partitionedUnlinkedLogSub` over 8 columns with per-category GTR rebuilds, so it may want an `#[ignore]`d lane — I could not benchmark.',
+    ported: 'no',
   },
   {
     suite: '_stat_db_pga_mtm_wz.test.ts',
@@ -594,6 +675,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '`#[ignore]`d heavy lane, IN-LIB (`rust/src/engine/topology/` `#[cfg(test)]` — the fns are `pub(crate)`), driving `prune_graft_align_forward` + `reattach_weight`. ★ Every w_z quantity the TS test hand-reconstructed is ALREADY a named field of Rust\'s `PgaBreakdown` (regraft.rs:91-109: `log_prob_align_fwd/rev`, `src_lift_sum`, `dest_lift_sum`, `log_prob_mid_fwd/rev`, `len_ln`, `len_ik`, `log_lh_prime/history`), and `pub fn engine_prune_graft_align_forward` (:711) + `pga_breakdown_json` (:619) expose them as JSON for an out-of-crate driver ⇒ no hand-copy of the forward is needed on the Rust side',
     size: 'M',
     blockers: 'W5-2 (the bipartition-topology + `multiLeafMatchKey` lumping). Nothing else — the subject and the control kernel are both already Rust',
+    ported: 'no',
   },
   {
     suite: '_stat_db_prunegraft.test.ts',
@@ -604,6 +686,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '`#[ignore]`d heavy lane over `prune_graft_forward` in-lib, or CLI `mcmc --weight-spr <w>` (all other weights 0) + `--sample-histories`. The `pub fn engine_prune_graft_forward` (regraft.rs:696) export is an alternative out-of-crate driver',
     size: 'S',
     blockers: 'W5-2',
+    ported: 'no',
   },
   {
     suite: '_stat_db_prunegraftalign.test.ts',
@@ -614,6 +697,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '`#[ignore]`d heavy lane: either in-lib over `prune_graft_align_forward`, or CLI-level `mcmc --weight-spra <w>` with every other weight 0 + `--sample-histories`, i.e. the shape `_stat_db_engine_reattach.test.ts:31-38` already proves. Driving the production `prune_graft_align_move` (uniform attach, Jacobian inside `reattach_weight`) rather than the bespoke picker is acceptable and stronger — W5-5\'s acceptance is the VERDICT, not the bytes',
     size: 'M',
     blockers: 'W5-2',
+    ported: 'no',
   },
   {
     suite: '_stat_db_realign_only_when_necessary.test.ts',
@@ -624,6 +708,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'SPLIT. Test 1 is a PLAIN cargo test today — all three fns are Rust-side (`neighbours_of` attach.rs:35, `enumerate_attachment_candidates` attach.rs:111, `all_matches_persistent` moves.rs:983); ⚠ Rust\'s `enumerate_attachment_candidates` takes 4 args with no `nniOnly` flag (NNI lives in `enumerate_nni_moves`), so the TS `false` arm maps directly. Test 2 is an `#[ignore]`d heavy lane over `nni_move_impl` with `realign_only_when_necessary = true`',
     size: 'S',
     blockers: 'nothing for test 1 (portable today); W5-2 for test 2',
+    ported: 'no',
   },
   {
     suite: '_stat_db_reattach_mtm.test.ts',
@@ -634,6 +719,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '`#[ignore]`d heavy lane, in-lib, but as THREE cargo cases not one (reattach / prune-graft / slide-node), or CLI-level `--weight-spra-pendant-mtm` / `--weight-spr` / `--weight-slide-node-align` each in isolation + `--sample-histories`. ⛔ Gate 5 must NOT be ported in its flux form — it is permanently `it.skip`\'d with a MEASURED vacuity reason and its successor is named in prose: marginal recovery of the pendant-length distribution vs an independent grid/IS reference',
     size: 'M',
     blockers: 'W5-2 for the four live gates (plus the `branchLengthKey` bipartition→binned-length variant if Gate 5\'s successor is ever built); Gate 5 additionally needs that named-but-unbuilt marginal-recovery instrument',
+    ported: 'no',
   },
   {
     suite: '_stat_db_report.test.ts',
@@ -644,6 +730,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'an `#[ignore]`d Rust reporter (or a `golden`-style diagnostic subcommand) over `mcmc --weight-align <w>` + `--sample-histories`, recomputing logπ in-crate with `engine_likelihood` (engine/target.rs:349) + `engine_prior` (:370) — both `pub(crate)` ⇒ in-lib. ⚠ Rust has NO `onProposal`/breakdown hook (`grep -rn on_proposal rust/src` returns one comment at engine/run.rs:1214), so the two-endpoint-logπ-per-proposal shape must be rebuilt from the sampled-history stream, not ported',
     size: 'S',
     blockers: 'nothing numeric — it asserts nothing numeric. It does NOT need W5-2: its `fullHistoryKey` is a FULL state key (pairwise pairs ‖ seqs ‖ lens), not a lumping',
+    ported: 'no',
   },
   {
     suite: '_stat_db_serial_coalescent.test.ts',
@@ -654,6 +741,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'a PLAIN in-lib `#[cfg(test)]` cargo test (sub-second in Rust) once the dated proposals are callable. ⚠ The real cost: axes 19-24 are ONE inline `match` arm inside `EngineState::run_move` that ALWAYS computes `newLL` via `engine_likelihood`, which a prior-only gate cannot supply ⇒ needs the proposal half (`m2_new` + `op_log_hr`) extracted as a pure fn, with a byte-neutrality proof because the extraction sits on the hot path\'s rng order',
     size: 'M',
     blockers: 'extraction of the dated term-op proposals (engine/state.rs:4833-4939, axes 19/20/21). NOT W5-2 — there is no lumping here, and the reference is already Rust-side',
+    ported: 'no',
   },
   {
     suite: '_stat_db_sharedtree_topology.test.ts',
@@ -664,6 +752,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs the MULTI-FAMILY SUBSYSTEM first — nothing of it exists in Rust. `grep -rl "shared_tree|sharedtree|multifamily|SharedTopology" rust/src` hits only `bin/evolmoves/args.rs` and `bin/evolmoves/commands/mcmc.rs`, and those are the DIE sites: mcmc.rs:111/114/117 refuse `--families`/`--family-workers`/`--shared-tree` and :161 refuses `--shared-topology-moves/-beta/-mtm`, all "deferred-by-name". So: port `ts/multifamily-sharedtree.ts` + `ts/multifamily-mcmc.ts` (the W6.B `--families` row), then an `#[ignore]`d heavy lane',
     size: 'XL',
     blockers: 'the W6.B `--families` / shared-tree capability port (the largest named W6.B family, 0% ported); then a `quartetKey` lumping, which W5-2\'s wording does not cover',
+    ported: 'no',
   },
   {
     suite: '_stat_db_slidenode.test.ts',
@@ -674,6 +763,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '`#[ignore]`d heavy lane over `slide_node_move` in-lib (realign=false and true), or CLI `mcmc --weight-slide-node[-align] <w>` with all other weights 0 + `--sample-histories`. Rust\'s own doc at moves.rs:1182 already states the TS identity this suite rests on, so the mapping needs no re-derivation',
     size: 'S',
     blockers: 'W5-2',
+    ported: 'no',
   },
   {
     suite: '_stat_db_timevalid_slide.test.ts',
@@ -684,6 +774,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '`#[ignore]`d heavy lane over `time_valid_slide_move` (mt 55) in-lib, or CLI `mcmc --time-tree --weight-timevalid-slide <w>` with all other weights 0 + `--sample-histories`. ⚠ needs a SECOND lumping variant: this suite\'s `alignmentKey` is a COLUMN-PRESENCE set (`[...col].filter(leafSet).map(node).sort().join(\',\')`), NOT `multiLeafMatchKey` — outside W5-2\'s stated scope',
     size: 'S',
     blockers: 'W5-2, extended to the column-presence `alignmentKey` variant',
+    ported: 'no',
   },
   {
     suite: '_stat_db_timevalid_slide_mtm.test.ts',
@@ -694,6 +785,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '`#[ignore]`d heavy lane over `time_valid_slide_move` (mt 54, K=4) in-lib, or CLI `mcmc --time-tree --weight-timevalid-slide-mtm <w>` + `--sample-histories`. ⚠ Same column-presence lumping variant as its single-try sibling. ⚠ The #126 likelihood-guided dated-attach arm is ENV-GATED (`REATTACH_DATED_MTM_BETA` unset by default) ⇒ the committed gate covers ONLY the uniform count-ratio path, so Rust\'s `score_dated_edge_exact` arm inherits no statistical cover from this port',
     size: 'S',
     blockers: 'W5-2, extended to the column-presence `alignmentKey` variant',
+    ported: 'no',
   },
   {
     suite: '_stat_db_tip_date.test.ts',
@@ -704,6 +796,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'a PLAIN in-lib `#[cfg(test)]` cargo test — every reference piece is already Rust (`coalescent_intervals`/`coalescent_log_density` + `leaf_age_log_density`\'s uniform family). ⚠ Blocked by the SAME refactor as `_stat_db_serial_coalescent`: the tipDateSlide arm (state.rs:4397) and arms 20/21 are inline in `run_move` and always score `newLL`, which a prior-only gate cannot supply',
     size: 'M',
     blockers: 'extraction of the dated term-op proposals (engine/state.rs:4397-4420 axis 34, plus 20/21). NOT W5-2',
+    ported: 'no',
   },
   {
     suite: '_stat_db_tkfdp_column_changing.test.ts',
@@ -714,6 +807,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs the TKF-DP realign path FIRST — the Rust engine REFUSES it by name (`rust/src/engine/move_classes.rs:733`: "TKF-DP is FIXED-alignment / FIXED-topology in the engine — align/topology moves are not wired, and the base align arm would score the FOLDED substitution factor while the carried target is the TkfDp factor"). So: (1) port `repairBookkeeping` + the coupling-excess decoupling as a 5th §A2 `onHistoryProposed` consumer next to `cat_column_changing_repair` (rust/src/engine/submodels/cat.rs:376) and `branch_site_column_changing_repair` (rust/src/engine/align/moves.rs:746); (2) add a per-iteration `(state-key, logπ)` emission surface to `MoveChainOut`; (3) port the state lumping (W5-2 class, but a DIFFERENT key from `multiLeafMatchKey` — per-branch pairwise ⊕ seqLen ⊕ partition); (4) port `analyze-tkfdp-exact.ts` (~150 lines, pure stats, move-agnostic). Home: an `#[ignore]`d heavy lane, e.g. `rust/tests/stat_tkfdp.rs`.',
     size: 'L',
     blockers: '(a) the TKF-DP born-only repair + align-arm wiring (a W6.B-class engine port, currently a by-name engine refusal); (b) a per-iteration logπ+state-key emission surface; (c) the state lumping (W5-2 class). NOT blocked on an independent oracle — the oracle is the engine\'s own target, which Rust already computes (`tkfdp_sub_logl` rust/src/engine/submodels/tkfdp.rs:364 + `tkfdp_log_prior` :440).',
+    ported: 'no',
   },
   {
     suite: '_stat_db_tkfdp_topology.test.ts',
@@ -724,6 +818,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs the tkfdpTopology move FIRST — refused by name on BOTH tiers of the native stack: `rust/src/bin/evolmoves/commands/mcmc.rs:1254` (`--weight-tkfdp-topology`) and `:917` (`--weight-cat-topology`, the same move), plus the engine-level refusal at `rust/src/engine/move_classes.rs:733`. So: (1) port `tryTkfdpTopologyProposal` (depends on the same repair hook as the sibling row); (2) port THIS driver\'s lumping — leaf-id bipartitions are already Rust (`bipartitions_leaf_id` rust/src/engine/state.rs:14, pub wrapper `calib_topo_bipartitions` rust/src/engine/readouts.rs:336) but the canonical-column-set and partition components are not; (3) the flux-pair counter + z/dev statistics (~80 lines). Home: the same `#[ignore]`d `rust/tests/stat_tkfdp.rs` lane.',
     size: 'L',
     blockers: '(a) the tkfdpTopology move port (NNI + decoupled realign + the born-only repair) — currently a by-name refusal at three sites; (b) W5-2-class lumping, of which the bipartition third is already Rust-side. No oracle blocker: a flux gate needs only the chain and the lumping.',
+    ported: 'no',
   },
   {
     suite: '_stat_dynfield_arch_split_merge_db.test.ts',
@@ -734,6 +829,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield (`--sample-dynfield` + its 26-flag family) is OMITTED BY DIRECTIVE — doc/plans/rust-endgame.md:104 (§0 "Stays"), refused as one named refusal at rust/src/bin/evolmoves/commands/mcmc.rs:181-183, and W5-5 names exactly this shape as the one admissible empty cell. If the directive were ever lifted the port is: the archetype-DP state (`piArch`/`archAssign`/`rhoArch`/`alphaArch`), the split/merge operator with its restricted-Gibbs scan + randomised-k_dead bijection, `PiArchBlockGibbsOperator`, the field-param prior, AND the host half of `dynfieldHistoryBlockLogLikMM` (see notes — only the inner recursion is Rust).',
     size: 'XL',
     blockers: 'none to drop. To port: the cap>2 dynfield directive would have to be reversed, and then the host half of the MM scorer (per-(c,θ) generator construction + expm + β/P_F tables + `buildClusterContext`) must be ported — only `dynfield_mm_kernel` (rust/src/models/dynfield.rs:243) exists Rust-side.',
+    ported: 'no',
   },
   {
     suite: '_stat_dynfield_field_rate_db.test.ts',
@@ -744,6 +840,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield omitted by directive (doc/plans/rust-endgame.md:104; refusal at rust/src/bin/evolmoves/commands/mcmc.rs:181-183). The generic stat primitives it needs DO exist Rust-side (`log_gamma_pdf` rust/src/kernels/block_gibbs.rs:112); what does not is `dynfieldBlockLogLikMarginalised` (ts/cluster/dynfield-moves.ts:223) + `fieldRateBins` + the two slide operators.',
     size: 'L',
     blockers: 'none to drop. To port: the directive, then `dynfieldBlockLogLikMarginalised` and the MM scorer\'s TS-side host half (the Rust kernel takes `branch_p`/`beta`/`pf_row` as precomputed inputs).',
+    ported: 'no',
   },
   {
     suite: '_stat_dynfield_piarch_db.test.ts',
@@ -754,6 +851,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield omitted by directive (doc/plans/rust-endgame.md:104). `sample_dirichlet` (rust/src/kernels/block_gibbs.rs:85) and `log_dirichlet_density` (:93) already exist Rust-side, so the IS wrapper is trivial; the missing pieces are the operator itself and `dynfieldHistoryBlockLogLikMM`\'s host half.',
     size: 'L',
     blockers: 'none to drop. To port: the directive, then the MM scorer host half + the tempered augmented block-Gibbs operator (incl. `subSimplexBlockAlpha`\'s 1e-300 concentration floor and the α<1 density floor).',
+    ported: 'no',
   },
   {
     suite: '_stat_dynfield_rhochain_db.test.ts',
@@ -764,6 +862,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield omitted by directive (doc/plans/rust-endgame.md:104). `log_gamma_pdf` + `sample_gamma_block` already exist (rust/src/kernels/block_gibbs.rs:112/:54); the missing pieces are the ρ_chain operator and `dynfieldHistoryBlockLogLikMM`\'s host half.',
     size: 'M',
     blockers: 'none to drop. To port: the directive, then the MM scorer host half. The smallest of the six dynfield rows — one scalar, one grid, generic Gamma primitives already Rust-side.',
+    ported: 'no',
   },
   {
     suite: '_stat_dynfield_sbc.test.ts',
@@ -774,6 +873,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield omitted by directive (doc/plans/rust-endgame.md:104). ⚠ W5-1 (`evolmoves simulate`) does NOT unblock this one — that subcommand wraps `simulate_history_capped` (a forward TKF92 history simulator), whereas this SBC needs `simulateDynfieldBlock`, a dynfield-specific augmented (field, residue) forward process on a FIXED gapless cherry with no indel simulation. Generic SBC helpers `histogramRanks`/`chiSquaredUniformity` (ts/experiments/sbc.ts) are also TS-only but small.',
     size: 'XL',
     blockers: 'none to drop. To port: the directive, then `simulateDynfieldBlock`, the exact A^m oracle `dynfieldHistoryBlockLogLik` (for the depth-1 premise), the MM scorer host half, the four field moves + site-class Gibbs, and the SBC rank/χ² helpers.',
+    ported: 'no',
   },
   {
     suite: '_stat_dynfield_site_rate_db.test.ts',
@@ -784,6 +884,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield omitted by directive (doc/plans/rust-endgame.md:104). Same missing pieces as the field-rate sibling, with `siteRateBins` in place of `fieldRateBins` — ⚠ and the two are NOT the same axis (C folds the mixture INSIDE the per-column `branchP` as a linear matrix mixture; B is an OUTER logSumExp over bins), so one port does not give the other.',
     size: 'L',
     blockers: 'none to drop. To port: the directive, then `dynfieldBlockLogLikMarginalised` + the MM scorer host half + the two slides.',
+    ported: 'no',
   },
   {
     suite: '_stat_empirical_hr.test.ts',
@@ -794,6 +895,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test — home `rust/tests/stat_align_nodes.rs`, `#[ignore]`d (6 fixtures × 20 000 `align_nodes` calls). Needs ONE new Rust function: an ABSOLUTE-form `log_path_prob` (transition × PSWM emission), which does NOT exist — `rust/src/kernels/hmm.rs` is type aliases only, and `log_path_trans_prob` (rust/src/engine/align/kernels.rs:703) covers transitions alone while the engine\'s align path uses the ODDS tables (`build_smide_emission_tables`). ⛔ It must be written in absolute form rather than routed through the odds tables, or the suite\'s whole point ("a code path completely independent of AlignNodes") evaporates. Everything else is already Rust: `SmideForwardMatrix::new`/`get_log_forward` (rust/src/kernels/smide.rs:55/:241), `log_history_root_pswm` (engine/align/kernels.rs:22), `tkf92` joint transitions, `FullEnvelope`. The enumeration can either be re-derived in Rust or the JSON content-addressed in — and note the fixtures live at repo-root `experiments/oracle/`, NOT under `ts/__tests__/__data__/`, so they survive the attic move.',
     size: 'M',
     blockers: 'nothing — portable today. The only new code is the absolute-form `log_path_prob`; the engine side, the Forward, and the enumeration are all available.',
+    ported: 'no',
   },
   {
     suite: '_stat_ergodicity.test.ts',
@@ -804,6 +906,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test — home `rust/tests/stat_ergodicity.rs` (or a plain `#[test]`; 9 × 300 iterations is cheap enough not to need an `#[ignore]`d lane). All three moves exist: `prune_graft_move` (rust/src/engine/topology/moves.rs:17), `prune_graft_align_move` (:1095), `align_subtree_move` (rust/src/engine/align/moves.rs:1227); drive them via `engine_move_chain` / `run_mcmc_native` move weights and bin each sampled history with `calib_topo_bipartitions` (rust/src/engine/readouts.rs:336, the pub wrapper over `bipartitions_leaf_id` at engine/state.rs:14). ⚠ the Rust key is leaf-ID-based where TS is leaf-NAME-based — equally discriminating on a 4-leaf fixture, but state it in the test.',
     size: 'S',
     blockers: 'nothing — the cheapest row in this batch, portable today with zero new reference code.',
+    ported: 'no',
   },
   {
     suite: '_stat_fbd_db.test.ts',
@@ -814,6 +917,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test — home `rust/tests/stat_fbd.rs`, `#[ignore]`d (600k IS draws + 300k chain iterations). Everything needed is already Rust-side and §29-validated bit-identical: `fbd_log_density` (rust/src/engine/timetree/densities.rs:442), `fbd_tree_stats` (:510), `lambda_mu_from_diversification_turnover` (:403), and the three slides as `run_move` arms 31/32/33 (dispatched at rust/src/engine/timetree/dispatch.rs:680-693). The only harness work: build the 6-leaf dated fixture as a `Mode2State` + a trivial `History`, zero every other weight, and note that `engine_likelihood` is CONSTANT across these three slides (they touch only `bd.*`/`fbd.*`, not node ages or clock rates) so it cancels in every accept ratio and the chain samples the prior-only target exactly — that equivalence should be asserted, not assumed.',
     size: 'M',
     blockers: 'nothing — portable today. Not blocked on W5-1 or W5-2: no simulator, no state lumping.',
+    ported: 'no',
   },
   {
     suite: '_stat_fbd_sa_sbc.test.ts',
@@ -824,6 +928,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test — home `rust/tests/stat_fbd.rs` alongside the sibling row, `#[ignore]`d (300 × (20k IS + 8k chain) is the heaviest cell in this batch). Rust already has every density and move: `fbd_log_density_sa` (rust/src/engine/timetree/densities.rs:544), `fbd_tree_stats_sa` (:637), `fbd_sa_toggle_move` (:670, `run_move` arm 56, dispatched at dispatch.rs:696) and the three slides (arms 31/32/33). ⛔ It MUST be in-process, not CLI-driven: the native binary REFUSES `--weight-fbd-sa > 0` by name (the CO-10 `fbdSampledAncestorUnsupportedReason` mirror), so a `run_mcmc_native` route is unavailable. TS-only pieces to port, all generic and small: `snisResample` + `normalisedRank` (~40 lines) and `histogramRanks` + `chiSquaredUniformity` (ts/experiments/sbc.ts) — these are SHARED by many SBC suites, so port them once as a Rust test-support module.',
     size: 'L',
     blockers: 'nothing hard — portable today. ⚠ NOT blocked on W5-1: this SBC\'s truth-draw is SNIS over the term\'s own density, not a forward simulator. Soft dependency: a shared Rust SBC helper module (rank/χ²/SNIS) that the whole `_stat_*_sbc` population will want — worth landing before this row rather than inlining it.',
+    ported: 'no',
   },
   {
     suite: '_stat_goldman_yang_branch_omega_db.test.ts',
@@ -834,6 +939,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An in-lib `#[cfg(test)]` cargo module (NOT rust/tests/ — see blockers) driving axes 67/68 through `run_move` against a Rust-built grid+bilinear interpolant, ingredients already Rust-side: `branch_omega_log_sub_h` (or `build_gy94_rate_matrix` + the per-class masked peel) and `kernels::block_gibbs::log_gamma_pdf:112`. `#[ignore]`d heavy lane (40k iters, ~22 A=61 eigendecompositions).',
     size: 'M',
     blockers: 'nothing — but a MECHANICAL constraint: `run_move`, `branch_omega_log_sub_h` and `BranchOmegaResident::log_sub` are all `pub(crate)`, so the successor must be an in-lib `#[cfg(test)]` module; a `rust/tests/*.rs` integration test cannot reach them. The splice trick must also be re-expressed against `PeelSpec`/`build_felsenstein_params_spec` rather than a mutable `branchMatrixLogExponentials` map.',
+    ported: 'no',
   },
   {
     suite: '_stat_goldman_yang_omega_db.test.ts',
@@ -844,6 +950,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An in-lib `#[cfg(test)]` cargo module driving axis 16 against a Rust grid+linear interpolant; ingredients all Rust-side (`models/codon.rs build_gy94_rate_matrix`, the single-class `log_sub` peel, `kernels::block_gibbs::log_gamma_pdf:112`). Probably does NOT need `#[ignore]`: ~50 exact A=61 evals + 20k interpolant steps was ~3 min under jest and should be far cheaper in Rust (a D-A performance datum worth recording).',
     size: 'S',
     blockers: 'nothing (same `pub(crate)` placement constraint as its branch-ω sibling).',
+    ported: 'no',
   },
   {
     suite: '_stat_growth_coalescent_db.test.ts',
@@ -854,6 +961,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An in-lib `#[cfg(test)]` module beside rust/src/engine/timetree/densities.rs driving axes 27-30 through `run_move`. The REFERENCE DENSITY is already Rust: `growth_coalescent_exp_log_density` densities.rs:246 and `growth_coalescent_logistic_log_density` :294, with `coalescent_interval_list` :101 for the merged-timeline interval list. Only the SNIS/binned-TV/Kish-ESS/weighted-median harness (~60 lines of pure statistics, test-local TS) must be rewritten — and that harness is shared with every other IS-referenced stat suite. `#[ignore]`d heavy lane (300k/450k chain iters × 500k/800k IS draws).',
     size: 'M',
     blockers: 'nothing. All three Rust density/interval fns are `pub(crate)` ⇒ in-lib `#[cfg(test)]` placement, not rust/tests/.',
+    ported: 'no',
   },
   {
     suite: '_stat_hr_blockgibbs_db.test.ts',
@@ -864,6 +972,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An in-lib `#[cfg(test)]` module driving axis 14 against a hand-written Rust log-RW reference chain. The reference\'s TARGET is already Rust (`kernels/holmes_rubin.rs:69 holmes_rubin_estep` + `block_gibbs::build_gtr_q:292` + `log_gamma_pdf:112`); only the reference PROPOSAL must be written, and it is ~5 lines. `#[ignore]`d heavy lane (18k + 30k iters, each one a full E-step).',
     size: 'S',
     blockers: 'nothing. ⚠ One porting trap in the FIXTURE, not the reference: the 4-taxon DNA data are generated inline by a 60-step forward-EULER matrix exponential (`expmRow`, line 29), not by `exp(Qt)`. Reproducing it exactly means reproducing the Euler loop; using Rust\'s exact eigensolve instead changes the DATA and hence the posterior — harmless for a two-samplers-agree verdict, but it means the committed numbers will not reproduce.',
+    ported: 'no',
   },
   {
     suite: '_stat_hr_freqblock_db.test.ts',
@@ -874,6 +983,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An in-lib `#[cfg(test)]` module driving axis 15 against a hand-written Rust simplex log-RW reference chain (~8 lines). ★ THE SIBLING DIFFERENCE, and it is why this row is not a copy of _stat_hr_blockgibbs_db\'s: this suite\'s target LL goes through `holmesRubinEStepAuto` (ts/wasm/holmes-rubin-wasm.ts:62), i.e. it ALREADY executes the RUST `holmes_rubin_estep` over wasm, whereas its sibling calls the pure-TS `holmesRubinEStep` directly. So the target half of this row is effectively `rust-already` today and only the reference proposal is TS. `#[ignore]`d heavy lane (18k + 30k iters).',
     size: 'S',
     blockers: 'nothing. Same inline forward-Euler fixture-generation trap as its sibling (`expmRow`, line 30).',
+    ported: 'no',
   },
   {
     suite: '_stat_indel_ordering_joint_db.test.ts',
@@ -884,6 +994,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '⛔ needs a Rust ORDERED-TARGET SEAM that does not exist. `grep` over rust/src/ finds no `ordered_factor_key`, no configurable `owns_sub`/`owns_indel` for an ordered ℓ, and no generic `withIndelOrdering`: the Rust engine HARDWIRES MixDom\'s BOTH-factors-owned form (`MixDomResident` rust/src/engine/mixdom.rs:43, `mixdom_forward_logz_ordered` :416, `resampleOrdering` axis 88 at state.rs:2538/3971). So the ownsIndel-ONLY branch this suite exists to gate has NO Rust representation, and the toy ℓ (`θ·#D-before-I adjacencies`) is not expressible. Successor is therefore one of: (a) add a test-only ordered-target hook to the Rust engine with a configurable owned-factor set, then an in-lib `#[cfg(test)]` module; or (b) an owner decision that `_stat_mixdom_joint_db` (which exercises the ownsSub=true branch and DOES have a Rust subject) covers the seam — ⚠ that is a coverage LOSS, since the two suites deliberately gate the two different fork arms.',
     size: 'L',
     blockers: '(1) a Rust ordered-target seam with a configurable owned-factor set — NEW ENGINE SURFACE, not a transcription; (2) W5-2 for the lumping half: the `jointKey` is `BuildMSA` column presence + serialized per-branch ψ paths via `parseBranch`, which is inside W5-2\'s stated scope ("the BuildMSA/parseBranch key assembly").',
+    ported: 'no',
   },
   {
     suite: '_stat_kernel_q_density.test.ts',
@@ -894,6 +1005,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Not a transcription — a RE-POINTING, because the port must ADD the assertions the TS never made. M2a/M2b are straightforwardly assertable in Rust and their analytic references already exist there: `log_path_trans_prob` align/kernels.rs:703, `log_pair_align_gap_prob` engine/indel.rs:87, `log_sampled_paths_prob` align/kernels.rs:945, `log_sampled_midpoint_path_prob` align/triad.rs:370 ⇒ an in-lib `#[cfg(test)]` module in rust/src/engine/align/ asserting empirical-vs-analytic (TV or χ²) for both samplers. M1 additionally needs the state lumping (W5-2). `#[ignore]`d heavy lane (2 × 20k proposals + a 10k materialisation search).',
     size: 'M',
     blockers: 'W5-2 for M1\'s bucket key (`multiLeafMatchKey`, and note it lives in top-level experiments/oracle/boss-dp.ts, NOT under ts/ — the plan\'s D1/D2 attic lists do not name `experiments/`). M2a/M2b: nothing. ⚠ ALSO an owner/scope question, not a technical blocker: a suite whose every assertion is `expect(true).toBe(true)` has no verdict to reproduce, so "the Rust successor reproduces the TS gate\'s VERDICT" (W5-5\'s acceptance condition) is unsatisfiable as written. This is NOT a DROPPED-BECAUSE candidate under D-A — it is a row that needs assertions invented.',
+    ported: 'no',
   },
   {
     suite: '_stat_kernel_q_density_bimodal.test.ts',
@@ -904,6 +1016,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Should NOT be a second Rust file. The two suites differ only in input, so the successor is ONE parameterised Rust test (a fixture list / `#[test_case]`-style loop) in the same in-lib `#[cfg(test)]` module as its twin, exercising both the 101-alignment and the 2741-alignment case. Marginal cost over the twin\'s row is XS once the twin is ported; the size below is the honest MARGINAL figure, not a re-port.',
     size: 'XS',
     blockers: 'Same as its twin: W5-2 for M1\'s `multiLeafMatchKey` bucket; nothing for M2a/M2b; plus the same assertions-must-be-invented scope question. ⚠ Do not treat this as 1 of 114 units of work — it is a second fixture row on one ported test, and counting it as a full suite overstates the burn-down by one.',
+    ported: 'no',
   },
   {
     suite: '_stat_m1_fixture_validation.test.ts',
@@ -914,6 +1027,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An in-lib `#[cfg(test)]` module in rust/src/analysis/trace_diag.rs: generate the chains with `run_mcmc_native` / `engine_move_chain` (frozen-bl variants by zeroing the branch-length move weights) and run the Rust estimators. ⚠ TWO MEASURED ESTIMATOR GAPS must be closed first — `trace_diag.rs` has NO classical `r_hat` (Gelman-Rubin) and NO scalar `effective_sample_size` (the `essGeyer` sum); only the distance-based `distance_trace_ess:62` carries the Geyer loop. Both are small pure statistics. `geweke` is a private `fn` and needs widening or an in-module test. Likely fast enough to run un-`#[ignore]`d (7 chains × 400 iters).',
     size: 'M',
     blockers: 'nothing technical. ⚠ But this is the clearest row where W5-5\'s "reproduce the VERDICT, not the bytes" rule bites, and the suite says so itself: "the (scale, seed) pair is hand-picked to land a geweke-detectable transient that still settles within 400 iters; it was re-tuned (×6 s21 → ×10 s22, |z|≈13) when the canonical-sampler RNG order shifted the trace." A Rust chain is a different trace, so the transient fixture must be RE-TUNED, and the port must not silently relax the thresholds to make it pass.',
+    ported: 'no',
   },
   {
     suite: '_stat_makeTKFLogLikelihood_vs_boss.test.ts',
@@ -924,6 +1038,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '★ A W3 golden `kernel`-family CELL is the natural home: "does the engine\'s enumerated log_z equal an independently-computed exact value" is exactly the `cli/golden_probes.rs` + `Derivation` + `Bound{Exact|Derived}` shape, and the oracle is ALREADY provenanced Rust — experiments/oracle/fixtures/cases/marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json carries `log_z_exact = -9.619516084976244` with `log_z_exact_oracle: "boss-codegen-rust"`, generated by experiments/oracle/rust-oracle/{forward_template.rs, regenerate-rust-oracle.sh}. (The hardcoded −9.619516 matches that fixture to 6 dp.) Alternative: an in-lib `#[cfg(test)]` enumeration test. Either way the port must ADD the assertion the TS never made.',
     size: 'M',
     blockers: 'nothing. The enumeration + dedup hash are self-contained, and the oracle is already a committed Rust-generated value rather than a TS computation. ⚠ One scoping note: the `..._01v10v1.json` and `..._01v10v1_target.json` fixtures are identical except `name` and `oracle_version` (same log_z, same 101 `per_alignment` entries), so only one needs to become a cell.',
+    ported: 'no',
   },
   {
     suite: '_stat_masco_sbc.test.ts',
@@ -934,6 +1049,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Port the SNIS/caterpillar/rank/histogram/χ² harness into a Rust test-support module FIRST — it is shared infrastructure that pays for the whole `_stat_*_sbc` family, not MASCO-specific — then an in-lib `#[cfg(test)]` module driving axes 57/58 through `run_move` against `masco_log_density` (which is `pub(crate)`, hence in-lib). `#[ignore]`d heavy lane (120 reps × 2000 IS proposals × 2500 chain iters; the suite is already env-tunable via MASCO_SBC_REPS/_K/_ITERS/_SEED_BASE and notes its counts pool across independent chunks).',
     size: 'L',
     blockers: 'nothing — and in particular ⚠ NOT W5-1. The header\'s own claim, quoted because it is TRUE and load-bearing: "A valid SBC draws the truth (θ⁰, tree⁰) from EXACTLY the joint the term defines, T(θ, tree) ∝ exp(mascotTerm.logProb) … This is correct even though MASCOT is a first-order APPROXIMATION to the true structured coalescent: the SBC only needs the truth and the posterior to come from the SAME distribution T." There is NO forward simulator in the loop, so `evolmoves simulate` (W5-1) is not a prerequisite here — worth stating explicitly, because every other `_stat_*_sbc` row is assumed to need it. The size is L only because of the shared-harness port; the MASCO-specific half is S.',
+    ported: 'no',
   },
   {
     suite: '_stat_mixdom_joint_db.test.ts',
@@ -944,6 +1060,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An in-lib `#[cfg(test)]` module in rust/src/engine/mixdom.rs driving axis 88 + the MixDom align arm. BOTH candidate scorers are already Rust-side — `mixdom_forward_logz_ordered` :416 for π_full and the base `engine_likelihood` / `engine_log_indel` for π_buggy — so only the (H,ψ) binning + TV harness is new. `#[ignore]`d heavy lane, but record the wall-clock: the TS d3f1 partition Forward is ~6 ms/iter (~6 min at 60k), which is exactly the kind of cell D-A\'s "Rust should never be slower" claim should be measured on. ★ Unlike its sibling _stat_indel_ordering_joint_db, this suite\'s SUBJECT does exist in Rust — the Rust engine implements precisely the both-owned MixDom form and nothing else.',
     size: 'M',
     blockers: 'W5-2 — the (H,ψ) lumping is `BuildMSA` column presence + serialized per-branch ψ paths via `parseBranch`, inside W5-2\'s stated scope. Otherwise nothing.',
+    ported: 'no',
   },
   {
     suite: '_stat_mixdom_train_db.test.ts',
@@ -954,6 +1071,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '`#[ignore]`d heavy lane `rust/tests/stat_mixdom_train_db.rs` driving arms 89-94 on a fixed (H,ψ) against an in-test IS loop; the IS weight is `mixdom_forward_logz_ordered`, the prior is `mixdom_param_prior`, and the prior DRAWS need only `sample_dirichlet`/`sample_beta`/Exp from `kernels/block_gibbs.rs`.',
     size: 'M',
     blockers: 'nothing — every ingredient (all six operator arms, ℓ, the E-step, the prior, the samplers) is already Rust-side. ⚠ the port must reproduce the TS driver\'s ROUND-ROBIN op schedule (`paramOps[it % paramOps.length]`, line 190) or use equal weights: the engine selects an arm by weight, and while DB is schedule-insensitive the calibrated maxZ≈0.57 is not.',
+    ported: 'no',
   },
   {
     suite: '_stat_mixdom_train_sbc.test.ts',
@@ -964,6 +1082,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs `simulateMixDom` ported into Rust (next to models/mixdom.rs or analysis/) together with `mixdomColumnOrder`, the reject-empty-domain conditioning and the generative-ψ recovery; then an `#[ignore]`d `rust/tests/stat_mixdom_train_sbc.rs` reusing row-1\'s chain driver. ⛔ NOT covered by W5-1: that is the plain TKF92 `simulate_history`, a different generative model.',
     size: 'L',
     blockers: 'port `simulateMixDom` (+ `mixdomColumnOrder` + the generative-ψ recovery). `grep -rn "simulate_mixdom" rust/src` is EMPTY. Land `_stat_mixdom_train_db`\'s Rust chain driver first — this suite reuses it per replicate.',
+    ported: 'no',
   },
   {
     suite: '_stat_mixfrag_mixture.test.ts',
@@ -974,6 +1093,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '`#[ignore]`d `rust/tests/stat_mixfrag_mixture.rs` driving arms 114/115. Half (1) is portable TODAY (the RW reference is trivial arithmetic over `mixfrag_indel_score` + `mixfrag_log_prior`); half (2) needs `simulate_mixfrag_cherry` ported next to rust/src/models/mixfrag.rs — a ~115-line walk that row-normalises the ALREADY-Rust `mixfrag_pair_trans_log`, not a new derivation.',
     size: 'M',
     blockers: 'port `simulateMixFragCherry` for the SBC half (`grep -rn "mixfrag" rust/src` shows only pair_trans_log / gap_prob / marginal_length — no simulator). The DB half has NO blocker and should ship first.',
+    ported: 'no',
   },
   {
     suite: '_stat_phydyn_db.test.ts',
@@ -984,6 +1104,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '`#[ignore]`d `rust/tests/stat_phydyn_db.rs`: build a Mode-2 PhyDyn `EngineState` (via the existing `mode2_json` wire) with move weights restricted to arms 42/43/44 and run the in-test IS loop against `phydyn_log_density`. Only the Box-Muller/Exp draws and the TV binning are new code.',
     size: 'S',
     blockers: 'nothing — the density, the RK4 SIR trajectory, the substeps heuristic, the three slides and all three hyperpriors are already Rust-side.',
+    ported: 'no',
   },
   {
     suite: '_stat_pinned_realign_db.test.ts',
@@ -994,6 +1115,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs the S-1 pinned-pair realign KERNEL first — a DECLARED CAPABILITY GAP: rust/src/bin/evolmoves/commands/mcmc.rs:1252 dies "--tkfdp-realign (S-1 pinned-pair realign co-sampling) is not ported to the native binary (deferred-by-name)" and rust/src/engine/move_classes.rs:704-733 records TKF-DP as fixed-alignment in the engine. Under D-C (no capability losses) that port is owed regardless, and this suite is its gate. THEN also needs `crp_cap2_log_density`, the state lumping (W5-2), and a Rust `visit_ratio_intervals`.',
     size: 'XL',
     blockers: 'FOUR, in order: (1) port `pinnedRealignSpans` + the `proposeRealignAnchors` seam into the Rust engine (`grep -rn "propose_realign_anchors|pinned_realign_spans" rust/src` is EMPTY; natively refused today); (2) port `crpCap2LogDensity` (`grep -rn "crp_cap2" rust/src` is EMPTY); (3) W5-2 — but EXTENDED: this suite\'s lumping is not `multiLeafMatchKey`, it is `historyKey` (lines 68-77) = the sorted per-branch pairwise pair list ‖ per-node seqLen; (4) a Rust `visit_ratio_intervals` — cheap, since `lugsail_batch_means_variance` already exists at rust/src/analysis/trace_diag.rs:155.',
+    ported: 'no',
   },
   {
     suite: '_stat_raser_nu_db.test.ts',
@@ -1004,6 +1126,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'a cargo test (`rust/src/engine/submodels/site_classes.rs` test module, or `rust/tests/stat_raser_nu_db.rs`). ★ In Rust the interpolant is UNNECESSARY: driving arm 59 against the REAL likelihood for 20k iterations is cheap at A=4 / m=4 / 14 columns, which is a strictly STRONGER gate than the TS one — and it need not be `#[ignore]`d.',
     size: 'S',
     blockers: 'nothing — `build_raser_compound_q`, the per-column peel (`column_log_prob`, rust/src/kernels/felsenstein.rs:168), `yang_gamma_rates` (rust/src/numerics/gamma.rs:145) and the Gamma prior (`raser_scalar_prior`, rust/src/engine/submodels/config.rs:498; `log_gamma_pdf`, rust/src/kernels/block_gibbs.rs:112) are all Rust-side. Only the grid + Riemann normaliser are new, and they are trivial.',
+    ported: 'no',
   },
   {
     suite: '_stat_raser_persite_db.test.ts',
@@ -1014,6 +1137,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'a cargo test in `rust/src/engine/submodels/site_classes.rs`\'s own test module (or `rust/tests/stat_raser_persite_db.rs`). 30k sweeps on a 3-taxon 2-column DNA fixture is fast in Rust ⇒ this one need NOT be `#[ignore]`d.',
     size: 'S',
     blockers: 'nothing — the only engine ingredients are `build_raser_compound_q` + `column_log_prob`; E_w is a two-line formula. ⚠ the port must honour the arms\' documented rng order (`site_nu_reassign_sweep`\'s two-phase order) and the TS loop\'s WEIGHT-then-REASSIGN order per iteration, which the engine\'s one-arm-per-move dispatch requires expressing as a deterministic 2-arm alternation.',
+    ported: 'no',
   },
   {
     suite: '_stat_samplemidpoint_unbalanced.test.ts',
@@ -1024,6 +1148,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '★ a cargo test that must ADD the assertion the TS suite never had. Put it in `rust/src/engine/align/`\'s test module next to the triad/midpoint tests: assert maxRealDiff == 0 exactly (the sampler returns its own density, so bit-equality is the right bar) and χ²/dof below a stated critical value.',
     size: 'XS',
     blockers: 'nothing mechanically. ⛔ But the suite is VACUOUS: after computing chi2, dof and maxRealDiff it logs them and then asserts `expect(true).toBe(true)` (line 143). Porting it faithfully reproduces a no-op, so the port needs a reviewer-approved threshold — the TS file never committed one.',
+    ported: 'no',
   },
   {
     suite: '_stat_sbc.test.ts',
@@ -1034,6 +1159,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'an `#[ignore]`d `rust/tests/stat_sbc_align_subtree.rs` built on `engine_move_chain`. ⛔ Do NOT port `collectSBC` wholesale: it is 823 lines carrying replica exchange, GPU policy, wall-clock stop, resume-skip bookkeeping and a rich/full scalar menu that THIS suite never touches — port only the narrow slice (simulate → alignSubtree-only chain → rank one scalar → χ²).',
     size: 'L',
     blockers: 'nothing functionally — the simulator, `engine_log_sub`/`engine_log_indel`, `align_subtree_move` and the BANDED envelope the suite actually uses (`make_alignment_banded_envelope`, rust/src/kernels/envelope.rs:258 — note bandWidth 12, NOT full) are all Rust-side. It is the largest harness-shaped port in the batch. ⚠ two stale facts to FIX rather than copy: the console line prints "R=30" while R=20, and the header\'s "only log-likelihood is calibrated here" holds only because `defaultScalars` returns one scalar, while the assertion loop iterates whatever `ranksByScalar` yields.',
+    ported: 'no',
   },
   {
     suite: '_stat_sbc_indel.test.ts',
@@ -1044,6 +1170,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'an `#[ignore]`d `rust/tests/stat_sbc_indel.rs` calling `simulate_history` (rust/src/analysis/simulator.rs:294 — a `pub fn`, and a validated port of ts/simulator.ts gated by `engine-simulator-parity`) IN-PROCESS. ⇒ it does NOT need W5-1\'s `evolmoves simulate` CLI surface, by exactly the in-process reasoning the owner\'s D-K decision used to lift that blocker off W2-4.',
     size: 'M',
     blockers: '★ `kappaRange` is TS-ONLY. `indelRatesPrior` takes `kappaRange?: [Real, Real]` (ts/substmodels/indel-rates.ts:46, applied at :118) and this suite pins [0.6, 0.9] in BOTH the truth draw and the chain — the header states that identity is what makes the SBC valid, and that the bare U(0,1) κ prior has infinite-mean length and OOMs the simulator at κ→1. `grep -rn "kappa_range" rust/src` returns NOTHING, and CLAUDE.md\'s remaining-P2 tail still lists "non-default kappaRange". The κ-clip must be ported into the Rust indel-rates prior first.',
+    ported: 'no',
   },
   {
     suite: '_stat_sigma_invariance.test.ts',
@@ -1054,6 +1181,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'a plain, NON-`#[ignore]`d cargo test in `rust/src/engine/align/`\'s test module. ★ It sits in the `_stat_` tier only because N=5000 was slow in TS; in Rust it belongs in the ordinary `cargo test` lane. CLAUDE.md\'s `\\sigmainvariance` cross-reference row cites this file by name as the empirical verification, so the register must RE-POINT that citation when the Rust test lands.',
     size: 'XS',
     blockers: 'nothing.',
+    ported: 'no',
   },
   {
     suite: '_stat_simulator.test.ts',
@@ -1064,6 +1192,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '★ the test must live INSIDE `rust/src/analysis/simulator.rs`\'s own `#[cfg(test)]` module, because `sample_root_length` (:38) and `forward_sample_branch` (:111) are PRIVATE `fn` — only `simulate_history`/`simulate_history_capped` are `pub`, so a `rust/tests/` integration test cannot reach the two functions sub-tests (a) and (b) are entirely about. The alternative is widening them to `pub(crate)` and hosting it in `rust/tests/`.',
     size: 'M',
     blockers: 'the (c) sub-test needs a Rust `is_valid_history`, which does NOT exist (`grep -rn "fn is_valid_history" rust/src` is EMPTY) — a gap likely to recur in other batches\' structural-validity assertions. Everything else is unblocked: `tkf92_joint_log_transition` (rust/src/kernels/tkf92.rs:265), the SMIDE forward (`get_log_forward`, rust/src/kernels/smide.rs:241) and the full envelope are Rust-side, and the simulator itself is a validated port gated by `engine-simulator-parity`.',
+    ported: 'no',
   },
   {
     suite: '_stat_slice_branch.test.ts',
@@ -1074,6 +1203,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test (new rust/tests/stat_slice.rs, or an #[ignore]d lane) driving slice_branch_move and recomputing the quadrature in-test from make_peeled_log_sub(...).evaluate(ℓ) + indel_factor.log_indel(hT) + engine/target.rs:12 log_bl_prior — every integrand piece is already Rust-side',
     size: 'S',
     blockers: 'nothing, with one porting detail: Rust slice_branch_move picks the branch itself by a canonical-sorted uniform draw (moves.rs:1375-1381) and has NO `target` override, where the TS test passes the branch explicitly. On the 2-branch fixture ~half the draws hit the other branch, so the port must either record only the iterations that picked the target or add a test-only targeted entry point — silently keeping the random pick halves the effective sample and changes what the tolerance means',
+    ported: 'no',
   },
   {
     suite: '_stat_slice_engine.test.ts',
@@ -1084,6 +1214,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test module beside rust/src/engine/submodels/cat.rs\'s slice_sample (or an #[ignore]d lane). TWO Rust gaps: (a) slice_sample hardcodes (−∞,∞) at cat.rs:290 so the bounded/truncated case needs a bounds-taking variant — slice_step_out already accepts lower/upper, so this is a signature change not an algorithm; (b) sliceSampleMulti has NO Rust counterpart anywhere (grep for slice_sample_multi returns nothing) and must be ported from ts/slice.ts:189',
     size: 'M',
     blockers: 'port sliceSampleMulti (ts/slice.ts:189) and expose bounds on Rust slice_sample — both are self-contained, nothing upstream. ⚠ But see notes: sliceSampleMulti has zero production call sites, so this is the one row in the batch whose subject is dead code, and it may deserve an owner exception against D-A rather than a port',
+    ported: 'no',
   },
   {
     suite: '_stat_strict_clock_prior.test.ts',
@@ -1094,6 +1225,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test driving EngineState::step() (rust/src/engine/state.rs:1549) with a hand-written mode2_json (ucln:false, w_node_height=w_times_scaling=w_up_down=1, w_root_height=w_clock_rate_slide=w_clock_rate_swap=w_ne_gibbs=0) and beta_power: 0 (adapt.rs:299 temper returns exactly 0.0 at β=0), reading s.mode2 node_times/clock_rates each step',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: '_stat_timetree_clock_prior.test.ts',
@@ -1104,6 +1236,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Same cargo home as _stat_strict_clock_prior, with ucln:true and w_clock_rate_slide/w_clock_rate_swap = 1. Both suites are one parameterised cargo test with the ucln flag flipped; porting them together is cheaper than separately and keeps the κ↓ contrast (the thing either one can get wrong) visible in one file',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: '_stat_timetree_mode2_recovery.test.ts',
@@ -1114,6 +1247,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test: the coalescent truth draw (Exp(C(k,2)/Ne) waiting times), the UCLN rate draw, derived branch lengths, then rust/src/analysis/simulator.rs:383 simulate_history_capped (documented as the port of SimulateHistory) for the data, then EngineState::step() with mode2_json + w_align_subtree. The acceptance census is already in MoveChainOut (per_iter_move_type / per_iter_accepted)',
     size: 'M',
     blockers: 'nothing — and this is a PLAN CORRECTION worth acting on: the natural assumption \'a suite that forward-simulates needs W5-1\' is FALSE here. simulate_history / simulate_history_capped are already pub Rust (analysis/simulator.rs:294/383, MT19937-seeded) and callable in-process, so W5-1 (`evolmoves simulate`) is only needed if the harness is driven by spawn. W5-1 remains useful for fixtures, but it is not a blocker for this row',
+    ported: 'no',
   },
   {
     suite: '_stat_timetree_node_age_prior.test.ts',
@@ -1124,6 +1258,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Same cargo home; mode2_json with w_node_height=w_times_scaling=1, everything else 0, beta_power: 0',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: '_stat_timetree_root_height_prior.test.ts',
@@ -1134,6 +1269,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Same cargo home as the node-age sibling — but it MUST write mode2_json directly rather than go through rust/src/engine/timetree/state.rs:1682 derive_mode2_wire, because that deriver hardcodes w_node_height=w_times_scaling=w_root_height=w_up_down=1.0 (state.rs:1781). Routing this suite through the deriver silently re-enables times-scaling, which makes root-height-slide no longer the sole t_R mover and turns the gate vacuous while it still passes',
     size: 'S',
     blockers: 'nothing',
+    ported: 'no',
   },
   {
     suite: '_stat_tkfdp_sbc.test.ts',
@@ -1144,6 +1280,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A new #[ignore]d heavy cargo lane. Already Rust-side: kernels/felsenstein_paired.rs:57 build_pair_rate_matrix, kernels/block_gibbs.rs:54 sample_gamma_block + log_gamma_pdf, engine/submodels/cat.rs:39 crp_log_density, tkfdp_log_prior, tkfdp_sub_logl. MUST BE PORTED: sampleFullCRPBlocks (ts/cluster/cap2-crp.ts:76) with the cap-2 joint-rejection loop, crpCap2LogDensity (:41) and partitionSummary (:32), the bespoke down-tree column simulator (simColumn/simData), and the rank/χ² utilities (the script\'s own rankOf/chi2Uniform, or ts/experiments/sbc.ts:797 histogramRanks + :813 chiSquaredUniformity)',
     size: 'L',
     blockers: 'port sampleFullCRPBlocks + crpCap2LogDensity + partitionSummary + the rank/χ² utilities. Does NOT need W5-1 (the simulator is a bespoke fixed-alignment per-column CTMC, not SimulateHistory) and does NOT need W5-2 (no flux lumping). ⚠ Scope note: the script\'s chain is a BESPOKE uniform-over-3-ops driver with its own LL and prior, not the engine\'s weighted move selection, so the Rust port re-establishes the VERDICT (what W5-5\'s acceptance condition asks for), not the trajectory',
+    ported: 'no',
   },
   {
     suite: '_stat_ts_prior_marginal.test.ts',
@@ -1154,6 +1291,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test driving tree_scale + branch_slide with bl_prior_rate = Some(0.5) and an in-test empirical CDF / KS statistic (pure arithmetic, nothing to port)',
     size: 'S',
     blockers: 'nothing substantive, one fixture detail: the 4-leaf fixture has EMPTY (length-0) leaf sequences — deliberately, so the likelihood is constant in branch lengths — which no parse_tree_and_msa path produces. The cargo test must construct the HistoryData/History struct directly (empty seqs, empty PairwiseAlignment per branch). The near-zero substitution rate (0.001) is a second, redundant safeguard and can be kept as-is',
+    ported: 'no',
   },
   {
     suite: '_stat_yule_sbc.test.ts',
@@ -1164,6 +1302,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An #[ignore]d heavy cargo lane. The SAMPLER side is wholly Rust already (the four densities + the Erlang arm above). What must be ported is the SNIS truth-draw harness (ts/__tests__/__test_helpers__/tree-prior-sbc.ts) plus ts/experiments/sbc.ts:797 histogramRanks and :813 chiSquaredUniformity',
     size: 'M',
     blockers: 'port tree-prior-sbc.ts — and it is SHARED with _stat_bd_sbc (the crBD sibling, which needs the 2-component {d, λ=d/(1−ε)} envelope mixture), so one port serves both and should be sequenced as one increment. ⛔ Explicitly does NOT need W5-1, and substituting a forward simulator here would be a CORRECTNESS REGRESSION, not a convenience: the helper\'s own docstring records that the crown-conditioned density\'s times-normaliser Z_times(λ) ∝ 1/λ, so the joint\'s λ-marginal is NOT the Exp hyperprior and a \'λ⁰ ~ hyperprior, tree⁰ ~ forward process\' recipe targets the wrong joint',
+    ported: 'no',
   },
   {
     suite: '_ultrastat_chain_vs_oracle_3leaf.test.ts',
@@ -1174,6 +1313,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An #[ignore]d heavy cargo lane. The oracle NUMBERS are frozen data and move with the fixture unchanged — nothing to port there. What is TS and must be ported is the CELL SPACE on both sides: multiLeafMatchKey + tokensToMultiLeafPartialOrder (boss-dp.ts) for the reference buckets, and historyToPartialOrderKey (the BuildMSA-driven key assembly) for the sampled side. Rust build_msa already exists at engine/history.rs:328. This is exactly W5-2',
     size: 'M',
     blockers: 'needs W5-2 (the state lumping). ⚠ Plus a real porting hazard the header documents: the suite uses a DIRECT chain precisely because runMCMC\'s extra selectMove draw shifts the rng trajectory, and at this seed runMCMC gets stuck in 5 of 24 cells while the direct chain reaches 8. A Rust port routed through EngineState::step() inherits that same selection draw, so it must either call align_subtree_move directly (the faithful shape) or re-establish mixing at a new seed/length — and if it re-tunes, the 5%/5%/0.10 tolerances need re-deriving, not inheriting',
+    ported: 'no',
   },
   {
     suite: '_ultrastat_db_3leaf_Kinf.test.ts',
@@ -1184,6 +1324,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '#[ignore]d diagnostic lane in rust/src/engine/tests.rs (precedent: o6a_gpu_log_sub_timing at :1244) driving align_subtree_move directly — it is pub(crate), so this CANNOT live in rust/tests/. Needs W5-2 AND W5-2\'s missing token-side half: parseColumnToken/findTopColon/parseChild/parseTopPair/countLeaves/tokensToMultiLeafPartialOrder + the TreeShape type (experiments/oracle/boss-dp.ts:291-395, ~105 lines), which decode boss\'s nested leaf-tape token encoding so the fixture\'s per_alignment list can be bucketed. The fixture JSON itself needs no port (serde_json reads it).',
     size: 'M',
     blockers: 'W5-2 (lumping) PLUS a W5-2 scope correction: the plan words W5-2 as "multiLeafMatchKey + the BuildMSA/parseBranch key assembly", i.e. the HISTORY->key direction only. This suite also needs the FIXTURE-TOKEN->key direction (tokensToMultiLeafPartialOrder/parseColumnToken). Nothing else blocks: the move, the fixture and the chain all exist.',
+    ported: 'no',
   },
   {
     suite: '_ultrastat_db_3leaf_finiteK.test.ts',
@@ -1194,6 +1335,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An #[ignore]d heavy cargo lane, sharing the lumping port with _ultrastat_chain_vs_oracle_3leaf (it imports only multiLeafMatchKey, not the oracle machinery) — so once W5-2 lands this is the cheapest of the two to stand up, and it needs no fixture at all',
     size: 'S',
     blockers: 'needs W5-2 (the cell lumping) and nothing else — no oracle, no fixture, no simulator. Worth doing FIRST of the two ultrastats: it is the smaller one, it validates the ported lumping against a reference-free identity, and only then does the oracle-bucketing half of W5-2 get exercised by its sibling',
+    ported: 'no',
   },
   {
     suite: '_ultrastat_db_mixed_labeled.test.ts',
@@ -1204,6 +1346,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'rust/tests/ is VIABLE here (unlike the isolated-kernel suites): run_mcmc_native (engine/run.rs:546), NativeRunConfig (:194) and MoveChainOut (engine/topology/moves.rs:1411) are all pub with pub fields, and MoveChainOut already carries sampled_histories, per_iter_move_type, per_iter_accepted and burn_in_records — exactly the three arrays this suite consumes. Lands as an #[ignore]d lane in a new rust/tests/stat_db_flux.rs. Needs W5-2 for the state key; nothing else.',
     size: 'S',
     blockers: 'W5-2 only (the history->key lumping: multiLeafMatchKey + topologyKey/collectLeavesViaDFS, which are duplicated verbatim across this file, _ultrastat_db_multichain and _ultrastat_per_state_db).',
+    ported: 'no',
   },
   {
     suite: '_ultrastat_db_multichain.test.ts',
@@ -1214,6 +1357,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Same home as its sibling: an #[ignore]d lane in rust/tests/stat_db_flux.rs over run_mcmc_native, looping 4 seeds. Needs W5-2 for the state key. The CV arithmetic is ~20 lines. Note it does NOT use statCheckpointConfig despite being 4x50k, whereas its 100k sibling does — an inconsistency the port can drop by using Rust\'s own snapshot support or nothing at all.',
     size: 'S',
     blockers: 'W5-2 only.',
+    ported: 'no',
   },
   {
     suite: '_ultrastat_per_state_db.test.ts',
@@ -1224,6 +1368,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'MUST be rust/src/engine/tests.rs (#[ignore]d heavy lane): prune_graft_forward, prune_graft_align_forward and align_subtree_move are all pub(crate), invisible to the external rust/tests/ crate. logpi is rust-already: engine/likelihood.rs:73 engine_log_sub + engine/indel.rs:117 engine_log_indel (or engine/target.rs:349 engine_likelihood), validated at 0.00e+0 / <=3.55e-15. The instrument is half-ported: lugsail_batch_means_variance ALREADY EXISTS at rust/src/analysis/trace_diag.rs:155 but is a PRIVATE fn (lugsail_ess/vats_knudson_r_hat are pub) => widen to pub(crate) and add the delta-method influence vector. Still to port: visitRatioIntervals (38 lines, shared by 3 suites), assertVisitRatios, pickPruneGraftEndpoints, logLengthCorrection, fixedTopologyKey, topoAlignBranchLenKey/branchLengthBin.',
     size: 'L',
     blockers: 'W5-2 (lumping) + the visit-ratio instrument (widen trace_diag\'s lugsail fn; port visitRatioIntervals once for all 3 of its consumers). PLUS a NAMED PORT GAP for the AS third specifically: its only distinct value over _stat_alignsubtree_db_visit_ratio is the EVOLMOVES_FWD_BUDGET linear-space-Forward A/B, and that axis has NO Rust engine surface — memory_budget is a parameter of the standalone kernels::smide::smide_forward_traceback_linear_space (:796) with ZERO engine callers, while engine/align/kernels.rs:478 smide_traceback is full-matrix only. Porting that third faithfully requires threading a Forward memory budget into the engine\'s align path first, which is an ENGINE change, not a test port.',
+    ported: 'no',
   },
   {
     suite: '_ultrastat_sbc_long.test.ts',
@@ -1234,6 +1379,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'The REFERENCE HALF IS ALREADY RUST: rust/src/analysis/simulator.rs simulate_history (:294) / simulate_history_capped (:383) is a bit-identical port of SimulateHistory whose own module doc names it an "SBC prerequisite", and its v1 single-class dense-Q scope exactly matches this suite\'s 4-letter DNA Q (off-diagonals 0.1). What must be ported is the HARNESS: a new rust/src/analysis/sbc.rs carrying runSBC\'s replicate loop (sbc.ts:531-760), ranksByScalar/histogramRanks/chiSquaredUniformity (sbc.ts:781-823) and richScalars\' meanPairwiseIdentity (sbc.ts:226, a per-leaf-pair both/either column ratio over BuildMSA). Test lands as an #[ignore]d lane; rust/tests/ is viable since run_mcmc_native and simulate_history are both pub.',
     size: 'M',
     blockers: 'The SBC harness port (runSBC + ranks/histogram/chi-squared + richScalars.meanPairwiseIdentity). ⛔ W5-1 is NOT a blocker: the simulator already exists in Rust and the port is in-process, so no `evolmoves simulate` CLI surface is needed (the same reasoning the plan\'s D-K used to unblock engine-simulator-parity). W5-2 is NOT needed either — SBC ranks scalars, it does not lump states.',
+    ported: 'no',
   },
   {
     suite: '_ultrastat_sbc_long_mixed.test.ts',
@@ -1244,4 +1390,5 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Rides on _ultrastat_sbc_long\'s harness: once rust/src/analysis/sbc.rs exists this is a move-weight variant plus ONE extra reference-side path — the sampleBranchLengthsPerReplicate fixed-total simplex draw (sbc.ts:601). Same #[ignore]d lane, three move weights nonzero instead of one.',
     size: 'S',
     blockers: 'The same SBC harness as _ultrastat_sbc_long, plus the sampleBranchLengthsPerReplicate simplex draw. That draw is a CORRECTNESS requirement of the gate (manifold matching), not an option — porting the harness without it yields a suite that fails against a correct Rust kernel.',
+    ported: 'no',
   },];

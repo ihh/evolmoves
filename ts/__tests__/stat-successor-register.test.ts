@@ -25,6 +25,7 @@ import * as path from 'path';
 import {
   ASSERT_NOTHING_TODAY,
   STAT_SUCCESSOR_REGISTER,
+  STAT_STATED_COUNTS,
   type StatSuccessorRow,
 } from '../stat-successor-register';
 import { auditCitedPaths, danglingCitationMessage } from './__test_helpers__/cited-paths';
@@ -197,5 +198,81 @@ describe('the W5-6 stat-successor register cannot drift from the filesystem', ()
     for (const r of STAT_SUCCESSOR_REGISTER) {
       expect(['mathematics', 'rust-already', 'ts-only', 'both']).toContain(r.referenceTier);
     }
+  });
+});
+
+/**
+ * ★★ **The W5 BURN-DOWN guard — the sibling of `unit-census.test.ts`'s, and it was MISSING.**
+ *
+ * ⛔ Owner decision **D-A** is that ALL 114 statistical suites get a Rust home, and **D12 is checked
+ * against this register** — but until 2026-12-02 the register carried no `ported` field, so there
+ * was nothing for D12 to be checked against.  It could describe the work and never track it.
+ *
+ * These tests do for W5 exactly what their W12 counterparts do: a `ported` claim must RESOLVE to a
+ * `fn` DEFINITION in a Rust file that exists, and the stated counts must re-derive exactly.
+ */
+describe('the W5 burn-down cannot overstate itself', () => {
+  const REPO = path.resolve(__dirname, '..', '..');
+
+  /** `'<path>::<fn>[,<fn>…]'`, optionally several groups separated by `';'`. */
+  function parsePorted(p: string): { file: string; fns: string[] }[] | null {
+    const groups: { file: string; fns: string[] }[] = [];
+    for (const g of p.split(';').map((x) => x.trim()).filter(Boolean)) {
+      const i = g.indexOf('::');
+      if (i < 0) return null;
+      groups.push({ file: g.slice(0, i), fns: g.slice(i + 2).split(',').map((x) => x.trim()).filter(Boolean) });
+    }
+    return groups.length > 0 ? groups : null;
+  }
+
+  test('every ported row names a Rust file that exists and fns that are IN it', () => {
+    const problems: string[] = [];
+    for (const r of STAT_SUCCESSOR_REGISTER) {
+      if (r.ported === 'no') continue;
+      const groups = parsePorted(r.ported);
+      if (!groups) {
+        problems.push(`${r.suite}: ported=${JSON.stringify(r.ported)} is not '<rust path>::<fn>[,<fn>][; …]'`);
+        continue;
+      }
+      for (const parsed of groups) {
+        const abs = path.join(REPO, parsed.file);
+        if (!fs.existsSync(abs)) {
+          problems.push(`${r.suite}: ported names ${parsed.file}, which does not exist`);
+          continue;
+        }
+        if (parsed.fns.length === 0) {
+          problems.push(`${r.suite}: ported names no test fn — "it is ported" must say WHERE`);
+          continue;
+        }
+        const src = fs.readFileSync(abs, 'utf-8');
+        for (const fn of parsed.fns) {
+          // ⚠ A DEFINITION, not a mention: a name appearing only in a comment would otherwise satisfy
+          //   the guard, which is the failure mode it exists to prevent.
+          if (!new RegExp(`fn\\s+${fn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\(`).test(src)) {
+            problems.push(`${r.suite}: ${parsed.file} has no \`fn ${fn}(\``);
+          }
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  test('the stated counts are the derived ones, exactly', () => {
+    expect(STAT_SUCCESSOR_REGISTER.length).toBe(STAT_STATED_COUNTS.suites);
+    expect(STAT_SUCCESSOR_REGISTER.filter((r) => r.ported !== 'no').length).toBe(STAT_STATED_COUNTS.ported);
+    const free = STAT_SUCCESSOR_REGISTER.filter((r) => /^nothing\b/i.test(r.blockers.trim())).length;
+    expect(free).toBe(STAT_STATED_COUNTS.portableToday);
+  });
+
+  /**
+   * ⛔ A suite that ASSERTS NOTHING cannot be "ported" — porting it faithfully would port a no-op.
+   * The nine in `ASSERT_NOTHING_TODAY` need a THRESHOLD decided first, which is new work, not
+   * translation; claiming one as ported would record that decision as already made.
+   */
+  test('no suite in ASSERT_NOTHING_TODAY is marked ported', () => {
+    const bad = STAT_SUCCESSOR_REGISTER.filter(
+      (r) => r.ported !== 'no' && ASSERT_NOTHING_TODAY.includes(r.suite),
+    ).map((r) => r.suite);
+    expect(bad).toEqual([]);
   });
 });
