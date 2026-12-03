@@ -129,7 +129,7 @@ the one UNSIZED funded increment, is CLOSED**: `--summed-out-msa --gtr` is byte-
 refusal is lifted, so **W3.A-2 can freeze that cell as a PARITY cell** — the sequencing obligation that
 kept it in Phase A.
 ★ **PHASE B IS UNDER WAY — 15 increments shipped; TRACKS B-1, B-3, B-5, B-6 AND B-6b ARE COMPLETE** (B-7 is PARTIAL: the GPU tier now RUNS — see increment 11 — but its TS-kernel oracles remain).
-★★ **AND THE W12 BURN-DOWN IS RUNNING — 131 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-102"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
+★★ **AND THE W12 BURN-DOWN IS RUNNING — 137 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-108"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
 (*"changes-numerics BY DEFINITION"*) is MEASURABLY FALSE on this tree: all four named Audit properties
 already held, so deleting TS moves no bit and the enumerated cost (cross-tier re-baseline, 95-min
@@ -180,7 +180,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **444 suites / 5045 tests** (the SUM of the three tiers below), measured as three
+The MCMC kernel is validated and all three test tiers are green — **447 suites / ~5067 tests** (the SUM of the three tiers below; ⚠ the TEST total inherits the native-cli tier's arithmetic figure — see tier (3) — so treat it as ±a few until that tier is re-measured), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -222,8 +222,10 @@ the post-W6.A-9 engine, **every `maxHRΔ` exactly `0.00e+0`** — the certifying
 POSITION) and **§A5f** (6, trait × the K=1 topology movers — the reattach WEIGHT prior).
 ⛔ Never run it concurrently with other jest.  +7 on 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe,
 see the +I zero-generator landmark below);
-**(3)** `npx jest native-cli- --runInBand` — **73 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
-seconds) **/ 759 tests, 39.4 min** — ✔ **FULLY RE-MEASURED 2026-11-27** (73/73 suites, 759/759 tests, 2362 s) as part of
+**(3)** `npx jest native-cli- --runInBand` — **76 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
+seconds; 73 → 75 over the W8 flip batch, 75 → **76** on 2026-12-02 with `native-cli-clock-validation`, the
+`--clock-sd 0` cross-tier refusal pin) **/ ~775 tests, 39.4 min**  ⚠ the TEST count is INHERITED-ARITHMETIC
+from the last full re-measurement (770 + 5) — re-measure before quoting it; the SUITE count is `ls`-verifiable — ✔ **FULLY RE-MEASURED 2026-11-27** (73/73 suites, 759/759 tests, 2362 s) as part of
 W6.A-2.  ★ This retires a long-standing caveat: the figure carried here for weeks was *"≈745,
 INHERITED-UNVERIFIED … the one tier figure nobody has re-measured"*, and the SUM in the headline above
 inherited that caveat with it.  Measured, it was **759** — the inherited number was 14 low, so every
@@ -239,7 +241,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **750 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-02 at the end of the W12 burn-down batch below, +374 over the 376 recorded 2026-11-27 — i.e. the burn-down has DOUBLED the cargo estate; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **785 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-02 at the end of the W12 burn-down batch below, +409 over the 376 recorded 2026-11-27 — i.e. the burn-down has DOUBLED the cargo estate; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -465,7 +467,7 @@ crate; the arrow now points the other way.
   no wasm rebuild, no backstop.
 
 
-### W12 burn-down, increments 14-102 — NINETY-NINE unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-02)
+### W12 burn-down, increments 14-108 — ONE HUNDRED AND FIVE unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-02)
 Owner directive (2026-11-29): *"Hold off on web.  Start porting unit suites, then statistical suites.
 Commit and push as you go."*  ⇒ **W9 is DEFERRED**, W12 runs first, W5 after.  **131 of 220 D13 rows
 ported**; each increment is its own commit with its own perturbation proof.  ⛔ Every claim below was
@@ -818,6 +820,79 @@ resolve to `fn` DEFINITIONS in the Rust source, and the counts re-derive exactly
 - **GATES, every increment:** cargo (707 → **750**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · `npx jest unit-census` 13/13.
   ⛔ ALL EIGHT are TEST-ONLY.
+- **★★ INCREMENTS 103-108 (SIX more rows) — and the pattern has moved AGAIN: it is no longer "the
+  census over-states coverage" nor "an existing test misses the property", but **the CENSUS ROW'S OWN
+  DESTINATION is the wrong thing to build**.  Three of the six corrected their row.
+  **(W12-103 `rng-fork`)** The per-move child-stream fork idiom was re-spelled at **THIRTEEN** sites in
+  `engine/state.rs` — [[hand-maintained-list-drift-class]] applied to the one thing a chain cannot
+  survive getting wrong, since a desynchronised rng stream is a DIFFERENT CHAIN, not a rounding
+  difference.  Single-sourced as `MersenneTwister::fork()`.  ★ MEASURED: the seed expression is
+  EXACTLY the parent's raw `next_u32` (`random()` is `k·2⁻³²`; scaling by a power of two is exact both
+  ways, so the `floor` is the identity) — PINNED rather than exploited, since writing `next_u32()`
+  would stop tracking the reference.  ⚠ The DRAW-COUNT test is the load-bearing one: a fork consuming
+  two parent draws passes every value-level assertion while re-phasing the chain from the first
+  proposal.  Byte-neutrality proven as a THEOREM (the inline form reproduced verbatim, same child AND
+  same parent position) *and* as a 9-config binary A/B.
+  **(W12-104 `timetree-runner-validation`)** ⛔ The row's destination — a calibration-mandate CHECK in
+  `commands/mcmc.rs` — would add a refusal for a configuration that CANNOT OCCUR.  ✔ MEASURED: both
+  clock terms declare `providesTimeCalibration` UNCONDITIONALLY, every Mode-2 run builds one, and the
+  native folds its lognormal into the Mode-2 prior on every path ⇒ **source (3) always holds and
+  `validateCalibrationMandate` can never throw from either CLI**.  So what is ported is the two facts
+  the throw's absence RESTS ON.  ⚠ **200 iterations is load-bearing**: at n=40 two runs differing only
+  in `--clock-sd` are BYTE-IDENTICAL, because the clock lognormal is a function of the RATES alone and
+  CANCELS in a node-time or alignment move's accept ratio — a short dated chain is structurally blind
+  to calibration source (3).
+  **(W12-105 `sequence`)** `invertObservedSym` / `LatentAlphabetMapping` have NO Rust name, and that is
+  correct: the port carries the inversion as DATA (`ObsTable`, a CSR) instead of as a closure to invert
+  at use — the reference inverts a closure; the HARD RULE forbids storing one.  ★ The ROW ORDER is
+  asserted, not just the set: a leaf light-up SUMS over the row.  ⚠ Two blocks DECLARED NOT PORTED on a
+  measurement — `lookupSymIndex`/`symbolsToSequence` are **DEAD TypeScript** whose only mention outside
+  their own file is the census row scheduling the port.
+  **(W12-106 `priors-onHistoryProposed-wire`)** ⛔⛔ **A CAPABILITY-REACHABILITY DEFECT:** `ancestral_onhp`
+  was read only from a raw `x5_json`, the CLI never set it, and `NativeRunConfig` did not carry it — so
+  the ONLY driver that could reach §A2 INC-4 was a jest-built string **that dies with TypeScript**.
+  Under D-C that is a loss waiting to happen; the field now exists at the config boundary.  ★ MEASURED,
+  correcting my first test: the hook draws from the FORKED CHILD stream, so the chain's final MT state
+  is IDENTICAL while the trajectory diverges — the divergence is the non-vacuity witness, the identical
+  chain state is the correctness half (the chain rng's consumption must not depend on whether a term
+  defines a hook).  ⚠ `accepted` is DELIBERATELY excluded from the additive-fold comparison: the hook
+  legitimately shifts the accept draw, so including it would test which side of a threshold a re-phased
+  uniform landed on.
+  **(W12-107 `priors-extra-state`)** The back-compat re-seed cell is ALSO the non-vacuity proof for every
+  "a resume restores X" cell: omitting the latent channel must not error, but must then give a DIFFERENT
+  tail — without the second half, "the resumed leg matches" is satisfied by an engine that ignored the
+  channel.
+  **(W12-108 `cap2-crp`)** ⛔⛔ **THE REFERENCE'S OWN PARENTHETICAL IS FALSE.**  Its suite asserts
+  `crpLogDensity == crpCap2LogDensity` *"(bit-identical)"* at 12 dp, on the standard argument that
+  `logΓ(1) = logΓ(2) = 0`.  ✔ MEASURED: `log_gamma(2)` IS exactly 0 but **`log_gamma(1) =
+  -8.881784197001252e-16 = exactly −2⁻⁵⁰`**, so the "vanishing" term is a per-SINGLETON residual the
+  tolerance was absorbing.  ⇒ the port asserts the MECHANISM — the two differ by `S·logΓ(1)`, an EXACT
+  prediction because −2⁻⁵⁰ is a power of two (5 singletons ⇒ exactly `5·2⁻⁵⁰`; zero singletons ⇒
+  BITWISE equal).  ⚠ Not a live divergence (the engine uses `crp_log_density` only), but mixing the two
+  on one quantity would inherit a non-cancelling ~1e-15 per singleton — the Class-E shape.
+- **⚠ TWO MORE DECLARED NON-ASSERTIONS, each because I first claimed the opposite in a comment.**
+  (a) The two CRP samplers' categorical comparisons (`u <= 0` vs `(u -= w) < 0`) are kept verbatim for
+  transcription fidelity, NOT because a test defends them: ✔ flipping one leaves every test green, and
+  the boundary case was never demonstrated reachable.  (b) `--clock-mean nan` with the SD left to its
+  empirical default makes the REFERENCE blame `logSd` — a NaN mean contaminates its own sigma formula —
+  so the native names the right flag and is the better tier; the mis-diagnosis is pinned separately
+  rather than mirrored.
+- **⛔ A PRODUCTION FIX RODE ALONG (`cf2e0ce8`, debt row E-6): `--time-tree --clock-sd 0` exited 0 and
+  ran a COMPLETELY FROZEN chain** (20 iterations, ONE distinct logL, a plausible output file) where the
+  reference refuses by name.  `lognormal_log_density` returns `−∞` for σ ≤ 0, so the clock prior was
+  `−∞` at every state and every proposal rejected.  ★ That is *precisely* the condition W12-104's
+  mandate exists to refuse — source (3) silently absent — so the two land together.
+- **★ THREE GUARDS FIRED ON THEIR OWN, unplanned:** the **W10-5 refusal register** (the two new `die()`
+  sites reported as UNDISPOSITIONED), **W2-1's `SERIALISED_FIELD_COUNT`** literal (107 → 108 on the new
+  config field, exactly the ±1 it was built for), and the **W2-2 wasm-tier staleness gate** (the lib had
+  moved; the rebuild + provenance regeneration now ride in the same commit, closing a window W12-103 had
+  left open).
+- **GATES, increments 103-108:** cargo (750 → **785**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved throughout** · `npx jest unit-census` 13/13 · all clippy seam-gates 0 · typecheck 0 ·
+  `npm run test:wasm-tier` **4 of 4 digest-bearing cells** against the frozen values (the strongest
+  available cross-tier proof that neither the fork single-sourcing nor the config addition moved a bit).
+  ⚠ FOUR of the six are TEST-ONLY; W12-103 touched engine source and W12-106 the config struct, and
+  both carry their own measured byte-neutrality.
 ### Rust-endgame Phase B, increment 13 — W8-7 + W8-7b: a sidecar could name an INTERNAL node, and a registry that could not round-trip (2026-11-29)
 Plan `doc/plans/rust-endgame.md` §3 W8-7 (track **B-4**).  The row asks for the FLIP ORDER in writing
 plus a one-commit both-directions window.  Measuring that window found two things the row did not
