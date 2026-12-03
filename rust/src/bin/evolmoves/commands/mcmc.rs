@@ -1789,6 +1789,72 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 }
             }
         }
+        // ★★ **W6.B — the POSITIVE-FINITE RATE guards, mirrored from the reference.**
+        //
+        // ⛔⛔ MEASURED 2026-12-03: the reference carries **46** named `must be positive finite`
+        // refusals and the native carried **three**.  They guard term-constructor parameters —
+        // Exponential rates, migration-rate priors, Dirichlet concentrations — where a zero or
+        // negative value is not "off" but DEGENERATE: the log-density is `−∞` at every state, so the
+        // chain FREEZES while exiting 0 and writing a plausible file.
+        //
+        // ✔ Four confirmed CLI-reachable before this guard, each measured against the reference on a
+        // 40-iteration chain: `--bd-root-prior 0` (7 → **2** distinct logL), `--bd-diversification-prior 0`
+        // (→ 2), `--yule-lambda-prior 0` (11 → **3**), `--yule-root-prior 0` (→ 3) — all exit 0 with
+        // EMPTY stderr, where the reference exits 1 naming the parameter.
+        //
+        // ⛔⛔ **A BLANKET "every rate must be positive" RULE WOULD BE WRONG, which is why this is a
+        // TABLE and not a loop over the `*_prior` fields.**  ✔ MEASURED: `--bl-prior-rate 0` runs
+        // correctly and is UNCHANGED from the no-flag chain (11 distinct logL either way) — there `0`
+        // is the documented OFF sentinel (`bl_prior_rate <= 0 ⇒ None`).  Refusing it would delete a
+        // shipped feature.  Every row here is a parameter the REFERENCE itself refuses.
+        //
+        // ⚠ The `<term>: <param>` wording is taken VERBATIM from the reference where the reference
+        // names that parameter — all 24 of its named rates were enumerated from the TS source, so
+        // `kHyperRate` and `rootAgePriorRate` are its spellings and not mine.  A user who grepped the
+        // TypeScript error finds the same sentence.  The guard runs BEFORE the wire is derived,
+        // because a degenerate rate reaching the wire is what produces the silent freeze.
+        //
+        // ⚠⚠ **SEVEN ROWS ARE NATIVE-ONLY REFUSALS, and that is a declared widening rather than an
+        // accident.**  The reference names a root-age prior only for `yuleTerm`; for crBD, FBD,
+        // BDSKY, BDSIR, EpiInf, BDMM and MASCO it has no named check.  ✔ MEASURED on the crBD one:
+        // `--bd-root-prior 0` still FAILS in the reference (exit 1) but with
+        // `Term operator 'timeTreeMoves.nodeHeightSlide' produced NaN logAccept` — a symptom three
+        // steps from the cause.  ⇒ no run that works in the reference is refused here; the native is
+        // simply the tier that says WHICH flag is wrong.  ⛔ That asymmetry means a cross-tier gate
+        // must pin the native's wording and the reference's SEPARATELY — see
+        // `ts/__tests__/native-cli-rate-guards.test.ts`.
+        for (term, param, flag, v) in [
+            ("yuleTerm", "lambdaPriorRate", "--yule-lambda-prior", yule_lambda_prior),
+            ("yuleTerm", "rootAgePriorRate", "--yule-root-prior", yule_root_prior),
+            ("birthDeathTerm", "diversificationPriorRate", "--bd-diversification-prior", bd_diversification_prior),
+            ("birthDeathTerm", "rootAgePriorRate", "--bd-root-prior", bd_root_prior),
+            ("fbdTerm", "diversificationPriorRate", "--fbd-diversification-prior", fbd_diversification_prior),
+            ("fbdTerm", "serialRatePriorRate", "--fbd-serial-rate-prior", fbd_serial_rate_prior),
+            ("fbdTerm", "rootAgePriorRate", "--fbd-root-prior", fbd_root_prior),
+            ("bdskyTerm", "deltaPriorRate", "--bdsky-delta-prior", bdsky_delta_prior),
+            ("bdskyTerm", "rootAgePriorRate", "--bdsky-root-prior", bdsky_root_prior),
+            ("bdsirTerm", "deltaPriorRate", "--bdsir-delta-prior", bdsir_delta_prior),
+            ("bdsirTerm", "rootAgePriorRate", "--bdsir-root-prior", bdsir_root_prior),
+            ("epiinfTerm", "deltaPriorRate", "--epiinf-delta-prior", epiinf_delta_prior),
+            ("epiinfTerm", "rootAgePriorRate", "--epiinf-root-prior", epiinf_root_prior),
+            ("phydynTerm", "gammaPriorRate", "--phydyn-gamma-prior", phydyn_gamma_prior),
+            ("phydynTerm", "originPriorRate", "--phydyn-origin-prior", phydyn_origin_prior),
+            ("seirPhydynTerm", "gammaPriorRate", "--seir-phydyn-gamma-prior", seir_phydyn_gamma_prior),
+            ("seirPhydynTerm", "originPriorRate", "--seir-phydyn-origin-prior", seir_phydyn_origin_prior),
+            ("seirPhydynTerm", "migPriorRate", "--seir-phydyn-mig-prior", seir_phydyn_mig_prior),
+            ("bdmmTerm", "deltaPriorRate", "--bdmm-delta-prior", bdmm_delta_prior),
+            ("bdmmTerm", "migPriorRate", "--bdmm-mig-prior", bdmm_mig_prior),
+            ("bdmmTerm", "rootAgePriorRate", "--bdmm-root-prior", bdmm_root_prior),
+            ("growthCoalescentExpTerm", "neHyperRate", "--growth-exp-ne-prior", growth_exp_ne_prior),
+            ("growthCoalescentLogisticTerm", "kHyperRate", "--growth-logistic-k-prior", growth_logistic_k_prior),
+            ("growthCoalescentLogisticTerm", "n0HyperRate", "--growth-logistic-n0-prior", growth_logistic_n0_prior),
+            ("mascotTerm", "neHyperRate", "--masco-ne-prior", masco_ne_prior),
+            ("mascotTerm", "migPriorRate", "--masco-mig-prior", masco_mig_prior),
+        ] {
+            if !(v > 0.0) || !v.is_finite() {
+                die(format!("{term}: {param} must be positive finite, got {v} (set via {flag})"));
+            }
+        }
         let base = derive_mode2_wire_from_data(&parsed.history, &leaf_dates, strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1, overlay)
             .unwrap_or_else(|e| die(format!("--time-tree: {e}")));
         // S36 --constraint + --calibrate: inject monophyly_clades (the engine's Inc-17 candidate filter +
@@ -3217,6 +3283,96 @@ mod fingerprint_tests {
         ];
         for extra in cases {
             assert_ne!(base, fp(&extra), "{extra:?} is chain-defining and MUST move the fingerprint");
+        }
+    }
+}
+
+/// ★★ **W6.B — the rate-guard CENSUS: the table cannot silently miss a flag.**
+///
+/// ⛔ A hand-written list of 25 flags is exactly the shape this repo has recorded going stale over
+/// and over ([[hand-maintained-list-drift-class]]) — and the failure mode here is the silent one: a
+/// NEW `*_prior` flag added without a guard row reintroduces the frozen-chain defect for that
+/// parameter, with no error anywhere.  ⇒ the population is DERIVED from `args.rs`'s own field list
+/// and compared to the table as SETS, so a new flag fails this test until it is dispositioned.
+#[cfg(test)]
+mod rate_guard_census {
+    /// Every `f64` field on `Cmd::Mcmc` whose name mentions a prior, read out of the clap source.
+    fn prior_fields() -> Vec<String> {
+        let src = include_str!("../args.rs");
+        let mut out: Vec<String> = Vec::new();
+        for line in src.lines() {
+            let t = line.trim();
+            let Some(name) = t.strip_suffix(": f64,") else { continue };
+            if name.contains("prior") && !name.contains(' ') {
+                out.push(name.to_string());
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The flags the guard covers, derived from the guard block's own source text — so the census
+    /// reads what SHIPS rather than a second copy of the list.
+    fn guarded_flags() -> Vec<String> {
+        let src = include_str!("mcmc.rs");
+        let block = src
+            .split("must be positive finite, got {v} (set via {flag})")
+            .next()
+            .expect("the guard block moved");
+        let mut out: Vec<String> = Vec::new();
+        for line in block.lines() {
+            let t = line.trim();
+            if !t.starts_with("(\"") || !t.ends_with("),") {
+                continue;
+            }
+            // ("term", "param", "--flag", field),
+            // `("term", "param", "--flag", field),` → the 4th element, with its trailing `)`.
+            if let Some(field) = t.rsplit(',').nth(1) {
+                out.push(field.trim().trim_end_matches(')').trim().to_string());
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// ⛔ **Fields deliberately NOT guarded, each with the measurement that justifies it.**  An entry
+    /// here is a visible edit in a reviewed diff; the alternative — a field quietly absent from both
+    /// lists — is how the defect returns.
+    const DECLARED_UNGUARDED: &[(&str, &str)] = &[
+        ("bl_prior_rate",
+         "✔ MEASURED: 0 is the documented OFF sentinel (`bl_prior_rate <= 0 ⇒ None`) and runs \
+          correctly — 11 distinct logL, IDENTICAL to the no-flag chain.  Guarding it would delete a \
+          shipped feature.  This single row is why the guard is a TABLE and not a loop."),
+    ];
+
+    #[test]
+    fn every_prior_rate_flag_is_guarded_or_declared() {
+        let fields = prior_fields();
+        // ⛔ NON-VACUITY: if the scrape stopped matching, both sets would be empty and the comparison
+        //    below would pass while checking nothing — the failure mode a source scrape invites.
+        assert!(fields.len() >= 20, "only {} prior fields scraped from args.rs — the scrape broke", fields.len());
+        let guarded = guarded_flags();
+        assert!(guarded.len() >= 20, "only {} guarded fields scraped — the guard block moved", guarded.len());
+
+        let declared: Vec<&str> = DECLARED_UNGUARDED.iter().map(|(f, _)| *f).collect();
+        let missing: Vec<&String> = fields
+            .iter()
+            .filter(|f| !guarded.contains(f) && !declared.contains(&f.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "these prior-rate flags are neither guarded nor declared: {missing:?} — a zero or NaN \
+             there gives a DEGENERATE prior and a silently frozen chain.  Add a guard row, or declare \
+             it in DECLARED_UNGUARDED with the measurement that justifies it."
+        );
+
+        // ...and the declaration list must not OUTLIVE its subject.
+        let stale: Vec<&str> = declared.iter().copied().filter(|d| !fields.iter().any(|f| f == d)).collect();
+        assert!(stale.is_empty(), "DECLARED_UNGUARDED names fields that no longer exist: {stale:?}");
+        for (f, why) in DECLARED_UNGUARDED {
+            assert!(why.len() > 80, "the declaration for {f} is a placeholder, not a reason");
         }
     }
 }

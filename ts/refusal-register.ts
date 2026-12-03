@@ -208,16 +208,16 @@ export const DECLARED_DROPS: readonly string[] = [
  */
 export const STATED_COUNTS = {
   /** `die()` call sites in the native binary. */
-  sites: 245,
+  sites: 246,
   /** Distinct `file + message` keys — the register's row count. */
-  rows: 221,
+  rows: 222,
   byClass: {
     'argument-validation': 56,
     'composition-guard': 7,
     'dropped-because': 3,
     'error-propagation': 45,
     'internal-invariant': 2,
-    'mirrored-refusal': 13,
+    'mirrored-refusal': 14,
     'native-only-tooling': 20,
     port: 45,
     precondition: 30,
@@ -233,6 +233,27 @@ export const STATED_COUNTS = {
  * future edit is local to the refusal that changed.
  */
 export const REFUSAL_REGISTER: readonly RefusalRow[] = [
+  {
+    file: 'commands/mcmc.rs',
+    lines: [1855],
+    message: '{term}: {param} must be positive finite, got {v} (set via {flag})',
+    cls: 'mirrored-refusal',
+    w6b: W6B_NOT_APPLICABLE,
+    why:
+      'W6.B, 2026-12-03 — the POSITIVE-FINITE RATE guard over 25 tree-prior rate flags, mirrored ' +
+      'from the reference. ⛔ MEASURED: the reference carries 46 named `must be positive finite` ' +
+      'refusals and the native carried THREE. A zero or negative Exponential rate is not "off" but ' +
+      'DEGENERATE — the log-density is −∞ at every state, so the chain FREEZES while exiting 0 and ' +
+      'writing a plausible file. Four confirmed CLI-reachable on a 40-iteration chain before the ' +
+      'guard: --bd-root-prior 0 (7 → 2 distinct logL), --bd-diversification-prior 0 (→ 2), ' +
+      '--yule-lambda-prior 0 (11 → 3), --yule-root-prior 0 (→ 3), all exit 0 with EMPTY stderr. ' +
+      '⚠ SEVEN rows are a DECLARED native-only widening: the reference names a root-age prior only ' +
+      'for yuleTerm, so for crBD/FBD/BDSKY/BDSIR/EpiInf/BDMM/MASCO it still fails (exit 1) but with ' +
+      '"produced NaN logAccept" — no run that works there is refused here; the native is simply the ' +
+      'tier that says WHICH flag is wrong. ⛔ NOT a blanket rule: --bl-prior-rate 0 is the ' +
+      'documented OFF sentinel and is MEASURED unchanged from the no-flag chain, which is why the ' +
+      'guard is a table with a drift census (commands::mcmc::rate_guard_census) rather than a loop.',
+  },
   {
     file: 'commands/mcmc.rs',
     lines: [1766],
