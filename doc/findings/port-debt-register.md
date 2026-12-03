@@ -221,6 +221,53 @@ unresumable checkpoint (#69); `-m lg-c10.json --gtr` dies with a raw wasm trap i
 
 ---
 
+## G. The W12 reachability wall, and the capability tail it exposes
+
+**G-0 · ⛔⛔ MEASURED 2026-12-02: the W12 test burn-down has nearly reached its REACHABLE limit, and
+what remains is mostly W6.B capability work, not test work.**
+
+Of the **80 owed D13 rows** (89 unported minus the 9 declared `D13_DROPS`), only **7 are portable
+today**.  The rest break down as:
+
+| blocked on | rows |
+|---|---|
+| W6.B — a CAPABILITY must be ported first | 31 |
+| "other" — on inspection, mostly capability/subject ports too | 28 |
+| a SUBJECT port (the function does not exist in Rust) | 8 |
+| W5 (the statistical tier) | 3 |
+| W10-2 (fixture travel) | 3 |
+| **PORTABLE TODAY** | **7** |
+
+⇒ roughly **67 of 80** need a capability or a subject ported before the assertion can even be
+written.  ★ That is a PLAN-LEVEL fact: continuing to push on W12 alone will stall, and the next
+productive move is the W6.B tail.  ⚠ It does NOT mean W12 is nearly done — the 80 are still owed
+under D-B ("Again: all of them") — it means their ORDER is forced.
+
+**G-1 · THIRTEEN rows are blocked on a named, MEASURED, UNPORTED capability.**  Each of these is a
+D-C question ("no capability losses"), not merely a missing test, and the census rows carry the
+measurement:
+  · `proposal-models` — **mtREV and HIVb are UNPORTED**; `models/protein_matrices.rs:144` returns an
+    error naming them.  A model the reference supports and the port does not.
+  · `raser-persite` — the per-site READOUT subject is unported; the row calls it "a CAPABILITY GAP,
+    not just a test gap".
+  · `electric-monk-input` — the TREE-LESS `--electric-monk` native ingest is a measured gap
+    (`commands/mcmc.rs:404`).
+  · `root-binary` — `insertBinaryRoot` is unported, described as "a LIVE native capability" gap.
+  · `substmodels-mixfrag-sim` — the MixFrag SIMULATOR does not exist in Rust at all.
+  · `replica-mode2` — `--replica × --time-tree` refused by name (`commands/mcmc.rs:2777`).
+  · `reattach-marginal-{coords,weight}` — the deferred-pendant BMTR port, refused by name.
+  · `linkage` — `--families` is XL and 0 % ported, refused by name.
+  · `dp6b-annealed-repair` — both activating surfaces refused by name.
+  · `no-silent-reject-guards` — the Rust negative-`t` guard DOES NOT EXIST and must be added.
+  · `candidate-scorer-bit-identical` — two unported seams plus one deferred path.
+  · `alignnodesprob-envelope-guard` — the chain-level sweep needs an observation point the engine lacks.
+  · `trait-ctmc-masco-compose` — the `--trait-kind` custom-annotation INGEST is unported.
+⇒ this list IS a derived W6.B work-list, and it is derived from MEASUREMENTS rather than from the
+plan's prose.  ⚠ Each should be re-measured before being scheduled — a census row's blocker is a
+reading, and this burn-down has found 17 of 17 coverage claims over-stated.
+
+---
+
 ## F. Code-quality follow-ups (no measured defect)
 
 **E-6 · ⚠ UNVERIFIED: does the native binary enforce the dated-run CALIBRATION MANDATE?**
