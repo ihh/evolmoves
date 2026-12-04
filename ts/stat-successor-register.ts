@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 24,
+  ported: 28,
   /** …and the ones whose `blockers` field says `nothing`. */
   /// ⚠ 53 → 77 on 2026-12-03 — +26, and NOT because any work was done here.
   /// W5-2 (the flux-state LUMPING) SHIPPED in Phase B increment 10, and 26 rows still named it as
@@ -635,7 +635,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers:
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/topology/moves.rs::the_mixed_move_chain_is_detailed_balanced',
   },
   {
     suite: '_stat_db_monophyly_constrained.test.ts',
@@ -694,7 +695,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers:
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/topology/moves.rs::the_nni_move_is_detailed_balanced',
   },
   {
     suite: '_stat_db_partition_rate.test.ts',
@@ -742,7 +744,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers:
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/topology/moves.rs::the_prune_graft_move_is_detailed_balanced',
   },
   {
     suite: '_stat_db_prunegraftalign.test.ts',
@@ -754,7 +757,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers:
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/topology/moves.rs::the_prune_graft_align_move_is_detailed_balanced',
   },
   {
     suite: '_stat_db_realign_only_when_necessary.test.ts',

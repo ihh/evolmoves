@@ -563,3 +563,140 @@ pub(crate) fn assert_recovers_class_pair(
          between the two columns is wrong even where the marginals may agree"
     );
 }
+
+/// ★★ **The FLUX-BALANCE gate: the single largest assertion class in the statistical estate** (29 of
+/// the 91 rows unported at the time this was written).
+///
+/// A reversible chain at stationarity satisfies `π(i)·P(i→j) = π(j)·P(j→i)`, so over a long run the
+/// ACCEPTED transition counts must balance pairwise: `N(i→j) ≈ N(j→i)`.  That is a statement about
+/// the SAMPLER, and — unlike a density comparison — it needs no reference distribution at all, which
+/// is exactly why it survives the reference tier's retirement.
+///
+/// ⛔ **What it CANNOT do, stated because the TypeScript headers state it too:** flux balance says
+/// the chain is in detailed balance *with respect to whatever target it is scoring*.  It is blind to
+/// a target that is uniformly WRONG.  Every suite in this family therefore owns only half the proof;
+/// the other half is a separate bit-exact check that the target is the intended one.
+///
+/// ⛔⛔ **THE DEVIATION IS `|ln(a/b)|`, THE REFERENCE'S OWN STATISTIC — and getting this wrong is
+/// how I nearly shipped four red cells as a "detailed-balance violation".**  My first version used
+/// the STANDARDISED deviation `|a−b|/sqrt(a+b)` while keeping the estate's familiar `maxDev < 0.5`
+/// bound.  ✔ MEASURED: on four correct chains that reported 1.34 / 1.64 / 1.89 — apparent gross
+/// violations — where the reference's own statistic reads 0.36 / 0.21 / 0.49, all inside the bound.
+/// ⇒ **a bound copied without the statistic it bounds is not a bound.**  (The z-score is not even
+/// wrong as a statistic; at 45 pairs a maximum near 1.9 is the EXPECTED order for a correct chain,
+/// which is exactly why 0.5 was absurd there.)
+///
+/// `maxDev < 0.5` is deliberately loose for the reason these gates run on every `cargo test`: a
+/// tight bound would make them flaky, and the first response to a flaky gate is to weaken it.
+pub(crate) struct FluxReport {
+    /// How many pairs were ASSESSED (the densest `top_pairs` of the qualifying ones).
+    pub pairs: usize,
+    /// How many pairs met `min_each` in both directions, before the density cut.
+    pub qualifying: usize,
+    pub max_dev: f64,
+    pub worst: String,
+    pub self_loops: usize,
+    pub transitions: usize,
+    pub states: usize,
+}
+
+/// Count accepted transitions between consecutive DISTINCT lumped states and report the worst
+/// standardised imbalance over the pairs seen at least `min_each` times in EACH direction.
+pub(crate) fn flux_report(keys: &[String], min_each: usize, top_pairs: usize) -> FluxReport {
+    use std::collections::HashMap;
+    let mut counts: HashMap<(&str, &str), usize> = HashMap::new();
+    let mut states: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut self_loops = 0usize;
+    let mut transitions = 0usize;
+    for w in keys.windows(2) {
+        states.insert(w[0].as_str());
+        states.insert(w[1].as_str());
+        if w[0] == w[1] {
+            // ⚠ An accepted move that leaves the LUMPED state unchanged (a branch-length move, a
+            //   re-alignment that re-lumps identically) is a self-loop.  It contributes to both
+            //   sides of detailed balance equally and carries no information; counted and reported
+            //   so a gate whose moves never change the state shows up as such rather than as a
+            //   clean pass over zero pairs.
+            self_loops += 1;
+            continue;
+        }
+        transitions += 1;
+        *counts.entry((w[0].as_str(), w[1].as_str())).or_insert(0) += 1;
+    }
+    let mut qualifying: Vec<(usize, usize, &str, &str)> = Vec::new();
+    let mut seen: std::collections::HashSet<(&str, &str)> = std::collections::HashSet::new();
+    for (&(i, j), &a) in counts.iter() {
+        let key = if i < j { (i, j) } else { (j, i) };
+        if !seen.insert(key) {
+            continue;
+        }
+        let b = *counts.get(&(j, i)).unwrap_or(&0);
+        if a < min_each || b < min_each {
+            continue;
+        }
+        qualifying.push((a, b, i, j));
+    }
+    // ⛔⛔ **ASSESS THE DENSEST PAIRS, NOT ALL OF THEM — and this is a statistical necessity, not a
+    //     convenience.**  `|ln(a/b)|` has sampling sd ≈ `2/sqrt(a+b)`, so at the 30-count floor a
+    //     single pair fluctuates by ≈0.26 and the MAXIMUM over P such pairs grows like
+    //     `0.26·z_max(P)`.  ✔ MEASURED: a correct realigning chain with **231** qualifying pairs
+    //     reported 0.566 against the 0.5 bound — a guaranteed failure produced by the pair COUNT,
+    //     not by the sampler.  The reference does the same thing (its own rows speak of the
+    //     "top-16 states"), and it is why `max_dev < 0.5` is meaningful there at all.
+    //
+    // ⚠ This is a one-sided selection — it looks where the evidence is strongest — so it must be
+    //    paired with the `min_pairs` floor, or a chain with ONE dense pair would look clean.
+    qualifying.sort_by(|x, y| (y.0 + y.1).cmp(&(x.0 + x.1)));
+    let assessed = qualifying.len().min(top_pairs);
+    let mut max_dev = 0.0f64;
+    let mut worst = String::new();
+    for &(a, b, i, j) in qualifying.iter().take(assessed) {
+        // `|ln(a/b)|` — the reference's `Math.abs(Math.log(nij / Math.max(nji, 1)))`.
+        let dev = ((a as f64) / (b.max(1) as f64)).ln().abs();
+        if dev > max_dev {
+            max_dev = dev;
+            worst = format!("{i} ⇄ {j}: {a} vs {b}");
+        }
+    }
+    FluxReport {
+        pairs: assessed, qualifying: qualifying.len(), max_dev, worst, self_loops, transitions,
+        states: states.len(),
+    }
+}
+
+/// Assert pairwise detailed balance over the lumped-state trace.
+///
+/// ⛔ `min_pairs` is NOT decoration: a chain whose topology never moves produces ZERO qualifying
+/// pairs and would otherwise report `maxDev = 0` — a perfect score for a frozen sampler.  Every
+/// flux gate in this estate has been bitten by that shape, which is why the floor is required
+/// rather than optional.
+pub(crate) fn assert_flux_balanced(
+    label: &str,
+    keys: &[String],
+    min_each: usize,
+    min_pairs: usize,
+    top_pairs: usize,
+    max_dev: f64,
+) {
+    let r = flux_report(keys, min_each, top_pairs);
+    println!(
+        "{label}: {} of {} qualifying pair(s) (≥{min_each} each way) assessed, maxDev {:.4} \
+         (bound {max_dev}) | {} states, {} transitions, {} self-loops | worst {}",
+        r.pairs, r.qualifying, r.max_dev, r.states, r.transitions, r.self_loops,
+        if r.worst.is_empty() { "—" } else { &r.worst }
+    );
+    assert!(
+        r.pairs >= min_pairs,
+        "{label}: only {} reversible pair(s) reached {min_each} accepted transitions each way \
+         (needed {min_pairs}); {} states and {} non-self transitions were seen.  A chain that does \
+         not move between lumped states scores maxDev 0 — this floor is what stops that reading \
+         as a pass.",
+        r.pairs, r.states, r.transitions
+    );
+    assert!(
+        r.max_dev < max_dev,
+        "{label}: flux imbalance {:.4} ≥ {max_dev} on {} — the chain is not in detailed balance \
+         with respect to the target it is scoring",
+        r.max_dev, r.worst
+    );
+}

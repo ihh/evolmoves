@@ -349,6 +349,8 @@ pub(crate) struct X5Cfg {
     // `recordSampledHistories ?? !skipSampledHistoriesStorage`).  Default FALSE ⇒ no snapshots ⇒ byte-identical
     // to the pre-R3 engine (existing callers never read sampled_histories).
     #[serde(default)] pub(crate) record_sampled: bool,
+    /// W5-18 — see `NativeRunConfig::record_state_keys`.  Default false ⇒ byte-identical.
+    #[serde(default)] pub(crate) record_state_keys: bool,
     // §I1 R4 — record per-iteration move-type + accept flag (TS `config.recordPerIter`, default false ⇒
     // the arrays stay empty ⇒ byte-identical).  lengthCapRejections is ALWAYS counted (free; via the
     // respects_length_cap thread-local) and needs no flag.
@@ -408,6 +410,7 @@ impl Default for X5Cfg {
             thinning: 1,
             burn_in: 0,
             record_sampled: false,
+            record_state_keys: false,
             record_per_iter: false,
             target_ess: None,
             ess_metric: "alignment".to_string(),

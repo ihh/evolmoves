@@ -1574,6 +1574,13 @@ pub struct MoveChainOut {
     /// (`site_omega`, else `site_nu`), flattened by SORTED coord key.  Empty when no such owner is
     /// resident, and (like its siblings) populated only under `record_sampled`.
     pub sampled_site_classes: Vec<Vec<u32>>,
+    /// W5-18 — the LUMPED STATE KEY of the initial state followed by the state after every ACCEPTED
+    /// move (`analysis::state_lumping::state_key`).  Empty unless `record_state_keys`.
+    ///
+    /// ⚠ Consecutive entries may be EQUAL: an accepted branch-length move changes no lumped state.
+    /// A flux gate must drop those self-loops; they are kept here because dropping them in the
+    /// engine would make the trace unable to report how often that happens.
+    pub state_key_trace: Vec<String>,
     pub scalar_param_names: Vec<String>,
     pub sampled_scalar_params: Vec<Vec<f64>>,
     pub sampled_node_times: Vec<Vec<(Node, f64)>>,
@@ -1907,5 +1914,221 @@ mod realign_necessity_tests {
                 "the near-endpoint homology is position-aligned — reading p[0] instead of p[1] is unobservable"
             );
         }
+    }
+}
+
+/// ★★ **W5-18 — the first FLUX-BALANCE cells: `_stat_db_nni`, `_stat_db_prunegraft`,
+/// `_stat_db_prunegraftalign` and `_stat_db_mixed_moves`.**
+///
+/// These are the largest assertion class left in the statistical estate, and they are the ones that
+/// survive the reference tier's retirement BEST: detailed balance is a property of the chain, not a
+/// comparison against TypeScript, so no oracle has to exist for them to mean anything.
+///
+/// ⛔ **Each owns only HALF the proof, and the TypeScript headers say so.**  Flux balance shows the
+/// chain is in detailed balance with respect to WHATEVER target it scores; it is blind to a target
+/// that is uniformly wrong.  The other half — that the target is the intended one — is the
+/// bit-exact density work already ported in W12.
+///
+/// ⚠⚠ **WHAT THESE CELLS WERE MEASURED NOT TO SEE, declared rather than left to a future reader to
+/// discover.**  Four perturbations were run; two bit and two did not, and the two that did not are
+/// the more informative:
+///
+/// ✔ **BITES** — replacing the MH accept with a deterministic `log_a > −0.5` threshold drops
+///   pruneGraft from **54 071 accepted transitions to 41**, failing at the pair FLOOR.  ✔ **BITES** —
+///   the NNI cell on a degree-2-rooted fixture saw 0 states, also caught by the floor.  In both
+///   cases the floor, not the balance statistic, is what fired: these gates' first line of defence
+///   is against a chain that stops moving.
+///
+/// ✘ **DOES NOT BITE: a deterministic `log_a > −3.0` threshold** (96 500 transitions, maxDev
+///   0.1725).  That is CORRECT behaviour, not a hole — accepting nearly everything yields a
+///   near-symmetric random walk, which is itself detailed-balanced, just with respect to a
+///   different distribution.  It is the headline caveat above, demonstrated.
+///
+/// ✘ **DOES NOT BITE: scaling or corrupting the ATTACH Hastings** (dropping `log_q_fwd`, using the
+///   wrong reverse candidate, or multiplying the whole term by 0.3 — maxDev 0.0452, 55 304
+///   transitions).  ✔ MEASURED cause: on a FOUR-TAXON tree the attachment candidate sets are tiny
+///   and nearly equal in size both ways, so the term is almost constant and cancels between a
+///   state and its reverse.  ⇒ a defect confined to the attach proposal needs a RICHER fixture
+///   than flux balance can afford here; the five-taxon NNI fixture already costs an order of
+///   magnitude more per iteration.
+#[cfg(test)]
+mod flux_balance_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::stat_harness::assert_flux_balanced;
+
+    /// **The WORKHORSE fixture: 4 taxa, 6 DNA columns, GAPPED** — `((0,1)4,(2,3)5)6`.
+    ///
+    /// ⛔ The GAPS are load-bearing: with an ungapped alignment a realigning move has exactly one
+    /// alignment to find, so the alignment half of the lumped state is constant and
+    /// `pruneGraftAlign` degenerates into its non-realigning sibling.
+    ///
+    /// ⚠ Four taxa, not five, and the choice is a MEASURED trade-off rather than a default.  Five
+    /// taxa give a richer state space but spread the accepted-transition counts far thinner AND
+    /// cost much more per iteration — a 300 000-iteration five-taxon run had not finished in 40
+    /// minutes, where 240 000 iterations here take about a minute.  Flux balance needs DENSE
+    /// per-pair counts more than it needs many states, so the dense fixture is the right one for
+    /// every cell whose move it can actually exercise.
+    fn data() -> HistoryData {
+        let full: Vec<[usize; 2]> = (0..6).map(|i| [i, i]).collect();
+        let short: Vec<[usize; 2]> = vec![[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]];
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.35), (1, 4, 0.48), (2, 5, 0.31), (3, 5, 0.55), (4, 6, 0.27), (5, 6, 0.41)],
+            seq_len: vec![(0, 6), (1, 6), (2, 5), (3, 6), (4, 6), (5, 6), (6, 6)],
+            seqs: vec![
+                (0, vec![0, 1, 2, 3, 0, 1]),
+                (1, vec![0, 2, 2, 3, 1, 1]),
+                (2, vec![1, 1, 2, 0, 3]),
+                (3, vec![0, 1, 3, 2, 0, 2]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: full.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: full.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: short },
+                PairwiseData { lo: 3, hi: 5, pairs: full.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: full.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: full },
+            ],
+        }
+    }
+
+    /// **The NNI fixture: 5 taxa with a TRIFURCATING root**, `((0,1)5,(2,3)6,4)7`.
+    ///
+    /// ⛔⛔ It exists because of a STRUCTURAL ZERO this repo has recorded before.  On the 4-taxon
+    /// workhorse the root is DEGREE 2, so `enumerate_nni_moves` yields **zero** interchanges: the
+    /// NNI cell saw 0 states and 0 transitions and would have reported `maxDev 0.0000` — a perfect
+    /// score for a move that never ran.  ✔ Only the pair FLOOR caught it, which is precisely the
+    /// shape that floor exists for.
+    fn data_nni() -> HistoryData {
+        let full: Vec<[usize; 2]> = (0..6).map(|i| [i, i]).collect();
+        let short: Vec<[usize; 2]> = vec![[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]];
+        HistoryData {
+            edges: vec![[0, 5], [1, 5], [2, 6], [3, 6], [4, 7], [5, 7], [6, 7]],
+            branch_length: vec![
+                (0, 5, 0.35), (1, 5, 0.48), (2, 6, 0.31), (3, 6, 0.55),
+                (4, 7, 0.44), (5, 7, 0.27), (6, 7, 0.41),
+            ],
+            seq_len: vec![(0, 6), (1, 6), (2, 5), (3, 6), (4, 6), (5, 6), (6, 6), (7, 6)],
+            seqs: vec![
+                (0, vec![0, 1, 2, 3, 0, 1]),
+                (1, vec![0, 2, 2, 3, 1, 1]),
+                (2, vec![1, 1, 2, 0, 3]),
+                (3, vec![0, 1, 3, 2, 0, 2]),
+                (4, vec![2, 1, 2, 3, 0, 1]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 5, pairs: full.clone() },
+                PairwiseData { lo: 1, hi: 5, pairs: full.clone() },
+                PairwiseData { lo: 2, hi: 6, pairs: short },
+                PairwiseData { lo: 3, hi: 6, pairs: full.clone() },
+                PairwiseData { lo: 4, hi: 7, pairs: full.clone() },
+                PairwiseData { lo: 5, hi: 7, pairs: full.clone() },
+                PairwiseData { lo: 6, hi: 7, pairs: full },
+            ],
+        }
+    }
+
+    fn jc69() -> (Vec<f64>, Vec<f64>) {
+        let pi = vec![0.25; 4];
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 {
+            for j in 0..4 {
+                q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        (q, pi)
+    }
+
+    fn base(seed: u32, n: usize) -> NativeRunConfig {
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = seed;
+        c.n = n;
+        c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        // ⛔ The FULL envelope.  A band would restrict the alignment support asymmetrically between
+        //    a state and its reverse, which breaks detailed balance by construction — the gate would
+        //    then be measuring the band, not the move.
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.record_state_keys = true;
+        c
+    }
+
+    fn keys_for(d: &HistoryData, c: NativeRunConfig) -> Vec<String> {
+        let (q, pi) = jc69();
+        let out = run_mcmc_native(d, &q, &pi, c);
+        assert!(
+            !out.state_key_trace.is_empty(),
+            "no lumped-state trace — `record_state_keys` did not reach the engine"
+        );
+        out.state_key_trace
+    }
+
+    fn keys(c: NativeRunConfig) -> Vec<String> {
+        keys_for(&data(), c)
+    }
+
+
+    /// `_stat_db_nni` — the non-realigning nearest-neighbour interchange.
+    #[test]
+    fn the_nni_move_is_detailed_balanced() {
+        let mut c = base(20261213, 120_000);
+        c.w_nni = 1.0;
+        // ⚠ Shorter than its siblings BECAUSE the five-taxon fixture is much costlier per
+        //   iteration; the NNI state space is also small, so the per-pair counts stay dense.
+        assert_flux_balanced("NNI", &keys_for(&data_nni(), c), 30, 2, 16, 0.5);
+    }
+
+    /// `_stat_db_prunegraft` — SPR without realignment.
+    #[test]
+    fn the_prune_graft_move_is_detailed_balanced() {
+        let mut c = base(20261214, 240_000);
+        c.w_prune_graft = 1.0;
+        assert_flux_balanced("pruneGraft", &keys(c), 30, 2, 16, 0.5);
+    }
+
+    /// `_stat_db_prunegraftalign` — SPR WITH realignment, so the alignment half of the lumped state
+    /// moves too.  ⛔ This is the cell the gapped fixture exists for.
+    #[test]
+    fn the_prune_graft_align_move_is_detailed_balanced() {
+        let mut c = base(20261215, 240_000);
+        c.w_prune_graft_align = 1.0;
+        assert_flux_balanced("pruneGraftAlign", &keys(c), 30, 2, 16, 0.5);
+    }
+
+    /// `_stat_db_mixed_moves` — all of them together.  ★ Not a duplicate of the three above: a move
+    /// can be individually balanced and still break balance in COMBINATION, because the state space
+    /// each one explores alone is smaller than the one they reach together.
+    #[test]
+    fn the_mixed_move_chain_is_detailed_balanced() {
+        let mut c = base(20261216, 150_000);
+        c.w_nni = 1.0;
+        c.w_prune_graft = 1.0;
+        c.w_prune_graft_align = 1.0;
+        c.w_align_branch = 1.0;
+        c.w_align_node = 1.0;
+        c.w_branch_slide = 1.0;
+        c.w_tree_scale = 1.0;
+        // ⛔ A branch-length PRIOR, and it is not decoration.  This is the only cell whose moves
+        //    change branch lengths, and under TKF92 with no prior the lengths DRIFT upward — which
+        //    makes every realigning move progressively more expensive, so the chain slows down as
+        //    it runs.  ✔ MEASURED: without it a 240 000-iteration run had not finished in 25
+        //    minutes; with it the cell runs in seconds.  ⚠ It changes the TARGET, which is fine
+        //    here precisely because detailed balance is a statement about the chain relative to
+        //    whatever target it scores — but it would NOT be fine in a recovery cell.
+        c.bl_prior_rate = 1.0;
+        assert_flux_balanced("mixed", &keys(c), 30, 3, 16, 0.5);
     }
 }

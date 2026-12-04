@@ -98,7 +98,7 @@ pub fn run_mcmc_minimal(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma: false, gamma_k: 0, w_gamma_alpha: 0.0, gamma_alpha_sigma: 0.0, gamma_alpha_prior_rate: 0.0,
         has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.0, beta_a: 0.0, beta_b: 0.0,
         gtr: None,
@@ -306,6 +306,17 @@ pub struct NativeRunConfig {
     /// capability losses") a feature reachable solely from a retiring test tier is a loss waiting to
     /// happen.  `false` ⇒ the key is OMITTED from `x5_json` ⇒ byte-identical.
     #[serde(default)] pub ancestral_onhp: bool,
+    /// W5-18 — record the LUMPED STATE KEY of the initial state and of the state after every
+    /// ACCEPTED move, for the flux-balance gates (`analysis::state_lumping`).
+    ///
+    /// ⛔ OFF by default and read nowhere else: it costs a `build_msa` per accepted move, which is
+    /// far too expensive for a production chain.  ⚠ Only ACCEPTED moves are recorded, because a
+    /// rejected move is a self-loop and flux balance counts transitions `i→j` with `i ≠ j`.
+    ///
+    /// ⚠ The lumping takes leaf-set = DEGREE-1 nodes and leaf-order = those nodes sorted by ID,
+    /// where the reference sorts leaf NAMES.  The two agree only on a fixture whose names sort like
+    /// its ids — a FIXTURE obligation, stated here because it is invisible at the call site.
+    #[serde(default)] pub record_state_keys: bool,
     // CO-5 S37 --adapt-weights: the §X4a/b/c adaptive-move-weight controller config, as the `adapt_json`
     // AdaptCfg ({objective, interval, gain0, count0, raw_weights:[(code,m_i)], class_weights:[(code,C)]}).
     // Empty ⇒ absent ⇒ byte-identical.  run_mcmc_native passes it verbatim to EngineState::new.  ★ The native
@@ -709,6 +720,10 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
     if cfg.ancestral_onhp {
         x5_parts.push(r#""ancestral_onhp":true"#.to_string());
     }
+    // W5-18 — pushed ONLY when true, so an omitting caller is byte-identical (serde default false).
+    if cfg.record_state_keys {
+        x5_parts.push(r#""record_state_keys":true"#.to_string());
+    }
     let ess_needs_sigs = cfg.target_ess.is_some() && cfg.ess_metric != "logL";
     if let Some(te) = cfg.target_ess {
         x5_parts.push(format!(
@@ -1041,7 +1056,7 @@ pub fn run_mcmc_minimal_mix(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
         has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
         gtr: None,
@@ -1133,6 +1148,30 @@ pub fn engine_move_chain(
 /// existing caller goes through `engine_move_chain`, which draws no sampleInitial rng ⇒ byte-identical; the
 /// native-CLI `run_mcmc_minimal_with_init` path calls `new` → `s.sample_initial_gamma_alpha(..)` → here.
 #[allow(clippy::too_many_arguments)]
+/// W5-18 — the lumped state key of a history, with the leaf set and leaf ORDER derived.
+///
+/// ⛔ Leaf ⟺ DEGREE 1 (root-independent, the repo-wide rule), and the order is those nodes sorted
+/// by ID.  The TypeScript reference sorts leaf NAMES; the two coincide only on a fixture whose
+/// names sort like its ids, which is a FIXTURE obligation — stated here because nothing downstream
+/// can detect a violation (both orders produce a well-formed key, just a different lumping).
+fn lumped_state_key(h: &crate::engine::History) -> String {
+    use rustc_hash::FxHashSet;
+    let mut leaves: Vec<crate::tree::Node> = Vec::new();
+    for &bk in h.tree.iter() {
+        let (a, b) = crate::tree::parse_branch(bk);
+        for nd in [a, b] {
+            if crate::tree::degree(nd, &h.tree) == 1 && !leaves.contains(&nd) {
+                leaves.push(nd);
+            }
+        }
+    }
+    leaves.sort_unstable();
+    let set: FxHashSet<crate::tree::Node> = leaves.iter().copied().collect();
+    let order: Vec<(crate::tree::Node, usize)> =
+        leaves.iter().enumerate().map(|(i, &nd)| (nd, i)).collect();
+    crate::analysis::state_lumping::state_key(h, &set, &order)
+}
+
 pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChainOut {
     let mut trace = Vec::with_capacity(n);
     let mut log_likelihoods = Vec::with_capacity(n);
@@ -1155,6 +1194,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let mut sampled_sub_mix: Vec<(f64, f64)> = Vec::new();
     let mut sampled_tree_prior_params: Vec<Vec<f64>> = Vec::new();
     let mut sampled_site_classes: Vec<Vec<u32>> = Vec::new();
+    let mut state_key_trace: Vec<String> = Vec::new();
     let mut scalar_param_names: Vec<String> = Vec::new();
     let mut sampled_scalar_params: Vec<Vec<f64>> = Vec::new();
     let mut sampled_node_times: Vec<Vec<(Node, f64)>> = Vec::new();
@@ -1186,10 +1226,17 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     // index-parallel to the thinned logL.
     let need_ess_sigs = s.target_ess.is_some() && record_sampled && (s.ess_metric != "logL" || s.ess_also_compute_alignment);
     let mut sampled_sigs: Vec<crate::analysis::trace_diag::HistSig> = Vec::new();
+    let cfg_record_state_keys = s.record_state_keys; // W5-18
     LENGTH_CAP_REJ.with(|c| c.set(0));
     for iter in 0..n {
+        if cfg_record_state_keys && iter == 0 {
+            state_key_trace.push(lumped_state_key(&s.history));
+        }
         let (move_type, log_hr, accepted) = s.step();
         trace.push(MoveTraceRecord { move_type, log_hr, accepted });
+        if cfg_record_state_keys && accepted {
+            state_key_trace.push(lumped_state_key(&s.history));
+        }
         if record_per_iter {
             per_iter_move_type.push(move_type);
             per_iter_accepted.push(accepted);
@@ -1483,7 +1530,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
         s.sub_owner().sub_factor(&s.q, &s.pi, mix_ut).log_sub(&s.history, &s.obs_table)
     };
     let final_log_indel_untempered = log_indel_history(&s.history, s.lambda, s.mu, s.r, 1.0);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, state_key_trace, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma }
 }
 
 /// ★★ **W2-1 — the `--dump-engine-config` round-trip contract.**
@@ -1519,7 +1566,13 @@ mod dump_engine_config_contract {
     /// `x5_json`, which dies with TypeScript.  The key is OMITTED unless true, so the wasm oracle's
     /// bytes are unchanged for every existing cell; this literal moved because the DEFAULT config
     /// serialises the new `false`.
-    const SERIALISED_FIELD_COUNT: usize = 108;
+    ///
+    /// ⚠ 108 → 109 on 2026-12-04 (W5-18): `record_state_keys` was added so the flux-balance gates
+    /// can read the chain's LUMPED STATE TRACE.  ⛔ It is a TEST-TIER instrument — the CLI hardcodes
+    /// it false and nothing else reads it — and the x5 key is OMITTED unless true, so the wasm
+    /// oracle's bytes are unchanged for every existing cell.  This literal moved only because the
+    /// DEFAULT config now serialises the new `false`.
+    const SERIALISED_FIELD_COUNT: usize = 109;
 
     /// The JSON-in-a-string channels. They are compared BYTE-WISE rather than parsed, because their
     /// contents are what the engine literally receives; a re-serialisation that changed key order inside

@@ -2583,7 +2583,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // §A2 INC-4: the standalone ancestral onHistoryProposed hook is NOT a CLI flag on either tier
         // (the reference reaches it only by composing the term in a library driver), so the native CLI
         // leaves it off.  The field exists so the capability has a config-boundary entry point at all.
-        ancestral_onhp: false,
+        ancestral_onhp: false, record_state_keys: false, // W5-18: a test-tier instrument; the CLI never records lumped keys
         adapt_json, // CO-5 S37 --adapt-weights (empty ⇒ absent ⇒ byte-identical)
         has_gamma, gamma_k: gamma, w_gamma_alpha: c_param * weight_gamma_alpha, gamma_alpha_sigma: 0.3, gamma_alpha_prior_rate: 1.0,
         has_invariable: invariable, w_pinv: c_param * weight_pinv, p_inv_sigma: 0.5, beta_a: 1.0, beta_b: 1.0,
