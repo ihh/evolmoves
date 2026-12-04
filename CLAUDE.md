@@ -143,7 +143,7 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 3 of 114.**
+TypeScript never committed to.  **W5 is 13 of 114.**
 
 ★★ **AND THE W12 BURN-DOWN IS RUNNING — 139 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-110"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
@@ -196,7 +196,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **447 suites / ~5067 tests** (the SUM of the three tiers below; ⚠ the TEST total inherits the native-cli tier's arithmetic figure — see tier (3) — so treat it as ±a few until that tier is re-measured), measured as three
+The MCMC kernel is validated and all three test tiers are green — **448 suites / ~5076 tests** (the SUM of the three tiers below; ⚠ the TEST total inherits the native-cli tier's arithmetic figure — see tier (3) — so treat it as ±a few until that tier is re-measured), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -238,10 +238,10 @@ the post-W6.A-9 engine, **every `maxHRΔ` exactly `0.00e+0`** — the certifying
 POSITION) and **§A5f** (6, trait × the K=1 topology movers — the reattach WEIGHT prior).
 ⛔ Never run it concurrently with other jest.  +7 on 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe,
 see the +I zero-generator landmark below);
-**(3)** `npx jest native-cli- --runInBand` — **76 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
-seconds; 73 → 75 over the W8 flip batch, 75 → **76** on 2026-12-02 with `native-cli-clock-validation`, the
-`--clock-sd 0` cross-tier refusal pin) **/ ~775 tests, 39.4 min**  ⚠ the TEST count is INHERITED-ARITHMETIC
-from the last full re-measurement (770 + 5) — re-measure before quoting it; the SUITE count is `ls`-verifiable — ✔ **FULLY RE-MEASURED 2026-11-27** (73/73 suites, 759/759 tests, 2362 s) as part of
+**(3)** `npx jest native-cli- --runInBand` — **77 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
+seconds; 73 → 75 over the W8 flip batch, 75 → 76 on 2026-12-02 with `native-cli-clock-validation` and 76 → **77** on 2026-12-03 with `native-cli-rate-guards`, the
+`--clock-sd 0` and prior-rate cross-tier refusal pins) **/ ~784 tests, 39.4 min**  ⚠ the TEST count is INHERITED-ARITHMETIC
+from the last full re-measurement (770 + 5 + 9) — re-measure before quoting it; the SUITE count is `ls`-verifiable — ✔ **FULLY RE-MEASURED 2026-11-27** (73/73 suites, 759/759 tests, 2362 s) as part of
 W6.A-2.  ★ This retires a long-standing caveat: the figure carried here for weeks was *"≈745,
 INHERITED-UNVERIFIED … the one tier figure nobody has re-measured"*, and the SUM in the headline above
 inherited that caveat with it.  Measured, it was **759** — the inherited number was 14 low, so every
@@ -257,7 +257,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **804 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-02 at the end of the W12 burn-down batch below, +428 over the 376 recorded 2026-11-27 — i.e. the burn-down has DOUBLED the cargo estate; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **820 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-02 at the end of the W12 burn-down batch below, +444 over the 376 recorded 2026-11-27 — i.e. the burn-down has DOUBLED the cargo estate; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -482,6 +482,89 @@ crate; the arrow now points the other way.
   regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
   no wasm rebuild, no backstop.
 
+
+### W5 increments 3-8 + two PRODUCTION fixes the statistical gates flushed out (2026-12-03)
+**W5 is 13 of 114.**  The recovery family (`_stat_*_db`, `_stat_*_prior`) now has a shared harness,
+three new trace channels, and the measured finding that the gates keep catching PRODUCTION defects.
+- **★★ THE ZERO-RATE CLASS — measured THREE times in one session, twice in production.**  A rate or
+  standard deviation whose value is `0` is NOT "off" but **DEGENERATE**: the prior's log-density is
+  `−∞` at every state, so the chain takes **ZERO accepts** while the density itself is finite and the
+  run **exits 0** with a plausible file.  (i) `--time-tree --clock-sd 0` — ONE distinct logL over 20
+  iterations.  (ii) **`--bd-root-prior 0` (7 → 2 distinct logL), `--bd-diversification-prior 0`
+  (→ 2), `--yule-lambda-prior 0` (11 → 3), `--yule-root-prior 0` (→ 3)** — all exit 0, stderr EMPTY,
+  where the reference exits 1 naming the parameter.  (iii) my own W5-8 test wire, omitting
+  `bdsir_r0_log_sd`.  ✔ Each found by a GATE'S NON-VACUITY FLOOR, never by reading.
+- **⛔⛔ THE REFERENCE CARRIES 46 NAMED `must be positive finite` REFUSALS; THE NATIVE CARRIED THREE.**
+  ⇒ a 25-flag guard in `commands/mcmc.rs`, wording taken VERBATIM from the reference (all 24 of its
+  named rates enumerated from the TS source — which caught two parameter names I had INVENTED and one
+  flag I had MISSED).  ⛔ **A blanket "every rate must be positive" rule would be WRONG**: ✔ MEASURED,
+  `--bl-prior-rate 0` runs correctly and is UNCHANGED from the no-flag chain, because there `0` is the
+  documented OFF sentinel.  That one row is why the guard is a TABLE with a drift census
+  (`commands::mcmc::rate_guard_census`, derived from `args.rs`'s own fields AND the guard block's own
+  source) rather than a loop.  ⚠ **SEVEN rows are a DECLARED native-only widening** — the reference
+  names a root-age prior only for `yuleTerm`; elsewhere it still fails but with *"produced NaN
+  logAccept"*, so the native is simply the tier that says WHICH flag is wrong.  ⛔ My first cross-tier
+  cell asserted the native's wording against the reference and FAILED, correctly; the two sentences
+  are pinned separately so the asymmetry cannot be "fixed" by weakening the native message.
+- **★ THREE TRACE CHANNELS, each added because the specified work was IMPOSSIBLE without it.**
+  `sampled_node_times`/`sampled_clock_rates` (⛔ up-down does `times *= s`, `rates /= s`, so every
+  BRANCH LENGTH — and `thinned_tree_height`, computed from lengths — is EXACTLY INVARIANT under it: a
+  gate reading ages off lengths is blind to the one mover it tests), `sampled_scalar_params` (a schema
+  + a flat row, not a field per owner), and `sampled_tree_prior_params` (which flattens whichever of
+  the TWELVE priors is active — ★ so BDSKY and BDSIR needed NO engine change at all).
+- **⛔⛔ THE SHARED HARNESS'S OWN QUANTILE WAS WRONG BY HALF A CELL.**  Extracting
+  `rust/src/stat_harness.rs` before a third copy existed exposed that the interpolated quantile
+  shipped in two increments anchors at cell MIDPOINTS.  Under a MIDPOINT rule the running sum after
+  `p[k]` is the CDF at the cell's RIGHT EDGE — so midpoint anchoring is shifted by `dx/2` and is
+  **WORSE than the plain step form at every mesh size** (ratios 0.97 / 0.96 / 0.47 / 0.68 / 0.53).
+  Edge-anchored: **54 / 227 / 179 / 1529 / 577**.  ★ DECISIVE: converting the two shipped users moved
+  every reference quantile by EXACTLY `dx/2` — 0.005 on a 0.01 mesh, 0.002 on a 0.004 mesh —
+  independently, in both files.  ⚠ The harness cell asserts a RATIO, not an absolute error: a test
+  checking "interpolated is close to the truth" passes the broken version on a fine mesh, which is
+  how it survived two increments.
+- **⚠ `{nodeHeightSlide, upDown}` is a REDUCIBLE move set under a strict clock**, and it looked like a
+  defect: recovered gap mean **0.786, sd 0.514** against `Exp(1)`'s mean = sd = 1.  ✔ NOT a Jacobian
+  bug and NOT slow mixing — 5× the chain reproduces it (0.7862 → 0.7882) and ADDING up-down to a
+  known-good set leaves the recovery correct.  Up-down conserves `ρ·Δt` EXACTLY and `nodeHeightSlide`
+  moves only `t_P`, so **`ρ·t_R` is a conserved quantity of the whole move set**.  UCLN recovers
+  because `clockRateSlide` breaks it.  ⚠ Not CLI-reachable (`derive_mode2_wire` hardcodes all four
+  time-mover weights to 1.0).
+- **⚠ On the equal-length diagonal the branch marginal is `Gamma(n, n·rate)`, NOT `Exp`** — the
+  reference records only that the MEAN matches.  ⇒ the port pins the EXPONENT by a strict KS minimum
+  over neighbouring shapes (0.067 / 0.032 / **0.008** / 0.024 / 0.045 at k = 4…8), which a mean test
+  cannot do at all since `Gamma(k, k·rate)` has mean `1/rate` for EVERY k.
+- **⚠ And the register's fixture reason is INCOMPLETE**: empty sequences kill the SUBSTITUTION
+  likelihood, not the INDEL one (TKF92 still scores the empty→empty alignment, and that depends on
+  `t`).  ✔ With it live the recovered law had the right SHAPE and a 9 % compressed SCALE, stable
+  under 5× the length.  The cases run at `beta_power = 0`.
+- **★ EVERY GATE REPRODUCES THE DEFECT IT EXISTS FOR**, which is what ties it to a bug rather than to
+  a number someone would re-baseline: the historical κ↓ bug gives **0.7733 nat** against the
+  reference's recorded ~0.75; a one-off times-scaling exponent biases `t_P` by **39 %**; dropping a
+  multiplicative Jacobian moves ω 0.265 → 0.171, ν 1.464 → 0.978, crBD `d` 0.681 → 0.419 (and the ε
+  logit the OTHER way, → 0.981); a base-A obs table moves the RASER grid by **167×**; a sampler
+  drawing from squared step probabilities gives χ² **2355** and **13 804** against critical values of
+  75 and 64 while every pointwise cell stays GREEN.
+- **⚠ A NON-BITE WORTH COPYING:** reversing a categorical scan changes NOTHING — each state is still
+  selected with probability `p[state]`, so it is a RELABELLING.  **Perturb the PROBABILITIES.**
+- **⚠ Four more of my own errors, each caught by an assertion:** `bdsky_tree_stats` returns
+  `(n_extant, SERIAL, INTERNAL)` and I destructured it backwards (the signature says nothing and the
+  body declares `internal_ages` first); `ln_gamma`'s reflection is NaN for `x < 0` and my first test
+  case was `ln Γ(−0.5)`; I described Gamma(3,2) quartiles as "from an independent evaluation" and had
+  INVENTED two of three; and at the production σ the ω gate was FLAKY (1 of 5 seeds breached at
+  0.164·sd, purely autocorrelation).
+- **⛔ THREE `mode2_json` TRAPS, all with the same misleading symptom** — a selectMove *"total move
+  weight must be positive"* panic three steps from the cause: `TreePriorKind` is
+  `rename_all = "snake_case"` (so `birth_death`, not `birth-death`); a `//` comment written inside the
+  RAW-STRING JSON becomes part of the payload; and the pooled weight is gated on
+  `sample_bdsky`/`sample_bdsir`.  In each case `parse_mode2_json` returns `None` and the Mode-2 config
+  is silently DROPPED.  ⇒ `wire_hyperparameter_contract` now pins which fields a hand-built wire owes,
+  ★ and it corrected me TWICE while I wrote it: `derive_mode2_wire` sets NONE of the 34 (they come
+  from `tree_prior_overlay`), and the overlay alone misses `clock_log_sd` (a deriver parameter) — the
+  guarantee is the UNION, and pointing the census at either alone fails.
+- **GATES, every increment:** cargo (804 → **820**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved throughout** · `stat-successor-register` 9/9 · `refusal-register` 5/5 · clippy 0 ·
+  typecheck 0 · wasm rebuilt + provenance regenerated on every engine-touching increment, with
+  `test:wasm-tier` 4 of 4 · native configs byte-identical to the pre-change hashes.
 
 ### W5 burn-down begins — the SAMPLER'S DISTRIBUTION, not just its density (2026-12-02)
 The statistical tier, entered because W12 hit its reachability wall (see the landmark at the top).
