@@ -127,6 +127,91 @@ pub(crate) fn grid_reference(lo: f64, hi: f64, n: usize, log_post: impl Fn(f64) 
               tail: p[cut..].iter().sum() }
 }
 
+/// ★ **The 2-D sibling of `grid_reference`: a product-midpoint quadrature whose two AXIS MARGINALS
+/// come back as ordinary `GridRef`s**, so a two-parameter recovery cell compares with exactly the
+/// same assertions a one-parameter one does.
+///
+/// ⛔ The marginals are formed by summing the NORMALISED joint along each axis and then re-running
+/// the SAME edge-anchored quantile construction the 1-D helper uses — not by re-gridding the
+/// conditional at a fixed value of the other coordinate.  On a correlated posterior (which is the
+/// only reason to reach for this) a conditional is not a marginal, and the difference is exactly
+/// the correlation the cell exists to be sensitive to.
+///
+/// ⚠ Cost is `n_x · n_y` evaluations of `log_post`, and for the codon-model cells each evaluation
+/// is a 61-state eigendecomposition.  Pick the mesh for the fixture, not by habit.
+pub(crate) fn grid_reference_2d(
+    lo_x: f64, hi_x: f64, n_x: usize,
+    lo_y: f64, hi_y: f64, n_y: usize,
+    log_post: impl Fn(f64, f64) -> f64,
+) -> (GridRef, GridRef, f64) {
+    let dx = (hi_x - lo_x) / n_x as f64;
+    let dy = (hi_y - lo_y) / n_y as f64;
+    let xs: Vec<f64> = (0..n_x).map(|i| lo_x + (i as f64 + 0.5) * dx).collect();
+    let ys: Vec<f64> = (0..n_y).map(|j| lo_y + (j as f64 + 0.5) * dy).collect();
+    let mut lp = vec![f64::NEG_INFINITY; n_x * n_y];
+    for (i, &x) in xs.iter().enumerate() {
+        for (j, &y) in ys.iter().enumerate() {
+            lp[i * n_y + j] = log_post(x, y);
+        }
+    }
+    let mx = lp.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    assert!(mx.is_finite(), "the 2-D reference has no finite cell — the mesh misses the support");
+    let w: Vec<f64> = lp.iter().map(|l| (l - mx).exp()).collect();
+    let z: f64 = w.iter().sum();
+    let p: Vec<f64> = w.iter().map(|v| v / z).collect();
+
+    let px: Vec<f64> = (0..n_x).map(|i| (0..n_y).map(|j| p[i * n_y + j]).sum()).collect();
+    let py: Vec<f64> = (0..n_y).map(|j| (0..n_x).map(|i| p[i * n_y + j]).sum()).collect();
+    let gx = marginal_gridref(lo_x, dx, n_x, &xs, &px);
+    let gy = marginal_gridref(lo_y, dy, n_y, &ys, &py);
+
+    // The CORRELATION is returned because on a ridged surface it is the one summary a pair of
+    // marginal comparisons cannot see: two independent chains hitting both marginals exactly would
+    // still miss a ridge entirely.
+    let cov: f64 = (0..n_x)
+        .flat_map(|i| (0..n_y).map(move |j| (i, j)))
+        .map(|(i, j)| (xs[i] - gx.mean) * (ys[j] - gy.mean) * p[i * n_y + j])
+        .sum();
+    let corr = if gx.sd > 0.0 && gy.sd > 0.0 { cov / (gx.sd * gy.sd) } else { 0.0 };
+    (gx, gy, corr)
+}
+
+/// The `GridRef` summary of an already-normalised 1-D mass vector — shared by `grid_reference_2d`'s
+/// two axes so the quantile construction cannot drift between them.
+fn marginal_gridref(lo: f64, dx: f64, n: usize, xs: &[f64], p: &[f64]) -> GridRef {
+    let mean: f64 = xs.iter().zip(p).map(|(x, q)| x * q).sum();
+    let var: f64 = xs.iter().zip(p).map(|(x, q)| (x - mean) * (x - mean) * q).sum();
+    let quant = |target: f64| -> f64 {
+        let mut cum = 0.0f64;
+        for (k, q) in p.iter().enumerate() {
+            if cum + q >= target {
+                if *q <= 0.0 {
+                    return lo + k as f64 * dx;
+                }
+                return lo + k as f64 * dx + ((target - cum) / q) * dx;
+            }
+            cum += q;
+        }
+        lo + n as f64 * dx
+    };
+    let cut = n - n / 100;
+    GridRef { mean, sd: var.sqrt(), q25: quant(0.25), q50: quant(0.5), q75: quant(0.75),
+              tail: p[cut..].iter().sum() }
+}
+
+/// The empirical correlation of a two-column sample — the chain-side counterpart of
+/// `grid_reference_2d`'s third return value.
+pub(crate) fn sample_correlation(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len(), "correlation needs paired columns");
+    let (ma, mb) = (mean(a), mean(b));
+    let (sa, sb) = (sd(a), sd(b));
+    if !(sa > 0.0) || !(sb > 0.0) {
+        return 0.0;
+    }
+    let cov: f64 = a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum::<f64>() / a.len() as f64;
+    cov / (sa * sb)
+}
+
 /// The empirical quantile of an ALREADY-SORTED sample.
 pub(crate) fn quantile(sorted: &[f64], t: f64) -> f64 {
     sorted[((t * sorted.len() as f64) as usize).min(sorted.len() - 1)]
@@ -393,4 +478,88 @@ pub(crate) fn assert_recovers_importance(
         println!("{label} {name}: chain {m:.4}/{s:.4} | IS {:.4}/{:.4}", r.mean[k], r.sd[k]);
     }
     println!("{label}: importance ESS {:.0}/{} ({:.1}%)", r.ess, r.n, 100.0 * r.ess / r.n as f64);
+}
+
+/// ★ **The CLOSED-FORM class-pair reference shared by every FUBAR-shaped cell** (codon site-ω,
+/// per-site RASER, and any later fixed-grid per-column mixture).
+///
+/// On a TWO-column fixture with a `G`-cell grid and `w ~ Dir(δ·1_G)`, the joint over the two
+/// columns' class assignments has NO Monte-Carlo in it at all:
+///
+/// ```text
+///   P(z_0 = a, z_1 = b) ∝ E_w[w_a w_b] · f_0(a) · f_1(b),
+///   E_w[w_a w_b] = (δ + 1[a = b])·δ / (Gδ·(Gδ + 1))
+/// ```
+///
+/// ⛔ The `1[a=b]` term is the whole content: it is what makes the two columns DEPENDENT after `w`
+/// is integrated out, and it is exactly what a sampler that drew `w` wrong, or that resampled the
+/// two columns independently, would get wrong.  A reference that used `E[w_a]E[w_b] = 1/G²` would
+/// be satisfied by such a sampler.
+pub(crate) fn class_pair_reference(g: usize, delta: f64, f0: &[f64], f1: &[f64]) -> Vec<f64> {
+    assert_eq!(f0.len(), g, "f_0 must have one entry per grid cell");
+    assert_eq!(f1.len(), g, "f_1 must have one entry per grid cell");
+    let gd = g as f64 * delta;
+    let mut p = vec![0.0f64; g * g];
+    let mut tot = 0.0f64;
+    for a in 0..g {
+        for b in 0..g {
+            let e_ww = (delta + if a == b { 1.0 } else { 0.0 }) * delta / (gd * (gd + 1.0));
+            let v = e_ww * f0[a] * f1[b];
+            p[a * g + b] = v;
+            tot += v;
+        }
+    }
+    assert!(tot > 0.0 && tot.is_finite(), "the class-pair reference has no mass");
+    for v in p.iter_mut() {
+        *v /= tot;
+    }
+    p
+}
+
+/// Compare an empirical two-column class-pair histogram to a closed-form reference.
+///
+/// ⛔ `max_cell` is a NON-DEGENERACY floor, not decoration: if the reference piles ~all its mass on
+/// one cell, total variation is near zero for any sampler that finds that cell, and the comparison
+/// stops being evidence about the kernel.  The TypeScript suites carry the same guard at 0.97.
+pub(crate) fn assert_recovers_class_pair(
+    label: &str,
+    draws: &[(usize, usize)],
+    reference: &[f64],
+    g: usize,
+    tv_tol: f64,
+    max_cell: f64,
+) {
+    assert!(!draws.is_empty(), "{label}: no class-pair draws — the owner's wire did not take");
+    let peak = reference.iter().cloned().fold(0.0f64, f64::max);
+    assert!(
+        peak < max_cell,
+        "{label}: the reference puts {peak:.4} of its mass on ONE of {} cells — TV is not evidence \
+         about the sampler on a fixture this degenerate",
+        g * g
+    );
+    let mut hist = vec![0.0f64; g * g];
+    for &(a, b) in draws {
+        assert!(a < g && b < g, "{label}: class ({a},{b}) outside the {g}-cell grid");
+        hist[a * g + b] += 1.0;
+    }
+    for v in hist.iter_mut() {
+        *v /= draws.len() as f64;
+    }
+    let tv: f64 = 0.5 * hist.iter().zip(reference).map(|(x, y)| (x - y).abs()).sum::<f64>();
+    // The DIAGONAL mass is reported and bounded separately because it is the one summary that
+    // isolates the `1[a=b]` coupling above; a sampler that lost it can still match the two
+    // MARGINALS and show only a modest total variation.
+    let diag: f64 = (0..g).map(|a| hist[a * g + a]).sum();
+    let diag_ref: f64 = (0..g).map(|a| reference[a * g + a]).sum();
+    println!(
+        "{label}: TV {tv:.4} (tol {tv_tol}) | P(z0=z1) chain {diag:.4} ref {diag_ref:.4} | n={}",
+        draws.len()
+    );
+    assert!(tv < tv_tol, "{label}: class-pair TV {tv:.4} ≥ {tv_tol} — the Gibbs kernels are not \
+                          sampling the closed-form class-pair posterior");
+    assert!(
+        (diag - diag_ref).abs() < tv_tol,
+        "{label}: P(z0=z1) chain {diag:.4} vs reference {diag_ref:.4} — the w-integrated COUPLING \
+         between the two columns is wrong even where the marginals may agree"
+    );
 }

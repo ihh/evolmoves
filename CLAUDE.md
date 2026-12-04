@@ -568,7 +568,8 @@ three new trace channels, and the measured finding that the gates keep catching 
 
 ### W5 burn-down begins — the SAMPLER'S DISTRIBUTION, not just its density (2026-12-02)
 The statistical tier, entered because W12 hit its reachability wall (see the landmark at the top).
-**3 of 114**, plus the register repair that made the burn-down measurable at all.
+**3 of 114** at the time; see the increments-7-16 landmark below for where it stands now.
+Plus the register repair that made the burn-down measurable at all.
 - **W5-6b — the register had NO `ported` field.**  D-A says ALL 114 get a Rust home and **D12 is
   CHECKED AGAINST `ts/stat-successor-register.ts`** — but with no field there was nothing to check
   progress against: it could describe the work and never track it.  Added the field (114 rows),
@@ -604,6 +605,64 @@ The statistical tier, entered because W12 hit its reachability wall (see the lan
   the modules are 0.5-1.0 s, so they run in the ORDINARY cargo lane, not behind `#[ignore]`.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
+
+### W5 burn-down, increments 7-16 — **23 of 114**; the recovery harness, and three fixtures that could not bite (2026-12-03)
+The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
+quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
+`run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
+- **★ THE SHARED HARNESS IS THE DELIVERABLE, not any one cell.**  `rust/src/stat_harness.rs` now
+  carries `grid_reference` / `grid_reference_2d` / `importance_reference` / `class_pair_reference`
+  plus their assertions.  ⛔ Its edge-anchored CDF interpolation is load-bearing and was got wrong
+  twice: under a MIDPOINT Riemann rule the running sum after cell *k* is the CDF at the cell's RIGHT
+  EDGE, so midpoint anchoring is shifted by `dx/2` and is WORSE than the plain step form at every
+  mesh size (ratios 0.97 / 0.96 / 0.47 / 0.68 / 0.53 at n = 60 … 4000).
+- **★★ NEW TRACE CHANNELS, because the specified work was impossible without them** — and each is
+  additive, gated on the existing `record_sampled` path, consuming no rng: per-sample PARTITION
+  params (`partition.q*`, per-category `freq*`/`exch*`), per-sample MutSel FREE fitnesses, and
+  per-sample per-column CLASS ASSIGNMENTS (`sampled_site_classes`).  ⚠ The class channel flattens an
+  `FxHashMap` by SORTED COORD KEY while the model indexes columns in build_msa order; those are two
+  different orders, so each consuming cell COMPUTES the permutation rather than assuming identity.
+- **⛔⛔ THREE OF MY OWN FIXTURES COULD NOT BITE, every one found by perturbing rather than reading.**
+  **(a)** The per-site RASER class-pair cell PASSED a perturbation that made the weight Gibbs ignore
+  its occupancy counts entirely — ✔ measured, at α = 1 the two columns' per-cell likelihood spreads
+  were **1.30 / 1.08**, i.e. the posterior was essentially the prior.  ν is a SWITCHING rate between
+  rate classes, so it is identified only when the classes differ (small α) and branches are long
+  enough for a switch: at α = 0.1 with 4× branches the spreads are **5.16 / 1.80** and the same
+  perturbation fails it.  Both class-pair cells now assert spread FLOORS taken from the measured
+  values.  **(b)** My first MutSel fixture was six columns of mostly Lys/Asn codons, driving `F_K`'s
+  posterior mean to **3.60** against a mesh ending at 4.0 — a TRUNCATED reference the chain simply
+  sat outside.  ★ The fix is a milder fixture, NOT a wider mesh: widening spends resolution exactly
+  where the density is.  **(c)** The unlinked-partition fixture at a pure 24:0 skew pressed each
+  posterior against its simplex edge, where the harness's own top-1%-mass check fires — correctly.
+- **⛔⛔ AND THE LOGISTIC GROWTH COALESCENT HAD TO BE COMPARED ON THE INVERSE SIZES.**  On the natural
+  scale the importance reference's `K` sd came out at **1213** against the chain's **136**: with
+  `1/K ~ Exp(1)`, K is heavy-tailed AND only weakly identified, so a handful of enormous draws own
+  the weighted moments and the comparison measures the reference's tail sampling.  `1/K` is the
+  scale the priors are specified on and `x ↦ 1/x` is monotone, so quantiles map exactly — a
+  RE-EXPRESSION, not a weakened bound.  (The TypeScript suite reaches the same place via binned TV
+  plus a weighted MEDIAN, with mean/sd deliberately unused.)
+- **★ TWO PRODUCTION DEFECTS, both found by a non-vacuity floor rather than by a comparison:**
+  `--clock-sd 0` ran a COMPLETELY FROZEN dated chain at exit 0 where the reference refuses, and
+  **25 prior-rate flags were unguarded** (`--bd-root-prior 0` collapsed a chain from 7 distinct logL
+  to 2).  ⚠ A blanket rate rule would be WRONG — `--bl-prior-rate 0` is the documented OFF sentinel
+  and is measured unchanged — so the fix is a 25-row table plus a census, not a loop.
+- **★ ROUTE (b) FOR MUTSEL, as both registers recommend:** the TypeScript suites make a 9×9 BILINEAR
+  INTERPOLANT the MCMC target, which is exact at any mesh but tests the interpolant; here the
+  reference is a quadrature of the EXACT posterior and the chain is the production arm.  Sound only
+  because every other term is constant in the sampled coordinate — stated as the premise it is.
+  ★ The CORRELATION is checked alongside the two marginals, because a chain moving the coordinates
+  independently would match both marginals exactly (chain 0.2020 vs reference 0.1984).
+- **⚠ COST, stated rather than hidden: the cargo suite's wall is 520 → 712 s.**  The codon site-ω
+  cell alone is ~155 s and the MutSel pair ~190 s of added wall.  None is `#[ignore]`d: an ignored
+  gate is one that never runs, and these are the only instruments anywhere that check these kernels
+  against an independent reference.
+- **THE TEN:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked GTR)
+  · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
+  class-pair) · W5-16 (MutSel amino-acid · codon).
+- **GATES, every increment:** cargo (804 → **831**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
+  · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.
 
 ### W12 burn-down, increments 14-110 — ONE HUNDRED AND SEVEN unit suites ported; 17 of 17 "already covered" claims were FALSE (2026-11-30 / 2026-12-02)
 Owner directive (2026-11-29): *"Hold off on web.  Start porting unit suites, then statistical suites.

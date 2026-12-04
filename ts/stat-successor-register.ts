@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 19,
+  ported: 23,
   /** …and the ones whose `blockers` field says `nothing`. */
   portableToday: 53,
 } as const;
@@ -389,7 +389,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d lane: `site_omega_reassign_sweep` rust/src/engine/submodels/site_classes.rs:411 (two-phase rng order), `SiteOmegaResident::log_sub` site_classes.rs:659 with its `grid_omegas`/`weights`/`delta` fields (config.rs:644-656), weight Gibbs = term-op code 66 and reassign = 65 (rust/src/engine/state.rs:3287), `build_gy94_rate_matrix` rust/src/models/codon.rs:170, `column_log_prob_probspace` for the per-cell f_h.',
     size: 'S',
     blockers: 'nothing — this is the cheapest row in the batch and the right first W5-5 increment for the per-column-mixture family. ★ Its header\'s claim is TRUE and worth quoting: "Because the ω-grid is FIXED and finite, the exact 2-column posterior over the class pair (z_0,z_1) is CLOSED FORM (no Monte-Carlo reference, stronger than CAT\'s)" — i.e. unlike its sibling `_stat_cat_db` it needs no base-measure MC integral at all.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/submodels/site_classes.rs::the_codon_site_omega_gibbs_kernels_sample_the_class_pair_posterior',
   },
   {
     suite: '_stat_column_crp_gibbs_invariance.test.ts',
@@ -643,7 +644,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An ordinary cargo test, same (a)/(b) route choice as `_stat_db_mutsel_codon`: (a) keep the interpolant behind an arm-63 propose seam, or (b) quadrature the exact posterior and drive the production arm (sound because the indel factor is fitness-independent — the suite says so itself). Route (b) preferred.',
     size: 'M',
     blockers: 'Nothing on route (b). Route (a) needs the arm-63 propose seam. ⚠ Costing note I could not measure: under (b) each iteration rebuilds a 61×61 eigendecomposition (π depends on fitness), so 40k iterations may push this into an `#[ignore]`d lane — unverified, since I was not permitted to build.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/submodels/site_classes.rs::the_mutsel_amino_acid_fitness_slide_samples_its_own_posterior',
   },
   {
     suite: '_stat_db_mutsel_codon.test.ts',
@@ -654,7 +656,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An ordinary cargo test. ★ Two routes, and the choice is substantive. (a) Keep the interpolant ⇒ needs a propose-only seam for arm 63 (today proposal + `engine_likelihood` + accept are one block). (b) DROP the interpolant and quadrature the EXACT posterior, driving the production arm — sound precisely because of the suite\'s own header argument that the indel factor is fitness-independent and cancels from every acceptance ratio, so the engine\'s extra terms are constant in the sampled coordinate. Route (b) is strictly stronger (it tests the production target, not a 9×9 interpolant of it) and needs no engine change.',
     size: 'S',
     blockers: 'Nothing on route (b) — `build_mutsel_rate_matrix_codon` (models/codon.rs:303) and `engine_log_sub` (rust/src/engine/likelihood.rs:73) both exist, and Rust\'s `parse_tree_and_msa` tokenises fixed-width codon rows (rust/src/io/mod.rs:321). Route (a) needs the arm-63 propose seam. Either way the tolerances (`0.15·sd + 0.05` etc.) must be re-derived under (b), since "exact at any grid resolution" stops holding.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/submodels/site_classes.rs::the_mutsel_codon_fitness_slide_samples_its_own_posterior',
   },
   {
     suite: '_stat_db_mutsel_sites.test.ts',
@@ -1174,7 +1177,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'a cargo test in `rust/src/engine/submodels/site_classes.rs`\'s own test module (or `rust/tests/stat_raser_persite_db.rs`). 30k sweeps on a 3-taxon 2-column DNA fixture is fast in Rust ⇒ this one need NOT be `#[ignore]`d.',
     size: 'S',
     blockers: 'nothing — the only engine ingredients are `build_raser_compound_q` + `column_log_prob`; E_w is a two-line formula. ⚠ the port must honour the arms\' documented rng order (`site_nu_reassign_sweep`\'s two-phase order) and the TS loop\'s WEIGHT-then-REASSIGN order per iteration, which the engine\'s one-arm-per-move dispatch requires expressing as a deterministic 2-arm alternation.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/submodels/site_classes.rs::the_raser_persite_gibbs_kernels_sample_the_class_pair_posterior',
   },
   {
     suite: '_stat_samplemidpoint_unbalanced.test.ts',

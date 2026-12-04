@@ -1521,3 +1521,515 @@ mod branch_site_no_column_cache_tests {
         );
     }
 }
+
+/// ★★ **W5-14 — `_stat_raser_persite_db.test.ts`: do the per-site RASER Gibbs kernels sample the
+/// closed-form class-pair posterior?**
+///
+/// Per-site RASER is the FUBAR pattern applied to the covarion switching rate ν: a per-column
+/// latent `z_c` allocates each column to one cell of a FIXED ν-grid, with conjugate Dirichlet
+/// weights.  On a TWO-column fixture the joint over `(z_0, z_1)` after integrating `w` out is
+/// closed form with no Monte-Carlo anywhere — the strongest reference shape available.
+///
+/// ⛔ Both kernels must be live for the cell to mean anything: `reassignGibbs` alone leaves `w` at
+/// its seed, and `weightGibbs` alone never moves `z`.  Their INTERACTION is what the `1[a=b]`
+/// coupling term tests.
+#[cfg(test)]
+mod raser_persite_class_pair_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::stat_harness::{assert_recovers_class_pair, class_pair_reference};
+
+    const G: usize = 3;
+    const NU_GRID: [f64; G] = [0.0, 0.5, 3.0];
+    const M: usize = 2;
+    /// ⚠ α = 0.1 and LONG branches are not decoration — they are what makes the cell able to
+    /// see anything.  ✔ MEASURED over a 4×4 (α, branch-scale) scan: at the natural α = 1 with the
+    /// original branches the two columns' per-cell likelihood spreads are **1.30 and 1.08**, i.e.
+    /// the posterior is nearly the prior, and the cell PASSED a perturbation that made the weight
+    /// Gibbs ignore its occupancy counts entirely.  At α = 0.1 with 4× branches the spreads are
+    /// **5.16 and 1.80** and the same perturbation fails it.  ν is a SWITCHING rate between rate
+    /// classes, so it can only be identified when the classes differ (small α) and branches are
+    /// long enough for a switch to happen.
+    const ALPHA: f64 = 0.1;
+    const DELTA: f64 = 1.0;
+
+    /// A 3-taxon, 2-column DNA fixture.  ⚠ The two columns are deliberately DIFFERENT (one
+    /// conserved, one fully divergent) so `f_0` and `f_1` differ: with identical columns the
+    /// reference is symmetric and a sampler that confused the two would still pass.
+    fn data() -> HistoryData {
+        let m: Vec<[usize; 2]> = vec![[0, 0], [1, 1]];
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 4], [3, 4]],
+            branch_length: vec![(0, 3, 1.6), (1, 3, 1.6), (2, 4, 3.6), (3, 4, 2.0)],
+            seq_len: (0..5).map(|k| (k, 2)).collect(),
+            seqs: vec![(0, vec![0, 0]), (1, vec![0, 1]), (2, vec![0, 2])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: m.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: m.clone() },
+                PairwiseData { lo: 2, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 3, hi: 4, pairs: m },
+            ],
+        }
+    }
+
+    fn base() -> (Vec<f64>, Vec<f64>) {
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        (crate::kernels::block_gibbs::build_gtr_q(&[1.0, 2.6, 0.8, 1.3, 0.9, 1.7], &pi, true), pi)
+    }
+
+    /// `L(a, b)` — the two-column log-likelihood with column 0 pinned to cell `a` and column 1 to
+    /// `b`, in BUILD_MSA order (which is what `z_array` indexes).
+    fn l(a: usize, b: usize) -> f64 {
+        let (q, pi) = base();
+        site_nu_logsub_from_data(&data(), &q, &pi, M, ALPHA, &NU_GRID, &[a, b])
+    }
+
+    /// The sorted-coord-key position of each build_msa column.
+    ///
+    /// ⚠ The trace channel flattens the `z_map` by SORTED COORD KEY (an `FxHashMap` has no order of
+    /// its own), while the model indexes columns in build_msa order.  Those are two different
+    /// orders and the permutation between them is a property of the fixture's key STRINGS, so it is
+    /// computed here rather than assumed to be the identity.
+    fn key_positions() -> [usize; 2] {
+        let d = data();
+        let h = History::from_data(&d);
+        let root = canonical_root(&h.tree);
+        let dir = directed_topology(&h.tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
+        let msa = build_msa(&h, root, &dir, &post);
+        assert_eq!(msa.len(), 2, "the class-pair reference needs exactly two columns");
+        let canon = canonicalize_tree(&h.tree, root, None);
+        let keys: Vec<String> = msa.iter().map(|c| column_coords_key(c, &canon)).collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_ne!(sorted[0], sorted[1], "the two columns must have distinct coord keys");
+        [
+            sorted.iter().position(|k| *k == keys[0]).unwrap(),
+            sorted.iter().position(|k| *k == keys[1]).unwrap(),
+        ]
+    }
+
+
+    #[test]
+    fn the_raser_persite_gibbs_kernels_sample_the_class_pair_posterior() {
+        // ⛔ THE FACTORISATION the closed form rests on, CHECKED: the two columns' contributions
+        //    must be ADDITIVE in log space.  They are (the likelihood is a product over columns),
+        //    but if a future per-column owner introduced a cross-column term the reference would be
+        //    silently wrong rather than loudly so.
+        let l00 = l(0, 0);
+        for a in 0..G {
+            for b in 0..G {
+                let predicted = l(a, 0) + l(0, b) - l00;
+                assert!(
+                    (l(a, b) - predicted).abs() < 1e-9,
+                    "the two columns are NOT additive in log space at ({a},{b}): {} vs {predicted} \
+                     — the class-pair closed form does not apply",
+                    l(a, b)
+                );
+            }
+        }
+        let f0: Vec<f64> = (0..G).map(|a| (l(a, 0) - l00).exp()).collect();
+        let f1: Vec<f64> = (0..G).map(|b| (l(0, b) - l00).exp()).collect();
+        // ⛔ The fixture must DISCRIMINATE: if either column's per-cell likelihoods were flat the
+        //    posterior would be the prior and the cell would test nothing about the data term.
+        let spread = |f: &[f64]| f.iter().cloned().fold(f64::MIN, f64::max) / f.iter().cloned().fold(f64::MAX, f64::min);
+        // ⛔ Floors set from the MEASURED spreads (5.16 / 1.80), not from a round number: this is
+        //    the assertion that would have caught the original near-flat fixture.
+        assert!(spread(&f0) > 4.0 && spread(&f1) > 1.6,
+                "the ν-grid does not separate on this fixture (spreads {:.4}, {:.4}) — a near-flat \
+                 reference is the prior, and the cell cannot see a wrong weight conditional",
+                spread(&f0), spread(&f1));
+        let reference = class_pair_reference(G, DELTA, &f0, &f1);
+
+        let (bq, bpi) = base();
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05; c.mu = 0.06; c.r = 0.4;
+        c.seed = 20261207; c.n = 60_000; c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY; c.max_seq_length = f64::INFINITY; c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY; c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0; c.temperature_sub = 1.0; c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5; c.reattach_attach_beta = 0.1;
+        c.record_trace = true; c.thinning = 6;
+        c.site_nu = Some(crate::engine::SiteNuWire {
+            base_q: bq.clone(), base_pi: bpi.clone(),
+            m: M, alpha: ALPHA,
+            nu_grid: NU_GRID.to_vec(),
+            z_map: Vec::new(),
+            weights: vec![1.0 / G as f64; G],
+            delta: DELTA,
+            leaf_names: Vec::new(),
+            w_reassign: 1.0,
+            w_weight: 1.0,
+            subsample: 1.0,
+        });
+        let out = run_mcmc_native(&data(), &bq, &bpi, c);
+
+        let pos = key_positions();
+        let draws: Vec<(usize, usize)> = out
+            .sampled_site_classes
+            .iter()
+            .filter(|r| r.len() == 2)
+            .map(|r| (r[pos[0]] as usize, r[pos[1]] as usize))
+            .collect();
+        assert!(
+            draws.len() * 10 >= out.sampled_site_classes.len() * 9,
+            "only {} of {} traced rows carried both columns — the z-map is not being filled",
+            draws.len(), out.sampled_site_classes.len()
+        );
+        assert_recovers_class_pair("RASER per-site", &draws, &reference, G, 0.02, 0.97);
+    }
+}
+
+/// ★★ **W5-15 — `_stat_codon_site_omega_db.test.ts`: the FUBAR ω-grid sibling of the cell above.**
+///
+/// Same closed form, different model: a per-column ω-class over a FIXED grid of GY94 generators
+/// (Murrell et al. 2013 FUBAR), with the same conjugate Dirichlet weights.  Porting both is what
+/// makes the shared `class_pair_reference` a reference rather than a one-off — it is the same
+/// algebra applied to two unrelated substitution models, and a bug in it would have to be wrong
+/// twice in the same direction to go unnoticed.
+///
+/// ⚠ **COST, stated rather than hidden: this cell is ~155 s, about 30 % of the whole cargo suite's
+/// 520 s wall**, because every reassign step peels a 61-state codon column once per grid cell.  It
+/// is deliberately NOT `#[ignore]`d — an ignored gate is one that never runs, and this is the only
+/// instrument anywhere that checks the FUBAR kernels against a closed form.  Shortening it means
+/// fewer draws, and at TV 0.0089 against a 0.02 bound the Monte-Carlo headroom is already the
+/// binding constraint; cutting the chain and then raising the bound to match would be a tolerance
+/// chosen to fit.
+#[cfg(test)]
+mod codon_site_omega_class_pair_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::stat_harness::{assert_recovers_class_pair, class_pair_reference};
+
+    const G: usize = 3;
+    const OMEGA_GRID: [f64; G] = [0.2, 1.0, 3.0];
+    const KAPPA: f64 = 2.0;
+    const DELTA: f64 = 1.0;
+
+    /// 3 taxa × 2 CODON columns.  Codon indices are positions in `STANDARD_CODON_ORDER`; the two
+    /// columns differ (one conserved, one with a non-synonymous spread) so `f_0 ≠ f_1`.
+    fn data() -> HistoryData {
+        let m: Vec<[usize; 2]> = vec![[0, 0], [1, 1]];
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 4], [3, 4]],
+            branch_length: vec![(0, 3, 0.35), (1, 3, 0.35), (2, 4, 0.8), (3, 4, 0.45)],
+            seq_len: (0..5).map(|k| (k, 2)).collect(),
+            seqs: vec![(0, vec![0, 5]), (1, vec![0, 17]), (2, vec![0, 40])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: m.clone() },
+                PairwiseData { lo: 1, hi: 3, pairs: m.clone() },
+                PairwiseData { lo: 2, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 3, hi: 4, pairs: m },
+            ],
+        }
+    }
+
+    /// Uniform 61-codon equilibrium — the model content under test is the ω-grid, not the
+    /// frequencies, and a uniform π keeps the reference's `f` values readable.
+    fn codon_freqs() -> Vec<f64> {
+        vec![1.0 / 61.0; 61]
+    }
+
+    fn l(a: usize, b: usize) -> f64 {
+        site_omega_logsub_from_data(&data(), &OMEGA_GRID, KAPPA, &codon_freqs(), true, &[a, b])
+    }
+
+    fn key_positions() -> [usize; 2] {
+        let d = data();
+        let h = History::from_data(&d);
+        let root = canonical_root(&h.tree);
+        let dir = directed_topology(&h.tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
+        let msa = build_msa(&h, root, &dir, &post);
+        assert_eq!(msa.len(), 2, "the class-pair reference needs exactly two columns");
+        let canon = canonicalize_tree(&h.tree, root, None);
+        let keys: Vec<String> = msa.iter().map(|c| column_coords_key(c, &canon)).collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_ne!(sorted[0], sorted[1], "the two columns must have distinct coord keys");
+        [
+            sorted.iter().position(|k| *k == keys[0]).unwrap(),
+            sorted.iter().position(|k| *k == keys[1]).unwrap(),
+        ]
+    }
+
+    #[test]
+    fn the_codon_site_omega_gibbs_kernels_sample_the_class_pair_posterior() {
+        let l00 = l(0, 0);
+        for a in 0..G {
+            for b in 0..G {
+                let predicted = l(a, 0) + l(0, b) - l00;
+                assert!(
+                    (l(a, b) - predicted).abs() < 1e-9,
+                    "the two codon columns are NOT additive in log space at ({a},{b})"
+                );
+            }
+        }
+        let f0: Vec<f64> = (0..G).map(|a| (l(a, 0) - l00).exp()).collect();
+        let f1: Vec<f64> = (0..G).map(|b| (l(0, b) - l00).exp()).collect();
+        let spread = |f: &[f64]| f.iter().cloned().fold(f64::MIN, f64::max) / f.iter().cloned().fold(f64::MAX, f64::min);
+        // ⛔ Floors from the MEASURED spreads (1.86 / 2.58).  Its RASER sibling PASSED a real
+        //    perturbation on a near-flat fixture, which is why both cells now assert this.
+        assert!(spread(&f0) > 1.6 && spread(&f1) > 2.0,
+                "the ω-grid does not separate on this fixture (spreads {:.4}, {:.4}) — a near-flat \
+                 reference is the prior, and the cell cannot see a wrong weight conditional",
+                spread(&f0), spread(&f1));
+        let reference = class_pair_reference(G, DELTA, &f0, &f1);
+
+        // The engine's base generator is irrelevant under a substitution OWNER, but a well-formed
+        // one must still be supplied; the owner's own GY94 grid is what scores every column.
+        let (bq, bpi) = {
+            let pi = codon_freqs();
+            let q = crate::models::codon::build_gy94_rate_matrix(1.0, KAPPA, &pi, true)
+                .expect("the base GY94 generator must build")
+                .0;
+            (q, pi)
+        };
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05; c.mu = 0.06; c.r = 0.4;
+        c.seed = 20261208; c.n = 60_000; c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY; c.max_seq_length = f64::INFINITY; c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY; c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0; c.temperature_sub = 1.0; c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5; c.reattach_attach_beta = 0.1;
+        c.record_trace = true; c.thinning = 6;
+        c.site_omega = Some(crate::engine::SiteOmegaWire {
+            grid_omegas: OMEGA_GRID.to_vec(),
+            kappa: KAPPA,
+            codon_freqs: codon_freqs(),
+            normalize: true,
+            z_map: Vec::new(),
+            weights: vec![1.0 / G as f64; G],
+            delta: DELTA,
+            leaf_names: Vec::new(),
+            w_reassign: 1.0,
+            w_weight: 1.0,
+            subsample: 1.0,
+        });
+        let out = run_mcmc_native(&data(), &bq, &bpi, c);
+
+        let pos = key_positions();
+        let draws: Vec<(usize, usize)> = out
+            .sampled_site_classes
+            .iter()
+            .filter(|r| r.len() == 2)
+            .map(|r| (r[pos[0]] as usize, r[pos[1]] as usize))
+            .collect();
+        assert!(
+            draws.len() * 10 >= out.sampled_site_classes.len() * 9,
+            "only {} of {} traced rows carried both columns — the z-map is not being filled",
+            draws.len(), out.sampled_site_classes.len()
+        );
+        assert_recovers_class_pair("codon site-ω", &draws, &reference, G, 0.02, 0.97);
+    }
+}
+
+/// ★★ **W5-16 — `_stat_db_mutsel` and `_stat_db_mutsel_codon`: does the MutSel fitness slide sample
+/// its own posterior?**
+///
+/// ★ **ROUTE (b), as both registers recommend and for the reason they give.**  The TypeScript
+/// suites build a 9×9 grid, BILINEARLY INTERPOLATE it, and then make that interpolant the MCMC
+/// target — which makes the comparison exact at any mesh, but tests the interpolant rather than the
+/// shipped target.  Here the reference is a QUADRATURE of the EXACT posterior and the chain is the
+/// PRODUCTION arm, which is strictly stronger and needs no propose-only seam.
+///
+/// ⛔ That is sound only because every other term in the engine's target is CONSTANT in the sampled
+/// coordinate: the indel factor, the branch-length prior and the 18 pinned fitnesses do not depend
+/// on `F_K`/`F_N`, so they cancel out of the fitness marginal exactly.  The suites' own headers make
+/// the same argument; it is restated here because it is the premise the whole route rests on.
+#[cfg(test)]
+mod mutsel_fitness_recovery_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::stat_harness::{assert_recovers, assert_reference_is_usable, assert_sample_is_live,
+                              grid_reference_2d, sample_correlation};
+
+    const KAPPA: f64 = 2.0;
+    const PRIOR_SD: f64 = 2.0;
+    const LO: f64 = -4.0;
+    const HI: f64 = 4.0;
+    /// ⚠ 41 × 41 = 1681 cells, each a fresh 61-state MutSel eigendecomposition.  Chosen for the
+    /// fixture: the mesh has to resolve the posterior, not impress.
+    const MESH: usize = 41;
+
+    /// Lys and Asn — the two coordinates the TypeScript suite frees, by their index in `AA_ORDER`
+    /// ("ACDEFGHIKLMNPQRSTVWY").
+    const F_K: usize = 8;
+    const F_N: usize = 11;
+    /// AAA and AAG in `STANDARD_CODON_ORDER` — SYNONYMOUS (both Lys), which is the whole point of
+    /// the codon-level cell: at the amino-acid level those two codons share one fitness, so a
+    /// difference between them is reachable only in codon mode.
+    const C_AAA: usize = 39;
+    const C_AAG: usize = 40;
+
+    /// 4 taxa × 8 codon columns spanning EIGHT amino acids, of which Lys and Asn are one column
+    /// each.
+    ///
+    /// ⛔ The balance is load-bearing and was a MEASURED correction.  My first fixture was six
+    /// columns of mostly Lys/Asn codons; the resulting posterior mean for `F_K` was **3.60** against
+    /// a mesh that stops at 4.0, so the reference was TRUNCATED and the chain — which has no mesh —
+    /// sat outside it.  ★ The fix is a fixture whose fitnesses are mildly informed, NOT a wider
+    /// mesh: pushing the window out far enough to contain a runaway posterior spends resolution
+    /// exactly where the density is.
+    fn data() -> HistoryData {
+        let m: Vec<[usize; 2]> = (0..8).map(|i| [i, i]).collect();
+        // columns:  Phe  Ser  Leu  Ile  Lys  Asn  Val  Ala
+        let rows: [[u32; 8]; 4] = [
+            [0, 4, 13, 29, 39, 37, 45, 49],
+            [1, 4, 13, 30, 40, 38, 45, 50],
+            [0, 5, 14, 29, 39, 37, 46, 49],
+            [0, 4, 13, 29, 40, 37, 45, 49],
+        ];
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.30), (1, 4, 0.42), (2, 5, 0.26), (3, 5, 0.51), (4, 6, 0.22), (5, 6, 0.35)],
+            seq_len: (0..7).map(|k| (k, 8)).collect(),
+            seqs: (0..4).map(|i| (i as u32, rows[i as usize].to_vec())).collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: m.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: m },
+            ],
+        }
+    }
+
+    fn nuc_freqs() -> Vec<f64> {
+        vec![0.28, 0.24, 0.22, 0.26]
+    }
+
+    fn log_normal_prior(x: f64) -> f64 {
+        -0.5 * (2.0 * std::f64::consts::PI * PRIOR_SD * PRIOR_SD).ln() - x * x / (2.0 * PRIOR_SD * PRIOR_SD)
+    }
+
+    fn fitness_with(codon_mode: bool, ia: usize, va: f64, ib: usize, vb: f64) -> Vec<f64> {
+        let mut f = vec![0.0f64; if codon_mode { 61 } else { 20 }];
+        f[ia] = va;
+        f[ib] = vb;
+        f
+    }
+
+    fn log_post(codon_mode: bool, ia: usize, ib: usize, a: f64, b: f64) -> f64 {
+        let f = fitness_with(codon_mode, ia, va_or(a), ib, va_or(b));
+        mutsel_logsub_from_data(&data(), &f, KAPPA, &nuc_freqs(), true, codon_mode)
+            + log_normal_prior(a)
+            + log_normal_prior(b)
+    }
+
+    /// Identity — present so `log_post` reads the same for both coordinates and a future transform
+    /// has exactly one place to go.
+    fn va_or(x: f64) -> f64 {
+        x
+    }
+
+    fn base_cfg(seed: u32, n: usize, thinning: usize) -> NativeRunConfig {
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = seed;
+        c.n = n;
+        c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.record_trace = true;
+        c.thinning = thinning;
+        c
+    }
+
+    fn wire(codon_mode: bool, ia: usize, ib: usize) -> crate::engine::MutSelModelWire {
+        crate::engine::MutSelModelWire {
+            fitness: vec![0.0f64; if codon_mode { 61 } else { 20 }],
+            free_indices: vec![ia, ib],
+            kappa: KAPPA,
+            nuc_freqs: nuc_freqs(),
+            codon_mode,
+            sample_kappa: false,
+            normalize: true,
+            sigma_fitness: 0.8,
+            sigma_kappa: 0.3,
+            w_fitness: 1.0,
+            w_kappa: 0.0,
+            fitness_prior_sd: PRIOR_SD,
+            kappa_shape: 2.0,
+            kappa_rate: 2.0,
+        }
+    }
+
+    fn run_cell(label: &str, codon_mode: bool, ia: usize, ib: usize, seed: u32) {
+        let (rx, ry, corr) =
+            grid_reference_2d(LO, HI, MESH, LO, HI, MESH, |a, b| log_post(codon_mode, ia, ib, a, b));
+        assert_reference_is_usable(&format!("{label} A"), &rx, 0.01);
+        assert_reference_is_usable(&format!("{label} B"), &ry, 0.01);
+        // ⛔ NON-DEGENERACY: a flat posterior here is just the prior (mean 0, sd 2), and a chain
+        //    that ignored the data entirely would match it.  The data must move at least one
+        //    coordinate off the prior.
+        let moved = (rx.mean.abs() > 0.15 || ry.mean.abs() > 0.15) && (rx.sd < 1.9 || ry.sd < 1.9);
+        assert!(
+            moved,
+            "{label}: the fixture does not inform the fitnesses (means {:.3}/{:.3}, sds {:.3}/{:.3} \
+             against a prior of 0 / {PRIOR_SD}) — this cell would pass on a chain that read no data",
+            rx.mean, ry.mean, rx.sd, ry.sd
+        );
+
+        let pi = nuc_freqs();
+        let (bq, bpi) = {
+            let built = crate::models::codon::build_mutsel_rate_matrix(&vec![0.0f64; 20], KAPPA, &pi, true)
+                .expect("the base MutSel generator must build");
+            (built.0, built.1)
+        };
+        let mut c = base_cfg(seed, 200_000, 20);
+        c.mutsel = Some(wire(codon_mode, ia, ib));
+        let out = run_mcmc_native(&data(), &bq, &bpi, c);
+
+        let pick = |name: &str| -> Vec<f64> {
+            let i = out
+                .scalar_param_names
+                .iter()
+                .position(|n| n == name)
+                .unwrap_or_else(|| panic!("no {name} in the scalar-param schema"));
+            out.sampled_scalar_params.iter().map(|row| row[i]).collect()
+        };
+        let va = pick(&format!("mutsel.f{ia}"));
+        let vb = pick(&format!("mutsel.f{ib}"));
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        assert_sample_is_live(&format!("{label} A"), &va, accepted, 5_000);
+        assert_recovers(&format!("{label} A"), &va, &rx, 0.15, 0.25);
+        assert_recovers(&format!("{label} B"), &vb, &ry, 0.15, 0.25);
+        // ★ The CORRELATION is checked because two marginal comparisons cannot see a ridge: a chain
+        //   that moved the two coordinates independently could match both marginals exactly.
+        let cs = sample_correlation(&va, &vb);
+        println!("{label}: corr chain {cs:.4} ref {corr:.4}");
+        assert!(
+            (cs - corr).abs() < 0.12,
+            "{label}: correlation chain {cs:.4} vs reference {corr:.4} — the joint is wrong even \
+             where the two marginals agree"
+        );
+    }
+
+    #[test]
+    fn the_mutsel_amino_acid_fitness_slide_samples_its_own_posterior() {
+        run_cell("MutSel AA", false, F_K, F_N, 20261209);
+    }
+
+    /// ⛔ The CODON-level cell is not a duplicate: its two free coordinates are SYNONYMOUS codons,
+    /// a direction the amino-acid parameterisation cannot represent at all.  A port that silently
+    /// routed codon mode through the 20-dimensional builder would be invisible to the AA cell.
+    #[test]
+    fn the_mutsel_codon_fitness_slide_samples_its_own_posterior() {
+        run_cell("MutSel codon", true, C_AAA, C_AAG, 20261210);
+    }
+}

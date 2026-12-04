@@ -1570,6 +1570,10 @@ pub struct MoveChainOut {
     /// is active, so the four phylodynamic DB suites (`_stat_bd_db`, `_stat_bdsky_db`,
     /// `_stat_bdsir_db`, `_stat_phydyn_db`) read the SAME channel with no further engine change.
     pub sampled_tree_prior_params: Vec<Vec<f64>>,
+    /// W5-14 — per-thinned-sample CLASS ASSIGNMENTS of the resident per-column owner
+    /// (`site_omega`, else `site_nu`), flattened by SORTED coord key.  Empty when no such owner is
+    /// resident, and (like its siblings) populated only under `record_sampled`.
+    pub sampled_site_classes: Vec<Vec<u32>>,
     pub scalar_param_names: Vec<String>,
     pub sampled_scalar_params: Vec<Vec<f64>>,
     pub sampled_node_times: Vec<Vec<(Node, f64)>>,
