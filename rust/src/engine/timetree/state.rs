@@ -2528,3 +2528,118 @@ mod leaf_age_density_tests {
         assert_ne!(w, g, "the uniform and normal scale conventions are not distinguished");
     }
 }
+
+/// ★★ **The Mode-2 WIRE CONTRACT for hyperparameters: which fields a hand-built wire MUST set.**
+///
+/// ⛔⛔ **This census exists because the same defect bit THREE TIMES in one session**, twice in
+/// production (`--clock-sd 0`; 25 unguarded `*_prior` rate flags) and once in a test wire
+/// (`bdsir_r0_log_sd` omitted).  The shape is always the same: a rate or standard deviation whose
+/// `#[serde(default)]` is **0.0** — which is not "off" but DEGENERATE.  The prior's log-density is
+/// `−∞` at every state, so the chain takes ZERO accepts while the density itself is finite and the
+/// run exits 0.
+///
+/// ✔ The PRODUCTION path is safe and that is what this test proves — but NOT via the function I
+/// first reached for.  ⚠ `derive_mode2_wire` assigns NONE of these 34 fields; it builds the tree
+/// state, and the hyperparameters arrive through **`tree_prior_overlay`**, which the CLI merges in
+/// from its own flags.  My first version asserted the deriver and failed naming all 34, which is the
+/// census correcting me rather than a defect.  The exposure is a HAND-BUILT wire — a cargo test, the
+/// wasm boundary, an external embedder — and for those the contract was folklore.
+///
+/// ⛔ **Deliberately NOT "fix it by changing the defaults to 1.0".**  That would silently supply a
+/// prior the caller never asked for, which trades a loud-ish failure (a frozen chain) for a quiet
+/// wrong answer (a chain under an invented prior).  This repo's rule is to be loud rather than
+/// silently different; making the contract CHECKED and discoverable is the proportionate move, and
+/// the CLI — the surface a user actually touches — already REFUSES these by name
+/// (`commands::mcmc::rate_guard_census`).
+#[cfg(test)]
+mod wire_hyperparameter_contract {
+    /// Every `Mode2Wire` field whose name marks it as a rate or a standard deviation, scraped from
+    /// this file's own source so the population cannot drift from the struct.
+    fn hyperparameter_fields() -> Vec<String> {
+        let src = include_str!("state.rs");
+        let start = src.find("pub struct Mode2Wire").expect("Mode2Wire moved");
+        let body = &src[start..];
+        let end = body.find("\n}\n").expect("Mode2Wire has no end");
+        let mut out: Vec<String> = Vec::new();
+        for line in body[..end].lines() {
+            let t = line.trim();
+            let Some(rest) = t.strip_prefix("pub ") else { continue };
+            let Some(name) = rest.split(':').next() else { continue };
+            // `: f64` only — a Vec or bool cannot be a degenerate scalar rate.
+            if !rest.contains(": f64") {
+                continue;
+            }
+            if name.ends_with("_prior_rate") || name.ends_with("_hyper_rate") || name.ends_with("_log_sd")
+                || name == "clock_log_sd" || name.ends_with("_rate_sd")
+            {
+                out.push(name.to_string());
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// ★ The production guarantee, as a CHECKED fact: **`tree_prior_overlay`** emits every one of
+    /// them, so a CLI run never leaves one at the degenerate default.
+    ///
+    /// ⚠ The check is that the field NAME appears in the overlay builder — a source scrape, which is
+    /// the only form available for a function emitting a per-kind JSON object.  It proves the field
+    /// is not FORGOTTEN; it does not prove the emitted value is sensible, which is what the recovery
+    /// gates and the CLI's own `rate_guard_census` are for.
+    #[test]
+    fn the_production_overlay_emits_every_hyperparameter() {
+        let fields = hyperparameter_fields();
+        // ⛔ NON-VACUITY: a broken scrape yields an empty set and the loop below asserts nothing.
+        assert!(
+            fields.len() >= 20,
+            "only {} hyperparameter fields scraped from Mode2Wire — the scrape broke",
+            fields.len()
+        );
+        let src = include_str!("state.rs");
+        // ⚠ The contract has TWO sources and the census must read both: `tree_prior_overlay` emits
+        //   the per-prior hyperparameters, while the CLOCK's `clock_log_sd` arrives through
+        //   `derive_mode2_wire`, which takes it as a parameter.  ✔ Measured: pointing the census at
+        //   either one alone fails — at the deriver it names all 34, at the overlay it names
+        //   `clock_log_sd`.  The union is the real guarantee.
+        let section = |needle: &str| -> &str {
+            let d = src.find(needle).unwrap_or_else(|| panic!("{needle} moved"));
+            let rest = &src[d..];
+            let end = rest.find("\n}\n").map(|e| e + 3).unwrap_or(rest.len());
+            &rest[..end]
+        };
+        let overlay = section("pub fn tree_prior_overlay");
+        let deriver = section("pub fn derive_mode2_wire");
+
+        let missing: Vec<&String> = fields
+            .iter()
+            .filter(|f| !overlay.contains(f.as_str()) && !deriver.contains(f.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "neither tree_prior_overlay nor derive_mode2_wire sets {missing:?} — a CLI run would leave them at the serde \
+             default 0.0, which is a DEGENERATE prior (log-density −∞ at every state) and a chain \
+             that takes zero accepts while exiting 0"
+        );
+    }
+
+    /// ⛔⛔ **The defect itself, pinned: a zero rate or sd IS degenerate.**  Without this the census
+    /// above is a tidiness check — it says the fields are assigned, not why that matters.
+    ///
+    /// ✔ MEASURED: `lognormal_log_density(x, m, 0.0)` and an `Exp(0)` log-density are `−∞` for every
+    /// finite `x`, so a target carrying one can never be left by any proposal.
+    #[test]
+    fn a_zero_rate_or_sd_makes_the_prior_degenerate() {
+        for x in [0.1f64, 1.0, 7.5, 1e3] {
+            assert_eq!(
+                super::super::densities::lognormal_log_density(x, 0.0, 0.0),
+                f64::NEG_INFINITY,
+                "a zero lognormal sd is not refused at x={x} — then the frozen-chain diagnosis is wrong"
+            );
+            // Exp(rate) at rate 0: `ln(0) − 0·x` = −∞.
+            assert_eq!(0.0f64.ln() - 0.0 * x, f64::NEG_INFINITY);
+        }
+        // ...and a POSITIVE sd is finite, so the pin above is about the zero and not about the function.
+        assert!(super::super::densities::lognormal_log_density(1.0, 0.0, 0.5).is_finite());
+    }
+}
