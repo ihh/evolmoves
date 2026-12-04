@@ -686,6 +686,14 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   row, **26 name it as their ONLY blocker**.  `portableToday` moves **53 → 77** — the ready queue had
   been understated by a third since that increment landed, and nothing noticed because a blocker is
   prose nobody re-measures.  ⇒ **re-derive it after ANY workstream completes.**
+  ⛔⛔ **AND THE REPAIR ITSELF OVERSHOT — the opposite error, in the same field.**  The bulk rewrite
+  declared all 26 free on a regex over the BLOCKERS text, but for FOUR of them the real precondition
+  lived in the neighbouring `successor` prose: `_stat_db_cat_topology` and `_stat_db_tkfdp_topology`
+  need the **tkfdpTopology MOVE** ported (a W6.B row, refused by name on both tiers), and
+  `_stat_db_serial_coalescent` / `_stat_db_tip_date` need the dated PROPOSAL half extracted as a pure
+  fn (a hot-path refactor owing a byte-neutrality proof).  `portableToday` 77 → **73**.
+  ⇒ **when a field is found stale, cross-check the field NEXT to it before rewriting from itself** —
+  a stale understatement and a confident overstatement are the same failure with opposite sign.
 - **⛔⛔ I COPIED THE ESTATE'S `maxDev < 0.5` BOUND WITHOUT ITS STATISTIC** and nearly shipped four
   correct chains as a gross DB violation.  Mine was `|a−b|/√(a+b)`; the reference's is `|ln(a/b)|`.
   ✔ MEASURED: 1.34 / 1.64 / 1.89 under mine against 0.36 / 0.21 / 0.49 under the reference's.

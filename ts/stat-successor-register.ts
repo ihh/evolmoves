@@ -172,7 +172,7 @@ export const STAT_STATED_COUNTS = {
   /// their only blocker.  A blocker nobody re-measures is how available work stays invisible: the
   /// "portable today" figure had been understating the ready queue by a third since that increment
   /// landed.  ⇒ re-derive this from the rows after ANY workstream completes, never inherit it.
-  portableToday: 77,
+  portableToday: 73,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -485,7 +485,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs the tkfdpTopology MOVE ported to the Rust engine first (a W6.B PORT row under D-C: it is a by-name refusal today, not a capability the native has) AND the joint-key lumping ported. Once both land: a cargo #[ignore]d heavy lane driving run_mcmc_native in-process. The lumping\'s column half is cheap (engine/coord_keys.rs:70 column_coords_key already exists); the bipartition half needs canonicalize_tree/directed_topology, also present.',
     size: 'L',
     blockers:
-      'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
+      'the `tkfdpTopology` MOVE itself — a W6.B PORT row under D-C, refused by name on both tiers today.  ⚠ W5-2 is SHIPPED and is NOT the blocker; this row\'s real precondition lives in its `successor` field, and an earlier bulk repair of the stale W5-2 blockers overwrote it.',
     ported: 'no',
   },
   {
@@ -808,7 +808,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'a PLAIN in-lib `#[cfg(test)]` cargo test (sub-second in Rust) once the dated proposals are callable. ⚠ The real cost: axes 19-24 are ONE inline `match` arm inside `EngineState::run_move` that ALWAYS computes `newLL` via `engine_likelihood`, which a prior-only gate cannot supply ⇒ needs the proposal half (`m2_new` + `op_log_hr`) extracted as a pure fn, with a byte-neutrality proof because the extraction sits on the hot path\'s rng order',
     size: 'M',
     blockers:
-      'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
+      'the dated PROPOSAL half of axes 19-24 extracted as a pure fn: they are one inline `match` arm in `EngineState::run_move` that ALWAYS computes `newLL` via `engine_likelihood`, which a prior-only gate cannot supply.  ⚠ The extraction sits on the hot path\'s rng order, so it owes a byte-neutrality proof.  W5-2 is SHIPPED and is NOT the blocker.',
     ported: 'no',
   },
   {
@@ -841,7 +841,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     asserts: 'flux-balance',
     referenceTier: 'mathematics',
     reference: 'reverse accepted counts of the same chain (top-14 (topology ⊕ alignment) cells, ≥25 each way, `maxDev < 0.5`, with `dbRatios.length > 0` asserted so it cannot go vacuous), 120k iters. Its header names what a failure would localise: a wrong attachment / height-density / valid-edge-count term, a wrong merged-edge length, or a missing rate-draw cancellation',
-    successor: '`#[ignore]`d heavy lane over `time_valid_slide_move` (mt 55) in-lib, or CLI `mcmc --time-tree --weight-timevalid-slide <w>` with all other weights 0 + `--sample-histories`. ⚠ needs a SECOND lumping variant: this suite\'s `alignmentKey` is a COLUMN-PRESENCE set (`[...col].filter(leafSet).map(node).sort().join(\',\')`), NOT `multiLeafMatchKey` — outside W5-2\'s stated scope',
+    successor:
+      '`#[ignore]`d heavy lane over `time_valid_slide_move` (mt 55) in-lib, or CLI `mcmc --time-tree --weight-timevalid-slide <w>` with all other weights 0 + `--sample-histories`. ⚠ needs a SECOND lumping variant: this suite\'s `alignmentKey` is a COLUMN-PRESENCE set (`[...col].filter(leafSet).map(node).sort().join(\',\')`), NOT `multiLeafMatchKey` — outside W5-2\'s stated scope  ★ PORTED with a DECLARED DEVIATION: the Rust cell lumps with `state_key` (multiLeafMatch), where this suite uses a COLUMN-PRESENCE alignment key.  Flux balance holds under ANY lumping of a reversible chain — summing the detailed-balance equations over the pairs in two lumps gives it — so the cell is VALID; the lumping changes POWER, not validity.  Not a literal transcription, and said so here rather than left for a reader to notice.',
     size: 'S',
     blockers:
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
@@ -870,7 +871,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'a PLAIN in-lib `#[cfg(test)]` cargo test — every reference piece is already Rust (`coalescent_intervals`/`coalescent_log_density` + `leaf_age_log_density`\'s uniform family). ⚠ Blocked by the SAME refactor as `_stat_db_serial_coalescent`: the tipDateSlide arm (state.rs:4397) and arms 20/21 are inline in `run_move` and always score `newLL`, which a prior-only gate cannot supply',
     size: 'M',
     blockers:
-      'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
+      'the SAME refactor as `_stat_db_serial_coalescent` — the tipDateSlide arm and arms 20/21 are inline in `run_move` and always score `newLL`, which a prior-only gate cannot supply.  ⚠ W5-2 is SHIPPED and is NOT the blocker.',
     ported: 'no',
   },
   {
@@ -893,7 +894,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs the tkfdpTopology move FIRST — refused by name on BOTH tiers of the native stack: `rust/src/bin/evolmoves/commands/mcmc.rs:1254` (`--weight-tkfdp-topology`) and `:917` (`--weight-cat-topology`, the same move), plus the engine-level refusal at `rust/src/engine/move_classes.rs:733`. So: (1) port `tryTkfdpTopologyProposal` (depends on the same repair hook as the sibling row); (2) port THIS driver\'s lumping — leaf-id bipartitions are already Rust (`bipartitions_leaf_id` rust/src/engine/state.rs:14, pub wrapper `calib_topo_bipartitions` rust/src/engine/readouts.rs:336) but the canonical-column-set and partition components are not; (3) the flux-pair counter + z/dev statistics (~80 lines). Home: the same `#[ignore]`d `rust/tests/stat_tkfdp.rs` lane.',
     size: 'L',
     blockers:
-      'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
+      'the `tkfdpTopology` MOVE itself (the same move as the cat-topology sibling), refused by name at `commands/mcmc.rs` and at `engine/move_classes.rs`.  ⚠ W5-2 is SHIPPED and is NOT the blocker.',
     ported: 'no',
   },
   {
