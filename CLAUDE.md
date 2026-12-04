@@ -606,7 +606,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-20 — **34 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
+### W5 burn-down, increments 7-21 — **38 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -718,11 +718,24 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
 - **★ W5-17 `_stat_calibration_recovery` is TWO gates whose PAIRING is the point:** corrected
   1.1297/0.5992 against the lognormal's CLOSED FORM, naive 0.9418/0.4216 against a quadrature of the
   double-counted PRODUCT.  Either alone passes on a chain that ignores `--calibrate-correction`.
-- **THE NINETEEN:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
+- **★ W5-21 adds FOUR more and a per-move BREAKDOWN.**  `_stat_db_isolation_no_brlen` (whose
+  TypeScript ASSERTS NOTHING — its only `expect` is `samples.length > 100` and its closing comment
+  says "report only", so a faithful transcription would be a cargo test that CANNOT FAIL; the port
+  WRITES the missing assertion), the three-width BANDED envelope with K=2 measured BINDING (1817
+  distinct states against the full envelope's 2087), the four-seed MULTICHAIN agreement (57 common
+  states, worst CV 0.1312 < 0.25 — the gate that catches a chain which is balanced but not MIXING),
+  and the PER-MOVE-TYPE breakdown: ✔ treeScale 0.0016 · branchSlide 0.0017 · alignSubtree 0.0516 ·
+  pruneGraft 0.2534 · pruneGraftAlign 0.1372 — a 150× spread the pooled 0.2371 flattens into one
+  number, which is the whole argument for splitting by mover.
+  ⛔ **And a claim of mine the data refuted:** I wrote that with the continuous movers zeroed the
+  chain has "NO self-loops".  ✔ MEASURED **30 526** of 77 003 accepted moves are self-loops — a
+  realign can be ACCEPTED and still lump identically, because `alignment_key` drops size-1 columns.
+- **THE TWENTY-THREE:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
-  flux-balance cells) · W5-20 (three dated-topology flux cells).
-- **GATES, every increment:** cargo (804 → **842**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
+  per-move breakdown).
+- **GATES, every increment:** cargo (804 → **850**: FAST 820 + STAT 30) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.

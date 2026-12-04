@@ -1581,6 +1581,14 @@ pub struct MoveChainOut {
     /// A flux gate must drop those self-loops; they are kept here because dropping them in the
     /// engine would make the trace unable to report how often that happens.
     pub state_key_trace: Vec<String>,
+    /// W5-21 — the MOVE TYPE that produced each transition: `state_key_move_type[i]` is the move
+    /// that took `state_key_trace[i]` to `state_key_trace[i + 1]`, so this is ONE SHORTER than the
+    /// key trace (whose first entry is the initial state, produced by no move).
+    ///
+    /// ★ Why it is worth carrying: a per-move-type flux breakdown LOCALISES which mover breaks
+    /// detailed balance.  A pooled check over a mixed chain can be green while one move is wrong
+    /// and another is wrong the other way.
+    pub state_key_move_type: Vec<u8>,
     pub scalar_param_names: Vec<String>,
     pub sampled_scalar_params: Vec<Vec<f64>>,
     pub sampled_node_times: Vec<Vec<(Node, f64)>>,
@@ -1955,7 +1963,7 @@ mod realign_necessity_tests {
 mod flux_balance_tests {
     use super::*;
     use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
-    use crate::stat_harness::assert_flux_balanced;
+    use crate::stat_harness::{assert_flux_balanced, assert_flux_balanced_by_move, coefficient_of_variation};
 
     /// **The WORKHORSE fixture: 4 taxa, 6 DNA columns, GAPPED** — `((0,1)4,(2,3)5)6`.
     ///
@@ -2276,6 +2284,160 @@ mod flux_balance_tests {
         println!(
             "monophyly control: {} of {} unconstrained states break the constraint",
             unconstrained_violations, ku.len()
+        );
+    }
+
+    /// `_stat_db_isolation_no_brlen` — a chain of DISCRETE-state moves only, with the two
+    /// continuous movers (treeScale, branchSlide) zeroed.
+    ///
+    /// ⛔⛔ **THE TYPESCRIPT SUITE ASSERTS NOTHING.**  It computes `maxDev` over the same lumping
+    /// and `console.log`s it; its only `expect` is `samples.length > 100`, and its closing comment
+    /// says "Soft assertion: report only.  This is a diagnostic test."  ⇒ transcribing it faithfully
+    /// would produce a cargo test that CANNOT FAIL — the T-3 hazard reproduced inside the tier
+    /// built to replace it.  The port therefore WRITES the assertion its siblings all use.
+    ///
+    /// ⚠ **A CLAIM I WROTE AND THE MEASUREMENT REFUTED, kept here as the corrected version.**  I
+    /// first wrote that with the continuous movers gone "the chain has NO self-loops".  ✔ MEASURED:
+    /// **30 526 self-loops** out of 77 003 accepted moves.  A realign can be ACCEPTED and still lump
+    /// identically — `alignment_key` drops size-1 columns and records only the multi-leaf match
+    /// list, so a re-sampled alignment that moves an insertion around leaves the key untouched.
+    /// ⇒ what this cell actually buys is not a self-loop-free chain but a DIFFERENT move mixture:
+    /// the discrete sub-chain scored without the branch-length movers' acceptances in the pool.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_discrete_only_chain_is_detailed_balanced() {
+        let mut c = base(20261225, 240_000);
+        c.w_align_subtree = 1.0;
+        c.w_prune_graft_align = 0.5;
+        c.w_prune_graft = 0.5;
+        // ⛔ treeScale and branchSlide stay at 0 — that IS the cell.
+        let k = keys(c);
+        assert_flux_balanced("discrete-only", &k, 30, 2, 16, 0.5);
+    }
+
+    /// `_ultrastat_db_3leaf_finiteK` — the band-limited envelope at THREE widths, one of them
+    /// BINDING.
+    ///
+    /// ⛔ The hazard is specific: a band restricts the alignment support, and if the restriction is
+    /// not symmetric between a state and its reverse it breaks detailed balance by construction.
+    /// ⚠ K = 2 is the point — a band wide enough never to bind tests nothing about banding, so the
+    /// cell asserts that the narrow band actually REDUCES the reachable state count relative to the
+    /// full envelope.  Without that, three green bands could all be the same unbanded chain.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_banded_envelope_is_detailed_balanced_at_every_width() {
+        let mut states: Vec<usize> = Vec::new();
+        for (seed, band) in [(20261226u32, 2.0f64), (20261227, 4.0), (20261228, f64::INFINITY)] {
+            let mut c = base(seed, 240_000);
+            c.band_width = band;
+            c.w_align_subtree = 1.0;
+            c.w_prune_graft_align = 1.0;
+            let k = keys(c);
+            let label = format!("band K={band}");
+            assert_flux_balanced(&label, &k, 30, 2, 16, 0.5);
+            states.push(k.iter().collect::<std::collections::HashSet<_>>().len());
+        }
+        // ✔ MEASURED: K=2 reaches 1817 distinct states against the full envelope's 2087 — a 13 %
+        //   reduction, modest but real.  ⚠ Stated because "the band binds" deserves a number: a
+        //   13 % cut is enough to make the cell non-vacuous and NOT enough to call it a severe
+        //   restriction, and a reader should know which.
+        assert!(
+            states[0] < states[2],
+            "the K=2 band reached {} distinct states against the full envelope's {} — the band is \
+             not BINDING, so these three cells are the same unbanded chain three times",
+            states[0], states[2]
+        );
+    }
+
+    /// `_ultrastat_db_mixed_labeled` — the same mixed cocktail, split PER MOVE TYPE.
+    ///
+    /// ★ The breakdown is the point and the register says so: a pooled check over a mixed chain can
+    /// be green while one mover is biased one way and another the other, because the two cancel in
+    /// the pooled counts.  This localises which mover is wrong.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn every_move_type_is_separately_detailed_balanced() {
+        let mut c = base(20261229, 240_000);
+        c.w_align_subtree = 1.0;
+        c.w_prune_graft_align = 0.5;
+        c.w_prune_graft = 0.5;
+        c.w_tree_scale = 0.5;
+        c.w_branch_slide = 0.5;
+        let (q, pi) = jc69();
+        let out = run_mcmc_native(&data(), &q, &pi, c);
+        assert!(!out.state_key_trace.is_empty(), "no lumped-state trace");
+        // ✔ MEASURED per mover (240 k iterations): treeScale 0.0016 · branchSlide 0.0017 ·
+        //   alignSubtree 0.0516 · pruneGraft 0.2534 · pruneGraftAlign 0.1372 — a spread of 150×
+        //   across movers that the POOLED number (0.2371 in the mixed cell) flattens into one
+        //   figure.  That spread is the whole argument for the breakdown.
+        assert_flux_balanced_by_move(
+            "mixed by move",
+            &out.state_key_trace,
+            &out.state_key_move_type,
+            30,
+            16,
+            0.5,
+            2,
+        );
+    }
+
+    /// `_ultrastat_db_multichain` — FOUR independent chains, compared against EACH OTHER.
+    ///
+    /// ★ A different assertion from its siblings: no target is read at all.  Each chain's empirical
+    /// state frequencies are compared across seeds by coefficient of variation.  The stated
+    /// discriminator is that a HIGH CV means slow mixing while a LOW CV means the chains agree —
+    /// so this is the gate that catches a chain which is detailed-balanced but not MIXING, a defect
+    /// every single-chain flux cell is blind to.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn independent_chains_agree_on_the_state_frequencies() {
+        let seeds = [20261230u32, 12345, 99001, 77777];
+        let mut per_chain: Vec<std::collections::HashMap<String, f64>> = Vec::new();
+        for seed in seeds {
+            let mut c = base(seed, 240_000);
+            c.w_align_subtree = 1.0;
+            c.w_prune_graft_align = 0.5;
+            c.w_prune_graft = 0.5;
+            c.w_tree_scale = 0.5;
+            c.w_branch_slide = 0.5;
+            let k = keys(c);
+            let n = k.len() as f64;
+            let mut f: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+            for key in k {
+                *f.entry(key).or_insert(0.0) += 1.0 / n;
+            }
+            per_chain.push(f);
+        }
+        // Only states every chain VISITED can be compared: a state one chain never reached has a
+        // zero that reports an infinite CV and says nothing about agreement.
+        let mut common: Vec<String> = per_chain[0].keys().cloned().collect();
+        common.retain(|s| per_chain.iter().all(|m| m.get(s).copied().unwrap_or(0.0) > 0.0));
+        // ⛔ Restrict to the states that carry real mass, or the comparison is dominated by the
+        //    long tail of singly-visited states where a CV near 1 is expected and meaningless.
+        common.retain(|s| per_chain.iter().all(|m| m[s] > 0.005));
+        assert!(
+            common.len() >= 5,
+            "only {} state(s) are visited with ≥0.5 % mass by ALL four chains — too few to compare, \
+             which is itself a mixing failure rather than a passing test",
+            common.len()
+        );
+        let mut worst = (0.0f64, String::new());
+        for st in &common {
+            let xs: Vec<f64> = per_chain.iter().map(|m| m[st]).collect();
+            let cv = coefficient_of_variation(&xs);
+            if cv > worst.0 {
+                worst = (cv, st.clone());
+            }
+        }
+        println!(
+            "multichain: {} common states, worst CV {:.4} on {}",
+            common.len(), worst.0, worst.1
+        );
+        assert!(
+            worst.0 < 0.25,
+            "the four chains disagree on state frequencies (CV {:.4} on {}) — they are either not \
+             mixing or not sampling the same law",
+            worst.0, worst.1
         );
     }
 

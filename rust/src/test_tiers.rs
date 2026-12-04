@@ -56,7 +56,7 @@ const TIERS: [&str; 2] = ["stat-tier", "perf-probe"];
 /// tiers has to be a visible edit here, next to the number that justifies it.
 const STAT_TIER_MODULES: [(&str, f64); 11] = [
     ("engine::submodels::site_classes::mutsel_fitness_recovery_tests", 363.7),
-    ("engine::topology::moves::flux_balance_tests", 260.7),
+    ("engine::topology::moves::flux_balance_tests", 216.1),
     ("engine::submodels::site_classes::codon_site_omega_class_pair_tests", 155.4),
     ("models::codon::omega_recovery_tests", 30.9),
     ("engine::timetree::densities::epiinf_growth_db_tests", 27.2),
@@ -221,6 +221,65 @@ fn the_declared_stat_tier_is_exactly_the_one_in_the_source() {
          ⛔ Both directions matter: an undeclared stat module means a heavy cell slipped into the \
          fast lane's budget, and a declared-but-absent one means the list is claiming coverage it \
          no longer has."
+    );
+}
+
+/// ⛔⛔ **A DECLARED STAT MODULE MUST BE WHOLLY IGNORED — the hole this test closes was real.**
+///
+/// The set-equality check above is satisfied as soon as ONE test in a module carries a `stat-tier`
+/// ignore.  So a new heavy cell added to an existing stat module, with the attribute forgotten,
+/// lands in the FAST lane and silently spends its budget — which is exactly what happened on the
+/// first batch added after the tiering, caught here rather than by a slow CI run.
+#[test]
+fn no_stat_tier_module_is_only_half_ignored() {
+    let mut problems = Vec::new();
+    for (module, _) in STAT_TIER_MODULES {
+        let short = module.rsplit("::").next().expect("module name");
+        let mut found = false;
+        for f in src_files() {
+            let text = std::fs::read_to_string(&f).expect("read");
+            let Some(start) = text.find(&format!("mod {short} {{")) else { continue };
+            found = true;
+            // The module body ends at the first line whose brace depth returns to zero.
+            let body = &text[start..];
+            let mut depth = 0i64;
+            let mut end = body.len();
+            let mut in_raw = false;
+            for (off, line) in body.char_indices().filter(|(_, c)| *c == '\n').scan(0usize, |p, (i, _)| {
+                let seg = (*p, &body[*p..i]);
+                *p = i + 1;
+                Some(seg)
+            }) {
+                let t = line.trim_start();
+                if in_raw {
+                    if t.contains("\"#") { in_raw = false; }
+                    continue;
+                }
+                if t.contains("r#\"") && !t.contains("\"#") { in_raw = true; continue; }
+                if t.starts_with("//") { continue; }
+                depth += t.matches('{').count() as i64 - t.matches('}').count() as i64;
+                if depth == 0 && off > 0 {
+                    end = off + line.len();
+                    break;
+                }
+            }
+            let body = &body[..end];
+            let tests = body.matches("#[test]").count();
+            let ignored = body.matches("#[ignore = \"stat-tier:").count();
+            if tests != ignored {
+                problems.push(format!("{module}: {tests} #[test], {ignored} stat-tier ignores"));
+            }
+            break;
+        }
+        if !found {
+            problems.push(format!("{module}: no `mod {short} {{` found in the source"));
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "these declared STAT modules are only PARTLY ignored, so the un-ignored tests run in the \
+         FAST lane and spend its budget invisibly:\n  {}",
+        problems.join("\n  ")
     );
 }
 

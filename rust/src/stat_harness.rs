@@ -700,3 +700,97 @@ pub(crate) fn assert_flux_balanced(
         r.max_dev, r.worst
     );
 }
+
+/// ★ **PER-MOVE-TYPE flux balance — the breakdown that LOCALISES a violation.**
+///
+/// ⛔ A pooled check over a mixed chain can be green while one mover is biased one way and another
+/// is biased the other: the two cancel in the pooled counts.  Splitting the transitions by the move
+/// that produced them is what turns "something is wrong" into "this mover is wrong", and it is the
+/// stated point of the TypeScript suites that do it.
+///
+/// ⚠ `move_types[i]` is the move that produced `keys[i + 1]`, so it is one shorter than `keys`.
+pub(crate) fn assert_flux_balanced_by_move(
+    label: &str,
+    keys: &[String],
+    move_types: &[u8],
+    min_each: usize,
+    top_pairs: usize,
+    max_dev: f64,
+    min_movers: usize,
+) {
+    assert_eq!(
+        move_types.len() + 1,
+        keys.len(),
+        "{label}: the move-type trace must be exactly one shorter than the key trace"
+    );
+    let mut seen: Vec<u8> = move_types.to_vec();
+    seen.sort_unstable();
+    seen.dedup();
+    let mut assessed = 0usize;
+    let mut worst_overall = (0.0f64, String::new());
+    for mt in seen.iter().copied() {
+        // Rebuild a key trace containing only this mover's transitions.  ⚠ A transition is
+        // (prev, next), so the slice has to be reassembled pairwise rather than filtered in place.
+        let mut sub: Vec<String> = Vec::new();
+        for (i, &m) in move_types.iter().enumerate() {
+            if m == mt {
+                sub.push(keys[i].clone());
+                sub.push(keys[i + 1].clone());
+            }
+        }
+        // ⚠ Consecutive PAIRS, so `flux_report`'s windows(2) would also count the junction between
+        // one pair and the next.  Count them here instead, pair by pair.
+        let r = flux_report_pairs(&sub, min_each, top_pairs);
+        if r.pairs == 0 {
+            println!("{label}: move {mt} — {} transitions, no pair dense enough to assess", r.transitions);
+            continue;
+        }
+        assessed += 1;
+        println!(
+            "{label}: move {mt} — {} of {} pair(s), maxDev {:.4} | {} transitions",
+            r.pairs, r.qualifying, r.max_dev, r.transitions
+        );
+        if r.max_dev > worst_overall.0 {
+            worst_overall = (r.max_dev, format!("move {mt}: {}", r.worst));
+        }
+    }
+    assert!(
+        assessed >= min_movers,
+        "{label}: only {assessed} mover(s) produced an assessable pair (needed {min_movers}) — a \
+         per-move breakdown over one mover is the pooled check wearing a different name"
+    );
+    assert!(
+        worst_overall.0 < max_dev,
+        "{label}: per-move flux imbalance {:.4} ≥ {max_dev} on {} — the pooled check can hide this, \
+         which is why the breakdown exists",
+        worst_overall.0, worst_overall.1
+    );
+}
+
+/// `flux_report` over a trace laid out as consecutive (from, to) PAIRS rather than a chain.
+pub(crate) fn flux_report_pairs(pairs: &[String], min_each: usize, top_pairs: usize) -> FluxReport {
+    let mut flat: Vec<String> = Vec::new();
+    // Interleave a unique separator so `windows(2)` cannot bridge two unrelated pairs.  ⛔ The
+    // separator must be a key no lumping can produce; `\u{0}` is not a legal coord-key character.
+    for ch in pairs.chunks(2) {
+        flat.push(ch[0].clone());
+        flat.push(ch[1].clone());
+        flat.push("\u{0}sep".to_string());
+    }
+    let mut r = flux_report(&flat, min_each, top_pairs);
+    // The separators create 2 bogus transitions per pair; they involve a state no real pair uses,
+    // so they can never form a reversible pair and cannot affect `max_dev` — but they DO inflate the
+    // reported transition count, so correct it rather than report a number that is not true.
+    r.transitions = pairs.len() / 2;
+    r.states = r.states.saturating_sub(1);
+    r
+}
+
+/// The coefficient of variation of a sample — the across-chain statistic the multichain gates use.
+pub(crate) fn coefficient_of_variation(xs: &[f64]) -> f64 {
+    let m = mean(xs);
+    if m.abs() < 1e-300 {
+        return f64::INFINITY;
+    }
+    sd(xs) / m.abs()
+}
