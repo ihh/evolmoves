@@ -606,7 +606,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-16 — **23 of 114**; the recovery harness, and three fixtures that could not bite (2026-12-03)
+### W5 burn-down, increments 7-19 — **31 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -656,10 +656,45 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   cell alone is ~155 s and the MutSel pair ~190 s of added wall.  None is `#[ignore]`d: an ignored
   gate is one that never runs, and these are the only instruments anywhere that check these kernels
   against an independent reference.
-- **THE TEN:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked GTR)
-  · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
-  class-pair) · W5-16 (MutSel amino-acid · codon).
-- **GATES, every increment:** cargo (804 → **831**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+- **★★ W5-17/-18/-19 ADDED THE FLUX-BALANCE CLASS — the largest one left (29 of the 91 unported
+  rows) and the one that survives RETIREMENT best, because detailed balance is a property of the
+  chain and needs no reference at all.**  Seven cells: NNI · pruneGraft · pruneGraftAlign · mixed ·
+  slideNode(+Align) · reattachMtm K=4 · a finite-envelope cell, all `maxDev ≤ 0.334` against a 0.5
+  bound, in 208 s.
+- **⛔⛔ AND A STALE BLOCKER WAS HIDING 26 ROWS OF READY WORK.**  W5-2 (the flux-state LUMPING)
+  SHIPPED in Phase B increment 10, yet **44 of the 91 unported rows still named it**; measured row by
+  row, **26 name it as their ONLY blocker**.  `portableToday` moves **53 → 77** — the ready queue had
+  been understated by a third since that increment landed, and nothing noticed because a blocker is
+  prose nobody re-measures.  ⇒ **re-derive it after ANY workstream completes.**
+- **⛔⛔ I COPIED THE ESTATE'S `maxDev < 0.5` BOUND WITHOUT ITS STATISTIC** and nearly shipped four
+  correct chains as a gross DB violation.  Mine was `|a−b|/√(a+b)`; the reference's is `|ln(a/b)|`.
+  ✔ MEASURED: 1.34 / 1.64 / 1.89 under mine against 0.36 / 0.21 / 0.49 under the reference's.
+  ⇒ **a bound copied without the statistic it bounds is not a bound.**  ⚠ And the bound is only
+  meaningful at a given COUNT DENSITY — `|ln(a/b)|` has sd ≈ `2/√(a+b)`, so a correct chain with
+  **231** qualifying pairs read 0.566 purely from the pair COUNT.  The harness assesses the DENSEST
+  pairs (the reference's own rows say "top-16 states"), with the `min_pairs` floor as the
+  counterweight to a one-sided selection.
+- **★ TWO FIXTURE RULES, both measured.**  **NNI needs a TRIFURCATING root** — on a degree-2-rooted
+  4-taxon tree `enumerate_nni_moves` yields ZERO interchanges, so the cell saw 0 states and would
+  have reported `maxDev 0.0000`, a perfect score for a move that never ran (✔ only the pair FLOOR
+  caught it).  **Every cell needs a BRANCH-LENGTH PRIOR** — without one TKF92 lengths drift upward
+  and realigning moves grind to a halt (a 240 000-iteration run unfinished in 25 min; seconds with
+  it).  ✔ It is INERT where lengths do not move: NNI/pruneGraft/pruneGraftAlign/mixed report
+  BIT-IDENTICAL transition counts either way.
+- **⚠⚠ WHAT FLUX BALANCE WAS MEASURED NOT TO SEE, declared in the module rather than left to be
+  found.**  A deterministic `log_a > −3.0` accept does NOT fail it (96 500 transitions, maxDev
+  0.1725) — correctly, since accepting nearly everything is a near-symmetric random walk, itself
+  balanced w.r.t. a different law.  Nor does corrupting the ATTACH Hastings three ways: on a
+  4-taxon tree the candidate sets are tiny and near-equal both ways, so the term is almost constant
+  and cancels.  What DOES bite is a chain that stops moving — caught by the FLOOR, twice.
+- **★ W5-17 `_stat_calibration_recovery` is TWO gates whose PAIRING is the point:** corrected
+  1.1297/0.5992 against the lognormal's CLOSED FORM, naive 0.9418/0.4216 against a quadrature of the
+  double-counted PRODUCT.  Either alone passes on a chain that ignores `--calibrate-correction`.
+- **THE SIXTEEN:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
+  GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
+  class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
+  flux-balance cells).
+- **GATES, every increment:** cargo (804 → **840**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.

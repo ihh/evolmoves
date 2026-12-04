@@ -2063,6 +2063,23 @@ mod flux_balance_tests {
         c.subtree_expansion_prob = 0.5;
         c.reattach_attach_beta = 0.1;
         c.record_state_keys = true;
+        // ⛔⛔ **A BRANCH-LENGTH PRIOR ON EVERY CELL, and it is a COST decision with a measured
+        //     cause.**  Under TKF92 with no prior the branch lengths DRIFT upward, and every
+        //     realigning move gets more expensive as they do — so a chain that starts fast grinds
+        //     to a halt.  ✔ MEASURED twice: a 240 000-iteration mixed chain had not finished in 25
+        //     minutes without it and takes seconds with it; the slideNode/reattachMtm cells (both
+        //     of which MOVE branch lengths — slideNode slides a node along an edge, reattachMtm
+        //     draws a pendant from a log-normal multiplier) reproduced it exactly.
+        //
+        // ⚠ It changes the TARGET.  That is sound HERE and nowhere else in this estate: detailed
+        //    balance is a statement about the chain relative to whatever target it scores, so any
+        //    proper target will do.  A RECOVERY cell could not make this substitution.
+        //
+        // ✔ And it is INERT for the cells whose moves do not touch lengths — measured, not assumed:
+        //    NNI, pruneGraft, pruneGraftAlign and mixed report BIT-IDENTICAL transition counts
+        //    (32 727 / 54 071 / 60 532 / 24 564) with and without it, because a prior that is
+        //    constant across every proposal cancels from every acceptance ratio.
+        c.bl_prior_rate = 1.0;
         c
     }
 
@@ -2108,6 +2125,53 @@ mod flux_balance_tests {
         assert_flux_balanced("pruneGraftAlign", &keys(c), 30, 2, 16, 0.5);
     }
 
+    /// `_stat_db_slidenode` — the distance-weighted attach policy's own move, in BOTH its
+    /// non-realigning and realigning forms.  ★ Two cases, not one: the realigning variant moves the
+    /// alignment half of the lumped state and the other does not, so a defect confined to the
+    /// realign fold would be invisible in the cheaper one.
+    #[test]
+    fn the_slide_node_moves_are_detailed_balanced() {
+        let mut c = base(20261217, 240_000);
+        c.w_slide_node = 1.0;
+        assert_flux_balanced("slideNode", &keys(c), 30, 2, 16, 0.5);
+
+        let mut c2 = base(20261218, 240_000);
+        c2.w_slide_node_align = 1.0;
+        assert_flux_balanced("slideNodeAlign", &keys(c2), 30, 2, 16, 0.5);
+    }
+
+    /// `_stat_db_reattach_mtm` — the K-try multiple-try reattachment, which is the CLI's DEFAULT
+    /// topology mover and therefore the single most consequential cell in this file.
+    ///
+    /// ⚠ Run at K = 4 (`pendant_tries`), the production default: at K = 1 the MTM collapses to an
+    /// ordinary single-try proposal and the `logSumExp` over trials — the part that is easy to get
+    /// wrong — is never exercised.
+    #[test]
+    fn the_reattach_mtm_move_is_detailed_balanced() {
+        let mut c = base(20261219, 240_000);
+        c.w_reattach_mtm = 1.0;
+        c.pendant_tries = 4;
+        c.pendant_sigma = 1.0;
+        assert_flux_balanced("reattachMtm K=4", &keys(c), 30, 2, 16, 0.5);
+    }
+
+    /// `_stat_db_finiteK_permove` — the same moves under a FINITE alignment envelope.
+    ///
+    /// ⛔⛔ The envelope is the hazard this cell exists for: a band restricts the alignment support,
+    /// and if the restriction is not SYMMETRIC between a state and its reverse it breaks detailed
+    /// balance by construction.  Every other cell in this file runs the full envelope precisely so
+    /// that it is measuring the move rather than the band; this one does the opposite on purpose.
+    #[test]
+    fn the_realigning_moves_are_detailed_balanced_under_a_finite_envelope() {
+        let mut c = base(20261220, 240_000);
+        c.band_width = 4.0;
+        c.w_prune_graft_align = 1.0;
+        c.w_align_branch = 1.0;
+        c.w_align_node = 1.0;
+        let k = keys(c);
+        assert_flux_balanced("finite-K envelope", &k, 30, 2, 16, 0.5);
+    }
+
     /// `_stat_db_mixed_moves` — all of them together.  ★ Not a duplicate of the three above: a move
     /// can be individually balanced and still break balance in COMBINATION, because the state space
     /// each one explores alone is smaller than the one they reach together.
@@ -2121,14 +2185,6 @@ mod flux_balance_tests {
         c.w_align_node = 1.0;
         c.w_branch_slide = 1.0;
         c.w_tree_scale = 1.0;
-        // ⛔ A branch-length PRIOR, and it is not decoration.  This is the only cell whose moves
-        //    change branch lengths, and under TKF92 with no prior the lengths DRIFT upward — which
-        //    makes every realigning move progressively more expensive, so the chain slows down as
-        //    it runs.  ✔ MEASURED: without it a 240 000-iteration run had not finished in 25
-        //    minutes; with it the cell runs in seconds.  ⚠ It changes the TARGET, which is fine
-        //    here precisely because detailed balance is a statement about the chain relative to
-        //    whatever target it scores — but it would NOT be fine in a recovery cell.
-        c.bl_prior_rate = 1.0;
         assert_flux_balanced("mixed", &keys(c), 30, 3, 16, 0.5);
     }
 }
