@@ -3887,6 +3887,37 @@ mod phylodynamic_db_tests {
         }
     }
 
+    /// The same 6-leaf shape with CONTEMPORANEOUS tips — what the PhyDyn coalescent needs.
+    fn age_contemporaneous(n: u32) -> f64 {
+        match n { 6 => 0.30, 7 => 0.45, 8 => 0.62, 9 => 0.95, 10 => 1.40, _ => 0.0 }
+    }
+
+    fn fixture_contemporaneous() -> HistoryData {
+        let edges: Vec<[u32; 2]> =
+            vec![[0, 6], [1, 6], [2, 7], [3, 7], [4, 8], [5, 8], [6, 9], [7, 9], [8, 10], [9, 10]];
+        HistoryData {
+            branch_length: edges.iter().map(|&[a, b]| (a, b, (age_contemporaneous(b) - age_contemporaneous(a)).abs())).collect(),
+            seq_len: (0..11).map(|k| (k, 0usize)).collect(),
+            seqs: (0..6).map(|k| (k, Vec::new())).collect(),
+            pairwise: edges.iter().map(|&[a, b]| PairwiseData { lo: a, hi: b, pairs: Vec::new() }).collect(),
+            edges,
+        }
+    }
+
+    fn wire_head_contemporaneous(kind: &str) -> String {
+        let nt = (0..11u32).map(|n| format!("[{n},{}]", age_contemporaneous(n))).collect::<Vec<_>>().join(",");
+        format!(
+            r#"{{"root":10,"tree_prior_kind":"{kind}",
+               "node_times":[{nt}],"clock_rates":[{}],
+               "ne":1.0,"sample_ne":false,"ne_hyper_rate":1.0,
+               "clock_log_mean":0.0,"clock_log_sd":0.5,
+               "w_node_height":0.0,"w_times_scaling":0.0,"w_root_height":0.0,
+               "w_up_down":0.0,"w_ne_gibbs":0.0,
+               "time_log_scale_bound":0.3,"ud_log_scale_bound":0.3"#,
+            clock_rates_json()
+        )
+    }
+
     /// The tree statistics every one of these densities consumes.
     ///
     /// ⚠⚠ **The tuple is `(n_extant, SERIAL tip ages, INTERNAL ages)` — in that order — and I got it
@@ -4004,6 +4035,114 @@ mod phylodynamic_db_tests {
         let re_col: Vec<f64> = draws.iter().map(|x| x[0]).collect();
         assert_sample_is_live("BDSKY R_e", &re_col, accepted, 5_000);
         assert_recovers_importance("BDSKY", &["R_e", "δ", "s"], &draws, &r, 0.15, 0.25);
+    }
+
+    /// ★★ **PhyDyn** (`_stat_phydyn_db`): the ODE-structured SIR COALESCENT — the coalescent analog
+    /// of BDSIR.  Free parameters `R_0`, `γ` and the ORIGIN.
+    ///
+    /// ⛔⛔ **The ORIGIN is the interesting one and its prior is TRUNCATED.**  `origin > rootAge` is a
+    /// hard support condition (`phydyn_log_density` returns `−∞` below it), so its `Exp` prior is
+    /// truncated by the density itself rather than by the proposal.  ⇒ the IS reference lets the
+    /// density zero those weights — exactly what the reference does — and the chain's own slide must
+    /// reproduce the truncated marginal.  A proposal that quietly reflected off the boundary instead
+    /// of rejecting would sample a DIFFERENT law and still look healthy.
+    ///
+    /// ⚠ The fixture here is CONTEMPORANEOUS, unlike the BDSKY/BDSIR siblings above: PhyDyn is a
+    /// coalescent, so it consumes `coalescent_interval_list` and has no serial-tip machinery.
+    ///
+    /// ⛔⛔ **THREE MEASUREMENTS SHAPED THIS CELL, and the first two looked like engine defects.**
+    ///
+    /// **(1) The IS reference was the suspect, and it was innocent.**  Drawing the origin from the
+    /// RAW `Exp` prior throws away ~75 % of the sample on weight-zero points (`P(Exp(1) > 1.4) =
+    /// 0.247`), collapsing the Kish ESS to **2.0 %** — where a self-normalised estimator carries a
+    /// bias of order `1/ESS`.  The tell was damning: dropping the slide's Jacobian moved the chain
+    /// TOWARDS the reference.  ✔ Fixed by drawing from the TRUNCATED prior (`Exp` is memoryless, so
+    /// that is exactly `rootAge + Exp(rate)`, and its normaliser cancels in the self-normalised
+    /// weights) — ESS 2.0 % → **8.0 %**.  ⚠ And the reference's estimate barely MOVED (2.1904 →
+    /// 2.1893), which is what proved it was not the biased party.
+    ///
+    /// **(2) The remaining gap was BURN-IN, not a defect.**  The chain started at `2·rootAge`, well
+    /// above the posterior mean, and its origin mean sat **14 standard errors** high.  ✔ Starting at
+    /// `1.1·rootAge` and running 4× longer: 2.2479 → **2.1984** against 2.1893.
+    ///
+    /// **(3) `σ = 1.6`, not the production 0.8, and it is what gives this cell power over the ORIGIN
+    /// Jacobian.**  ✔ MEASURED at σ = 0.8 the perturbation (Jacobian dropped) landed at `0.149·sd`
+    /// against a `0.15·sd` bound — passing by 0.0003, i.e. no power at all.  σ is a mixing knob, so
+    /// DB must hold at any width, and a wider jump makes the omitted `log(x′/x)` louder.  At σ = 1.6
+    /// the correct chain is within **0.041·sd over four seeds** and the perturbed one is at
+    /// **0.197·sd** — a clean ~5× separation that FAILS the existing bound.  ⛔ The bound was NOT
+    /// tuned until the perturbation failed; the PROPOSAL was widened until the signal was real.
+    #[test]
+    fn the_phydyn_slides_sample_their_own_posterior() {
+        const R0_LOG_MEAN: f64 = std::f64::consts::LN_2;
+        const R0_LOG_SD: f64 = 0.5;
+        const GAMMA_RATE: f64 = 1.0;
+        const ORIGIN_RATE: f64 = 1.0;
+        const POP: f64 = 1000.0;
+        const SUBSTEPS: usize = 40;
+
+        let d = fixture_contemporaneous();
+        let h = crate::engine::History::from_data(&d);
+        let nt: FxHashMap<Node, f64> = (0..11u32).map(|n| (n, age_contemporaneous(n))).collect();
+        let (n_leaves, internal_ages, intervals) = coalescent_interval_list(&h.tree, &nt);
+        let root_age = *internal_ages.last().unwrap();
+
+        let mut rr = MersenneTwister::new(31337);
+        let r = importance_reference(
+            200_000,
+            || vec![(R0_LOG_MEAN + R0_LOG_SD * gauss(&mut rr)).exp(),
+                    exp_draw(&mut rr, GAMMA_RATE),
+                    // ⛔⛔ The origin is drawn from the prior TRUNCATED to `> rootAge`, not from the
+                    //    raw prior, and this is a CORRECTNESS fix rather than an efficiency one.
+                    //    ✔ MEASURED: `P(Exp(1) > 1.4) = e^−1.4 = 0.247`, so drawing from the raw
+                    //    prior throws away ~75 % of the sample on weight-zero points and the Kish
+                    //    ESS collapsed to **2.0 %** — at which a self-normalised estimator carries a
+                    //    bias of order 1/ESS.  It showed: the reference's origin mean sat 7 standard
+                    //    errors from the chain's, and dropping the slide's Jacobian moved the chain
+                    //    TOWARDS the reference, which is the signature of a biased reference rather
+                    //    than a correct one.  ★ Exp is MEMORYLESS, so the truncation is exactly
+                    //    `rootAge + Exp(rate)`, and its normalising constant cancels in the
+                    //    self-normalised weights — the weight stays the density alone.
+                    root_age + exp_draw(&mut rr, ORIGIN_RATE)],
+            |th| phydyn_log_density(th[0], th[1], POP, 1.0, th[2], &intervals, &internal_ages, n_leaves, SUBSTEPS),
+        );
+        assert_importance_reference_is_usable("PhyDyn", &r, 0.05);
+        // ⛔ The truncation is REAL and asserted: the posterior mean origin must sit ABOVE the root
+        //    age, or the `origin > rootAge` support condition is not binding and this cell is not
+        //    testing the truncated draw at all.
+        assert!(
+            r.mean[2] > root_age,
+            "the IS origin mean {:.4} is below the root age {root_age:.4} — the truncation is not binding",
+            r.mean[2]
+        );
+
+        let m2 = format!(
+            r#"{},"phydyn_r0":2.0,"phydyn_gamma":1.0,"phydyn_origin":{},
+               "phydyn_n":{POP},"sample_phydyn":true,"sample_phydyn_n":false,
+               "phydyn_r0_log_mean":{R0_LOG_MEAN},"phydyn_r0_log_sd":{R0_LOG_SD},
+               "phydyn_gamma_prior_rate":{GAMMA_RATE},"phydyn_origin_prior_rate":{ORIGIN_RATE},
+               "phydyn_n_log_mean":0.0,"phydyn_n_log_sd":1.0,
+               "phydyn_slide_sigma":1.6,"phydyn_substeps":{SUBSTEPS},
+               "w_phydyn_r0_slide":1.0,"w_phydyn_gamma_slide":1.0,"w_phydyn_origin_slide":1.0}}"#,
+            wire_head_contemporaneous("phydyn"), root_age * 1.1
+        );
+        let mut c = base_cfg(4517, 480_000, 48, m2);
+        c.beta_power = 0.0;
+        let pi = vec![0.25; 4];
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 { for j in 0..4 { q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 }; } }
+        let out = run_mcmc_native(&fixture_contemporaneous(), &q, &pi, c);
+
+        let draws: Vec<Vec<f64>> = out.sampled_tree_prior_params.iter().map(|p| vec![p[0], p[1], p[2]]).collect();
+        assert!(!draws.is_empty(), "no tree-prior params traced — the PhyDyn wire did not take");
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        let r0_col: Vec<f64> = draws.iter().map(|x| x[0]).collect();
+        assert_sample_is_live("PhyDyn R_0", &r0_col, accepted, 5_000);
+        // ⛔ ...and every sampled origin must RESPECT the support, or the slide is leaking out of it.
+        for s in draws.iter() {
+            assert!(s[2] > root_age, "a sampled origin {:.4} is below the root age {root_age:.4}", s[2]);
+        }
+        assert_recovers_importance("PhyDyn", &["R_0", "γ", "origin"], &draws, &r, 0.15, 0.25);
     }
 
     /// ★★ **BDSIR** (`_stat_bdsir_db`): the skyline with the per-interval `R_e` PINNED by a

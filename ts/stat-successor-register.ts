@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 13,
+  ported: 14,
   /** …and the ones whose `blockers` field says `nothing`. */
   portableToday: 53,
 } as const;
@@ -1137,7 +1137,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '`#[ignore]`d `rust/tests/stat_phydyn_db.rs`: build a Mode-2 PhyDyn `EngineState` (via the existing `mode2_json` wire) with move weights restricted to arms 42/43/44 and run the in-test IS loop against `phydyn_log_density`. Only the Box-Muller/Exp draws and the TV binning are new code.',
     size: 'S',
     blockers: 'nothing — the density, the RK4 SIR trajectory, the substeps heuristic, the three slides and all three hyperpriors are already Rust-side.',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::the_phydyn_slides_sample_their_own_posterior',
   },
   {
     suite: '_stat_pinned_realign_db.test.ts',
