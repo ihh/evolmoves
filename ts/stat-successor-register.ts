@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 11,
+  ported: 13,
   /** …and the ones whose `blockers` field says `nothing`. */
   portableToday: 53,
 } as const;
@@ -301,7 +301,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d `rust/tests/stat_treeprior_db.rs`, same shape as `_stat_bd_db`. The ENTIRE reference is already Rust-side: `bdsir_log_density` `rust/src/engine/timetree/densities.rs:1171`, `bdsir_rates` `:1152`, `sir_susceptible_vector` `:1094`, `bdsky_tree_stats` `:1062`, `equidistant_change_times` `:845`. Only the harness is new (Box-Muller, weighted mean, binned TV) and it is shared with the other three tree-prior rows.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::the_bdsir_slides_sample_their_own_posterior',
   },
   {
     suite: '_stat_bdsky_db.test.ts',
@@ -312,7 +312,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'an #[ignore]d heavy lane in-crate (rust/src/engine/tests.rs style): `bdsky_log_density` is rust/src/engine/timetree/densities.rs:955, `bdsky_tree_stats` :1062, `equidistant_change_times` :845, `lambda_mu_psi_from_re_delta_s` :826; the Bdsky prior assembly (density + rePrior + Exp(δ) + rootAgePrior) is rust/src/engine/timetree/dispatch.rs:160-172; the three slides are term-op codes 35/36/37 (rust/src/engine/state.rs:4439, all in GUARDED_SLIDE_CODES).',
     size: 'S',
     blockers: 'nothing — but it is the FIRST of its kind, so it must create the shared stat harness (prior-draw helpers: Box-Muller gauss, Exp inverse-CDF; a weighted-marginal-TV helper). Two adaptations: (a) the TS suite scores an EMPTY history (`emptyHistory()`, no seqs, no branchLength) which `EngineState` cannot hold ⇒ use a 1-column fixture with `beta_power = 0` (`temper(0, ll) == 0.0` exactly, rust/src/engine/adapt.rs:300) and every node-time/clock move weight 0 so the tree stays fixed and the constant indel/bl prior terms cancel in the accept ratio; (b) the root-age prior that the Rust arm adds and the TS IS reference omits is a CONSTANT under a fixed tree, so it cancels on both legs.',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::the_bdsky_slides_sample_their_own_posterior',
   },
   {
     suite: '_stat_branch_site_omega_db.test.ts',

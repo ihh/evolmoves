@@ -3838,3 +3838,228 @@ mod bd_slide_recovery_tests {
         assert_recovers_importance("crBD", &["d", "ε"], &draws, &r, 0.15, 0.25);
     }
 }
+
+/// ★★ **W5-8 — the THREE sibling phylodynamic DB suites** (`_stat_bdsky_db`, `_stat_bdsir_db`,
+/// `_stat_phydyn_db`), on the channel W5-7 added.
+///
+/// Each asks the same question as the crBD cell: with the likelihood off and the TREE fixed, do the
+/// term's own Metropolis slides reproduce the posterior its density defines?  ⛔ Each term carries a
+/// DIFFERENT mix of Jacobians — multiplicative on positive rates, logit on the (0,1) sampling
+/// proportion, a truncated draw for PhyDyn's origin — so three terms is three chances to get one
+/// wrong in a way that still runs.
+///
+/// ★ **ONE engine change served all three.**  `sampled_tree_prior_params` flattens whichever of the
+/// twelve priors is active, so these read the same field with no further wiring — which is the
+/// payoff for having made that channel general in W5-7 rather than adding `sampled_bd_params`.
+///
+/// ⚠ **SERIAL (dated) tips are a PRECONDITION here, unlike crBD.**  BDSKY and BDSIR are
+/// serially-sampled epidemic priors: with `ρ = 0` every tip must be a ψ-sample at age > 0, and a
+/// contemporaneous fixture makes the density `−∞` everywhere.  The fixture below dates all six.
+#[cfg(test)]
+mod phylodynamic_db_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::numerics::rng::MersenneTwister;
+    use crate::stat_harness::{assert_importance_reference_is_usable, assert_recovers_importance,
+                              assert_sample_is_live, importance_reference};
+
+    /// A 6-leaf SERIALLY-SAMPLED timed tree: tips at ages 0.05 … 0.40, internals above them.
+    /// `(((0,1)6,(2,3)7)9,(4,5)8)10`.
+    fn age(n: u32) -> f64 {
+        match n {
+            0 => 0.05, 1 => 0.12, 2 => 0.08, 3 => 0.20, 4 => 0.15, 5 => 0.40,
+            6 => 0.55, 7 => 0.70, 8 => 0.85, 9 => 1.10, 10 => 1.60,
+            _ => unreachable!(),
+        }
+    }
+
+    fn fixture() -> HistoryData {
+        let edges: Vec<[u32; 2]> =
+            vec![[0, 6], [1, 6], [2, 7], [3, 7], [4, 8], [5, 8], [6, 9], [7, 9], [8, 10], [9, 10]];
+        HistoryData {
+            branch_length: edges.iter().map(|&[a, b]| (a, b, (age(b) - age(a)).abs())).collect(),
+            // ⛔ EMPTY sequences: no substitution AND no indel likelihood, so the target is exactly
+            //    the tree prior times its parameter priors.
+            seq_len: (0..11).map(|k| (k, 0usize)).collect(),
+            seqs: (0..6).map(|k| (k, Vec::new())).collect(),
+            pairwise: edges.iter().map(|&[a, b]| PairwiseData { lo: a, hi: b, pairs: Vec::new() }).collect(),
+            edges,
+        }
+    }
+
+    /// The tree statistics every one of these densities consumes.
+    ///
+    /// ⚠⚠ **The tuple is `(n_extant, SERIAL tip ages, INTERNAL ages)` — in that order — and I got it
+    /// backwards.**  The signature is `(usize, Vec<f64>, Vec<f64>)`, which says nothing, and the
+    /// body declares `internal_ages` first, which misleads.  ✔ Caught only because a non-vacuity
+    /// assertion ("all six tips must be ψ-samples") read 5 instead of 6; with the two swapped the
+    /// density is evaluated on the wrong node set and still returns a finite number.
+    /// ⚠ Also: only `internal_ages` is SORTED — the parameter names say so (`internal_ages_asc`
+    /// against a bare `serial_tip_ages`), and the density does not require the tips ordered.
+    fn stats(rho: f64) -> (usize, Vec<f64>, Vec<f64>) {
+        let d = fixture();
+        let h = crate::engine::History::from_data(&d);
+        let nt: FxHashMap<Node, f64> = (0..11u32).map(|n| (n, age(n))).collect();
+        bdsky_tree_stats(&h.tree, &nt, rho)
+    }
+
+    fn node_times_json() -> String {
+        (0..11u32).map(|n| format!("[{n},{}]", age(n))).collect::<Vec<_>>().join(",")
+    }
+
+    fn clock_rates_json() -> String {
+        [[0u32, 6], [1, 6], [2, 7], [3, 7], [4, 8], [5, 8], [6, 9], [7, 9], [8, 10], [9, 10]]
+            .iter().map(|&[a, b]| format!("[{a},{b},1.0]")).collect::<Vec<_>>().join(",")
+    }
+
+    /// The Mode-2 wire preamble shared by all three, with every TIME mover OFF — only the tree
+    /// prior's own parameter slides run, so the tree stays fixed and the density is a function of
+    /// the parameters alone.
+    fn wire_head(kind: &str) -> String {
+        format!(
+            r#"{{"root":10,"tree_prior_kind":"{kind}",
+               "node_times":[{}],"clock_rates":[{}],
+               "ne":1.0,"sample_ne":false,"ne_hyper_rate":1.0,
+               "clock_log_mean":0.0,"clock_log_sd":0.5,
+               "w_node_height":0.0,"w_times_scaling":0.0,"w_root_height":0.0,
+               "w_up_down":0.0,"w_ne_gibbs":0.0,
+               "time_log_scale_bound":0.3,"ud_log_scale_bound":0.3"#,
+            node_times_json(), clock_rates_json()
+        )
+    }
+
+    fn base_cfg(seed: u32, n: usize, thinning: usize, mode2: String) -> NativeRunConfig {
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05; c.mu = 0.06; c.r = 0.4;
+        c.seed = seed; c.n = n; c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY; c.max_seq_length = f64::INFINITY; c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY; c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 0.0;
+        c.temperature_sub = 1.0; c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5; c.reattach_attach_beta = 0.1;
+        c.record_trace = true; c.thinning = thinning;
+        c.mode2_json = mode2;
+        c
+    }
+
+    fn run(c: NativeRunConfig) -> crate::engine::MoveChainOut {
+        let pi = vec![0.25; 4];
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 { for j in 0..4 { q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 }; } }
+        run_mcmc_native(&fixture(), &q, &pi, c)
+    }
+
+    /// Box-Muller, written out so the IS draw shares no stream machinery with the chain.
+    fn gauss(rng: &mut MersenneTwister) -> f64 {
+        let mut u1 = rng.random();
+        if u1 <= 1e-300 { u1 = 1e-300; }
+        let u2 = rng.random();
+        (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    }
+
+    fn exp_draw(rng: &mut MersenneTwister, rate: f64) -> f64 {
+        -(1.0 - rng.random()).ln() / rate
+    }
+
+    /// ★★ **BDSKY** (`_stat_bdsky_db`): `R_e` (LogNormal prior, multiplicative slide), `δ`
+    /// (Exp prior, multiplicative) and `s` (Uniform(0,1), LOGIT slide).  L = 1, so `R_e` is a single
+    /// scalar and the three marginals are directly comparable.
+    #[test]
+    fn the_bdsky_slides_sample_their_own_posterior() {
+        const RHO: f64 = 0.0; // serial epidemic — every tip is a ψ-sample
+        const RE_LOG_MEAN: f64 = std::f64::consts::LN_2;
+        const RE_LOG_SD: f64 = 0.5;
+        const DELTA_RATE: f64 = 1.0;
+        let (n_extant, serial, internal) = stats(RHO);
+        assert_eq!(n_extant, 0, "the fixture must be fully SERIAL at ρ=0");
+        assert_eq!(serial.len(), 6, "all six tips must be ψ-samples");
+
+        let mut rr = MersenneTwister::new(20261203);
+        let r = importance_reference(
+            300_000,
+            || vec![(RE_LOG_MEAN + RE_LOG_SD * gauss(&mut rr)).exp(),
+                    exp_draw(&mut rr, DELTA_RATE),
+                    rr.random()],
+            |th| {
+                let (lam, mu, psi) = lambda_mu_psi_from_re_delta_s(th[0], th[1], th[2]);
+                bdsky_log_density(&[], &[lam], &[mu], &[psi], RHO, &internal, &serial, n_extant, true)
+            },
+        );
+        assert_importance_reference_is_usable("BDSKY", &r, 0.005);
+
+        let m2 = format!(
+            r#"{},"bdsky_intervals":1,"bdsky_re":[1.0],"bdsky_delta":1.0,"bdsky_s":0.5,"sample_bdsky":true,
+               "bdsky_re_log_mean":{RE_LOG_MEAN},"bdsky_re_log_sd":{RE_LOG_SD},
+               "bdsky_delta_prior_rate":{DELTA_RATE},"bdsky_rho":{RHO},
+               "bdsky_condition_on_sampling":true,"bdsky_root_age_prior_rate":1.0,
+               "bdsky_slide_sigma":0.8,
+               "w_bdsky_re_slide":1.0,"w_bdsky_delta_slide":1.0,"w_bdsky_s_slide":1.0}}"#,
+            wire_head("bdsky")
+        );
+        let out = run(base_cfg(4517, 240_000, 24, m2));
+        let draws: Vec<Vec<f64>> = out.sampled_tree_prior_params.iter().map(|p| vec![p[0], p[1], p[2]]).collect();
+        assert!(!draws.is_empty(), "no tree-prior params traced — the BDSKY wire did not take");
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        let re_col: Vec<f64> = draws.iter().map(|x| x[0]).collect();
+        assert_sample_is_live("BDSKY R_e", &re_col, accepted, 5_000);
+        assert_recovers_importance("BDSKY", &["R_e", "δ", "s"], &draws, &r, 0.15, 0.25);
+    }
+
+    /// ★★ **BDSIR** (`_stat_bdsir_db`): the skyline with the per-interval `R_e` PINNED by a
+    /// deterministic SIR solve, so the free parameters are `R_0`, `δ` and `s`.
+    ///
+    /// ⚠ `N` is FIXED (not sampled): the reference records that `R_0` and `N` are weakly identified
+    /// and that sampling `N` needs an informative prior, so a recovery gate with both free would be
+    /// measuring the ridge rather than the moves.
+    ///
+    /// ⛔⛔ **EVERY lognormal/Exp HYPERPARAMETER ON THE WIRE MUST BE SET, and omitting one is the
+    /// SAME defect class this session has now hit three times.**  ✔ MEASURED: leaving
+    /// `bdsir_r0_log_sd` to its `#[serde(default)]` zero makes the `R_0` prior DEGENERATE, the target
+    /// `−∞` at every state, and the chain takes **ZERO accepts** while the density itself is finite
+    /// (`bdsir_log_density(1,1,0.5) = −6.92`).  The harness's accept floor is what caught it; a cell
+    /// comparing only marginals would have compared two frozen chains.
+    #[test]
+    fn the_bdsir_slides_sample_their_own_posterior() {
+        const RHO: f64 = 0.0;
+        const R0_LOG_MEAN: f64 = std::f64::consts::LN_2;
+        const R0_LOG_SD: f64 = 0.5;
+        const DELTA_RATE: f64 = 1.0;
+        const POP: f64 = 1000.0;
+        const SUBSTEPS: usize = 40;
+        let (n_extant, serial, internal) = stats(RHO);
+        let ct = equidistant_change_times(*internal.last().unwrap(), 4);
+
+        let mut rr = MersenneTwister::new(7);
+        let r = importance_reference(
+            200_000,
+            || vec![(R0_LOG_MEAN + R0_LOG_SD * gauss(&mut rr)).exp(),
+                    exp_draw(&mut rr, DELTA_RATE),
+                    rr.random()],
+            |th| bdsir_log_density(th[0], th[1], th[2], POP, 1.0, &ct, &internal, &serial,
+                                   n_extant, RHO, true, Some(SUBSTEPS)),
+        );
+        assert_importance_reference_is_usable("BDSIR", &r, 0.005);
+
+        let m2 = format!(
+            r#"{},"bdsir_intervals":4,"bdsir_r0":1.0,"bdsir_delta":1.0,"bdsir_s":0.5,"sample_bdsir":true,
+               "bdsir_n":{POP},"sample_bdsir_n":false,
+               "bdsir_r0_log_mean":{R0_LOG_MEAN},"bdsir_r0_log_sd":{R0_LOG_SD},
+               "bdsir_n_log_mean":0.0,"bdsir_n_log_sd":1.0,
+               "bdsir_delta_prior_rate":{DELTA_RATE},"bdsir_rho":{RHO},
+               "bdsir_condition_on_sampling":true,"bdsir_root_age_prior_rate":1.0,
+               "bdsir_slide_sigma":0.8,"bdsir_substeps":{SUBSTEPS},
+               "w_bdsir_r0_slide":1.0,"w_bdsir_delta_slide":1.0,"w_bdsir_s_slide":1.0}}"#,
+            wire_head("bdsir")
+        );
+        let out = run(base_cfg(99, 120_000, 12, m2));
+        let draws: Vec<Vec<f64>> = out.sampled_tree_prior_params.iter().map(|p| vec![p[0], p[1], p[2]]).collect();
+        assert!(!draws.is_empty(), "no tree-prior params traced — the BDSIR wire did not take");
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        let r0_col: Vec<f64> = draws.iter().map(|x| x[0]).collect();
+        assert_sample_is_live("BDSIR R_0", &r0_col, accepted, 5_000);
+        assert_recovers_importance("BDSIR", &["R_0", "δ", "s"], &draws, &r, 0.15, 0.25);
+    }
+}
+
+
