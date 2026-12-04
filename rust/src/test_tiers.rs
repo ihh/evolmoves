@@ -56,7 +56,7 @@ const TIERS: [&str; 2] = ["stat-tier", "perf-probe"];
 /// tiers has to be a visible edit here, next to the number that justifies it.
 const STAT_TIER_MODULES: [(&str, f64); 11] = [
     ("engine::submodels::site_classes::mutsel_fitness_recovery_tests", 363.7),
-    ("engine::topology::moves::flux_balance_tests", 216.1),
+    ("engine::topology::moves::flux_balance_tests", 219.6),
     ("engine::submodels::site_classes::codon_site_omega_class_pair_tests", 155.4),
     ("models::codon::omega_recovery_tests", 30.9),
     ("engine::timetree::densities::epiinf_growth_db_tests", 27.2),

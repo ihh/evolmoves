@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 38,
+  ported: 41,
   /** …and the ones whose `blockers` field says `nothing`. */
   /// ⚠ 53 → 77 on 2026-12-03 — +26, and NOT because any work was done here.
   /// W5-2 (the flux-state LUMPING) SHIPPED in Phase B increment 10, and 26 rows still named it as
@@ -519,7 +519,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'cargo #[ignore]d heavy lane driving run_mcmc_native in-process with gaps_as_missing + IndelFactor::ConstantZero + w_nni only; the bipartition lumping is pure tree code and Rust already has canonical_root / directed_topology / canonicalize_tree (engine/coord_keys.rs:20).',
     size: 'S',
     blockers: 'nothing — ★ this is the ONE suite in the batch portable TODAY with no prerequisite at all: no multiLeafMatchKey, no unported move, no TS-side reference computation. A good first cell for W5-5\'s flux family.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/topology/moves.rs::the_electric_monk_topology_sampler_is_detailed_balanced',
   },
   {
     suite: '_stat_db_engine_reattach.test.ts',
@@ -531,7 +532,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers:
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/topology/moves.rs::the_engines_own_move_loop_is_detailed_balanced',
   },
   {
     suite: '_stat_db_epiinf.test.ts',
@@ -773,7 +775,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers:
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/topology/moves.rs::the_realign_only_when_necessary_downgrade_is_detailed_balanced',
   },
   {
     suite: '_stat_db_reattach_mtm.test.ts',

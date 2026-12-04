@@ -606,7 +606,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-21 — **38 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
+### W5 burn-down, increments 7-22 — **41 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -730,12 +730,27 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   ⛔ **And a claim of mine the data refuted:** I wrote that with the continuous movers zeroed the
   chain has "NO self-loops".  ✔ MEASURED **30 526** of 77 003 accepted moves are self-loops — a
   realign can be ACCEPTED and still lump identically, because `alignment_key` drops size-1 columns.
-- **THE TWENTY-THREE:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
+- **★ W5-22 adds THREE more flux cells — sixteen now run in 220 s.**  `_stat_db_electric_monk_topology`
+  (indel pinned constant ⇒ the alignment half of the lumped state is CONSTANT, asserted: 15 states,
+  2823 transitions, ZERO self-loops), `_stat_db_realign_only_when_necessary` (the F2.10 downgrade,
+  ON **and** OFF — ✔ the flag changes the reachable state space **15 → 466 states, a 31× contrast**,
+  so the two cells test genuinely different samplers), and `_stat_db_engine_reattach` — the plan's
+  own named instrument, whose ONLY TypeScript dependency was the LUMPING, so with W5-2 ported the
+  spawn/parse/round-trip collapses into an in-process cargo test.
+  ⛔ **TWO self-inflicted failures, both caught by the floors.**  (1) The degree-2-root structural
+  zero bit AGAIN — nniAlign enumerates the same interchanges as NNI, so on the 4-taxon workhorse it
+  yielded 0 states; **second occurrence in this module, and the pair FLOOR caught it both times.**
+  (2) `gaps_as_missing` PANICS at the config boundary (*"observed symbol 1 is outside the
+  observation table (covers 0..1)"*) — it builds its IUPAC table from an alphabet the raw
+  `NativeRunConfig` does not carry, which the CLI supplies on the ingest path a direct test bypasses.
+  ⇒ a measured CONFIG-BOUNDARY fact, recorded at the call site; nothing is lost here because
+  gaps-as-missing governs FILE decoding and this fixture is built in memory.
+- **THE TWENTY-SIX:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
   flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
-  per-move breakdown).
-- **GATES, every increment:** cargo (804 → **850**: FAST 820 + STAT 30) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop).
+- **GATES, every increment:** cargo (804 → **853**: FAST 820 + STAT 33) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.

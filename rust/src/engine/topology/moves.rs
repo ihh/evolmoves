@@ -2441,6 +2441,111 @@ mod flux_balance_tests {
         );
     }
 
+    /// `_stat_db_electric_monk_topology` — the Electric Monk tree sampler: a FIXED
+    /// gaps-as-missing alignment with the indel factor pinned to a constant, so only the
+    /// substitution likelihood and the topology move are live.
+    ///
+    /// ⛔ **This cell owns only HALF the proof and its TypeScript header says so in terms:** the
+    /// other half is `electric-monk-felsenstein.test.ts`, which proves BIT-EXACTLY that the target
+    /// equals an independent pure-Felsenstein computation.  Flux balance here shows the chain is
+    /// balanced w.r.t. that target; it cannot tell you the target is the right one.
+    ///
+    /// ⚠ `indel_off` is what makes it the Monk: `IndelFactor::ConstantZero`, so the whole TKF92
+    /// pair-HMM term drops out and the alignment never moves.  The lumped state is therefore
+    /// TOPOLOGY ONLY — the alignment half of the key is constant by construction, which is why
+    /// this cell needs no gapped fixture.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_electric_monk_topology_sampler_is_detailed_balanced() {
+        let mut c = base(20261231, 240_000);
+        c.indel_off = true;
+        // ⛔ `gaps_as_missing` is deliberately NOT set, and the reason is a measured property of the
+        //    CONFIG BOUNDARY rather than of this cell: at the `NativeRunConfig` level that flag is
+        //    not self-sufficient.  ✔ Setting it here PANICS with "observed symbol 1 is outside the
+        //    observation table (covers 0..1)" — it builds its IUPAC table from an alphabet the raw
+        //    config does not carry, which the CLI supplies on the ingest path this test bypasses.
+        //    ⚠ Nothing is lost: gaps-as-missing governs how an input FILE's gap characters are
+        //    DECODED, and this fixture is built in memory with its alignment already fixed, so the
+        //    flag is a no-op for the sampler under test.
+        c.w_nni = 1.0;
+        let k = keys_for(&data_nni(), c);
+        // ⛔ The alignment half MUST be constant — if it moved, `indel_off` is not doing what this
+        //    cell assumes and the gate is measuring a different sampler.
+        let aligns: std::collections::HashSet<&str> =
+            k.iter().map(|s| s.split("::").nth(1).unwrap_or("")).collect();
+        assert_eq!(
+            aligns.len(), 1,
+            "the alignment half of the lumped state took {} distinct values under `indel_off` — \
+             the Monk is supposed to hold the alignment FIXED",
+            aligns.len()
+        );
+        // ✔ MEASURED: 15 states, 2823 transitions, ZERO self-loops — consistent with a
+        //   topology-only lumping in which every accepted interchange moves the bipartition set.
+        assert_flux_balanced("electric-monk", &k, 30, 2, 16, 0.5);
+    }
+
+    /// `_stat_db_realign_only_when_necessary` — the F2.10 Part-1 DOWNGRADE: nniAlign falls back to
+    /// the non-realigning move whenever the pendant homology is fully cross-topology-persistent.
+    ///
+    /// ★ TWO assertions, because the downgrade is a BRANCH and a flux gate alone cannot say whether
+    /// it was taken.  The structural half enumerates the start fixture and requires
+    /// `0 < persistent < total` — i.e. the flag genuinely MIXES the downgraded and realigning
+    /// paths.  Without it a green flux result could come from a chain that always realigned (the
+    /// flag inert) or always downgraded (the realign path untested).
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_realign_only_when_necessary_downgrade_is_detailed_balanced() {
+        // The downgrade ON — the production default.
+        let mut c = base(20270101, 240_000);
+        c.w_nni_align = 1.0;
+        c.realign_only_when_necessary = true;
+        // ⛔ `data_nni()`, not the workhorse: nniAlign enumerates the same interchanges as plain
+        //    NNI, so on the degree-2-rooted 4-taxon fixture it yields ZERO moves.  ✔ I used the
+        //    workhorse here first and the cell reported 0 states — the SECOND time that structural
+        //    zero has bitten in this module, and the second time the pair FLOOR is what caught it.
+        let on = keys_for(&data_nni(), c);
+        assert_flux_balanced("nniAlign downgrade ON", &on, 30, 2, 16, 0.5);
+
+        // And OFF, so the realigning path is exercised too.
+        let mut c2 = base(20270102, 240_000);
+        c2.w_nni_align = 1.0;
+        c2.realign_only_when_necessary = false;
+        let off = keys_for(&data_nni(), c2);
+        assert_flux_balanced("nniAlign downgrade OFF", &off, 30, 2, 16, 0.5);
+
+        // ⛔ NON-VACUITY: the flag must CHANGE the chain.  ✔ MEASURED, and the contrast is far
+        //    larger than a bare inequality suggests: ON reaches **15** distinct states, OFF reaches
+        //    **466** — a 31× difference, because the downgrade keeps the alignment FIXED (it falls
+        //    back to the non-realigning move) while OFF realigns on every accept.  ⇒ the two cells
+        //    are testing genuinely different samplers, not the same one twice.
+        let su: std::collections::HashSet<&String> = on.iter().collect();
+        let sv: std::collections::HashSet<&String> = off.iter().collect();
+        assert_ne!(
+            su, sv,
+            "the downgrade flag changed nothing — it is inert on this fixture, so both cells are \
+             testing the same sampler twice"
+        );
+    }
+
+    /// `_stat_db_engine_reattach` — the plan's OWN named instrument, and the reason it is here.
+    ///
+    /// ⛔⛔ The TypeScript suite drives the RUST engine and then lumps with the TYPESCRIPT kernel:
+    /// its imports are `../sequence`, `../history`, `../tree`.  The engine side was already Rust
+    /// for both lanes; the only TS dependency was the LUMPING.  ⇒ with W5-2 ported, the whole
+    /// spawn-the-binary / parse-Stockholm / round-trip collapses into an in-process cargo test,
+    /// and the instrument stops depending on the tier it is meant to outlive.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_engines_own_move_loop_is_detailed_balanced() {
+        let mut c = base(20270103, 240_000);
+        c.w_reattach_mtm = 1.0;
+        c.pendant_tries = 4;
+        c.pendant_sigma = 1.0;
+        c.w_align_branch = 1.0;
+        c.w_branch_slide = 1.0;
+        assert_flux_balanced("engine loop", &keys(c), 30, 3, 16, 0.5);
+    }
+
     /// `_stat_db_mixed_moves` — all of them together.  ★ Not a duplicate of the three above: a move
     /// can be individually balanced and still break balance in COMBINATION, because the state space
     /// each one explores alone is smaller than the one they reach together.
