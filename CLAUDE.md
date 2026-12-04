@@ -606,7 +606,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-19 — **31 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
+### W5 burn-down, increments 7-20 — **34 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -660,7 +660,13 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   rows) and the one that survives RETIREMENT best, because detailed balance is a property of the
   chain and needs no reference at all.**  Seven cells: NNI · pruneGraft · pruneGraftAlign · mixed ·
   slideNode(+Align) · reattachMtm K=4 · a finite-envelope cell, all `maxDev ≤ 0.334` against a 0.5
-  bound, in 208 s.
+  bound, in 208 s.  ★ W5-20 adds THREE MORE over the DATED topology movers — timeValidSlide,
+  timeValidSlideMtm at K=4, and the same mover under a MONOPHYLY constraint — whose
+  `candidateFilter` seam rests on the support-restriction lemma (the SAME filter must reach the
+  forward and reverse candidate sets), which is exactly what flux balance tests.  ⛔ The monophyly
+  cell asserts VIOLATIONS = 0 **and** runs the unconstrained control: ✔ **9723 of 34 036**
+  unconstrained states break the constraint against **0 of 8493** constrained, so the zero is
+  evidence rather than an artifact of a chain that never separates the clade anyway.
 - **⛔⛔ AND A STALE BLOCKER WAS HIDING 26 ROWS OF READY WORK.**  W5-2 (the flux-state LUMPING)
   SHIPPED in Phase B increment 10, yet **44 of the 91 unported rows still named it**; measured row by
   row, **26 name it as their ONLY blocker**.  `portableToday` moves **53 → 77** — the ready queue had
@@ -690,11 +696,11 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
 - **★ W5-17 `_stat_calibration_recovery` is TWO gates whose PAIRING is the point:** corrected
   1.1297/0.5992 against the lognormal's CLOSED FORM, naive 0.9418/0.4216 against a quadrature of the
   double-counted PRODUCT.  Either alone passes on a chain that ignores `--calibrate-correction`.
-- **THE SIXTEEN:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
+- **THE NINETEEN:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
-  flux-balance cells).
-- **GATES, every increment:** cargo (804 → **840**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  flux-balance cells) · W5-20 (three dated-topology flux cells).
+- **GATES, every increment:** cargo (804 → **842**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.

@@ -2172,6 +2172,105 @@ mod flux_balance_tests {
         assert_flux_balanced("finite-K envelope", &k, 30, 2, 16, 0.5);
     }
 
+    /// The Mode-2 wire for the DATED topology cells: `((0,1)4,(2,3)5)6` with contemporaneous tips.
+    ///
+    /// ⚠ Contemporaneous, because the dated mover's TIME-VALIDITY filter is what is under test and
+    /// serial sampling would stack a second, unrelated restriction on top of it.
+    /// ⚠ `ucln: true` is REQUIRED — the engine panics by name if a dated-topology weight is set
+    /// under a strict clock, matching the reference, because the mover resamples per-branch rates.
+    fn mode2_wire(w_slide: f64, w_mtm: f64, monophyly: &str) -> String {
+        format!(
+            r#"{{"root":6,"tree_prior_kind":"coalescent",
+               "node_times":[[0,0.0],[1,0.0],[2,0.0],[3,0.0],[4,0.45],[5,0.52],[6,0.95]],
+               "clock_rates":[[0,4,1.0],[1,4,1.0],[2,5,1.0],[3,5,1.0],[4,6,1.0],[5,6,1.0]],
+               "ne":1.0,"sample_ne":false,"ne_hyper_rate":1.0,
+               "ucln":true,"clock_log_mean":0.0,"clock_log_sd":0.5,
+               "w_node_height":1.0,"w_times_scaling":0.0,"w_root_height":0.0,
+               "w_up_down":0.0,"w_ne_gibbs":0.0,
+               "time_log_scale_bound":0.3,"ud_log_scale_bound":0.3,
+               "w_time_valid_slide":{w_slide},"w_time_valid_slide_mtm":{w_mtm},
+               "pendant_tries":4,"monophyly_clades":{monophyly}}}"#
+        )
+    }
+
+    /// `_stat_db_timevalid_slide` and `_stat_db_timevalid_slide_mtm` — the DATED topology movers.
+    ///
+    /// ★ The only cells here whose move must respect a TIME-VALIDITY filter: a regraft is legal
+    /// only onto an edge spanning the slid node's age.  That filter restricts the support, and a
+    /// support restriction preserves detailed balance only when applied SYMMETRICALLY to the
+    /// forward and reverse candidate sets — exactly what flux balance can see.
+    ///
+    /// ⚠ SHORTER chains than their Mode-1 siblings (80 000 rather than 240 000), for a measured
+    /// reason: the dated mover resamples node AGES and per-branch RATES on every trial, so it is
+    /// several times costlier per iteration — a 240 000-iteration run had not finished in 50
+    /// minutes.  Affordable because the dated state space here is small (15 unrooted topologies),
+    /// so the per-pair counts stay dense, which is what flux balance needs more than many states.
+    #[test]
+    fn the_dated_topology_moves_are_detailed_balanced() {
+        let mut c = base(20261221, 80_000);
+        c.mode2_json = mode2_wire(1.0, 0.0, "[]");
+        assert_flux_balanced("timeValidSlide", &keys(c), 30, 2, 16, 0.5);
+
+        let mut c2 = base(20261222, 80_000);
+        // K = 4: the MTM variant's `logSumExp` over trials is what a single-try run never reaches.
+        c2.mode2_json = mode2_wire(0.0, 1.0, "[]");
+        assert_flux_balanced("timeValidSlideMtm K=4", &keys(c2), 30, 2, 16, 0.5);
+    }
+
+    /// `_stat_db_monophyly_constrained` — the same dated mover under a MONOPHYLY constraint.
+    ///
+    /// ⛔ TWO assertions, and the second is what makes the first mean anything: the chain must be
+    /// balanced ON the constrained space AND must never leave it.  A constraint applied to the
+    /// forward candidate set only would still look perfectly balanced among the states it visits.
+    ///
+    /// ★ The constraint rides the `candidateFilter` seam, whose whole correctness argument is that
+    /// the SAME filter reaches the forward and reverse candidate sets (the support-restriction
+    /// lemma).  Flux balance is the direct test of that argument.
+    #[test]
+    fn the_monophyly_constrained_dated_move_is_detailed_balanced() {
+        let mut c = base(20261223, 80_000);
+        c.mode2_json = mode2_wire(1.0, 0.0, "[[0,1]]");
+        let k = keys(c);
+        // The lumped key's topology half is the unrooted BIPARTITION set, so the constraint is
+        // readable straight off it: a state separating 0 from 1 has no `0,1|2,3` bipartition.
+        let violations = k
+            .iter()
+            .filter(|key| {
+                !key.split("::").next().unwrap_or("").split(';').any(|b| b == "0,1|2,3")
+            })
+            .count();
+        assert_eq!(
+            violations, 0,
+            "{violations} of {} visited states broke the {{0,1}} monophyly constraint",
+            k.len()
+        );
+        assert_flux_balanced("monophyly-constrained", &k, 30, 2, 16, 0.5);
+
+        // ⛔⛔ THE CONTROL, and without it `violations == 0` is worth nothing: the SAME chain with
+        //    the constraint REMOVED must actually visit states that break it.  Otherwise a filter
+        //    wired to nothing — or a fixture whose chain never separates 0 from 1 anyway — passes
+        //    the assertion above perfectly.
+        let mut unc = base(20261224, 80_000);
+        unc.mode2_json = mode2_wire(1.0, 0.0, "[]");
+        let ku = keys(unc);
+        let unconstrained_violations = ku
+            .iter()
+            .filter(|key| {
+                !key.split("::").next().unwrap_or("").split(';').any(|b| b == "0,1|2,3")
+            })
+            .count();
+        assert!(
+            unconstrained_violations > 0,
+            "the UNCONSTRAINED chain never separated {{0,1}} either ({} states visited), so the \
+             constrained run's zero violations says nothing about the filter",
+            ku.len()
+        );
+        println!(
+            "monophyly control: {} of {} unconstrained states break the constraint",
+            unconstrained_violations, ku.len()
+        );
+    }
+
     /// `_stat_db_mixed_moves` — all of them together.  ★ Not a duplicate of the three above: a move
     /// can be individually balanced and still break balance in COMBINATION, because the state space
     /// each one explores alone is smaller than the one they reach together.
