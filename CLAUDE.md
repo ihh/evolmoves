@@ -652,7 +652,11 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   because every other term is constant in the sampled coordinate — stated as the premise it is.
   ★ The CORRELATION is checked alongside the two marginals, because a chain moving the coordinates
   independently would match both marginals exactly (chain 0.2020 vs reference 0.1984).
-- **⚠ COST, stated rather than hidden: the cargo suite's wall is 520 → 712 s.**  The codon site-ω
+- **⚠ COST, stated rather than hidden: the CARGO suite's wall is 520 → 719 s** (`cargo test
+  --release --features cli`, the whole Rust estate — ⚠ NOT the jest fast suite, which this
+  burn-down does not touch: it adds no jest tests, only rows to two registers).  ⚠ The 719 s was
+  measured at **840** cargo tests; the count is now 842 with no fresh wall reading, so treat it as
+  a floor.  The codon site-ω
   cell alone is ~155 s and the MutSel pair ~190 s of added wall.  None is `#[ignore]`d: an ignored
   gate is one that never runs, and these are the only instruments anywhere that check these kernels
   against an independent reference.
