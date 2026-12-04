@@ -2643,3 +2643,150 @@ mod wire_hyperparameter_contract {
         assert!(super::super::densities::lognormal_log_density(1.0, 0.0, 0.5).is_finite());
     }
 }
+
+/// ★★ **W5-17 — `_stat_calibration_recovery.test.ts`: does the dated chain recover a node-age
+/// calibration, and does the Heled-Drummond correction actually correct?**
+///
+/// A node-age calibration composed NAIVELY with a tree prior double-counts: the induced marginal on
+/// the calibrated node is the PRODUCT of the user's density and the tree prior's own marginal, not
+/// the user's density.  `--calibrate-correction` subtracts that marginal, so the calibration becomes
+/// the only prior there.
+///
+/// ★ **The cell is two gates in one, and the pairing is the point.**  With the correction ON the
+/// reference is CLOSED FORM — the lognormal itself — and with it OFF the reference is a quadrature
+/// of the PRODUCT.  Either alone could be satisfied by a chain that ignored the toggle; together
+/// they pin that the toggle does what it says.
+#[cfg(test)]
+mod calibration_recovery_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::stat_harness::{assert_recovers, assert_reference_is_usable, assert_sample_is_live,
+                              grid_reference, GridRef};
+
+    const LOG_MEAN: f64 = 0.0;
+    const LOG_SD: f64 = 0.5;
+    const NE: f64 = 1.0;
+    const N_LEAVES: u32 = 3;
+    const ROOT: u32 = 4;
+
+    /// A 3-taxon CONTEMPORANEOUS dated fixture: `((0,1)3,2)4`, tips at age 0.
+    ///
+    /// ⛔ EMPTY sequences with `beta_power = 0`: this is a PRIOR-ONLY recovery, so the likelihood
+    /// must contribute nothing.  ⚠ Empty sequences alone are not enough — TKF92 still scores the
+    /// empty→empty alignment — which is why the tempering is what does the work.
+    fn data() -> HistoryData {
+        let edges: Vec<[u32; 2]> = vec![[0, 3], [1, 3], [2, 4], [3, 4]];
+        HistoryData {
+            branch_length: vec![(0, 3, 0.5), (1, 3, 0.5), (2, 4, 1.0), (3, 4, 0.5)],
+            seq_len: (0..5).map(|k| (k, 0usize)).collect(),
+            seqs: (0..3).map(|k| (k, Vec::new())).collect(),
+            pairwise: edges.iter().map(|&[a, b]| PairwiseData { lo: a, hi: b, pairs: Vec::new() }).collect(),
+            edges,
+        }
+    }
+
+    fn lognormal_calibration(age: f64) -> f64 {
+        calibration_log_density(age, 0.0, &CalibrationFamily::Lognormal { log_mean: LOG_MEAN, log_sd: LOG_SD })
+    }
+
+    fn mode2(hd: bool) -> String {
+        format!(
+            r#"{{"root":{ROOT},"tree_prior_kind":"coalescent",
+               "node_times":[[0,0.0],[1,0.0],[2,0.0],[3,0.5],[4,1.0]],
+               "clock_rates":[[0,3,1.0],[1,3,1.0],[2,4,1.0],[3,4,1.0]],
+               "ne":{NE},"sample_ne":false,"ne_hyper_rate":1.0,
+               "clock_log_mean":0.0,"clock_log_sd":0.5,
+               "w_node_height":1.0,"w_times_scaling":1.0,"w_root_height":1.0,
+               "w_up_down":0.0,"w_ne_gibbs":0.0,
+               "time_log_scale_bound":0.4,"ud_log_scale_bound":0.3,
+               "calibration_specs":[{{"taxa":[0,1,2],"kind":"lognormal",
+                 "log_mean":{LOG_MEAN},"log_sd":{LOG_SD},
+                 "hd_correction":{hd},"is_root":true}}]}}"#
+        )
+    }
+
+    fn run(hd: bool, seed: u32) -> Vec<f64> {
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = seed;
+        c.n = 300_000;
+        c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 0.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.record_trace = true;
+        c.thinning = 30;
+        c.mode2_json = mode2(hd);
+        let pi = vec![0.25; 4];
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 {
+            for j in 0..4 {
+                q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let out = run_mcmc_native(&data(), &q, &pi, c);
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        let ages: Vec<f64> = out
+            .sampled_node_times
+            .iter()
+            .map(|row| row.iter().find(|(n, _)| *n == ROOT).expect("no root age traced").1)
+            .collect();
+        assert_sample_is_live("root age", &ages, accepted, 5_000);
+        ages
+    }
+
+    /// With the correction ON the root-age marginal IS the calibration density, so the reference is
+    /// the lognormal's own closed form — no quadrature, no mesh, nothing to get wrong.
+    #[test]
+    fn the_corrected_calibration_recovers_its_own_lognormal() {
+        let s2 = LOG_SD * LOG_SD;
+        let mean = (s2 / 2.0).exp();
+        let sd = (((s2).exp() - 1.0) * (s2).exp()).sqrt();
+        // ⚠ The quartiles of a lognormal are `exp(μ + σ·z_p)` — NOT the exponential of the normal's
+        //   quartiles scaled any other way; z_{0.25} = −0.6744897501960817.
+        let z25 = -0.674_489_750_196_081_7f64;
+        let r = GridRef {
+            mean,
+            sd,
+            q25: (LOG_MEAN + LOG_SD * z25).exp(),
+            q50: LOG_MEAN.exp(),
+            q75: (LOG_MEAN - LOG_SD * z25).exp(),
+            tail: 0.0,
+        };
+        let ages = run(true, 20261211);
+        assert_recovers("corrected root age", &ages, &r, 0.15, 0.25);
+    }
+
+    /// With the correction OFF the marginal is the PRODUCT of the calibration and the coalescent's
+    /// own root-age marginal, and the reference is a quadrature of exactly that.
+    #[test]
+    fn the_naive_calibration_recovers_the_double_counted_product() {
+        let r = grid_reference(1e-3, 20.0, 8000, |t| {
+            lognormal_calibration(t) + coalescent_root_age_marginal_log_density(N_LEAVES, NE, t)
+        });
+        assert_reference_is_usable("naive root age", &r, 0.01);
+        // ⛔ NON-VACUITY, and it is what makes the pair a test of the TOGGLE rather than of two
+        //    unrelated chains: the product must differ MATERIALLY from the lognormal the corrected
+        //    run targets.  If it did not, both cells would pass with the correction wired to
+        //    nothing.
+        let lognormal_mean = (LOG_SD * LOG_SD / 2.0).exp();
+        assert!(
+            (r.mean - lognormal_mean).abs() > 0.1,
+            "the double-counted product (mean {:.4}) is indistinguishable from the calibration alone \
+             (mean {lognormal_mean:.4}) — the correction would have nothing to correct",
+            r.mean
+        );
+        let ages = run(false, 20261212);
+        assert_recovers("naive root age", &ages, &r, 0.15, 0.25);
+    }
+}
