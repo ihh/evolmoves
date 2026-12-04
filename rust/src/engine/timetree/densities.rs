@@ -4145,6 +4145,63 @@ mod phylodynamic_db_tests {
         assert_recovers_importance("PhyDyn", &["R_0", "γ", "origin"], &draws, &r, 0.15, 0.25);
     }
 
+    /// ★★ **FBD** (`_stat_fbd_db`): the fossilised birth-death — crBD plus a serial SAMPLING rate ψ.
+    /// Three free parameters `(d, ε, ψ)`, so this is the crBD cell with one more Jacobian.
+    ///
+    /// ⚠ `--fbd-removal-prob` is left at its default 1, which routes through `fbd_log_density`
+    /// rather than the `r < 1` sampled-ancestor form.  ⛔ The two differ by ~1e-14 f64 association
+    /// (the engine says so at the branch, and routes `r = 1` deliberately to the Inc-7 path), so a
+    /// recovery cell at `r < 1` would be testing a DIFFERENT density — `_stat_db_fbd_sa` is that
+    /// suite, and it is not this one.
+    #[test]
+    fn the_fbd_slides_sample_their_own_posterior() {
+        // ⛔⛔ **FBD REQUIRES ρ > 0, where its BDSKY/BDSIR siblings default to ρ = 0.**  ✔ MEASURED:
+        //    `fbd_log_density` returns `−∞` for `!(rho > 0.0)`, so a fixture copied from the siblings
+        //    makes EVERY importance weight non-finite — the harness refused it by name
+        //    ("the proposal misses the support"), which is the only reason this was a one-line fix
+        //    and not a hunt.  ⚠ The asymmetry is real: a serial EPIDEMIC prior treats ρ = 0 as the
+        //    default (no extant sampling), while FBD's ρ is the extant-sampling probability and 0
+        //    would make the extant term `0·ln(0)`.
+        const RHO: f64 = 1.0;
+        const D_RATE: f64 = 1.0;
+        const PSI_RATE: f64 = 1.0;
+        // ⚠ FBD uses its OWN `fbd_tree_stats`, not `bdsky_tree_stats` — the engine does, and the two
+        //   classify extant tips by different rules.
+        let d = fixture();
+        let h = crate::engine::History::from_data(&d);
+        let nt: FxHashMap<Node, f64> = (0..11u32).map(|n| (n, age(n))).collect();
+        let (n_extant, serial, internal) = fbd_tree_stats(&h.tree, &nt);
+        assert_eq!(serial.len() + n_extant, 6, "all six tips must be accounted for");
+
+        let mut rr = MersenneTwister::new(20261203);
+        let r = importance_reference(
+            300_000,
+            || vec![exp_draw(&mut rr, D_RATE), rr.random(), exp_draw(&mut rr, PSI_RATE)],
+            |th| {
+                let (lam, mu) = lambda_mu_from_diversification_turnover(th[0], th[1]);
+                fbd_log_density(&internal, &serial, n_extant, lam, mu, th[2], RHO, true)
+            },
+        );
+        assert_importance_reference_is_usable("FBD", &r, 0.01);
+
+        let m2 = format!(
+            r#"{},"bd_diversification":0.5,"bd_turnover":0.5,"fbd_serial_rate":1.0,"sample_fbd":true,
+               "bd_diversification_prior_rate":{D_RATE},"fbd_serial_rate_prior_rate":{PSI_RATE},
+               "bd_rho":{RHO},"fbd_condition_on_sampling":true,"bd_root_age_prior_rate":1.0,
+               "fbd_removal_prob":1.0,"bd_slide_sigma":0.8,
+               "w_bd_diversification_slide":1.0,"w_bd_turnover_slide":1.0,
+               "w_fbd_serial_rate_slide":1.0}}"#,
+            wire_head("fbd")
+        );
+        let out = run(base_cfg(99, 240_000, 24, m2));
+        let draws: Vec<Vec<f64>> = out.sampled_tree_prior_params.iter().map(|p| vec![p[0], p[1], p[2]]).collect();
+        assert!(!draws.is_empty(), "no tree-prior params traced — the FBD wire did not take");
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        let d_col: Vec<f64> = draws.iter().map(|x| x[0]).collect();
+        assert_sample_is_live("FBD d", &d_col, accepted, 5_000);
+        assert_recovers_importance("FBD", &["d", "ε", "ψ"], &draws, &r, 0.15, 0.25);
+    }
+
     /// ★★ **BDSIR** (`_stat_bdsir_db`): the skyline with the per-interval `R_e` PINNED by a
     /// deterministic SIR solve, so the free parameters are `R_0`, `δ` and `s`.
     ///

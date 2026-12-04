@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 14,
+  ported: 15,
   /** …and the ones whose `blockers` field says `nothing`. */
   portableToday: 53,
 } as const;
@@ -950,7 +950,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test — home `rust/tests/stat_fbd.rs`, `#[ignore]`d (600k IS draws + 300k chain iterations). Everything needed is already Rust-side and §29-validated bit-identical: `fbd_log_density` (rust/src/engine/timetree/densities.rs:442), `fbd_tree_stats` (:510), `lambda_mu_from_diversification_turnover` (:403), and the three slides as `run_move` arms 31/32/33 (dispatched at rust/src/engine/timetree/dispatch.rs:680-693). The only harness work: build the 6-leaf dated fixture as a `Mode2State` + a trivial `History`, zero every other weight, and note that `engine_likelihood` is CONSTANT across these three slides (they touch only `bd.*`/`fbd.*`, not node ages or clock rates) so it cancels in every accept ratio and the chain samples the prior-only target exactly — that equivalence should be asserted, not assumed.',
     size: 'M',
     blockers: 'nothing — portable today. Not blocked on W5-1 or W5-2: no simulator, no state lumping.',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/densities.rs::the_fbd_slides_sample_their_own_posterior',
   },
   {
     suite: '_stat_fbd_sa_sbc.test.ts',
