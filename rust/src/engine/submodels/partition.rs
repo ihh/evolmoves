@@ -93,7 +93,6 @@ pub fn partition_logsub_from_data(d: &HistoryData, rs: &PartitionResident) -> f6
 #[cfg(test)]
 mod partition_reduction_tests {
     use super::*;
-    use crate::engine::submodels::PartitionResident;
     use crate::engine::{HistoryData, PairwiseData};
     use crate::engine::likelihood::log_sub_history;
 
@@ -256,5 +255,311 @@ mod partition_reduction_tests {
         s2.delta = 4.0;
         let (lf, ls) = (partition_log_prior(&f2), partition_log_prior(&s2));
         assert!(lf > ls, "δ=4 does not prefer the simplex centre ({lf} vs {ls})");
+    }
+}
+
+/// ★★ **W5-11 — `_stat_db_partition_rate.test.ts`: does the rate-simplex slide sample its own
+/// posterior?**
+///
+/// `partition.rateSlide` is a DIRICHLET random walk on the rate-mass simplex `q`.  At K = 2 that
+/// simplex has ONE free coordinate, so the marginal of `q_0` is 1-D and a grid reference is exact.
+///
+/// ⛔ The Dirichlet-RW proposal is NOT symmetric, so the move needs the forward/reverse Dirichlet
+/// density ratio in its Hastings term.  Omitting it leaves a chain that still walks the simplex and
+/// still accepts — sampling a tilted law.
+///
+/// ★ **The grid can be the REAL target here, and the register names the non-obvious reason:**
+/// `partition_log_sub_h` scales a History CLONE's branch lengths by `r_k`, so the real history's
+/// lengths never move and the likelihood is a pure function of `q` on a FIXED alignment.  That is
+/// what makes a one-dimensional reference legitimate at all.
+#[cfg(test)]
+mod rate_slide_recovery_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, History, NativeRunConfig, PairwiseData};
+    use crate::stat_harness::{assert_recovers, assert_reference_is_usable, assert_sample_is_live, grid_reference};
+
+    const DELTA: f64 = 1.0; // the symmetric Dirichlet concentration on q
+
+    fn data() -> crate::engine::HistoryData {
+        let m: Vec<[usize; 2]> = (0..10).map(|i| [i, i]).collect();
+        crate::engine::HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.31), (1, 4, 0.42), (2, 5, 0.27), (3, 5, 0.55), (4, 6, 0.23), (5, 6, 0.37)],
+            seq_len: (0..7).map(|k| (k, 10)).collect(),
+            seqs: vec![
+                (0, vec![0, 1, 2, 3, 0, 1, 2, 3, 0, 1]),
+                (1, vec![0, 2, 2, 3, 1, 1, 2, 3, 0, 2]),
+                (2, vec![1, 1, 2, 0, 0, 3, 2, 1, 0, 1]),
+                (3, vec![0, 1, 3, 2, 0, 1, 0, 3, 2, 1]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: m.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: m },
+            ],
+        }
+    }
+
+    fn dna() -> (Vec<f64>, Vec<f64>) {
+        let pi = vec![0.3, 0.2, 0.25, 0.25];
+        (crate::kernels::block_gibbs::build_gtr_q(&[1.0, 2.6, 0.8, 1.3, 0.9, 1.7], &pi, true), pi)
+    }
+
+    /// K = 2 by alternating columns, so the two categories have equal mass and `q = p` is the centre.
+    fn labels() -> Vec<usize> {
+        (0..10).map(|i| i % 2).collect()
+    }
+
+    /// ★ ONE wire literal, so the REFERENCE and the CHAIN cannot drift in their configuration —
+    /// the resident the grid scores is `wire(q0).to_resident()`, the same conversion `run_mcmc_native`
+    /// applies.  A hand-built resident beside a hand-built wire is exactly how a recovery gate ends
+    /// up comparing two different models and calling the agreement a pass.
+    fn wire(q0: f64) -> crate::engine::PartitionWire {
+        let (bq, bpi) = dna();
+        let l = labels();
+        let m = l.len() as f64;
+        let mut counts = vec![0usize; 2];
+        for &x in l.iter() {
+            counts[x] += 1;
+        }
+        crate::engine::PartitionWire {
+            p: counts.iter().map(|&c| c as f64 / m).collect(),
+            labels: l,
+            q: vec![q0, 1.0 - q0],
+            unlinked: false,
+            base_q: bq,
+            base_pi: bpi,
+            freqs: Vec::new(),
+            exch: Vec::new(),
+            delta: DELTA,
+            a_freq: 1.0,
+            a_exch: 1.0,
+            normalize: true,
+            // ⚠ κ = 300 is the production value and it is a MIXING knob; DB must hold at any
+            //   concentration, so this is not a correctness choice.
+            rate_kappa: 300.0,
+            freq_kappa: 300.0,
+            exch_kappa: 300.0,
+            w_rate: 1.0,
+            w_freq: 0.0,
+            w_exch: 0.0,
+        }
+    }
+
+    fn log_post(h: &History, q0: f64) -> f64 {
+        if !(q0 > 0.0) || !(q0 < 1.0) {
+            return f64::NEG_INFINITY;
+        }
+        let rs = wire(q0).to_resident();
+        let table = crate::engine::ObsTable::default();
+        partition_log_sub_h(h, &rs, &table) + partition_log_prior(&rs)
+    }
+
+    #[test]
+    fn the_partition_rate_slide_samples_its_own_posterior() {
+        let d = data();
+        let h = History::from_data(&d);
+        // ⚠ The grid is open at BOTH ends: q_0 ∈ (0,1), and the endpoints are `−∞` (a zero-mass
+        //   category gives `r_k = q_k/p_k = 0`, hence a zero-length tree for its columns).
+        let r = grid_reference(1e-4, 1.0 - 1e-4, 4000, |x| log_post(&h, x));
+        assert_reference_is_usable("partition q0", &r, 0.01);
+
+        let (bq, bpi) = dna();
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05; c.mu = 0.06; c.r = 0.4;
+        c.seed = 20261203; c.n = 120_000; c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY; c.max_seq_length = f64::INFINITY; c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY; c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0; c.temperature_sub = 1.0; c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5; c.reattach_attach_beta = 0.1;
+        c.record_trace = true; c.thinning = 12;
+        c.partition = Some(wire(0.5));
+        let out = run_mcmc_native(&data(), &bq, &bpi, c);
+
+        let i = out.scalar_param_names.iter().position(|n| n == "partition.q0")
+            .expect("no partition.q0 in the scalar-param schema");
+        let v: Vec<f64> = out.sampled_scalar_params.iter().map(|row| row[i]).collect();
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        assert_sample_is_live("partition q0", &v, accepted, 5_000);
+        assert_recovers("partition q0", &v, &r, 0.15, 0.25);
+    }
+}
+
+/// ★★ **W5-12 — `_stat_db_partition_unlinked.test.ts`: does the per-category GTR slide sample its
+/// own posterior?**
+///
+/// Under `unlinked`, each category carries its OWN reversible generator, and `partition.freqSlide`
+/// (arm 83) walks a chosen category's equilibrium simplex.  On a BINARY alphabet a category's whole
+/// GTR collapses to ONE free scalar — its single exchangeability is a 1-vector that the unit-rate
+/// normalisation divides away — so each category's marginal is 1-D and griddable.
+///
+/// ★ **The factorisation is ASSERTED, not assumed.**  The reference grids category 0's `π_0` with
+/// category 1 held fixed, which is only legitimate if the two categories are independent given the
+/// fixed alignment.  They are — `partition_log_sub_h` sums per-category column likelihoods and the
+/// prior is `Σ_k Dir(π_k)` — but a future coupling (a shared hyperprior, a pooled normalisation)
+/// would silently invalidate every number here, so the test re-grids at a SECOND value of category
+/// 1 and requires the same answer.
+///
+/// ⚠ `exchSlide` (arm 84) is deliberately NOT exercised: on a binary alphabet it is a no-op by
+/// construction, and the register's own Part 1 is the frequency half.  Saying so is the point —
+/// an exch cell on this fixture would pass against an arm that did nothing.
+#[cfg(test)]
+mod unlinked_freq_recovery_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, History, NativeRunConfig, PairwiseData};
+    use crate::stat_harness::{assert_recovers, assert_reference_is_usable, assert_sample_is_live, grid_reference};
+
+    const A_FREQ: f64 = 1.0;
+
+    /// A 4-taxon BINARY-alphabet fixture.  ⚠ The columns are deliberately UNBALANCED between the
+    /// two categories (category 0's columns favour symbol 0, category 1's favour symbol 1), so the
+    /// two posteriors sit on OPPOSITE sides of 0.5 — a fixture where both categories recovered the
+    /// same number would be satisfied by an arm that ignored the category label entirely.
+    fn data() -> crate::engine::HistoryData {
+        let m: Vec<[usize; 2]> = (0..12).map(|i| [i, i]).collect();
+        // even columns → category 0 (mostly 0s), odd columns → category 1 (mostly 1s)
+        // ⚠ The skew is deliberately PARTIAL (≈19:5 either way, not 24:0).  A pure fixture pushes
+        //    each posterior hard against its simplex edge, where the grid's top-1% mass check fires
+        //    — correctly: a density piled on the boundary is not one a 4000-cell mesh summarises
+        //    honestly, and a bound loosened to admit it would be a tolerance chosen to fit.
+        let rows: [[u32; 12]; 4] = [
+            [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1],
+            [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1],
+            [0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0],
+            [0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1],
+        ];
+        crate::engine::HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.29), (1, 4, 0.38), (2, 5, 0.31), (3, 5, 0.44), (4, 6, 0.21), (5, 6, 0.33)],
+            seq_len: (0..7).map(|k| (k, 12)).collect(),
+            seqs: (0..4).map(|i| (i as u32, rows[i as usize].to_vec())).collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: m.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: m },
+            ],
+        }
+    }
+
+    fn labels() -> Vec<usize> {
+        (0..12).map(|i| i % 2).collect()
+    }
+
+    /// The base generator is never used under `unlinked` (each category builds its own), but the
+    /// wire requires one; a 2-state uniform GTR is the neutral choice.
+    fn base() -> (Vec<f64>, Vec<f64>) {
+        let pi = vec![0.5, 0.5];
+        (crate::kernels::block_gibbs::build_gtr_q(&[1.0], &pi, true), pi)
+    }
+
+    fn wire(f0: f64, f1: f64) -> crate::engine::PartitionWire {
+        let (bq, bpi) = base();
+        crate::engine::PartitionWire {
+            p: vec![0.5, 0.5],
+            labels: labels(),
+            q: vec![0.5, 0.5],
+            unlinked: true,
+            base_q: bq,
+            base_pi: bpi,
+            freqs: vec![vec![f0, 1.0 - f0], vec![f1, 1.0 - f1]],
+            // ⚠ ONE exchangeability per category on a binary alphabet, and the unit-rate
+            //   normalisation divides it out — hence the exch arm's unobservability, declared above.
+            exch: vec![vec![1.0], vec![1.0]],
+            delta: 1.0,
+            a_freq: A_FREQ,
+            a_exch: 1.0,
+            normalize: true,
+            rate_kappa: 300.0,
+            freq_kappa: 300.0,
+            exch_kappa: 300.0,
+            w_rate: 0.0,
+            w_freq: 1.0,
+            w_exch: 0.0,
+        }
+    }
+
+    fn log_post(h: &History, f0: f64, f1: f64) -> f64 {
+        if !(f0 > 0.0) || !(f0 < 1.0) || !(f1 > 0.0) || !(f1 < 1.0) {
+            return f64::NEG_INFINITY;
+        }
+        let rs = wire(f0, f1).to_resident();
+        let table = crate::engine::ObsTable::default();
+        partition_log_sub_h(h, &rs, &table) + partition_log_prior(&rs)
+    }
+
+    #[test]
+    fn the_unlinked_frequency_slide_samples_each_category_posterior() {
+        let d = data();
+        let h = History::from_data(&d);
+
+        // ⛔ THE FACTORISATION CHECK, run FIRST: category 0's conditional must not depend on where
+        //    category 1 is held.  If it does, every grid below is a conditional masquerading as a
+        //    marginal and the whole cell is void.
+        let r0 = grid_reference(1e-4, 1.0 - 1e-4, 4000, |x| log_post(&h, x, 0.30));
+        let r0b = grid_reference(1e-4, 1.0 - 1e-4, 4000, |x| log_post(&h, x, 0.70));
+        assert!(
+            (r0.mean - r0b.mean).abs() < 1e-9 && (r0.sd - r0b.sd).abs() < 1e-9,
+            "the two categories are NOT independent given the alignment: category 0's grid moved \
+             from {:.6}/{:.6} to {:.6}/{:.6} when category 1 was held elsewhere — the per-category \
+             grids below would be conditionals, not marginals",
+            r0.mean, r0.sd, r0b.mean, r0b.sd
+        );
+        let r1 = grid_reference(1e-4, 1.0 - 1e-4, 4000, |x| log_post(&h, 0.50, x));
+        assert_reference_is_usable("partition freq cat0", &r0, 0.01);
+        assert_reference_is_usable("partition freq cat1", &r1, 0.01);
+        // ⚠ The fixture's whole point: the two categories must land on OPPOSITE sides of 0.5.
+        assert!(
+            r0.mean > 0.55 && r1.mean < 0.45,
+            "the fixture is not category-discriminating (cat0 {:.3}, cat1 {:.3}): a chain that \
+             ignored the category label would pass",
+            r0.mean, r1.mean
+        );
+
+        let (bq, bpi) = base();
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = 20261203;
+        c.n = 160_000;
+        c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.record_trace = true;
+        c.thinning = 16;
+        c.partition = Some(wire(0.5, 0.5));
+        let out = run_mcmc_native(&data(), &bq, &bpi, c);
+
+        let pick = |name: &str| -> Vec<f64> {
+            let i = out
+                .scalar_param_names
+                .iter()
+                .position(|n| n == name)
+                .unwrap_or_else(|| panic!("no {name} in the scalar-param schema"));
+            out.sampled_scalar_params.iter().map(|row| row[i]).collect()
+        };
+        let v0 = pick("partition.freq0_0");
+        let v1 = pick("partition.freq1_0");
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        assert_sample_is_live("partition freq cat0", &v0, accepted, 5_000);
+        assert_sample_is_live("partition freq cat1", &v1, accepted, 5_000);
+        assert_recovers("partition freq cat0", &v0, &r0, 0.15, 0.25);
+        assert_recovers("partition freq cat1", &v1, &r1, 0.15, 0.25);
     }
 }

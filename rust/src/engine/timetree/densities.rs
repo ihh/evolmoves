@@ -4259,3 +4259,293 @@ mod phylodynamic_db_tests {
 }
 
 
+
+/// ★★ **W5-13 — `_stat_db_epiinf.test.ts` and `_stat_growth_coalescent_db.test.ts`: the last two
+/// phylodynamic recovery cells.**
+///
+/// Both follow the importance-sampling methodology already used for BDSKY/BDSIR/PhyDyn/FBD — the
+/// reference draws from the PRIORS and weights by the density, so it shares no machinery with the
+/// chain — and both registers say explicitly WHY a grid is refused here: these surfaces are
+/// ridge-shaped, where a Riemann grid is resolution-fragile
+/// (`[[exact-grid-unreliable-for-ridge-posteriors]]`).
+#[cfg(test)]
+mod epiinf_growth_db_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::numerics::rng::MersenneTwister;
+    use crate::stat_harness::{assert_importance_reference_is_usable, assert_recovers_importance,
+                              assert_sample_is_live, importance_reference};
+
+    // The dated 6-leaf fixture is the sibling module's; re-stated here rather than re-exported so
+    // each module's fixture stays readable beside the test that uses it.
+    fn age(n: u32) -> f64 {
+        match n {
+            0 => 0.05, 1 => 0.12, 2 => 0.08, 3 => 0.20, 4 => 0.15, 5 => 0.40,
+            6 => 0.55, 7 => 0.70, 8 => 0.85, 9 => 1.10, 10 => 1.60,
+            _ => unreachable!(),
+        }
+    }
+    /// CONTEMPORANEOUS tips — the growth coalescent's own cell runs both, and this is the half the
+    /// serial fixture cannot express.
+    fn age_contemp(n: u32) -> f64 {
+        match n { 6 => 0.30, 7 => 0.45, 8 => 0.62, 9 => 0.95, 10 => 1.40, _ => 0.0 }
+    }
+
+    const EDGES: [[u32; 2]; 10] =
+        [[0, 6], [1, 6], [2, 7], [3, 7], [4, 8], [5, 8], [6, 9], [7, 9], [8, 10], [9, 10]];
+
+    fn fixture(dated: bool) -> HistoryData {
+        let a = |n: u32| if dated { age(n) } else { age_contemp(n) };
+        let edges: Vec<[u32; 2]> = EDGES.to_vec();
+        HistoryData {
+            branch_length: edges.iter().map(|&[x, y]| (x, y, (a(y) - a(x)).abs())).collect(),
+            // ⛔ EMPTY sequences, with `beta_power = 0` in the config below: the target is exactly
+            //    the tree prior × its parameter priors.  ⚠ Empty sequences alone are NOT enough —
+            //    TKF92 still scores the empty→empty alignment, so the indel term must be tempered
+            //    away as well.  That was a measured correction, not a precaution.
+            seq_len: (0..11).map(|k| (k, 0usize)).collect(),
+            seqs: (0..6).map(|k| (k, Vec::new())).collect(),
+            pairwise: edges.iter().map(|&[x, y]| PairwiseData { lo: x, hi: y, pairs: Vec::new() }).collect(),
+            edges,
+        }
+    }
+
+    fn times_json(dated: bool) -> String {
+        (0..11u32)
+            .map(|n| format!("[{n},{}]", if dated { age(n) } else { age_contemp(n) }))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    fn clock_rates_json() -> String {
+        EDGES.iter().map(|&[x, y]| format!("[{x},{y},1.0]")).collect::<Vec<_>>().join(",")
+    }
+
+    /// Every TIME mover is OFF, so the tree is fixed and the density is a function of the sampled
+    /// parameters alone — which is what makes a parameter-only reference legitimate.
+    fn wire_head(kind: &str, dated: bool) -> String {
+        format!(
+            r#"{{"root":10,"tree_prior_kind":"{kind}",
+               "node_times":[{}],"clock_rates":[{}],
+               "ne":1.0,"sample_ne":false,"ne_hyper_rate":1.0,
+               "clock_log_mean":0.0,"clock_log_sd":0.5,
+               "w_node_height":0.0,"w_times_scaling":0.0,"w_root_height":0.0,
+               "w_up_down":0.0,"w_ne_gibbs":0.0,
+               "time_log_scale_bound":0.3,"ud_log_scale_bound":0.3"#,
+            times_json(dated), clock_rates_json()
+        )
+    }
+
+    fn base_cfg(seed: u32, n: usize, thinning: usize, mode2: String) -> NativeRunConfig {
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05; c.mu = 0.06; c.r = 0.4;
+        c.seed = seed; c.n = n; c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY; c.max_seq_length = f64::INFINITY; c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY; c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 0.0;
+        c.temperature_sub = 1.0; c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5; c.reattach_attach_beta = 0.1;
+        c.record_trace = true; c.thinning = thinning;
+        c.mode2_json = mode2;
+        c
+    }
+
+    fn run(c: NativeRunConfig, dated: bool) -> crate::engine::MoveChainOut {
+        let pi = vec![0.25; 4];
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 {
+            for j in 0..4 {
+                q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        run_mcmc_native(&fixture(dated), &q, &pi, c)
+    }
+
+    fn gauss(rng: &mut MersenneTwister) -> f64 {
+        let mut u1 = rng.random();
+        if u1 <= 1e-300 {
+            u1 = 1e-300;
+        }
+        let u2 = rng.random();
+        (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    }
+
+    fn exp_draw(rng: &mut MersenneTwister, rate: f64) -> f64 {
+        let mut u = rng.random();
+        if u <= 1e-300 {
+            u = 1e-300;
+        }
+        -u.ln() / rate
+    }
+
+    fn dated_stats(rho: f64) -> (usize, Vec<f64>, Vec<f64>) {
+        let d = fixture(true);
+        let h = crate::engine::History::from_data(&d);
+        let nt: FxHashMap<Node, f64> = (0..11u32).map(|n| (n, age(n))).collect();
+        bdsky_tree_stats(&h.tree, &nt, rho)
+    }
+
+    /// ⛔ **EpiInf is the stochastic-epidemic density in its LINEAR birth-death-sampling limit**, so
+    /// its three slides are the BDSKY reparam (R_e = λ/δ, δ = μ+ψ, s = ψ/δ) over an RK4-integrated
+    /// `E`/`logQ` pair rather than closed forms.
+    ///
+    /// ⚠ `sub_steps` is the RK4 accuracy knob and it must be IDENTICAL on both sides, or the
+    /// reference and the chain are integrating different functions and the disagreement reads as a
+    /// sampler defect.  The TS header says so too; it is preserved here by passing the same value.
+    #[test]
+    fn the_epiinf_slides_sample_their_own_posterior() {
+        const RHO: f64 = 0.0; // ongoing serial epidemic — every tip is a ψ-sample
+        const RE_LOG_MEAN: f64 = std::f64::consts::LN_2;
+        const RE_LOG_SD: f64 = 0.5;
+        const DELTA_RATE: f64 = 1.0;
+        const SUB_STEPS: i64 = 100;
+
+        let (n_extant, serial, internal) = dated_stats(RHO);
+        assert_eq!(n_extant, 0, "the fixture must be fully SERIAL at ρ=0");
+        assert_eq!(serial.len(), 6, "all six tips must be ψ-samples");
+
+        let mut rr = MersenneTwister::new(20261204);
+        let r = importance_reference(
+            300_000,
+            || {
+                vec![
+                    (RE_LOG_MEAN + RE_LOG_SD * gauss(&mut rr)).exp(),
+                    exp_draw(&mut rr, DELTA_RATE),
+                    rr.random(),
+                ]
+            },
+            |th| {
+                epiinf_log_density(th[0], th[1], th[2], RHO, &internal, &serial, n_extant, true,
+                                   Some(SUB_STEPS as usize))
+            },
+        );
+        assert_importance_reference_is_usable("EpiInf", &r, 0.005);
+
+        let m2 = format!(
+            r#"{},"epiinf_re":1.0,"epiinf_delta":1.0,"epiinf_s":0.5,"sample_epiinf":true,
+               "epiinf_re_log_mean":{RE_LOG_MEAN},"epiinf_re_log_sd":{RE_LOG_SD},
+               "epiinf_delta_prior_rate":{DELTA_RATE},"epiinf_rho":{RHO},
+               "epiinf_condition_on_sampling":true,"epiinf_root_age_prior_rate":1.0,
+               "epiinf_substeps":{SUB_STEPS},"epiinf_slide_sigma":0.8,
+               "w_epiinf_re_slide":1.0,"w_epiinf_delta_slide":1.0,"w_epiinf_s_slide":1.0}}"#,
+            wire_head("epiinf", true)
+        );
+        let out = run(base_cfg(7703, 240_000, 24, m2), true);
+        let draws: Vec<Vec<f64>> =
+            out.sampled_tree_prior_params.iter().map(|p| vec![p[0], p[1], p[2]]).collect();
+        assert!(!draws.is_empty(), "no tree-prior params traced — the EpiInf wire did not take");
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        let re_col: Vec<f64> = draws.iter().map(|x| x[0]).collect();
+        assert_sample_is_live("EpiInf R_e", &re_col, accepted, 5_000);
+        assert_recovers_importance("EpiInf", &["R_e", "δ", "s"], &draws, &r, 0.15, 0.25);
+    }
+
+    /// The EXPONENTIAL growth coalescent, on CONTEMPORANEOUS tips.
+    ///
+    /// ★ Its `Ne0` move is an exact conjugate GIBBS draw (`1/Ne0 ~ Gamma(n, B(g)+rate)`), not a
+    /// Metropolis slide — so this cell exercises a different accept path from every other
+    /// phylodynamic cell here, and a Gibbs kernel that sampled the WRONG conditional would show up
+    /// nowhere else.
+    #[test]
+    fn the_growth_exp_moves_sample_their_own_posterior() {
+        const NE_RATE: f64 = 1.0;
+        const G_SD: f64 = 1.0;
+
+        let d = fixture(false);
+        let h = crate::engine::History::from_data(&d);
+        let nt: FxHashMap<Node, f64> = (0..11u32).map(|n| (n, age_contemp(n))).collect();
+        let (n_leaves, internal, ivs) = coalescent_interval_list(&h.tree, &nt);
+        assert_eq!(n_leaves, 6, "the growth fixture must have six leaves");
+
+        let mut rr = MersenneTwister::new(20261205);
+        let r = importance_reference(
+            400_000,
+            || {
+                // ⚠ The PRIOR is on the INVERSE size (`1/Ne0 ~ Exp(rate)`), which is what makes the
+                //   Gibbs draw conjugate; drawing Ne0 ~ Exp directly would be a different prior and
+                //   the reference would silently disagree with the chain.
+                vec![1.0 / exp_draw(&mut rr, NE_RATE), G_SD * gauss(&mut rr)]
+            },
+            |th| growth_coalescent_exp_log_density(&ivs, &internal, n_leaves, th[0], th[1]),
+        );
+        assert_importance_reference_is_usable("growth-exp", &r, 0.005);
+
+        let m2 = format!(
+            r#"{},"growth_ne0":1.0,"growth_rate":0.0,"sample_growth":true,
+               "growth_ne_hyper_rate":{NE_RATE},"growth_rate_sd":{G_SD},
+               "growth_slide_sigma":0.5,
+               "w_growth_ne0_gibbs":1.0,"w_growth_rate_slide":1.0}}"#,
+            wire_head("growth_exp", false)
+        );
+        let out = run(base_cfg(7711, 240_000, 24, m2), false);
+        let draws: Vec<Vec<f64>> =
+            out.sampled_tree_prior_params.iter().map(|p| vec![p[0], p[1]]).collect();
+        assert!(!draws.is_empty(), "no tree-prior params traced — the growth-exp wire did not take");
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        let ne: Vec<f64> = draws.iter().map(|x| x[0]).collect();
+        assert_sample_is_live("growth-exp Ne0", &ne, accepted, 5_000);
+        assert_recovers_importance("growth-exp", &["Ne0", "g"], &draws, &r, 0.15, 0.25);
+    }
+
+    /// The LOGISTIC growth coalescent, on the DATED fixture — so the pair of growth cells covers
+    /// both tip regimes, which is what the TypeScript suite does.
+    ///
+    /// ⚠ `K − N0` may take EITHER sign (growth or decline toward the present), and the shipped
+    /// density allows both; a reference that drew only `K > N0` would be testing half the support.
+    #[test]
+    fn the_growth_logistic_moves_sample_their_own_posterior() {
+        const N0_RATE: f64 = 1.0;
+        const K_RATE: f64 = 1.0;
+        const G_SD: f64 = 1.0;
+
+        let d = fixture(true);
+        let h = crate::engine::History::from_data(&d);
+        let nt: FxHashMap<Node, f64> = (0..11u32).map(|n| (n, age(n))).collect();
+        let (n_leaves, internal, ivs) = coalescent_interval_list(&h.tree, &nt);
+        assert_eq!(n_leaves, 6, "the growth fixture must have six leaves");
+
+        // ⛔⛔ **COMPARED ON THE INVERSE SIZES `1/N0`, `1/K` — and that is a correction forced by a
+        //    MEASUREMENT, not a stylistic choice.**  On the natural scale the importance reference's
+        //    `K` sd came out at **1213** against the chain's **136**: with `1/K ~ Exp(1)`, `K` is
+        //    heavy-tailed, `K` is only weakly identified (the register calls this surface
+        //    ridge-shaped), and a handful of enormous draws own the weighted moments.  Comparing
+        //    means there measures the reference's tail sampling, not the sampler.
+        //    ★ The inverse IS the scale the priors are specified on, and `x ↦ 1/x` is monotone on
+        //    `(0,∞)`, so the quantiles map exactly — this is a RE-EXPRESSION of the same marginal,
+        //    not a weakened bound.  The TypeScript suite reaches the same place by a different road
+        //    (binned TV plus a weighted MEDIAN, with mean/sd deliberately unused).
+        let mut rr = MersenneTwister::new(20261206);
+        let r = importance_reference(
+            400_000,
+            || {
+                vec![
+                    exp_draw(&mut rr, N0_RATE),
+                    exp_draw(&mut rr, K_RATE),
+                    G_SD * gauss(&mut rr),
+                ]
+            },
+            |th| growth_coalescent_logistic_log_density(&ivs, &internal, 1.0 / th[0], 1.0 / th[1], th[2]),
+        );
+        assert_importance_reference_is_usable("growth-logistic", &r, 0.005);
+
+        let m2 = format!(
+            r#"{},"growth_n0":1.0,"growth_k":1.0,"growth_rate":0.0,"sample_growth":true,
+               "growth_n0_hyper_rate":{N0_RATE},"growth_k_hyper_rate":{K_RATE},
+               "growth_rate_sd":{G_SD},"growth_slide_sigma":0.5,
+               "w_growth_n0_slide":1.0,"w_growth_k_slide":1.0,"w_growth_rate_slide":1.0}}"#,
+            wire_head("growth_logistic", true)
+        );
+        let out = run(base_cfg(7719, 300_000, 30, m2), true);
+        let draws: Vec<Vec<f64>> = out
+            .sampled_tree_prior_params
+            .iter()
+            .map(|p| vec![1.0 / p[0], 1.0 / p[1], p[2]])
+            .collect();
+        assert!(!draws.is_empty(), "no tree-prior params traced — the growth-logistic wire did not take");
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        let n0: Vec<f64> = draws.iter().map(|x| x[0]).collect();
+        assert_sample_is_live("growth-logistic 1/N0", &n0, accepted, 5_000);
+        assert_recovers_importance("growth-logistic", &["1/N0", "1/K", "g"], &draws, &r, 0.18, 0.30);
+    }
+}

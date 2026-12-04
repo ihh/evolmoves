@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 15,
+  ported: 19,
   /** …and the ones whose `blockers` field says `nothing`. */
   portableToday: 53,
 } as const;
@@ -532,7 +532,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'cargo test (likely #[ignore]d; 240k MCMC iters + 300k IS draws) beside epiinf_log_density in rust/src/engine/timetree/densities.rs. The density is dual-implemented already; the IS harness is ~25 lines of prior draws + weights and Rust has MersenneTwister plus the same Box-Muller used by the engine\'s slides.',
     size: 'S',
     blockers: 'nothing — portable today; the reference\'s only non-trivial component is already Rust.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/timetree/densities.rs::the_epiinf_slides_sample_their_own_posterior',
   },
   {
     suite: '_stat_db_fbd_sa.test.ts',
@@ -686,7 +687,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An ordinary cargo test. Both halves of the reference are already Rust (`partition_log_sub_h`, `block_gibbs::log_dirichlet_density`); the quadrature + bisection quantile is ~60 lines of arithmetic. Route (b) is sound here too and for a non-obvious reason worth recording: `partition_log_sub_h` scales a History CLONE\'s branch lengths by r_k, so the REAL history\'s lengths never move ⇒ the indel factor and the bl prior are both q-independent and cancel, exactly as the suite\'s header asserts.',
     size: 'M',
     blockers: 'Nothing on route (b). Route (a) (keeping the piecewise-linear interpolant) needs the arm-82 propose seam.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/submodels/partition.rs::the_partition_rate_slide_samples_its_own_posterior',
   },
   {
     suite: '_stat_db_partition_unlinked.test.ts',
@@ -697,7 +699,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An ordinary cargo test, and the EASIEST row in the batch: portable TODAY with no seam and no interpolant decision, because the suite already targets the exact likelihood the production arm computes. Drive arms 83/84 with `w_freq`/`w_exch` > 0 and `w_rate` = 0, read `rs.freqs`/`rs.exch` per iteration; the engine\'s extra terms (indel, bl prior, the q-Dirichlet) are all constant in the sampled coordinate, so the partition-only grid stays the right reference.',
     size: 'M',
     blockers: 'Nothing. ⚠ Unmeasured: Part 2 runs 30k iterations each recomputing `partitionedUnlinkedLogSub` over 8 columns with per-category GTR rebuilds, so it may want an `#[ignore]`d lane — I could not benchmark.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/submodels/partition.rs::the_unlinked_frequency_slide_samples_each_category_posterior',
   },
   {
     suite: '_stat_db_pga_mtm_wz.test.ts',
@@ -994,7 +997,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An in-lib `#[cfg(test)]` module beside rust/src/engine/timetree/densities.rs driving axes 27-30 through `run_move`. The REFERENCE DENSITY is already Rust: `growth_coalescent_exp_log_density` densities.rs:246 and `growth_coalescent_logistic_log_density` :294, with `coalescent_interval_list` :101 for the merged-timeline interval list. Only the SNIS/binned-TV/Kish-ESS/weighted-median harness (~60 lines of pure statistics, test-local TS) must be rewritten — and that harness is shared with every other IS-referenced stat suite. `#[ignore]`d heavy lane (300k/450k chain iters × 500k/800k IS draws).',
     size: 'M',
     blockers: 'nothing. All three Rust density/interval fns are `pub(crate)` ⇒ in-lib `#[cfg(test)]` placement, not rust/tests/.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/timetree/densities.rs::the_growth_exp_moves_sample_their_own_posterior,the_growth_logistic_moves_sample_their_own_posterior',
   },
   {
     suite: '_stat_hr_blockgibbs_db.test.ts',

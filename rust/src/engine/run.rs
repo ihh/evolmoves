@@ -1244,6 +1244,26 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                         if let Some(m2) = s.mode2.as_ref() {
                             push("tree.ne", m2.ne, &mut row);
                         }
+                        // W5-11 — the SUBSTITUTION-OWNER params, flattened with INDEXED names so a
+                        // vector-valued owner (the partition rate simplex, its per-category GTR) is
+                        // addressable by a recovery gate.  ⚠ Arity is fixed for a chain's lifetime
+                        // (K and A cannot change mid-run), so building the schema from the FIRST
+                        // sample is sound — the same assumption the owners' own residents make.
+                        if let Some(pr) = s.partition.as_ref() {
+                            for k in 0..pr.q.len() {
+                                push(&format!("partition.q{k}"), pr.q[k], &mut row);
+                            }
+                            for (k, f) in pr.freqs.iter().enumerate() {
+                                for (a, v) in f.iter().enumerate() {
+                                    push(&format!("partition.freq{k}_{a}"), *v, &mut row);
+                                }
+                            }
+                            for (k, e) in pr.exch.iter().enumerate() {
+                                for (a, v) in e.iter().enumerate() {
+                                    push(&format!("partition.exch{k}_{a}"), *v, &mut row);
+                                }
+                            }
+                        }
                         sampled_scalar_params.push(row);
                     }
                     // W5-7 — whichever tree prior is active, flattened by the SAME extractor the
