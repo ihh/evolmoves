@@ -1,0 +1,242 @@
+//! ★★ **The cargo estate's TIER PARTITION — the Rust counterpart of the jest tiers.**
+//!
+//! The jest estate has been stratified for a long time (`tier1` / `native-cli` / `backstop` /
+//! `env` / `_stat_`), with `test-tier-partition.test.ts` asserting the tiers EXACTLY partition it.
+//! The cargo estate had **no stratification at all**: one `cargo test --release --features cli`,
+//! and the W5 statistical burn-down poured heavy chains straight into it.
+//!
+//! ✔ **MEASURED 2026-12-04, per module, which is what settled the design:** of 842 tests in 148
+//! modules, **26 tests in 11 modules carry 872.5 s** while the other **136 modules carry 11.2 s**
+//! — 98.7 % of the wall in 3 % of the tests.  There is no gradient to agonise over; it is two
+//! populations.
+//!
+//! ⇒ **the tiers**, with the WARM walls measured after the split:
+//! - **FAST** (`npm run test:rust`, the default `cargo test`): **819 tests, 86.8 s**.  What a
+//!   developer and the per-PR CI job run.
+//! - **STAT** (`npm run test:rust-stat` = `cargo test -- --ignored`): **26 tests, 364.3 s**.
+//!   Nightly/dispatch, matching the jest `_stat_` posture.
+//! - **PERF PROBE** (`--ignored`, gpu feature): not gates at all — timing measurements run by hand.
+//!
+//! ⚠ **The fast lane is 86.8 s, NOT the 11.2 s the module table above sums to**, and the difference
+//! is worth stating because it corrects my own first reading: that 11.2 s is the LIB binary's fast
+//! modules only, while `cargo test` also runs ~17 INTEGRATION binaries (the golden tiers, the CLI
+//! spawns, the simulate round-trips) that carry the other ~75 s.  Tiering the lib's statistical
+//! cells does not touch those.
+//!
+//! ⚠ **And tiering does not reduce the RELEASE COMPILE**, which is the other ~250 s of a cold
+//! `cargo test` and the single largest term in CI.  The split buys a fast ITERATION loop and a
+//! per-PR budget; it does not buy a fast cold build, and claiming otherwise would be measuring the
+//! wrong thing.
+//!
+//! ⛔⛔ **THE PROPERTY THIS MODULE EXISTS FOR: a bare `#[ignore]` is forbidden.**  An ignored test
+//! with no declared tier is precisely how a gate stops running without anyone deciding that it
+//! should — the silent-skip class this repo has been bitten by on the GPU tier (8 of 13 scripts
+//! printing SKIP while the suite exited 0) and in jest (`_diag_reattach_forward_breakdown`, gated
+//! on a wasm export that never existed, so it had never run once).  Every `#[ignore]` must carry a
+//! `"<tier>: <reason>"` string, and the tier must be one this module knows about.
+//!
+//! ⚠ The scan reads SOURCE TEXT and skips comment lines — a doc comment that discusses `#[ignore]`
+//! in prose must not satisfy, or violate, a gate about code.  (Two such comments exist; one of them
+//! used to claim this very cell was "deliberately NOT ignored".)
+
+#![cfg(test)]
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// The tier tags a `#[ignore]` may declare.  ⛔ CLOSED: a new tag is a deliberate edit here, not a
+/// string someone invents at a call site.
+const TIERS: [&str; 2] = ["stat-tier", "perf-probe"];
+
+/// The modules whose tests live in the STAT tier, with the MEASURED per-module runtime that put
+/// them there (2026-12-04, `--test-threads=4`, release).
+///
+/// ⚠ Hand-written ON PURPOSE, and compared to the source as a SET in both directions below.  A list
+/// derived from the source would always agree with itself: the point is that moving a cell between
+/// tiers has to be a visible edit here, next to the number that justifies it.
+const STAT_TIER_MODULES: [(&str, f64); 11] = [
+    ("engine::submodels::site_classes::mutsel_fitness_recovery_tests", 363.7),
+    ("engine::topology::moves::flux_balance_tests", 260.7),
+    ("engine::submodels::site_classes::codon_site_omega_class_pair_tests", 155.4),
+    ("models::codon::omega_recovery_tests", 30.9),
+    ("engine::timetree::densities::epiinf_growth_db_tests", 27.2),
+    ("models::raser::nu_recovery_tests", 8.9),
+    ("engine::submodels::partition::unlinked_freq_recovery_tests", 6.7),
+    ("engine::submodels::partition::rate_slide_recovery_tests", 5.5),
+    ("engine::timetree::densities::phylodynamic_db_tests", 5.3),
+    ("engine::timetree::state::calibration_recovery_tests", 5.0),
+    ("engine::submodels::site_classes::raser_persite_class_pair_tests", 3.2),
+];
+
+/// The threshold that decides the tier, stated so the list above is reproducible rather than
+/// a set of choices.  ⚠ A module BELOW it may still be moved up if it is slow for a reason that
+/// will grow; what is forbidden is a module ABOVE it quietly sitting in the fast lane.
+const FAST_LANE_BUDGET_SECONDS: f64 = 3.0;
+
+fn src_files() -> Vec<PathBuf> {
+    fn walk(d: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(d).expect("read_dir").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut v = Vec::new();
+    walk(&root, &mut v);
+    v.sort();
+    v
+}
+
+/// `#[ignore …]` occurrences in CODE (comment lines skipped), as `(file, line, full attribute)`.
+fn ignore_sites() -> Vec<(String, usize, String)> {
+    let mut out = Vec::new();
+    for f in src_files() {
+        let text = std::fs::read_to_string(&f).expect("read");
+        for (i, line) in text.lines().enumerate() {
+            let t = line.trim_start();
+            // ⛔ Skip comments: prose that DISCUSSES `#[ignore]` must neither satisfy nor violate a
+            //    gate about code.  (The audit-order census was bitten by exactly this self-match.)
+            if t.starts_with("//") {
+                continue;
+            }
+            if t.starts_with("#[ignore") {
+                out.push((f.display().to_string(), i + 1, t.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// The enclosing `mod` path of a line, from the brace nesting.
+///
+/// ⛔ **RAW STRINGS ARE SKIPPED, and that is not a nicety — it is the defect this function was born
+/// with.**  Several test modules build their wire config as a multi-line `r#"{{"root":6,…}}"#`
+/// literal, and a naive brace count reads that JSON as dozens of opening and closing scopes: the
+/// module stack unwound mid-file and a real stat-tier module resolved to the empty string.  ✔ Caught
+/// by this module's own partition test reporting `engine::timetree::densities::` as an undeclared
+/// extra — the census finding a bug in the census.
+fn module_of(file: &str, line_no: usize) -> String {
+    let text = std::fs::read_to_string(file).expect("read");
+    let mut stack: Vec<(String, i64)> = Vec::new();
+    let mut depth: i64 = 0;
+    let mut in_raw = false;
+    for (i, line) in text.lines().enumerate() {
+        if i + 1 > line_no {
+            break;
+        }
+        let t = line.trim_start();
+        if in_raw {
+            // Inside a raw string: the only thing that matters is whether it ends here.
+            if t.contains("\"#") {
+                in_raw = false;
+            }
+            continue;
+        }
+        if t.contains("r#\"") && !t.contains("\"#") {
+            in_raw = true;
+            continue;
+        }
+        if !t.starts_with("//") {
+            if let Some(rest) = t.strip_prefix("mod ").or_else(|| t.strip_prefix("pub mod ")) {
+                if t.contains('{') {
+                    let name: String =
+                        rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                    stack.push((name, depth));
+                }
+            }
+            depth += t.matches('{').count() as i64 - t.matches('}').count() as i64;
+            while let Some(&(_, d)) = stack.last() {
+                if depth <= d {
+                    stack.pop();
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    stack.into_iter().map(|(n, _)| n).collect::<Vec<_>>().join("::")
+}
+
+#[test]
+fn every_ignored_test_declares_a_known_tier() {
+    let sites = ignore_sites();
+    assert!(
+        !sites.is_empty(),
+        "no `#[ignore]` found anywhere — either the stat tier vanished or this scan is broken; \
+         both are failures, which is why an empty result is not a pass"
+    );
+    let mut bad = Vec::new();
+    for (f, l, attr) in &sites {
+        let ok = TIERS.iter().any(|t| attr.contains(&format!("\"{t}: ")));
+        if !ok {
+            bad.push(format!("{f}:{l}  {attr}"));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "these `#[ignore]`s declare no known tier ({:?}):\n  {}\n\n\
+         ⛔ A bare `#[ignore]` is a gate that stopped running without anyone deciding it should. \
+         Write `#[ignore = \"stat-tier: <why>\"]` (a heavy correctness gate, run nightly) or \
+         `#[ignore = \"perf-probe: <why>\"]` (a timing measurement, not a gate).",
+        TIERS,
+        bad.join("\n  ")
+    );
+}
+
+#[test]
+fn the_declared_stat_tier_is_exactly_the_one_in_the_source() {
+    let declared: BTreeSet<String> =
+        STAT_TIER_MODULES.iter().map(|(m, _)| (*m).to_string()).collect();
+    assert_eq!(declared.len(), STAT_TIER_MODULES.len(), "STAT_TIER_MODULES has a duplicate");
+
+    let mut found: BTreeSet<String> = BTreeSet::new();
+    for (f, l, attr) in ignore_sites() {
+        if !attr.contains("\"stat-tier: ") {
+            continue;
+        }
+        // `src/engine/topology/moves.rs` + `mod flux_balance_tests` → the full test path.
+        let rel = f
+            .rsplit_once("/src/")
+            .map(|(_, r)| r.to_string())
+            .unwrap_or_else(|| f.clone());
+        let file_path = rel
+            .trim_end_matches(".rs")
+            .trim_end_matches("/mod")
+            .replace('/', "::");
+        let m = module_of(&f, l);
+        let full = if file_path == "lib" { m.clone() } else { format!("{file_path}::{m}") };
+        found.insert(full);
+    }
+
+    let missing: Vec<_> = declared.difference(&found).cloned().collect();
+    let extra: Vec<_> = found.difference(&declared).cloned().collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "the STAT tier drifted.\n  declared but not in the source: {missing:?}\n  \
+         in the source but not declared: {extra:?}\n\n\
+         ⛔ Both directions matter: an undeclared stat module means a heavy cell slipped into the \
+         fast lane's budget, and a declared-but-absent one means the list is claiming coverage it \
+         no longer has."
+    );
+}
+
+#[test]
+fn the_stat_tier_budget_is_stated_and_non_trivial() {
+    let total: f64 = STAT_TIER_MODULES.iter().map(|(_, s)| *s).sum();
+    assert!(
+        total > 100.0,
+        "the stat tier totals {total:.1} s — if it has shrunk this far the cells have been \
+         deleted or moved, not made fast; re-measure before editing this floor"
+    );
+    for (m, s) in STAT_TIER_MODULES {
+        assert!(
+            s > FAST_LANE_BUDGET_SECONDS,
+            "{m} is declared in the STAT tier at {s:.1} s, below the {FAST_LANE_BUDGET_SECONDS} s \
+             fast-lane budget — it belongs in the fast lane, where it would actually run per-PR"
+        );
+    }
+}

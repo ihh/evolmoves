@@ -359,6 +359,7 @@ mod rate_slide_recovery_tests {
     }
 
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_partition_rate_slide_samples_its_own_posterior() {
         let d = data();
         let h = History::from_data(&d);
@@ -495,6 +496,7 @@ mod unlinked_freq_recovery_tests {
     }
 
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_unlinked_frequency_slide_samples_each_category_posterior() {
         let d = data();
         let h = History::from_data(&d);

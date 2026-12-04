@@ -3997,6 +3997,7 @@ mod phylodynamic_db_tests {
     /// (Exp prior, multiplicative) and `s` (Uniform(0,1), LOGIT slide).  L = 1, so `R_e` is a single
     /// scalar and the three marginals are directly comparable.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_bdsky_slides_sample_their_own_posterior() {
         const RHO: f64 = 0.0; // serial epidemic — every tip is a ψ-sample
         const RE_LOG_MEAN: f64 = std::f64::consts::LN_2;
@@ -4073,6 +4074,7 @@ mod phylodynamic_db_tests {
     /// **0.197·sd** — a clean ~5× separation that FAILS the existing bound.  ⛔ The bound was NOT
     /// tuned until the perturbation failed; the PROPOSAL was widened until the signal was real.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_phydyn_slides_sample_their_own_posterior() {
         const R0_LOG_MEAN: f64 = std::f64::consts::LN_2;
         const R0_LOG_SD: f64 = 0.5;
@@ -4154,6 +4156,7 @@ mod phylodynamic_db_tests {
     /// recovery cell at `r < 1` would be testing a DIFFERENT density — `_stat_db_fbd_sa` is that
     /// suite, and it is not this one.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_fbd_slides_sample_their_own_posterior() {
         // ⛔⛔ **FBD REQUIRES ρ > 0, where its BDSKY/BDSIR siblings default to ρ = 0.**  ✔ MEASURED:
         //    `fbd_log_density` returns `−∞` for `!(rho > 0.0)`, so a fixture copied from the siblings
@@ -4216,6 +4219,7 @@ mod phylodynamic_db_tests {
     /// (`bdsir_log_density(1,1,0.5) = −6.92`).  The harness's accept floor is what caught it; a cell
     /// comparing only marginals would have compared two frozen chains.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_bdsir_slides_sample_their_own_posterior() {
         const RHO: f64 = 0.0;
         const R0_LOG_MEAN: f64 = std::f64::consts::LN_2;
@@ -4394,6 +4398,7 @@ mod epiinf_growth_db_tests {
     /// reference and the chain are integrating different functions and the disagreement reads as a
     /// sampler defect.  The TS header says so too; it is preserved here by passing the same value.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_epiinf_slides_sample_their_own_posterior() {
         const RHO: f64 = 0.0; // ongoing serial epidemic — every tip is a ψ-sample
         const RE_LOG_MEAN: f64 = std::f64::consts::LN_2;
@@ -4448,6 +4453,7 @@ mod epiinf_growth_db_tests {
     /// phylodynamic cell here, and a Gibbs kernel that sampled the WRONG conditional would show up
     /// nowhere else.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_growth_exp_moves_sample_their_own_posterior() {
         const NE_RATE: f64 = 1.0;
         const G_SD: f64 = 1.0;
@@ -4494,6 +4500,7 @@ mod epiinf_growth_db_tests {
     /// ⚠ `K − N0` may take EITHER sign (growth or decline toward the present), and the shipped
     /// density allows both; a reference that drew only `K > N0` would be testing half the support.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_growth_logistic_moves_sample_their_own_posterior() {
         const N0_RATE: f64 = 1.0;
         const K_RATE: f64 = 1.0;

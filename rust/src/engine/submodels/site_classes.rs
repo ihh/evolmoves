@@ -1611,6 +1611,7 @@ mod raser_persite_class_pair_tests {
 
 
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_raser_persite_gibbs_kernels_sample_the_class_pair_posterior() {
         // ⛔ THE FACTORISATION the closed form rests on, CHECKED: the two columns' contributions
         //    must be ADDITIVE in log space.  They are (the likelihood is a product over columns),
@@ -1689,13 +1690,16 @@ mod raser_persite_class_pair_tests {
 /// algebra applied to two unrelated substitution models, and a bug in it would have to be wrong
 /// twice in the same direction to go unnoticed.
 ///
-/// ⚠ **COST, stated rather than hidden: this cell is ~155 s, about 30 % of the whole cargo suite's
-/// 520 s wall**, because every reassign step peels a 61-state codon column once per grid cell.  It
-/// is deliberately NOT `#[ignore]`d — an ignored gate is one that never runs, and this is the only
-/// instrument anywhere that checks the FUBAR kernels against a closed form.  Shortening it means
-/// fewer draws, and at TV 0.0089 against a 0.02 bound the Monte-Carlo headroom is already the
-/// binding constraint; cutting the chain and then raising the bound to match would be a tolerance
-/// chosen to fit.
+/// ⚠ **COST: ~155 s**, because every reassign step peels a 61-state codon column once per grid
+/// cell.  It is in the **stat tier** (`#[ignore = "stat-tier: …"]`, `npm run test:rust-stat`).
+///
+/// ⛔ An earlier version of this note said the cell was "deliberately NOT `#[ignore]`d — an ignored
+/// gate is one that never runs".  The objection was right and the conclusion was wrong: the answer
+/// to a slow gate is not to choose between running it always and never, it is to TIER it so both
+/// lanes run — which is what the jest estate had done all along and the cargo estate had not.
+/// Shortening it is still refused: at TV 0.0089 against a 0.02 bound the Monte-Carlo headroom is
+/// the binding constraint, so cutting the chain and raising the bound would be a tolerance chosen
+/// to fit.
 #[cfg(test)]
 mod codon_site_omega_class_pair_tests {
     use super::*;
@@ -1755,6 +1759,7 @@ mod codon_site_omega_class_pair_tests {
     }
 
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_codon_site_omega_gibbs_kernels_sample_the_class_pair_posterior() {
         let l00 = l(0, 0);
         for a in 0..G {
@@ -2021,6 +2026,7 @@ mod mutsel_fitness_recovery_tests {
     }
 
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_mutsel_amino_acid_fitness_slide_samples_its_own_posterior() {
         run_cell("MutSel AA", false, F_K, F_N, 20261209);
     }
@@ -2029,6 +2035,7 @@ mod mutsel_fitness_recovery_tests {
     /// a direction the amino-acid parameterisation cannot represent at all.  A port that silently
     /// routed codon mode through the 20-dimensional builder would be invisible to the AA cell.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_mutsel_codon_fitness_slide_samples_its_own_posterior() {
         run_cell("MutSel codon", true, C_AAA, C_AAG, 20261210);
     }

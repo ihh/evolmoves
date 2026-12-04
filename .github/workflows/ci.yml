@@ -26,12 +26,16 @@
 ##   tier-1          367 suites / 3235 tests   ~4.6 min    (~28 min on a 2-core runner by 2026-09)
 ##   native-cli      73 suites / ~745 tests    ~37 min     must be --runInBand
 ##   backstop        1 suite / ~1019 cases     ~93 min     nightly/dispatch only
-##   cargo           347 tests                 ~2 min + the release compile
+##   cargo FAST      819 tests                 ~1.5 min + the release compile (~4 min cold)
+##   cargo STAT      26 tests                  ~6 min      nightly/dispatch only
 ## ⚠ These are the recorded justification for the `timeout-minutes` values, so they exist to let a
 ## reader tell a HANG from genuine suite growth — which means they have to move with the suites.  They
 ## were stale by 9 cargo tests and 4 jest tests until an adversarial review measured them (2026-11-24);
 ## CLAUDE.md's ⚑ "update these together" rule covers this block.
 ## The long statistical suite (`npm run test:stat`, 1-2 h) stays out of CI entirely by design.
+## ⚠ The cargo tiers were measured 2026-12-04: 26 of 842 tests carried 872 s of a 884 s total,
+## so the split is two populations, not a gradient.  `rust/src/test_tiers.rs` CHECKS the
+## partition and refuses a bare `#[ignore]` — a gate that stops running without a declared tier.
 name: CI
 
 on:
@@ -103,8 +107,13 @@ jobs:
       # is EMPIRICALLY neutral — which is exactly the kind of claim that should be pinned rather than
       # relied on.  `golden_mcmc.rs::the_golden_cells_were_minted_under_this_profile` reports a
       # mismatch as a NAMED DIAGNOSTIC, never as a failure.
-      - name: Rust tests (release, --features cli — matching the golden mint provenance)
-        run: cargo test --release --manifest-path rust/Cargo.toml --features cli
+      # ⚠ This is the cargo FAST LANE.  The heavy statistical/DB cells are `#[ignore]`d into the
+      # stat tier (`rust/src/test_tiers.rs`) and run in the `rust-stat` job below, exactly as the
+      # jest `_stat_` suites stay out of the per-PR path.  ⛔ They are NOT disabled: the tier is a
+      # CHECKED partition — a bare `#[ignore]` with no declared tier fails `test_tiers`, which runs
+      # in THIS lane, so a gate cannot drop out of both.
+      - name: Rust tests — FAST lane (release, --features cli — matching the golden mint provenance)
+        run: npm run test:rust
 
       # The native⇔wasm det-math seam guard, ENFORCING: a new bare-f64 transcendental call site BLOCKS
       # the merge instead of riding along as an advisory warning (it would silently reintroduce the
@@ -291,6 +300,27 @@ jobs:
 
   # ── Tier 2: the engine↔wasm parity backstop.  ONE 21,781-line file, ~93 min, so it gates a nightly
   #    rather than a merge.  ⚠ Never run it concurrently with other jest.
+  # The cargo STAT tier: 26 heavy statistical and detailed-balance cells, ~6 min.  Nightly rather
+  # than per-PR, matching the jest `_stat_` posture — and it must EXIST, because the whole point of
+  # tiering rather than `#[ignore]`-and-forget is that both lanes actually run.
+  rust-stat:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Rust tests — STAT tier
+        run: cargo test --release --manifest-path rust/Cargo.toml --features cli -- --ignored
+
   backstop:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

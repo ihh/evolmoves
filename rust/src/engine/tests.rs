@@ -2260,7 +2260,7 @@ fn o6a_gpu_log_sub_matches_cpu_and_is_deterministic() {
 /// postorder peel is n_nodes≈2·leaves sequential passes, so deeper trees add passes+compute).  NOT a
 /// correctness gate (that is o6a_gpu_log_sub_matches_cpu_and_is_deterministic).
 #[test]
-#[ignore]
+#[ignore = "perf-probe: a timing measurement, not a gate — see `test_tiers`"]
 #[cfg(feature = "gpu")]
 fn o6a_gpu_log_sub_timing() {
     use crate::numerics::exec_mode::{set_gpu_policy, GpuPolicy};
@@ -2340,7 +2340,7 @@ fn o6a_gpu_log_sub_timing() {
 ///                                         real resident cost is ≤ this — if THIS already loses, it's dead).
 /// Verdict: resident could win iff resident_gpu < cpu_total.  Phase split via the dispatcher's opt-in timer.
 #[test]
-#[ignore]
+#[ignore = "perf-probe: a timing measurement, not a gate — see `test_tiers`"]
 #[cfg(feature = "gpu")]
 fn o6g_gpu_resident_ceiling() {
     use crate::numerics::exec_mode::{set_gpu_policy, GpuPolicy};

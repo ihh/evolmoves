@@ -240,6 +240,7 @@ mod nu_recovery_tests {
 
 
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_nu_slide_samples_its_own_posterior() {
         let h = History::from_data(&fixture());
         let r = grid_reference(LO, HI, GRID_N, |x| log_post(&h, x));

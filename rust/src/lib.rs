@@ -38,6 +38,8 @@ pub mod iupac;
 pub mod runner;
 #[cfg(test)]
 pub(crate) mod stat_harness;
+#[cfg(test)]
+mod test_tiers;
 pub mod sequence;
 pub mod tree;
 

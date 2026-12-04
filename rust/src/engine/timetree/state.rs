@@ -2748,6 +2748,7 @@ mod calibration_recovery_tests {
     /// With the correction ON the root-age marginal IS the calibration density, so the reference is
     /// the lognormal's own closed form — no quadrature, no mesh, nothing to get wrong.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_corrected_calibration_recovers_its_own_lognormal() {
         let s2 = LOG_SD * LOG_SD;
         let mean = (s2 / 2.0).exp();
@@ -2770,6 +2771,7 @@ mod calibration_recovery_tests {
     /// With the correction OFF the marginal is the PRODUCT of the calibration and the coalescent's
     /// own root-age marginal, and the reference is a quadrature of exactly that.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_naive_calibration_recovers_the_double_counted_product() {
         let r = grid_reference(1e-3, 20.0, 8000, |t| {
             lognormal_calibration(t) + coalescent_root_age_marginal_log_density(N_LEAVES, NE, t)

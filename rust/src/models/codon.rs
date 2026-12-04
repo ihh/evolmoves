@@ -1095,6 +1095,7 @@ mod omega_recovery_tests {
 
     /// ★★ The chain's ω marginal must reproduce the grid posterior on mean, sd and the three quartiles.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_omega_slide_samples_its_own_posterior() {
         let h = History::from_data(&fixture());
         let r = grid_reference(LO, HI, GRID_N, |x| log_post(&h, x));

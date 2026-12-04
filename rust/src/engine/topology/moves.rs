@@ -2100,6 +2100,7 @@ mod flux_balance_tests {
 
     /// `_stat_db_nni` — the non-realigning nearest-neighbour interchange.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_nni_move_is_detailed_balanced() {
         let mut c = base(20261213, 120_000);
         c.w_nni = 1.0;
@@ -2110,6 +2111,7 @@ mod flux_balance_tests {
 
     /// `_stat_db_prunegraft` — SPR without realignment.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_prune_graft_move_is_detailed_balanced() {
         let mut c = base(20261214, 240_000);
         c.w_prune_graft = 1.0;
@@ -2119,6 +2121,7 @@ mod flux_balance_tests {
     /// `_stat_db_prunegraftalign` — SPR WITH realignment, so the alignment half of the lumped state
     /// moves too.  ⛔ This is the cell the gapped fixture exists for.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_prune_graft_align_move_is_detailed_balanced() {
         let mut c = base(20261215, 240_000);
         c.w_prune_graft_align = 1.0;
@@ -2130,6 +2133,7 @@ mod flux_balance_tests {
     /// alignment half of the lumped state and the other does not, so a defect confined to the
     /// realign fold would be invisible in the cheaper one.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_slide_node_moves_are_detailed_balanced() {
         let mut c = base(20261217, 240_000);
         c.w_slide_node = 1.0;
@@ -2147,6 +2151,7 @@ mod flux_balance_tests {
     /// ordinary single-try proposal and the `logSumExp` over trials — the part that is easy to get
     /// wrong — is never exercised.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_reattach_mtm_move_is_detailed_balanced() {
         let mut c = base(20261219, 240_000);
         c.w_reattach_mtm = 1.0;
@@ -2162,6 +2167,7 @@ mod flux_balance_tests {
     /// balance by construction.  Every other cell in this file runs the full envelope precisely so
     /// that it is measuring the move rather than the band; this one does the opposite on purpose.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_realigning_moves_are_detailed_balanced_under_a_finite_envelope() {
         let mut c = base(20261220, 240_000);
         c.band_width = 4.0;
@@ -2206,6 +2212,7 @@ mod flux_balance_tests {
     /// minutes.  Affordable because the dated state space here is small (15 unrooted topologies),
     /// so the per-pair counts stay dense, which is what flux balance needs more than many states.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_dated_topology_moves_are_detailed_balanced() {
         let mut c = base(20261221, 80_000);
         c.mode2_json = mode2_wire(1.0, 0.0, "[]");
@@ -2227,6 +2234,7 @@ mod flux_balance_tests {
     /// the SAME filter reaches the forward and reverse candidate sets (the support-restriction
     /// lemma).  Flux balance is the direct test of that argument.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_monophyly_constrained_dated_move_is_detailed_balanced() {
         let mut c = base(20261223, 80_000);
         c.mode2_json = mode2_wire(1.0, 0.0, "[[0,1]]");
@@ -2275,6 +2283,7 @@ mod flux_balance_tests {
     /// can be individually balanced and still break balance in COMBINATION, because the state space
     /// each one explores alone is smaller than the one they reach together.
     #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_mixed_move_chain_is_detailed_balanced() {
         let mut c = base(20261216, 150_000);
         c.w_nni = 1.0;
