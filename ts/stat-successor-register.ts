@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 41,
+  ported: 43,
   /** …and the ones whose `blockers` field says `nothing`. */
   /// ⚠ 53 → 77 on 2026-12-03 — +26, and NOT because any work was done here.
   /// W5-2 (the flux-state LUMPING) SHIPPED in Phase B increment 10, and 26 rows still named it as
@@ -296,7 +296,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d `rust/tests/stat_treeprior_db.rs`, same `EngineState::step`-with-selected-weights shape as `_stat_bd_db`. Reference already Rust-side: `bdmm_log_density_skyline` `rust/src/engine/timetree/densities.rs:1664` + `bdmm_esystem_skyline` `:1390` + `bdmm_flow_branch` `:1486`. CAVEAT: Rust carries ONLY the skyline form (`grep` finds no `bdmm_log_density`), so the port calls it with single-interval vectors — CLAUDE.md records TS L=1 as Object.is-identical to the constant `bdmmLogDensity`, so that is a reduction, not a re-baseline. Also needs the leaf type map, which TS supplies through `history.leafAnnotations[\'phylogeography.deme\']`. Two describes ⇒ two cases.',
     size: 'M',
     blockers: 'nothing',
-    ported: 'no',
+    ported:
+      'rust/src/engine/timetree/densities.rs::the_bdmm_slides_sample_their_own_posterior',
   },
   {
     suite: '_stat_bdsir_db.test.ts',
@@ -441,7 +442,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d heavy lane: `bdmm_log_density_skyline` is rust/src/engine/timetree/densities.rs:1664 and ALREADY takes the per-interval `mig_offdiag_sky: Option<&[Vec<f64>]>` argument gate 2 needs; the Bdmm prior assembly is rust/src/engine/timetree/dispatch.rs:343-374; `Mode2State` carries `bdmm_skyline_delta`/`_s`/`_mig` + `bdmm_change_times` + `bdmm_leaf_types` (read at rust/src/engine/state.rs:1198-1199, 372); the four slides are term-op codes 49/50/51/52 (52 = the unguarded `PositiveVectorSlide` for migration, which adapts ALWAYS unlike 49-51).',
     size: 'M',
     blockers: 'nothing — same shape and same two adaptations as `_stat_bdsky_db` (β=0 1-column fixture because the TS suite scores an EMPTY history; a shared prior-draw + weighted-TV harness). The cost here is RUNTIME, not port effort: gate 2 is 1.6M iterations × an RK4 ODE solve, and it is already env-tunable (`BDMM_SKYLINE_DB_ITERS`/`BDMM_SKYD_DB_ITERS`/`..._IS_N`), so the Rust lane should keep an equivalent knob rather than hardcode the full budget.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/timetree/densities.rs::the_bdmm_skyline_slides_sample_their_own_posterior',
   },
   {
     suite: '_stat_db_branch_site_omega_moving.test.ts',

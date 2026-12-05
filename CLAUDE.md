@@ -606,7 +606,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-22 — **41 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
+### W5 burn-down, increments 7-23 — **43 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -745,12 +745,25 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   `NativeRunConfig` does not carry, which the CLI supplies on the ingest path a direct test bypasses.
   ⇒ a measured CONFIG-BOUNDARY fact, recorded at the call site; nothing is lost here because
   gaps-as-missing governs FILE decoding and this fixture is built in memory.
-- **THE TWENTY-SIX:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
+- **★ W5-23 — the MULTI-TYPE (structured) birth-death, `_stat_bdmm_db` + `_stat_db_bdmm_skyline`.**
+  Per-type `R_e`, an ASYMMETRIC migration matrix and (at L=2) per-interval δ/s/migration, against
+  importance references over the same density.  All 6 and all 12 components match; ESS 4.6 % / 4.1 %.
+  ⛔ Rust carries ONLY the skyline form, so the single-interval cell is its `L = 1` case — the two
+  cells differ in ARGUMENTS, not in the code they exercise, and that is said rather than implied.
+  ⛔⛔ **The skyline reference first missed the SUPPORT ENTIRELY:** `bdmm_log_density_skyline`
+  requires `change_times.len() == L−1`, and with `&[]` at L=2 it returns `−∞` for every one of
+  200 000 draws.  ✔ The harness REFUSED by name ("every importance weight is non-finite — the
+  proposal misses the support") instead of reporting a comparison against a reference with no mass.
+  ⚠⚠ **AND I CUT THE WRONG COST FIRST, measured:** shrinking the reference 200 k → 80 k draws AND
+  halving the RK4 grid moved the pair from **1699 s to 1709 s** — unchanged.  Every chain proposal
+  re-integrates the coupled E-system over the whole tree, so the CHAIN LENGTH is the only lever;
+  240 k → 60 k gave **441 s**.  ⇒ the STAT lane is now 35 tests / **488 s**.
+- **THE TWENTY-EIGHT:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
   flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
-  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop).
-- **GATES, every increment:** cargo (804 → **853**: FAST 820 + STAT 33) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair).
+- **GATES, every increment:** cargo (804 → **855**: FAST 820 + STAT 35) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.

@@ -4556,3 +4556,271 @@ mod epiinf_growth_db_tests {
         assert_recovers_importance("growth-logistic", &["1/N0", "1/K", "g"], &draws, &r, 0.18, 0.30);
     }
 }
+
+/// ★★ **W5-23 — `_stat_bdmm_db` and `_stat_db_bdmm_skyline`: the MULTI-TYPE (structured) birth-death.**
+///
+/// BDMM is the one tree prior whose state carries a per-lineage TYPE, so its parameters are vectors
+/// (per-type `R_e`, an off-diagonal migration matrix, an optional origin-frequency simplex) and the
+/// density integrates a coupled E-system rather than a closed form.
+///
+/// ⛔ **Rust carries ONLY the skyline form** (`grep` finds no `bdmm_log_density`), so the
+/// single-interval cell is the `L = 1` case of `bdmm_log_density_skyline`.  That is not a shortcut:
+/// it is the same reduction the BDSKY port made, and it means the two cells here differ in their
+/// ARGUMENTS rather than in the code they exercise — stated so nobody reads the pair as two
+/// independent implementations.
+///
+/// ⚠⚠ **THE COST IS THE CHAIN, NOT THE REFERENCE — measured, after cutting the wrong thing first.**
+/// My first response to a 28-minute pair was to shrink the importance reference (200 k → 80 k draws)
+/// and halve the RK4 grid.  ✔ Total went 1699 s → 1709 s, i.e. UNCHANGED: every chain proposal
+/// re-integrates the coupled E-system over the whole tree, so the chain LENGTH is the only term
+/// that matters here.  ⇒ cut the chains, and say which lever was measured rather than assumed.
+///
+/// ⚠ The RK4 `sub_steps` is deliberately SHARED between the reference and the chain.  The TypeScript
+/// header says the same thing: a coarse grid is fine as long as BOTH sides integrate the same
+/// function, and a mismatch would read as a sampler defect.
+#[cfg(test)]
+mod bdmm_db_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::numerics::rng::MersenneTwister;
+    use crate::stat_harness::{assert_importance_reference_is_usable, assert_recovers_importance,
+                              assert_sample_is_live, importance_reference};
+
+    const K: usize = 2;
+    const RE_LOG_MEAN: f64 = std::f64::consts::LN_2;
+    const RE_LOG_SD: f64 = 0.5;
+    const DELTA_RATE: f64 = 1.0;
+    const MIG_RATE: f64 = 1.0;
+    const RHO: f64 = 0.0;
+    /// ⚠ The RK4 grid is COARSE and SHARED by the reference and the chain.  The TypeScript
+    /// header makes the same choice for the same reason: accuracy against the true continuous
+    /// density is not under test here — agreement between two samplers of the SAME function is —
+    /// and a grid mismatch would read as a sampler defect.  ✔ Lowered 200 → 80 after the skyline
+    /// cell took 28 minutes; ✔ MEASURED, it moves the single-interval cell's importance ESS by ONE
+    /// draw (9146 → 9147 of 200 000), i.e. the RK4 was already converged at both grids.
+    const SUB_STEPS: usize = 80;
+
+    /// A 6-leaf SERIALLY-SAMPLED dated tree, `(((0,1)6,(2,3)7)9,(4,5)8)10`.
+    fn age(n: u32) -> f64 {
+        match n {
+            0 => 0.05, 1 => 0.12, 2 => 0.08, 3 => 0.20, 4 => 0.15, 5 => 0.40,
+            6 => 0.55, 7 => 0.70, 8 => 0.85, 9 => 1.10, 10 => 1.60,
+            _ => unreachable!(),
+        }
+    }
+
+    const EDGES: [[u32; 2]; 10] =
+        [[0, 6], [1, 6], [2, 7], [3, 7], [4, 8], [5, 8], [6, 9], [7, 9], [8, 10], [9, 10]];
+
+    /// ⚠ The leaf TYPES are deliberately UNBALANCED (4 of type 0, 2 of type 1): with a symmetric
+    /// assignment the two types are exchangeable, the asymmetric migration below becomes
+    /// unidentifiable, and the cell would be testing a model it cannot distinguish from its mirror.
+    fn leaf_type(n: u32) -> usize {
+        match n { 0 | 1 | 2 => 0, 3 => 1, 4 => 0, 5 => 1, _ => 0 }
+    }
+
+    fn fixture() -> HistoryData {
+        let edges: Vec<[u32; 2]> = EDGES.to_vec();
+        HistoryData {
+            branch_length: edges.iter().map(|&[a, b]| (a, b, (age(b) - age(a)).abs())).collect(),
+            // ⛔ EMPTY sequences + `beta_power = 0`: a prior-only cell.  Empty alone is not enough —
+            //    TKF92 still scores the empty→empty alignment.
+            seq_len: (0..11).map(|k| (k, 0usize)).collect(),
+            seqs: (0..6).map(|k| (k, Vec::new())).collect(),
+            pairwise: edges.iter().map(|&[a, b]| PairwiseData { lo: a, hi: b, pairs: Vec::new() }).collect(),
+            edges,
+        }
+    }
+
+    fn tree_and_times() -> (crate::engine::History, FxHashMap<Node, f64>, FxHashMap<Node, usize>) {
+        let h = crate::engine::History::from_data(&fixture());
+        let nt: FxHashMap<Node, f64> = (0..11u32).map(|n| (n, age(n))).collect();
+        let ty: FxHashMap<Node, usize> = (0..6u32).map(|n| (n, leaf_type(n))).collect();
+        (h, nt, ty)
+    }
+
+    fn wire_head(l: usize, sky_delta: bool, sky_s: bool, sky_mig: bool, re: &[f64],
+                 delta: &[f64], s_v: &[f64], mig: &[f64]) -> String {
+        let nt = (0..11u32).map(|n| format!("[{n},{}]", age(n))).collect::<Vec<_>>().join(",");
+        let cr = EDGES.iter().map(|&[a, b]| format!("[{a},{b},1.0]")).collect::<Vec<_>>().join(",");
+        let lt = (0..6u32).map(|n| format!("[{n},{}]", leaf_type(n))).collect::<Vec<_>>().join(",");
+        let j = |v: &[f64]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+        format!(
+            r#"{{"root":10,"tree_prior_kind":"bdmm",
+               "node_times":[{nt}],"clock_rates":[{cr}],
+               "ne":1.0,"sample_ne":false,"ne_hyper_rate":1.0,
+               "clock_log_mean":0.0,"clock_log_sd":0.5,
+               "w_node_height":0.0,"w_times_scaling":0.0,"w_root_height":0.0,
+               "w_up_down":0.0,"w_ne_gibbs":0.0,
+               "time_log_scale_bound":0.3,"ud_log_scale_bound":0.3,
+               "bdmm_k":{K},"bdmm_intervals":{l},"bdmm_change_times":[],
+               "bdmm_re":[{}],"bdmm_delta":[{}],"bdmm_s":[{}],"bdmm_migration":[{}],
+               "bdmm_rho":[{RHO},{RHO}],"bdmm_condition_on_sampling":true,
+               "bdmm_re_log_mean":{RE_LOG_MEAN},"bdmm_re_log_sd":{RE_LOG_SD},
+               "bdmm_delta_prior_rate":{DELTA_RATE},"bdmm_mig_prior_rate":{MIG_RATE},
+               "bdmm_root_age_prior_rate":1.0,"bdmm_origin_freq_alpha":1.0,
+               "bdmm_skyline_delta":{sky_delta},"bdmm_skyline_s":{sky_s},"bdmm_skyline_mig":{sky_mig},
+               "bdmm_slide_sigma":0.8,"bdmm_mig_sigma":0.5,"bdmm_origin_freq_conc":100.0,
+               "sample_bdmm":true,"sample_bdmm_origin_freq":false,
+               "bdmm_leaf_types":[{lt}],
+               "w_bdmm_re_slide":1.0,"w_bdmm_delta_slide":1.0,"w_bdmm_s_slide":1.0,
+               "w_bdmm_mig_slide":1.0,"w_bdmm_origin_freq_slide":0.0}}"#,
+            j(re), j(delta), j(s_v), j(mig)
+        )
+    }
+
+    fn base_cfg(seed: u32, n: usize, thinning: usize, mode2: String) -> NativeRunConfig {
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05; c.mu = 0.06; c.r = 0.4;
+        c.seed = seed; c.n = n; c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY; c.max_seq_length = f64::INFINITY; c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY; c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 0.0;
+        c.temperature_sub = 1.0; c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5; c.reattach_attach_beta = 0.1;
+        c.record_trace = true; c.thinning = thinning;
+        c.mode2_json = mode2;
+        c
+    }
+
+    fn run(c: NativeRunConfig) -> crate::engine::MoveChainOut {
+        let pi = vec![0.25; 4];
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 { for j in 0..4 { q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 }; } }
+        run_mcmc_native(&fixture(), &q, &pi, c)
+    }
+
+    fn gauss(rng: &mut MersenneTwister) -> f64 {
+        let mut u1 = rng.random();
+        if u1 <= 1e-300 { u1 = 1e-300; }
+        let u2 = rng.random();
+        (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    }
+    fn exp_draw(rng: &mut MersenneTwister, rate: f64) -> f64 {
+        let mut u = rng.random();
+        if u <= 1e-300 { u = 1e-300; }
+        -u.ln() / rate
+    }
+
+    /// Weight a draw laid out as `[Re(L·K), δ(δ_len), s(s_len), mig(mig_len)]` under the skyline
+    /// density, building the per-interval vectors the way the dispatch does.
+    #[allow(clippy::too_many_arguments)]
+    fn weight(th: &[f64], l: usize, sky_delta: bool, sky_s: bool, sky_mig: bool) -> f64 {
+        let (h, nt, ty) = tree_and_times();
+        let n_off = K * (K - 1);
+        let (dl, sl) = (if sky_delta { l } else { 1 }, if sky_s { l } else { 1 });
+        let ml = if sky_mig { l * n_off } else { n_off };
+        let re = &th[..l * K];
+        let de = &th[l * K..l * K + dl];
+        let sv = &th[l * K + dl..l * K + dl + sl];
+        let mg = &th[l * K + dl + sl..l * K + dl + sl + ml];
+        let mut lam = Vec::with_capacity(l);
+        let mut mu = Vec::with_capacity(l);
+        let mut psi = Vec::with_capacity(l);
+        for ell in 0..l {
+            let (mut a, mut b, mut c) = (Vec::new(), Vec::new(), Vec::new());
+            for i in 0..K {
+                let d = de[if sky_delta { ell } else { 0 }];
+                let s = sv[if sky_s { ell } else { 0 }];
+                let (x, y, z) = lambda_mu_psi_from_re_delta_s(re[ell * K + i], d, s);
+                a.push(x); b.push(y); c.push(z);
+            }
+            lam.push(a); mu.push(b); psi.push(c);
+        }
+        let mig_sky: Option<Vec<Vec<f64>>> = if sky_mig {
+            Some((0..l).map(|e| mg[e * n_off..(e + 1) * n_off].to_vec()).collect())
+        } else {
+            None
+        };
+        // ⛔⛔ **THE CHANGE TIMES MUST BE SUPPLIED, and omitting them is not a small error.**
+        //     `bdmm_log_density_skyline` requires `change_times_asc.len() == L − 1`; with `&[]` at
+        //     L = 2 it returns `−∞` for EVERY draw.  ✔ That is exactly what happened on the first
+        //     run, and the importance harness refused with "every importance weight is non-finite —
+        //     the proposal misses the support" rather than reporting a comparison against a
+        //     reference with no mass.  ⚠ They must also be the SAME ones the chain uses: the
+        //     dispatch derives them equidistantly from the ROOT AGE, so the reference does too.
+        let ct = if l > 1 { equidistant_change_times(age(10), l) } else { Vec::new() };
+        bdmm_log_density_skyline(
+            &h.tree, &nt, &ty, K, &ct, &lam, &mu, &psi,
+            if sky_mig { &mg[..n_off] } else { mg }, &[RHO; K], true, None, Some(SUB_STEPS),
+            mig_sky.as_deref(),
+        )
+    }
+
+    /// `_stat_bdmm_db` — the SINGLE-INTERVAL multi-type density: per-type `R_e`, shared δ and s,
+    /// and an ASYMMETRIC off-diagonal migration matrix.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_bdmm_slides_sample_their_own_posterior() {
+        let n_off = K * (K - 1);
+        let mut rr = MersenneTwister::new(20270110);
+        let r = importance_reference(
+            200_000,
+            || {
+                let mut v = Vec::new();
+                for _ in 0..K { v.push((RE_LOG_MEAN + RE_LOG_SD * gauss(&mut rr)).exp()); }
+                v.push(exp_draw(&mut rr, DELTA_RATE));
+                v.push(rr.random());
+                for _ in 0..n_off { v.push(exp_draw(&mut rr, MIG_RATE)); }
+                v
+            },
+            |th| weight(th, 1, false, false, false),
+        );
+        assert_importance_reference_is_usable("BDMM", &r, 0.005);
+
+        let m2 = wire_head(1, false, false, false, &[1.0, 1.0], &[1.0], &[0.5], &[0.2, 0.2]);
+        let out = run(base_cfg(8801, 60_000, 6, m2));
+        let draws: Vec<Vec<f64>> = out.sampled_tree_prior_params.iter().cloned().collect();
+        assert!(!draws.is_empty(), "no tree-prior params traced — the BDMM wire did not take");
+        assert_eq!(draws[0].len(), K + 1 + 1 + n_off, "unexpected BDMM param layout");
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        let re0: Vec<f64> = draws.iter().map(|x| x[0]).collect();
+        assert_sample_is_live("BDMM Re[0]", &re0, accepted, 5_000);
+        assert_recovers_importance(
+            "BDMM", &["Re[0]", "Re[1]", "δ", "s", "m01", "m10"], &draws, &r, 0.18, 0.30,
+        );
+    }
+
+    /// `_stat_db_bdmm_skyline` — the same density with per-INTERVAL `R_e`, and with δ, s and the
+    /// migration matrix ALSO per-interval (the opt-in skyline axes).
+    ///
+    /// ★ Not a duplicate of the cell above: at `L = 2` the `R_e` vector is interval-MAJOR and the
+    /// E-system is integrated interval by interval with the boundary matched, so a port that
+    /// flattened the layout or dropped the continuity would be green at `L = 1` and wrong here.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_bdmm_skyline_slides_sample_their_own_posterior() {
+        const L: usize = 2;
+        let n_off = K * (K - 1);
+        let mut rr = MersenneTwister::new(20270111);
+        let r = importance_reference(
+            80_000,
+            || {
+                let mut v = Vec::new();
+                for _ in 0..L * K { v.push((RE_LOG_MEAN + RE_LOG_SD * gauss(&mut rr)).exp()); }
+                for _ in 0..L { v.push(exp_draw(&mut rr, DELTA_RATE)); }
+                for _ in 0..L { v.push(rr.random()); }
+                for _ in 0..L * n_off { v.push(exp_draw(&mut rr, MIG_RATE)); }
+                v
+            },
+            |th| weight(th, L, true, true, true),
+        );
+        assert_importance_reference_is_usable("BDMM skyline", &r, 0.005);
+
+        let m2 = wire_head(
+            L, true, true, true,
+            &[1.0, 1.0, 1.0, 1.0], &[1.0, 1.0], &[0.5, 0.5], &[0.2, 0.2, 0.2, 0.2],
+        );
+        let out = run(base_cfg(8802, 60_000, 6, m2));
+        let draws: Vec<Vec<f64>> = out.sampled_tree_prior_params.iter().cloned().collect();
+        assert!(!draws.is_empty(), "no tree-prior params traced — the BDMM skyline wire did not take");
+        assert_eq!(draws[0].len(), L * K + L + L + L * n_off, "unexpected BDMM skyline param layout");
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        let re0: Vec<f64> = draws.iter().map(|x| x[0]).collect();
+        assert_sample_is_live("BDMM skyline Re[0]", &re0, accepted, 5_000);
+        let names: Vec<String> = (0..draws[0].len()).map(|i| format!("θ{i}")).collect();
+        let nref: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        assert_recovers_importance("BDMM skyline", &nref, &draws, &r, 0.20, 0.32);
+    }
+}
