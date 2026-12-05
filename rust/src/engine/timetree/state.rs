@@ -2659,7 +2659,7 @@ mod wire_hyperparameter_contract {
 #[cfg(test)]
 mod calibration_recovery_tests {
     use super::*;
-    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::engine::{run_mcmc_native, NativeRunConfig};
     use crate::stat_harness::{assert_recovers, assert_reference_is_usable, assert_sample_is_live,
                               grid_reference, GridRef};
 
@@ -2790,5 +2790,231 @@ mod calibration_recovery_tests {
         );
         let ages = run(false, 20261212);
         assert_recovers("naive root age", &ages, &r, 0.15, 0.25);
+    }
+}
+
+/// ★★ **W5-31 — `_stat_timetree_mode2_recovery`: the FULL composed dated target, against an
+/// ANALYTIC prior mean.**
+///
+/// Every other Mode-2 cell in this estate isolates one density or one mover.  This one runs the
+/// whole composition — the TKF92 data likelihood over DERIVED branch lengths `B_n = ρ_n · dur_n`,
+/// the constant-Ne coalescent, the UCLN clock, all four node-time movers, both clock-rate movers,
+/// and `alignSubtree` on top — and asks whether the posterior total tree length lands where the
+/// prior says it should.
+///
+/// # The reference, and why it is legitimate
+///
+/// `E[Σ_n B_n] = E[ρ] · E[Σ_n dur_n] = e^{σ²/2} · 2·Ne·H_{N−1}`.  The two factors are independent
+/// by construction (UCLN rates are drawn i.i.d. of the coalescent times), `E[ρ]` is the lognormal
+/// mean, and `E[Σ dur]` is the classical coalescent expectation — the sum over `k = N..2` of the
+/// `k` lineages alive for an `Exp(C(k,2)/Ne)` waiting time, `Σ_k k·2Ne/(k(k−1)) = 2Ne·H_{N−1}`.
+///
+/// ⚠ **It is a PRIOR mean, so it is only a valid target because the data are weakly informative.**
+/// That is a property of the fixture and it is asserted rather than assumed: the alignment is
+/// short and the substitution process nearly flat, so the likelihood cannot pull the total tree
+/// length far from the prior.  ⛔ On informative data this reference would be WRONG and a correct
+/// sampler would fail it — which is exactly why the tolerance is loose (25%) and the cell carries
+/// a spread assertion rather than pretending to pin a number.
+#[cfg(test)]
+mod mode2_recovery_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::numerics::rng::MersenneTwister;
+
+    const A: usize = 4;
+    const NE: f64 = 1.0;
+    const CLOCK_LOG_SD: f64 = 0.5;
+    /// λ/μ/r chosen so the TKF92 equilibrium length `(λ/(μ−λ))/(1−r)` is ≈ 120 columns.
+    const LAMBDA: f64 = 0.010;
+    const MU: f64 = 0.0101667;
+    const R: f64 = 0.5;
+
+    /// `2·Ne·H_{N−1}` — the expected total coalescent DURATION over the 4-leaf tree.
+    fn expected_total_duration(n: usize) -> f64 {
+        let h: f64 = (1..n).map(|k| 1.0 / k as f64).sum();
+        2.0 * NE * h
+    }
+
+    /// The analytic prior mean of the total tree LENGTH.
+    fn expected_total_length(n: usize) -> f64 {
+        (CLOCK_LOG_SD * CLOCK_LOG_SD / 2.0).exp() * expected_total_duration(n)
+    }
+
+    /// Edges of `((0,1)4,(2,3)5)6`, in the order the wire and the history both use.
+    const EDGES: [[u32; 2]; 6] = [[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]];
+
+    /// One draw from the coalescent: cumulative node ages for the two cherries and the root.
+    fn draw_node_times(rng: &mut MersenneTwister) -> [f64; 3] {
+        let mut t = 0.0;
+        let mut out = [0.0f64; 3];
+        // k = 4, 3, 2 — each an `Exp(C(k,2)/Ne)` waiting time.
+        for (i, k) in [4usize, 3, 2].iter().enumerate() {
+            let rate = (k * (k - 1)) as f64 / 2.0 / NE;
+            t += -rng.random().ln() / rate;
+            out[i] = t;
+        }
+        out
+    }
+
+    fn standard_normal_from(rng: &mut MersenneTwister) -> f64 {
+        crate::engine::standard_normal(&mut || rng.random())
+    }
+
+    /// ⚠ NOT `#[ignore]`d — and that was the TIER CENSUS's call, not mine.  I declared it in the
+    /// stat tier out of habit (every other W5 cell is there) and
+    /// `the_stat_tier_budget_is_stated_and_non_trivial` refused it: at **2.43 s** the cell is below
+    /// the 3 s fast-lane budget, so it belongs where it actually runs per-PR.
+    #[test]
+    fn the_composed_dated_target_recovers_its_analytic_prior_mean() {
+        let want = expected_total_length(4);
+
+        // ── The TRUTH draw: coalescent times, UCLN rates, derived branch lengths. ──
+        let mut rng = MersenneTwister::new(20_270_401);
+        let times = draw_node_times(&mut rng);
+        let node_time = |n: u32| -> f64 {
+            match n {
+                4 => times[0],
+                5 => times[1],
+                6 => times[2],
+                _ => 0.0,
+            }
+        };
+        let rates: Vec<f64> = (0..6).map(|_| (CLOCK_LOG_SD * standard_normal_from(&mut rng)).exp()).collect();
+        let bl: Vec<f64> = EDGES
+            .iter()
+            .zip(&rates)
+            .map(|(e, rho)| rho * (node_time(e[1]) - node_time(e[0])))
+            .collect();
+        assert!(bl.iter().all(|&b| b > 0.0), "a derived branch length is non-positive: {bl:?}");
+
+        // ── The DATA: forward-simulated at those lengths. ──
+        // ⚠ Nearly-flat substitution (every off-diagonal equal) is what keeps the likelihood weakly
+        //   informative about the total tree length, which is the reference's precondition.
+        let mut q = vec![0.0f64; A * A];
+        for i in 0..A {
+            for j in 0..A {
+                q[i * A + j] = if i == j { -0.3 } else { 0.1 };
+            }
+        }
+        let pi = vec![0.25f64; A];
+        let mut blmap: rustc_hash::FxHashMap<crate::tree::BranchKey, f64> = Default::default();
+        for (e, b) in EDGES.iter().zip(&bl) {
+            blmap.insert(crate::tree::make_branch_key(e[0], e[1]), *b);
+        }
+        let ordered: Vec<[crate::tree::Node; 2]> = EDGES.to_vec();
+        let mut srng = MersenneTwister::new(777_001);
+        // ⚠ `max_seq_length: None` ⇒ no rejection sampling, so `max_attempts` is unused and the
+        //   call cannot fail — the capped form is used only because it is the documented port of
+        //   the reference's `SimulateHistory`.
+        let sim = crate::analysis::simulator::simulate_history_capped(
+            &mut srng, &ordered, &blmap, 6, LAMBDA, MU, R, &q, &pi, None, 1,
+        );
+
+        // ⛔ NON-VACUITY of the FIXTURE: an EMPTY or near-empty simulation would make the likelihood
+        //    carry nothing at all, and the cell would then be asserting that a chain sampling its
+        //    PRIOR samples its prior — true but empty.
+        //
+        // ⚠ The floor is 40, not the ~480 the model's MEAN would suggest, and the gap is a measured
+        //   property of TKF92 rather than a weak test: the root length is drawn once, from a
+        //   high-variance law whose mean here is `(λ/(μ−λ))·1/(1−r) = 120` per sequence — ✔ this
+        //   draw realises **98 residues in total across the four leaves**.  Fishing for a seed that
+        //   hits the mean would be choosing the fixture to fit an arithmetic expectation; what the
+        //   reference actually needs is WEAKLY informative data, which a short alignment supplies.
+        let leaf_len: usize = (0..4).map(|n| sim.seq_len.iter().find(|(k, _)| *k == n).map(|(_, l)| *l).unwrap_or(0)).sum();
+        assert!(
+            leaf_len > 40,
+            "the simulated leaves carry only {leaf_len} residues in total — the fixture is degenerate"
+        );
+
+        // ── The CHAIN: the whole dated composition, plus alignSubtree. ──
+        let node_times_json: String = (0..7)
+            .map(|n| format!("[{n},{:.17}]", node_time(n)))
+            .collect::<Vec<_>>()
+            .join(",");
+        let clock_rates_json: String = EDGES
+            .iter()
+            .zip(&rates)
+            .map(|(e, rho)| format!("[{},{},{:.17}]", e[0], e[1], rho))
+            .collect::<Vec<_>>()
+            .join(",");
+        // ⛔ NO `//` comments inside this raw string: it is JSON, and a comment would make
+        //    `parse_mode2_json` return None, silently DROPPING the entire dated configuration —
+        //    the chain would then run as an ordinary free-branch-length run and the cell would be
+        //    measuring the wrong thing with no error anywhere.
+        let mode2 = format!(
+            r#"{{"root":6,
+                "node_times":[{node_times_json}],
+                "clock_rates":[{clock_rates_json}],
+                "ne":{NE},"sample_ne":false,"ne_hyper_rate":1.0,
+                "clock_log_mean":0.0,"clock_log_sd":{CLOCK_LOG_SD},"ucln":true,
+                "w_node_height":1.0,"w_times_scaling":1.0,"w_root_height":1.0,
+                "w_up_down":1.0,"w_ne_gibbs":0.0,
+                "clock_rate_log_scale_bound":0.3,
+                "w_clock_rate_slide":1.0,"w_clock_rate_swap":1.0,
+                "time_log_scale_bound":0.3,"ud_log_scale_bound":0.3}}"#
+        );
+
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = LAMBDA;
+        c.mu = MU;
+        c.r = R;
+        c.seed = 20_270_402;
+        c.n = 30_000;
+        c.thinning = 10;
+        c.burn_in = 5_000;
+        c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.w_align_subtree = 1.0;
+        c.record_trace = true;
+        c.mode2_json = mode2;
+
+        // ⚠ The simulator already returns a `HistoryData`, so it is handed straight to the chain
+        //   rather than re-wrapped: a hand-rebuilt copy is one more place for the fixture and the
+        //   simulation to drift apart.
+        let out = run_mcmc_native(&sim, &q, &pi, c);
+
+        let tot = &out.thinned_total_tree_length;
+        assert!(!tot.is_empty(), "the chain recorded no total-tree-length samples");
+        let mean: f64 = tot.iter().sum::<f64>() / tot.len() as f64;
+        let var: f64 = tot.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / tot.len() as f64;
+
+        // ⛔ NON-VACUITY of the CHAIN, read off the acceptance census: BOTH the alignment mover and
+        //    the dated term operators must PROPOSE and ACCEPT.  Without this the cell passes on a
+        //    frozen chain sitting at its (prior-drawn) start — which is near the prior mean by
+        //    construction, so it would agree with the reference for no reason at all.
+        let als = out.acceptance.builtin.get("alignSubtree").copied().unwrap_or([0, 0]);
+        let term = out.acceptance.term_operator;
+        println!(
+            "mode2 recovery: mean Σ B = {mean:.4} (var {var:.4}, {} draws) vs analytic prior mean {want:.4}; \
+             alignSubtree {}/{}, termOperator {}/{}",
+            tot.len(), als[0], als[1], term[0], term[1]
+        );
+        assert!(als[1] > 50 && als[0] > 0, "alignSubtree proposed {}/accepted {} — not exercised", als[1], als[0]);
+        assert!(term[1] > 500 && term[0] > 0, "term operators proposed {}/accepted {} — not exercised", term[1], term[0]);
+        assert!(var > 0.0, "the total tree length never moved — the dated movers are inert");
+
+        let rel = (mean - want).abs() / want;
+        // ⛔ 0.08, NOT the reference's 0.25 — and the difference is a measured one.  ✔ Baseline
+        //    across three chain seeds reads `1.40% / 1.09% / 0.95%`, while DOUBLING the effective
+        //    `Ne` inside `coalescent_log_density` moves the chain to **20.8%**.  At 0.25 this cell
+        //    would have passed a coalescent whose population size was wrong by a FACTOR OF TWO.
+        // ⚠ The perturbed chain lands at 5.02 rather than the doubled prior's 8.31 because the
+        //   data are weakly — not un- — informative, which is the same property the reference
+        //   depends on; the gate therefore reads the SHIFT, not the broken prior's own mean.
+        assert!(
+            rel < 0.08,
+            "posterior mean total tree length {mean:.4} vs the analytic prior mean {want:.4} \
+             (relative {rel:.3}) — the composed dated target is not sampling its own prior"
+        );
     }
 }

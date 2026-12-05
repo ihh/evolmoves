@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 49 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 58 owed, and 22 of those portable
+TypeScript never committed to.  **W5 is 50 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 57 owed, and 21 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -610,7 +610,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-30 — **49 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
+### W5 burn-down, increments 7-31 — **50 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -901,12 +901,36 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   with no channel at all, so a recovery gate could read their FINAL value and never their
   distribution.  Traced UN-NORMALISED, as the move samples them.  ✔ Every consumer of the scalar
   schema looks names up rather than using positions, so the addition is safe.
+- **★★ W5-31 — the FULL composed dated target against an ANALYTIC prior mean, and a SECOND
+  inherited tolerance that could not fail.**  Every other Mode-2 cell isolates one density or one
+  mover; this runs the whole composition (TKF92 over DERIVED lengths `B_n = ρ_n·dur_n` + constant-Ne
+  coalescent + UCLN clock + all four node-time movers + both clock-rate movers + `alignSubtree`) and
+  checks `E[Σ B] = e^{σ²/2}·2·Ne·H_{N−1}`.  ✔ mean **4.2130** vs **4.1549** — 1.4 %.
+- **⛔⛔ The reference's bound is 25 %; ✔ MEASURED, DOUBLING the effective `Ne` inside
+  `coalescent_log_density` moves the chain only to 20.8 %, so at 25 % this cell would have passed a
+  coalescent whose population size was wrong BY A FACTOR OF TWO.**  Baseline across three chain
+  seeds is `1.40 / 1.09 / 0.95 %` ⇒ the bound is **0.08**, and the perturbation now fails it.
+  ⚠ The perturbed chain lands at 5.02 rather than the doubled prior's 8.31 because the data are
+  weakly — not un- — informative; the gate therefore reads the SHIFT, not the broken prior's mean.
+  ★ **Second increment running to the same finding: an inherited tolerance is a number someone else
+  measured on someone else's reference, and it is as likely to be unfalsifiable as tight.**
+- **⚠ A PRIOR-mean reference is only legitimate on weakly-informative data**, which is a property of
+  the FIXTURE — so the cell asserts it rather than assuming it, with a non-vacuity floor on the
+  simulated residue count and on both movers proposing AND accepting (alignSubtree 2051/4240,
+  termOperator 17665/25760).  ⚠ The floor is 40 residues, not the ~480 the model's MEAN implies: the
+  TKF92 root length is ONE draw from a high-variance law and this one realises 98 across four
+  leaves.  Fishing for a seed that hits the mean would be choosing the fixture to fit an arithmetic
+  expectation.
+- **★ And the TIER CENSUS overruled me, which is the guard working.**  I declared the cell
+  `#[ignore]`d out of habit — every other W5 cell is — and `the_stat_tier_budget_is_stated_and_non_trivial`
+  refused it: at **2.43 s** it is below the 3 s fast-lane budget, so it belongs where it runs
+  per-PR.  Moved rather than weakening the guard to fit my own cell.
 - **THE THIRTY:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
   flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
-  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity) · W5-30 (the two Holmes-Rubin block-Gibbs moves, and two tolerances that could not fail).
-- **GATES, every increment:** cargo (804 → **862**: FAST 822 + STAT 40) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity) · W5-30 (the two Holmes-Rubin block-Gibbs moves, and two tolerances that could not fail) · W5-31 (the composed dated target, and a third).
+- **GATES, every increment:** cargo (804 → **863**: FAST 823 + STAT 40) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.

@@ -203,7 +203,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 49,
+  ported: 50,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
@@ -227,7 +227,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 22,
+  portableAndOwed: 21,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1392,7 +1392,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test: the coalescent truth draw (Exp(C(k,2)/Ne) waiting times), the UCLN rate draw, derived branch lengths, then rust/src/analysis/simulator.rs:383 simulate_history_capped (documented as the port of SimulateHistory) for the data, then EngineState::step() with mode2_json + w_align_subtree. The acceptance census is already in MoveChainOut (per_iter_move_type / per_iter_accepted)',
     size: 'M',
     blockers: 'nothing — and this is a PLAN CORRECTION worth acting on: the natural assumption \'a suite that forward-simulates needs W5-1\' is FALSE here. simulate_history / simulate_history_capped are already pub Rust (analysis/simulator.rs:294/383, MT19937-seeded) and callable in-process, so W5-1 (`evolmoves simulate`) is only needed if the harness is driven by spawn. W5-1 remains useful for fixtures, but it is not a blocker for this row',
-    ported: 'no',
+    ported: 'rust/src/engine/timetree/state.rs::the_composed_dated_target_recovers_its_analytic_prior_mean',
   },
   {
     suite: '_stat_timetree_node_age_prior.test.ts',
