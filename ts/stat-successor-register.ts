@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 44,
+  ported: 45,
   /** …and the ones whose `blockers` field says `nothing`. */
   /// ⚠ 53 → 77 on 2026-12-03 — +26, and NOT because any work was done here.
   /// W5-2 (the flux-state LUMPING) SHIPPED in Phase B increment 10, and 26 rows still named it as
@@ -465,7 +465,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'cargo test (likely #[ignore]d; 150k iters) next to the arm in rust/src/engine/state.rs or in engine/submodels/cat.rs tests. Both reference primitives are already Rust: the CAT-Poisson F81 class generator (submodels/cat.rs:15, documented bit-identical to TS buildF81PoissonQ) and the column peel (build_felsenstein_params_spec / peel_columns_sum). The lattice loop is ~30 lines.',
     size: 'S',
     blockers: 'nothing — the move AND its reference are both already Rust-side.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/submodels/cat.rs::the_informed_profile_move_samples_its_own_posterior',
   },
   {
     suite: '_stat_db_cat_moving_align.test.ts',

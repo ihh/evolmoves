@@ -354,3 +354,30 @@ arguably they belong in `engine/tests.rs`.
 raw x5 JSON used by the jest `engine-logsub-parity` suite, which dies with TypeScript.  ⚠ So the §A2
 ancestral hook will lose its only driver at retirement unless a `NativeRunConfig` passthrough is
 added.
+
+### E-7 — the CAT data-informed profile move cannot find the mode from a cold start (2026-12-04, W5-25)
+
+**MEASURED, not inferred.**  `cat.profileInformed` (term-op 117) proposes `π' ~ Dir(n(π))`, an
+INDEPENDENCE sampler centred on the data.  Started from a UNIFORM profile on a 10-column DNA fixture
+whose posterior is strongly A/G-skewed:
+
+- the E-step occupancy is CORRECT — `[26.6, 2.2, 23.0, 2.2]`, i.e. it plainly sees the data;
+- yet all **150 000** proposals have `logHR ∈ [−17.0, −7.6]`, median **−15.6**, and **ZERO** accept.
+
+The arithmetic is consistent rather than defective: the proposal lands near the mode, so the REVERSE
+density `q(π_uniform | π_mode)` is minuscule, and `e^−15.6 × 150 000 ≈ 0.03` expected accepts.
+
+**Why it is not fixed here.**  The move samples correctly once NEAR the mode — W5-25 recovers the
+exact lattice posterior to 0.0065 per component after seeding at a plausible profile — so this is a
+MIXING property, not a correctness one, and the stationary law is unaffected.  Changing it means
+changing the proposal (e.g. tempering the occupancy toward the prior, or mixing in the blind
+`profileSlide`), which is a modelling decision rather than a port question.
+
+**What a user would see.**  A CAT chain started from a uniform profile, with `profileInformed` as the
+ONLY profile mover, will report ~0 % acceptance on that operator and never move off its seed.  The
+shipped CLI pools `profileSlide` alongside it, which is what rescues the cold start in practice —
+but nothing asserts that, and a weights file that zeroed `profileSlide` would silently freeze the
+profiles.
+
+⚠ The TypeScript suite does not surface this either; it is visible only because the port's gate
+asserts a non-vacuity floor on accepted moves.

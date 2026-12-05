@@ -1116,3 +1116,228 @@ mod cat_generator_and_prior_tests {
         assert!((sum / n as f64).abs() < 10.0 * se, "the slice-sampled mean is {}", sum / n as f64);
     }
 }
+
+/// ★★ **W5-25 — `_stat_db_cat_informed_profile`: the DATA-INFORMED CAT profile move.**
+///
+/// ⛔⛔ **This is the DB-critical cell of the CAT family.**  The move proposes a class equilibrium
+/// FROM THE DATA — `π' ~ Dir(n(π))`, where `n(π)` is an expected-occupancy pseudo-count computed by
+/// an E-step at the CURRENT π — and its correctness rests entirely on the REVERSE-E-STEP FIREWALL:
+/// the occupancy is a DETERMINISTIC function of π, so the Hastings ratio recomputes the same E-step
+/// at the PROPOSED π'.  That makes detailed balance hold for ANY occupancy statistic; a bad one
+/// only mixes badly.  ⇒ what must be tested is that the firewall is actually WIRED, and a recovery
+/// gate against an exact posterior is what shows it.
+///
+/// ★ The reference is a DETERMINISTIC, NOISE-FREE quadrature over a uniform simplex LATTICE: every
+/// interior point `π = (i,j,k,l)/G` weighted by `Dir(π; a_π)·Π_c ColumnLogProb(col | F81(π))`.  No
+/// Monte Carlo on the reference side at all, which is the strongest shape available.
+#[cfg(test)]
+mod informed_profile_recovery_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+
+    const A: usize = 4;
+    const A_PI: f64 = 1.0;
+    /// Lattice resolution: `C(G+3, 3)` points, each a 4-state generator build plus a per-column
+    /// peel — cheap because the alphabet is DNA.
+    ///
+    /// ⛔⛔ **G MUST BE A MULTIPLE OF THE MARGINAL'S BIN COUNT, and that is a REFERENCE artifact I
+    /// walked into.**  At G = 48 with 10 bins the lattice spacing (1/48) does not divide the bin
+    /// width (1/10), so successive bins contain 4 or 5 admissible values of `i` — a SAWTOOTH in the
+    /// reference histogram that the continuous chain cannot reproduce.  ✔ MEASURED: the per-
+    /// component means agreed to 0.0065 (tolerance 0.02) while the binned TV read **0.0539** against
+    /// a 0.05 bound — a failure produced by the reference's discretisation, not by the sampler.
+    /// ⇒ G = 50 puts exactly 5 lattice rows in each of the 10 bins.
+    const G: usize = 50;
+    const BINS: usize = 10;
+
+    /// 4 taxa × 10 DNA columns, strongly SKEWED toward A and G so the posterior profile is far from
+    /// uniform.  ⛔ A near-uniform posterior would be indistinguishable from the Dir(1) BASE
+    /// MEASURE, and the cell would pass against a move that ignored the data entirely — which is
+    /// precisely the failure its firewall is supposed to make impossible.
+    fn data() -> HistoryData {
+        let m: Vec<[usize; 2]> = (0..10).map(|i| [i, i]).collect();
+        let rows: [[u32; 10]; 4] = [
+            [0, 0, 2, 0, 2, 0, 0, 2, 0, 2],
+            [0, 2, 2, 0, 2, 0, 1, 2, 0, 2],
+            [0, 0, 2, 3, 2, 0, 0, 2, 0, 0],
+            [2, 0, 2, 0, 2, 0, 0, 2, 2, 2],
+        ];
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.25), (1, 4, 0.30), (2, 5, 0.22), (3, 5, 0.35), (4, 6, 0.18), (5, 6, 0.28)],
+            seq_len: (0..7).map(|k| (k, 10)).collect(),
+            seqs: (0..4).map(|i| (i as u32, rows[i as usize].to_vec())).collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: m.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: m },
+            ],
+        }
+    }
+
+    /// `log Dir(π; a_π·1) + Σ_c ColumnLogProb(col | F81(π))` — the exact log posterior up to a
+    /// constant, using the SAME class-generator builder the move does.
+    fn log_post(pi: &[f64]) -> f64 {
+        if pi.iter().any(|&x| !(x > 0.0)) {
+            return f64::NEG_INFINITY;
+        }
+        let q = build_cat_class_q(pi, None, true);
+        let d = data();
+        let h = crate::engine::History::from_data(&d);
+        let lp = crate::engine::log_sub_history_mix(
+            &h, &q, pi, crate::engine::MixtureCfg::trivial(), &crate::engine::ObsTable::default(),
+        );
+        lp + crate::kernels::block_gibbs::log_dirichlet_density(pi, &vec![A_PI; A])
+    }
+
+    /// The uniform simplex lattice `{(i,j,k,l)/G : i+j+k+l = G, all > 0}`, with its posterior
+    /// weights normalised.  ⚠ The boundary (any component 0) is EXCLUDED: `Dir` is finite there only
+    /// for `a_π ≥ 1` and the F81 generator is degenerate, so including it would mix a different
+    /// model into the reference.
+    fn lattice() -> (Vec<[f64; A]>, Vec<f64>) {
+        let mut pts: Vec<[f64; A]> = Vec::new();
+        let mut lw: Vec<f64> = Vec::new();
+        let g = G as f64;
+        for i in 1..G {
+            for j in 1..(G - i) {
+                for k in 1..(G - i - j) {
+                    let l = G - i - j - k;
+                    if l == 0 {
+                        continue;
+                    }
+                    let p = [i as f64 / g, j as f64 / g, k as f64 / g, l as f64 / g];
+                    lw.push(log_post(&p));
+                    pts.push(p);
+                }
+            }
+        }
+        assert!(!pts.is_empty(), "the lattice is empty");
+        let mx = lw.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        assert!(mx.is_finite(), "every lattice weight is non-finite");
+        let w: Vec<f64> = lw.iter().map(|x| (x - mx).exp()).collect();
+        let z: f64 = w.iter().sum();
+        (pts, w.into_iter().map(|x| x / z).collect())
+    }
+
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_informed_profile_move_samples_its_own_posterior() {
+        let (pts, w) = lattice();
+        let mut want = [0.0f64; A];
+        for (p, &wt) in pts.iter().zip(&w) {
+            for a in 0..A {
+                want[a] += p[a] * wt;
+            }
+        }
+        // ⛔ NON-DEGENERACY: the posterior must be far from the uniform 1/A, or a move that ignored
+        //    the data would match it.
+        let skew = want.iter().map(|x| (x - 0.25).abs()).fold(0.0f64, f64::max);
+        assert!(
+            skew > 0.10,
+            "the reference profile is nearly UNIFORM ({want:?}) — a move that ignored the data \
+             entirely would reproduce it, so this fixture cannot test the E-step at all"
+        );
+
+        let base_eqm = vec![0.25; A];
+        let mut q = vec![0.0f64; A * A];
+        for i in 0..A { for j in 0..A { q[i * A + j] = if i == j { -1.0 } else { 1.0 / 3.0 }; } }
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05; c.mu = 0.06; c.r = 0.4;
+        c.seed = 20270130; c.n = 200_000; c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY; c.max_seq_length = f64::INFINITY; c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY; c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0; c.temperature_sub = 1.0; c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5; c.reattach_attach_beta = 0.1;
+        c.record_trace = true; c.thinning = 10;
+        c.cat = Some(crate::engine::CatWire {
+            z_map: Vec::new(),
+            // ⛔ ONE class, and every column in it: the DP must NOT move, or the posterior being
+            //    compared is a mixture over partitions rather than the single-class profile law.
+            //
+            // ⛔⛔ **SEEDED NEAR THE POSTERIOR, and that is REQUIRED rather than convenient.**  This
+            //     move is an INDEPENDENCE sampler: it proposes `π' ~ Dir(n(π))` centred on the data,
+            //     so from a far-away current point the REVERSE density `q(π|π')` is minuscule and the
+            //     Hastings ratio kills every proposal.  ✔ MEASURED from a UNIFORM start: the
+            //     occupancy is correct ([26.6, 2.2, 23.0, 2.2] — the E-step plainly sees the data),
+            //     yet all 150 000 proposals have `logHR ∈ [−17.0, −7.6]`, median **−15.6**, and
+            //     ZERO are accepted.  That is arithmetically consistent, not a defect: `e^−15.6 ×
+            //     150 000 ≈ 0.03` expected accepts.
+            //     ⚠ It IS a real mixing property of the shipped move — it cannot FIND the mode from
+            //     a cold start, only sample well once near it — recorded here rather than hidden by
+            //     the seed that works around it.
+            //     ★ The seed is a MIXING choice with no effect on the stationary law, which is what
+            //     this cell measures; the `assert_recovers`-style comparison below would fail if the
+            //     seed biased the answer.
+            profiles: vec![vec![0.45, 0.05, 0.45, 0.05]],
+            alpha_z: 1.0,
+            rho: Vec::new(),
+            base_eqm,
+            a_pi: A_PI,
+            alpha_shape: 2.0,
+            alpha_rate: 2.0,
+            a_rho: 1.0,
+            normalize: true,
+            leaf_names: Vec::new(),
+            aux_classes: 1,
+            subsample: 1.0,
+            profile_kappa: 100.0,
+            rho_kappa: 100.0,
+            slice_width: 1.0,
+            w_reassign: 0.0,
+            w_alpha: 0.0,
+            w_profile: 0.0,
+            w_rho: 0.0,
+            // ★ The informed move ALONE — the whole point is that it samples the right law on its own.
+            w_profile_informed: 1.0,
+            profile_informed_conc: None,
+        });
+        let out = run_mcmc_native(&data(), &q, &vec![0.25; A], c);
+
+        let pick = |name: &str| -> Vec<f64> {
+            let i = out.scalar_param_names.iter().position(|n| n == name)
+                .unwrap_or_else(|| panic!("no {name} in the scalar-param schema"));
+            out.sampled_scalar_params.iter().map(|row| row[i]).collect()
+        };
+        let cols: Vec<Vec<f64>> = (0..A).map(|a| pick(&format!("cat.p0_{a}"))).collect();
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        assert!(
+            accepted > 2_000,
+            "only {accepted} accepted moves — the informed proposal is not firing"
+        );
+        let n = cols[0].len() as f64;
+        let got: Vec<f64> = cols.iter().map(|v| v.iter().sum::<f64>() / n).collect();
+        println!(
+            "CAT informed profile: chain {:?} | lattice {:?} ({} points)",
+            got.iter().map(|x| (x * 1e4).round() / 1e4).collect::<Vec<_>>(),
+            want.iter().map(|x| (x * 1e4).round() / 1e4).collect::<Vec<_>>(),
+            pts.len()
+        );
+        for a in 0..A {
+            assert!(
+                (got[a] - want[a]).abs() < 0.02,
+                "component {a}: chain {:.4}, lattice {:.4} — the informed move is not sampling the \
+                 exact profile posterior, which is what the reverse-E-step firewall guarantees",
+                got[a], want[a]
+            );
+        }
+
+        // A 10-bin marginal on π[0], so the cell checks the SHAPE and not only the mean.
+        let bins = BINS;
+        assert_eq!(G % bins, 0, "the lattice must align to the bins — see the note on G");
+        let mut href = vec![0.0f64; bins];
+        for (p, &wt) in pts.iter().zip(&w) {
+            href[((p[0] * bins as f64) as usize).min(bins - 1)] += wt;
+        }
+        let mut hch = vec![0.0f64; bins];
+        for &x in &cols[0] {
+            hch[((x * bins as f64) as usize).min(bins - 1)] += 1.0 / n;
+        }
+        let tv: f64 = 0.5 * href.iter().zip(&hch).map(|(a, b)| (a - b).abs()).sum::<f64>();
+        println!("CAT informed profile: π[0] marginal TV {tv:.4}");
+        assert!(tv < 0.05, "π[0] marginal TV {tv:.4} ≥ 0.05 — the mean can agree while the shape does not");
+    }
+}

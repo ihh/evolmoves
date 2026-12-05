@@ -606,7 +606,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-24 — **44 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
+### W5 burn-down, increments 7-25 — **45 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -774,12 +774,28 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   ⚠⚠ **A DECLARED NON-ASSERTION:** the correlation check I added has NO POWER here — ✔ reference
   0.0037, chain −0.0063.  The two classes' evidence is DISJOINT by construction, so it survives as a
   guard against a spurious coupling, not as a test of a real one.
-- **THE TWENTY-NINE:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
+- **★★ W5-25 — the DATA-INFORMED CAT profile move, `_stat_db_cat_informed_profile`: the DB-critical
+  cell of the CAT family**, because the move proposes a class equilibrium FROM THE DATA and its
+  correctness rests entirely on the REVERSE-E-STEP FIREWALL.  Reference = a deterministic simplex
+  LATTICE quadrature (18 424 points, no Monte Carlo at all): chain `[0.4582, 0.0728, 0.3967,
+  0.0723]` vs lattice `[0.4535, 0.0745, 0.3975, 0.0745]`, π[0] marginal TV 0.034.
+  ⛔⛔ **A MEASURED MIXING DEFECT, now debt row E-7: the move CANNOT FIND THE MODE from a cold
+  start.**  From a uniform profile the E-step occupancy is CORRECT (`[26.6, 2.2, 23.0, 2.2]` — it
+  plainly sees the data), yet all **150 000** proposals have logHR median **−15.6** and **ZERO**
+  accept.  Consistent, not defective: it is an INDEPENDENCE sampler, so the REVERSE density at the
+  far-away current point is minuscule and `e^−15.6 × 150 000 ≈ 0.03` expected accepts.  ⚠ The
+  shipped CLI pools `profileSlide` alongside, which rescues the cold start in practice — but
+  nothing asserts that, so a weights file zeroing `profileSlide` would silently freeze the profiles.
+  ⛔ **And a REFERENCE artifact worth copying:** binning a LATTICE into bins whose width is not a
+  multiple of the lattice spacing produces a SAWTOOTH the continuous chain cannot match — at G = 48
+  with 10 bins the means agreed to 0.0065 while the binned TV read **0.0539** against a 0.05 bound.
+  G = 50 (5 lattice rows per bin) gives 0.0341.  ⇒ align the mesh to the histogram.
+- **THE THIRTY:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
   flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
-  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model).
-- **GATES, every increment:** cargo (804 → **856**: FAST 820 + STAT 36) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile).
+- **GATES, every increment:** cargo (804 → **857**: FAST 820 + STAT 37) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.

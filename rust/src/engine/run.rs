@@ -1334,6 +1334,17 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                                 push(&format!("branchOmega.w{c}"), *w, &mut row);
                             }
                         }
+                        // W5-25 — the CAT class PROFILES, flattened `cat.p{class}_{state}`.
+                        // ⚠ K can GROW under the DP, so the schema is fixed from the FIRST sample:
+                        // a cell that needs these must pin K (one class), which is exactly the
+                        // regime the informed-profile gate runs in.
+                        if let Some(ct) = s.cat.as_ref() {
+                            for (c, prof) in ct.profiles.iter().enumerate() {
+                                for (a, v) in prof.iter().enumerate() {
+                                    push(&format!("cat.p{c}_{a}"), *v, &mut row);
+                                }
+                            }
+                        }
                         sampled_scalar_params.push(row);
                     }
                     // W5-14 — the per-column CLASS ASSIGNMENTS of whichever per-column owner is
