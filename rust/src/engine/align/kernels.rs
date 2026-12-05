@@ -1604,3 +1604,284 @@ mod reconcile_ordering_tests {
         }
     }
 }
+
+/// ★★ **W5-32 — `_stat_empirical_hr`: `align_nodes` against an EXHAUSTIVE analytic enumeration.**
+///
+/// # The reference
+///
+/// For two sequences there are finitely many alignments, so the proposal density is not estimated
+/// — it is ENUMERATED.  Each state path `φ` gets
+///
+/// ```text
+///   Q(φ) = exp( logPathTransProb(φ) + logPathEmitProb(φ) − logForward )
+/// ```
+///
+/// built in ABSOLUTE form (transition × emission, summed over the profile symbols) and normalised
+/// by the Forward partition function.  ⛔ **That the absolute form is a DIFFERENT assembly from the
+/// sampler's is the whole point**: `align_nodes` tracebacks a probspace Forward matrix and reports
+/// a conditional density accumulated cell by cell; this reference multiplies the path's own
+/// transition and emission weights and divides by `Z`.  The two agree only if both are right.
+///
+/// # ★ The enumeration is CHECKED COMPLETE, not assumed
+///
+/// The number of monotone lattice paths with steps `M(1,1) / I(0,1) / D(1,0)` from `(0,0)` to
+/// `(m,n)` is the **Delannoy number** `D(m,n)` — `D(2,2) = 13`, `D(3,3) = 63`, `D(4,4) = 321`.
+/// The cell re-derives `D` by its own recurrence and requires the enumerator to produce exactly
+/// that many paths.  ⚠ Without this, a reference that silently dropped a family of alignments
+/// would still sum to ≈1 after normalisation and would agree with a sampler that dropped the same
+/// family — the failure mode an enumeration-based oracle is most exposed to.
+///
+/// ⚠ **PLAN CORRECTION:** the register routes this to `rust/tests/stat_align_nodes.rs`.  That is
+/// not available — `align_nodes`, `log_align_nodes_prob` and `log_history_root_pswm` are all
+/// `pub(crate)`, so an integration test cannot reach them, and widening them to `pub` would grow a
+/// production surface for a test's convenience.  In-lib it is.
+#[cfg(test)]
+mod empirical_hr_tests {
+    use super::*;
+    use crate::engine::{HistoryData, PairwiseData};
+    use crate::numerics::rng::MersenneTwister;
+    use crate::stat_harness::chi2_critical_p001;
+
+    const A: usize = 4;
+    const S: u8 = 0;
+    const M: u8 = 1;
+    const I: u8 = 2;
+    const D: u8 = 3;
+    const E: u8 = 4;
+
+    /// A standalone single-node history carrying `seq` — the shape `DeleteBranch` of both pendant
+    /// edges leaves behind, and what `log_history_root_pswm` turns into a one-hot profile.
+    fn lone(seq: &[u32]) -> HistoryData {
+        HistoryData {
+            edges: Vec::new(),
+            branch_length: Vec::new(),
+            seq_len: vec![(0, seq.len())],
+            seqs: vec![(0, seq.to_vec())],
+            pairwise: Vec::<PairwiseData>::new(),
+        }
+    }
+
+    /// Delannoy `D(m,n)`, by its own recurrence — the enumeration's completeness check.
+    fn delannoy(m: usize, n: usize) -> u64 {
+        let mut d = vec![vec![0u64; n + 1]; m + 1];
+        for (i, row) in d.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                *cell = if i == 0 || j == 0 { 1 } else { 0 };
+            }
+        }
+        for i in 1..=m {
+            for j in 1..=n {
+                d[i][j] = d[i - 1][j] + d[i][j - 1] + d[i - 1][j - 1];
+            }
+        }
+        d[m][n]
+    }
+
+    /// Every `S … E` state path consuming `lm` ancestor and `lx` descendant positions.
+    fn enumerate_paths(lm: usize, lx: usize) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        let mut cur: Vec<u8> = vec![S];
+        fn go(i: usize, j: usize, lm: usize, lx: usize, cur: &mut Vec<u8>, out: &mut Vec<Vec<u8>>) {
+            if i == lm && j == lx {
+                let mut p = cur.clone();
+                p.push(E);
+                out.push(p);
+                return;
+            }
+            if i < lm && j < lx {
+                cur.push(M);
+                go(i + 1, j + 1, lm, lx, cur, out);
+                cur.pop();
+            }
+            if j < lx {
+                cur.push(I);
+                go(i, j + 1, lm, lx, cur, out);
+                cur.pop();
+            }
+            if i < lm {
+                cur.push(D);
+                go(i + 1, j, lm, lx, cur, out);
+                cur.pop();
+            }
+        }
+        go(0, 0, lm, lx, &mut cur, &mut out);
+        out
+    }
+
+    /// `logPathEmitProb` in ABSOLUTE form — the port of `ts/hmm.ts logPairAlignEmitProb`.
+    ///
+    /// ⛔ Summed over the profile symbols with the ABSOLUTE emission `log π_s + log P_{st}(ℓ)`
+    /// (match), `log π_t` (insert), `log π_s` (delete) — NOT through the odds ratio the Forward's
+    /// cell recursion uses.  Single-class only: `aug == a`, so `log_sub` is a plain `a × a`.
+    ///
+    /// ⚠ **MEASURED NON-ASSERTION: this cell cannot distinguish the INSERT table from the DELETE
+    /// table, because they are the same table.**  `build_smide_emission_tables` returns
+    /// `(log_sub, log_pi.clone(), log_pi)` — insert and delete both emit from the stationary
+    /// distribution — so ✔ swapping `log_ins` for `log_del` here is an IDENTITY and every
+    /// assertion stays green.  That is a property of TKF92's emission structure, not a hole that
+    /// can be closed by a better fixture; it is written down so a future reader does not read a
+    /// green run as evidence the two are distinguished.  ✔ What DOES bite: dropping the delete
+    /// emission entirely makes `Σ Q = 1.0131 ≠ 1` and fails by name.
+    fn log_path_emit_absolute(
+        path: &[u8],
+        log_sub: &[f64],
+        log_ins: &[f64],
+        log_del: &[f64],
+        seqm: &[Vec<f64>],
+        seqx: &[Vec<f64>],
+        a: usize,
+    ) -> f64 {
+        let (mut i, mut j, mut total) = (0usize, 0usize, 0.0f64);
+        for &st in path {
+            match st {
+                M => {
+                    let mut terms: Vec<f64> = Vec::with_capacity(a * a);
+                    for s in 0..a {
+                        for t in 0..a {
+                            terms.push(seqm[i][s] + seqx[j][t] + log_sub[s * a + t]);
+                        }
+                    }
+                    total += crate::numerics::math::log_sum_exp(&terms);
+                    i += 1;
+                    j += 1;
+                }
+                I => {
+                    let terms: Vec<f64> = (0..a).map(|t| seqx[j][t] + log_ins[t]).collect();
+                    total += crate::numerics::math::log_sum_exp(&terms);
+                    j += 1;
+                }
+                D => {
+                    let terms: Vec<f64> = (0..a).map(|s| seqm[i][s] + log_del[s]).collect();
+                    total += crate::numerics::math::log_sum_exp(&terms);
+                    i += 1;
+                }
+                _ => {}
+            }
+        }
+        total
+    }
+
+    fn run_case(label: &str, anc: &[u32], desc: &[u32], ell: f64, draws: usize, seed: u32) {
+        let hm = crate::engine::History::from_data(&lone(anc));
+        let hx = crate::engine::History::from_data(&lone(desc));
+        let mut q = vec![0.0f64; A * A];
+        for i in 0..A {
+            for j in 0..A {
+                q[i * A + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let pi = vec![0.25f64; A];
+        let table = crate::engine::ObsTable::default();
+        let space = SubSpace::new(&q, &pi, crate::engine::MixtureCfg::trivial(), &table);
+        let (lambda, mu, r_frag) = (0.05f64, 0.06f64, 0.3f64);
+
+        let seqm = log_history_root_pswm(&hm, 0, space);
+        let seqx = log_history_root_pswm(&hx, 0, space);
+        assert_eq!((seqm.len(), seqx.len()), (anc.len(), desc.len()));
+        let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell, 1.0);
+        let (log_sub, log_ins, log_del) = build_smide_emission_tables(space, ell);
+
+        // ── The exhaustive reference. ──
+        let paths = enumerate_paths(anc.len(), desc.len());
+        assert_eq!(
+            paths.len() as u64,
+            delannoy(anc.len(), desc.len()),
+            "{label}: the enumeration produced {} paths, not the Delannoy number D({},{}) — it is \
+             INCOMPLETE, and an incomplete enumeration still normalises to 1",
+            paths.len(), anc.len(), desc.len()
+        );
+
+        // The Forward normaliser, taken from the sampler itself (it is the same `Z`).
+        let mut rng = MersenneTwister::new(seed);
+        let (_, _, log_fwd) = align_nodes(
+            &hm, 0, &hx, 0, ell, space, lambda, mu, r_frag, None, None, f64::INFINITY, None, None,
+            &mut || rng.random(),
+        );
+        assert!(log_fwd.is_finite(), "{label}: the Forward normaliser is not finite");
+
+        let log_q: Vec<f64> = paths
+            .iter()
+            .map(|p| {
+                log_path_trans_prob(&log_trans, p)
+                    + log_path_emit_absolute(p, &log_sub, &log_ins, &log_del, &seqm, &seqx, A)
+                    - log_fwd
+            })
+            .collect();
+
+        // ⛔ The reference must be a DISTRIBUTION before anything is compared to it.
+        let total: f64 = log_q.iter().map(|l| l.exp()).sum();
+        assert!(
+            (total - 1.0).abs() < 1e-10,
+            "{label}: the enumerated proposal density sums to {total:.12}, not 1 — either the \
+             enumeration is incomplete or the absolute path weight disagrees with the Forward"
+        );
+
+        // ── (1) The REPORTED density must equal the enumerated one, path by path. ──
+        let mut worst = 0.0f64;
+        for (p, lq) in paths.iter().zip(&log_q) {
+            let got = log_align_nodes_prob(
+                &hm, 0, &hx, 0, ell, p, space, lambda, mu, r_frag, None, None, f64::INFINITY, None,
+                None,
+            );
+            worst = worst.max((got - lq).abs());
+        }
+        println!("{label}: {} paths, Σ Q = {total:.12}, worst |reported − analytic| = {worst:.3e}", paths.len());
+        assert!(
+            worst < 1e-10,
+            "{label}: the density `log_align_nodes_prob` reports differs from the analytic \
+             enumeration by {worst:.3e}"
+        );
+
+        // ── (2) The SAMPLER must draw from it. ──
+        let idx: std::collections::HashMap<Vec<u8>, usize> =
+            paths.iter().cloned().enumerate().map(|(k, p)| (p, k)).collect();
+        let mut counts = vec![0usize; paths.len()];
+        for _ in 0..draws {
+            let (p, _, _) = align_nodes(
+                &hm, 0, &hx, 0, ell, space, lambda, mu, r_frag, None, None, f64::INFINITY, None,
+                None, &mut || rng.random(),
+            );
+            let k = *idx
+                .get(&p)
+                .unwrap_or_else(|| panic!("{label}: the sampler drew a path the enumeration does not contain: {p:?}"));
+            counts[k] += 1;
+        }
+        // Pool the cells the χ² approximation cannot carry (E < 5), as the reference does.
+        let (mut chi2, mut dof, mut pooled_o, mut pooled_e) = (0.0f64, 0usize, 0.0f64, 0.0f64);
+        for (k, lq) in log_q.iter().enumerate() {
+            let e = lq.exp() * draws as f64;
+            if e >= 5.0 {
+                let d = counts[k] as f64 - e;
+                chi2 += d * d / e;
+                dof += 1;
+            } else {
+                pooled_o += counts[k] as f64;
+                pooled_e += e;
+            }
+        }
+        if pooled_e >= 5.0 {
+            let d = pooled_o - pooled_e;
+            chi2 += d * d / pooled_e;
+            dof += 1;
+        }
+        assert!(dof >= 2, "{label}: only {dof} usable cells — the fixture cannot test a distribution");
+        let crit = chi2_critical_p001(dof - 1);
+        println!("{label}: χ² = {chi2:.2} on {} dof (crit {crit:.1}), {draws} draws", dof - 1);
+        assert!(
+            chi2 < crit,
+            "{label}: the sampled path frequencies do not match the analytic proposal density \
+             (χ² {chi2:.2} > {crit:.1} at p = 0.001 on {} dof)",
+            dof - 1
+        );
+    }
+
+    /// ⚠ NOT `#[ignore]`d: at **0.54 s** this is below the 3 s fast-lane budget the tier census
+    /// enforces, so it runs per-PR.  An exhaustive enumeration is cheap precisely because the
+    /// fixtures are small — which is the same reason it is an exact oracle.
+    #[test]
+    fn align_nodes_samples_its_own_analytically_enumerated_density() {
+        run_case("2x2", &[0, 1], &[2, 3], 0.4, 40_000, 20_270_501);
+        run_case("3x3", &[0, 1, 2], &[3, 0, 1], 0.6, 40_000, 20_270_502);
+        run_case("4x4", &[0, 1, 2, 3], &[3, 2, 1, 0], 0.5, 60_000, 20_270_503);
+    }
+}

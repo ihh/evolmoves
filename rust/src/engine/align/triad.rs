@@ -892,19 +892,7 @@ mod sampler_distribution_tests {
     const D: u8 = 3;
     const E: u8 = 4;
 
-    /// The upper-tail critical value of χ²(dof) at p = 0.001, via the Wilson-Hilferty normal
-    /// approximation `χ²_p ≈ dof·(1 − 2/(9·dof) + z_p·√(2/(9·dof)))³` with `z_{0.001} = 3.0902`.
-    ///
-    /// ⛔ **p = 0.001, not 0.05, and the reason is the test estate rather than the statistics.**  This
-    /// cell runs on every `cargo test`, so a 5 % false-alarm rate would make it a flaky gate and the
-    /// first response to a flaky gate is to weaken it.  At p = 0.001 a false alarm is a once-in-a-
-    /// thousand-runs event while a sampler whose probabilities are WRONG (not merely noisy) exceeds
-    /// the bound by orders of magnitude, so the power that matters is untouched.
-    fn chi2_critical_p001(dof: usize) -> f64 {
-        let d = dof as f64;
-        let t = 2.0 / (9.0 * d);
-        d * (1.0 - t + 3.0902 * t.sqrt()).powi(3)
-    }
+    use crate::stat_harness::chi2_critical_p001;
 
     /// Draw `n` midpoint splits and return `(chi2, dof, cells, worst_pointwise_diff, total_theory)`.
     fn gof(phi_ln: &[u8], t_ln: f64, t_lm: f64, seed: u32, n: usize) -> (f64, usize, usize, f64, f64) {

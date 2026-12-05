@@ -203,7 +203,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 50,
+  ported: 51,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
@@ -227,7 +227,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 21,
+  portableAndOwed: 20,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1034,7 +1034,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test — home `rust/tests/stat_align_nodes.rs`, `#[ignore]`d (6 fixtures × 20 000 `align_nodes` calls). Needs ONE new Rust function: an ABSOLUTE-form `log_path_prob` (transition × PSWM emission), which does NOT exist — `rust/src/kernels/hmm.rs` is type aliases only, and `log_path_trans_prob` (rust/src/engine/align/kernels.rs:703) covers transitions alone while the engine\'s align path uses the ODDS tables (`build_smide_emission_tables`). ⛔ It must be written in absolute form rather than routed through the odds tables, or the suite\'s whole point ("a code path completely independent of AlignNodes") evaporates. Everything else is already Rust: `SmideForwardMatrix::new`/`get_log_forward` (rust/src/kernels/smide.rs:55/:241), `log_history_root_pswm` (engine/align/kernels.rs:22), `tkf92` joint transitions, `FullEnvelope`. The enumeration can either be re-derived in Rust or the JSON content-addressed in — and note the fixtures live at repo-root `experiments/oracle/`, NOT under `ts/__tests__/__data__/`, so they survive the attic move.',
     size: 'M',
     blockers: 'nothing — portable today. The only new code is the absolute-form `log_path_prob`; the engine side, the Forward, and the enumeration are all available.',
-    ported: 'no',
+    ported: 'rust/src/engine/align/kernels.rs::align_nodes_samples_its_own_analytically_enumerated_density',
   },
   {
     suite: '_stat_ergodicity.test.ts',

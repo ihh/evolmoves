@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 50 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 57 owed, and 21 of those portable
+TypeScript never committed to.  **W5 is 51 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 56 owed, and 20 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -610,7 +610,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-31 — **50 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
+### W5 burn-down, increments 7-32 — **51 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -925,12 +925,42 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   `#[ignore]`d out of habit — every other W5 cell is — and `the_stat_tier_budget_is_stated_and_non_trivial`
   refused it: at **2.43 s** it is below the 3 s fast-lane budget, so it belongs where it runs
   per-PR.  Moved rather than weakening the guard to fit my own cell.
+- **★★ W5-32 — `_stat_empirical_hr`: `align_nodes` against an EXHAUSTIVE analytic enumeration, and
+  the enumeration is CHECKED COMPLETE.**  For two sequences the alignment set is finite, so the
+  proposal density is ENUMERATED, not estimated: `Q(φ) = exp(logTrans(φ) + logEmit(φ) − logZ)`
+  assembled in ABSOLUTE form (the port of `logPairAlignEmitProb`), which is a different assembly
+  from the sampler's cell-by-cell probspace traceback.  ✔ `Σ Q = 1.000000000000` and the density
+  `log_align_nodes_prob` reports agrees path-by-path to **1.8e-15 / 3.6e-15 / 7.1e-15**.
+- **★ The completeness check is the load-bearing one:** the path count must equal the **Delannoy
+  number** `D(m,n)`, re-derived in-cell by its own recurrence — ✔ **13 / 63 / 321** at 2×2 / 3×3 /
+  4×4.  ⛔ Without it a reference that silently dropped a family of alignments would still sum to
+  ≈1 after normalisation AND would agree with a sampler that dropped the same family — the failure
+  an enumeration oracle is most exposed to.  ✔ Proven to bite: deleting the enumerator's INSERT
+  branch reports *"produced 1 paths, not D(2,2)"*.
+- **✔ Three perturbations, three DISTINCT messages:** a sampler drawing from SQUARED step
+  probabilities while still reporting the true density ⇒ χ² **4.99 → 114.50** against a crit of
+  24.5; dropping the absolute DELETE emission ⇒ `Σ Q = 1.0131 ≠ 1`; dropping the insert branch ⇒
+  the Delannoy mismatch.
+- **⚠ AND A MEASURED NON-ASSERTION found by a perturbation that did NOT bite: insert and delete are
+  THE SAME TABLE.**  `build_smide_emission_tables` returns `(log_sub, log_pi.clone(), log_pi)`, so
+  swapping `log_ins` for `log_del` is an IDENTITY and every assertion stays green — the
+  "relabelling is not a perturbation" trap again.  It is a property of TKF92's emission structure,
+  not a fixture hole, and it is written into the test so a green run is not misread.
+- **⚠ PLAN CORRECTIONS:** the row routes this to `rust/tests/stat_align_nodes.rs`, which cannot
+  work — `align_nodes` / `log_align_nodes_prob` / `log_history_root_pswm` are all `pub(crate)`, and
+  widening them would grow a production surface for a test's convenience.  And the row says the
+  engine's align path uses ODDS tables so an absolute `log_path_prob` must be written from
+  scratch; ✔ `log_sub` is ALREADY absolute (`log π_i + log P_ij`) — what differs, and what supplies
+  the independence, is the PATH ASSEMBLY, not the tables.
+- **★ The χ² threshold helper was PROMOTED to `stat_harness` before a second copy existed** — one
+  copy today, in `triad.rs`; adding mine would have been the hand-maintained-list class, so it
+  moved rather than multiplied.
 - **THE THIRTY:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
   flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
-  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity) · W5-30 (the two Holmes-Rubin block-Gibbs moves, and two tolerances that could not fail) · W5-31 (the composed dated target, and a third).
-- **GATES, every increment:** cargo (804 → **863**: FAST 823 + STAT 40) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity) · W5-30 (the two Holmes-Rubin block-Gibbs moves, and two tolerances that could not fail) · W5-31 (the composed dated target, and a third) · W5-32 (align_nodes vs an exhaustive Delannoy-checked enumeration).
+- **GATES, every increment:** cargo (804 → **864**: FAST 824 + STAT 40) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.
