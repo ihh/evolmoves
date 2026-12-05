@@ -203,7 +203,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 51,
+  ported: 52,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
@@ -227,7 +227,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 20,
+  portableAndOwed: 19,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -273,7 +273,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d `rust/tests/stat_alignsubtree.rs` plus a `visit_ratio_intervals` helper in `rust/src/analysis/trace_diag.rs` — the heavy statistic is ALREADY there: `lugsail_batch_means_variance` at `rust/src/analysis/trace_diag.rs:155`, currently a private `fn` that needs `pub(crate)`. Uses the FINE local `historyKey` lumping, so NOT W5-2.',
     size: 'M',
     blockers: 'nothing (one visibility widening: `lugsail_batch_means_variance` -> `pub(crate)`)',
-    ported: 'no',
+    ported: 'rust/src/analysis/trace_diag.rs::align_subtree_occupancy_matches_the_target_ratios,visit_ratio_intervals',
   },
   {
     suite: '_stat_alignsubtree_envelope_consistency.test.ts',

@@ -8,6 +8,7 @@
 //! downstream only reads set membership / cardinalities, so the integer/string key format is
 //! equivalence-invariant to the TS name-keyed sets.
 
+use crate::numerics::detm::DetMath;
 use rustc_hash::FxHashSet;
 
 /// A per-history structure signature (the `buildStructureSignatures` output, one per window entry):
@@ -152,7 +153,7 @@ fn pooled_within_variance(chains: &[&[f64]], n: usize) -> f64 {
 /// `lugsailBatchMeansVariance` (ts/diagnostics.ts:560-596): τ̂²_L = 2·τ̂²(b₁) − τ̂²(b₂), b₁=⌊√n⌋, b₂=⌊b₁/3⌋.
 /// `grand` summed chain-major ascending; `muHat = grand/(m·n)`; per batch `bs` summed ascending, `ybar=bs/b`,
 /// `ss += (ybar−muHat)²`; `τ̂²(b) = (b/(a·m−1))·ss`.  `lug>0 && finite ? lug : τ̂²(b₁)`.
-fn lugsail_batch_means_variance(chains: &[&[f64]], batch_size: Option<usize>) -> f64 {
+pub(crate) fn lugsail_batch_means_variance(chains: &[&[f64]], batch_size: Option<usize>) -> f64 {
     let m = chains.len();
     if m == 0 {
         return f64::NAN;
@@ -405,4 +406,310 @@ pub fn mixed_adapt_scores(align_esjd: &[f64], topo_esjd: &[f64], prop: &[f64], a
             (a_share * inv_a + t_share * inv_t) * prop[i]
         })
         .collect()
+}
+
+/// One state's log visit-ratio against the reference state, with its own simultaneous interval.
+#[derive(Debug, Clone)]
+pub(crate) struct VisitRatioRow {
+    pub(crate) key: String,
+    pub(crate) visits: usize,
+    pub(crate) log_err: f64,
+    pub(crate) se: f64,
+    pub(crate) ci_lo: f64,
+    pub(crate) ci_hi: f64,
+}
+
+/// ★★ **The stationary VISIT-RATIO check** — port of `ts/__tests__/__test_helpers__/visit-ratio.ts
+/// `visitRatioIntervals`.
+///
+/// A complement to pairwise flux balance, not a duplicate of it: flux balance asks whether
+/// `N(i→j) ≈ N(j→i)` for ADJACENT states, this asks whether the stationary OCCUPANCY ratio
+/// `n_s/n_ref` matches the target ratio `π_s/π_ref` for states that need not be adjacent at all.
+/// A sampler can be locally balanced on every edge it takes and still occupy the space wrongly if
+/// it cannot reach part of it; this is the statistic that notices.
+///
+/// ⛔ **Pilot-select, then estimate on HELD-OUT data.** The 20 states are chosen from the first
+/// tenth of the trajectory and scored on the remaining nine tenths, so the selection cannot bias
+/// the comparison — picking the most-visited states and then testing their visit counts on the
+/// SAME data is a selection effect, not a measurement.
+///
+/// ⚠ **Each ratio carries its OWN autocorrelation.** The interval's SE is the lugsail batch-means
+/// variance of that ratio's delta-method influence function `I_s/p_s − I_ref/p_ref` (which
+/// includes the covariance with the shared reference), NOT one chain-wide autocorrelation time
+/// reused across unrelated ratios.  `z = 3.0233…` is `Φ⁻¹(1 − 0.05/(2·20))`: a Bonferroni
+/// simultaneous level over the 20 pre-declared comparisons, which does not require the ratios to
+/// be independent.
+///
+/// ⚠ These are asymptotic Monte-Carlo uncertainty intervals, as the reference's own header says —
+/// evidence about detailed balance, never a proof of it.
+pub(crate) fn visit_ratio_intervals(
+    trajectory: &[String],
+    log_pi: &std::collections::HashMap<String, f64>,
+) -> Result<Vec<VisitRatioRow>, String> {
+    use std::collections::HashMap;
+    let pilot_n = trajectory.len() / 10;
+    fn count(keys: &[String]) -> HashMap<&str, usize> {
+        let mut out: HashMap<&str, usize> = HashMap::new();
+        for k in keys {
+            *out.entry(k.as_str()).or_insert(0) += 1;
+        }
+        out
+    }
+
+    // ⛔ DETERMINISTIC ORDER, and it is a faithfulness point rather than tidiness: the reference
+    //    sorts by count alone and lets the JS Map's insertion order break ties, which Rust's
+    //    `HashMap` cannot reproduce and must not pretend to.  Ties are broken by the KEY, so the
+    //    selected set is a function of the trajectory and nothing else.
+    //    ([[canonical-enumeration-ledger-reproducibility]].)
+    let pilot = count(&trajectory[..pilot_n]);
+    let mut selected: Vec<(&str, usize)> = pilot.into_iter().filter(|&(_, n)| n >= 30).collect();
+    selected.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    selected.truncate(20);
+
+    let ref_key = match selected.first() {
+        Some(&(k, _)) => k.to_string(),
+        None => return Err("no pilot state reached 30 visits — the chain is too dispersed or too short".into()),
+    };
+    let held_out = &trajectory[pilot_n..];
+    let visits = count(held_out);
+    let n_total = held_out.len() as f64;
+    let ref_n = *visits.get(ref_key.as_str()).unwrap_or(&0);
+    if ref_n < 30 {
+        return Err(format!("the reference state has only {ref_n} held-out visits"));
+    }
+
+    const Z: f64 = 3.023341439739154;
+    let p_ref = ref_n as f64 / n_total;
+    let mut rows = Vec::new();
+    for &(key, _) in selected.iter().skip(1) {
+        let n = *visits.get(key).unwrap_or(&0);
+        if n < 30 {
+            return Err(format!("pilot-selected state has only {n} held-out visits"));
+        }
+        let p = n as f64 / n_total;
+        let influence: Vec<f64> = held_out
+            .iter()
+            .map(|k| {
+                (if k == key { 1.0 / p } else { 0.0 }) - (if k.as_str() == ref_key { 1.0 / p_ref } else { 0.0 })
+            })
+            .collect();
+        let se = (lugsail_batch_means_variance(&[&influence], None) / n_total).sqrt();
+        let (lp, lp_ref) = match (log_pi.get(key), log_pi.get(ref_key.as_str())) {
+            (Some(a), Some(b)) => (*a, *b),
+            _ => return Err(format!("no recorded log-target for state {key}")),
+        };
+        // ⚠ `dln`, not a bare `f64::ln` — this module's header notes that its other arithmetic is
+        //   `+`/`*`/`sqrt` and so needs no seam, but a LOG does: the det-math gate exists so a
+        //   native and a wasm run cannot disagree here, and it caught this on the first clippy run.
+        let log_err = (n as f64 / ref_n as f64).dln() - (lp - lp_ref);
+        if !se.is_finite() || se <= 0.0 || !log_err.is_finite() {
+            return Err("invalid visit-ratio uncertainty estimate".into());
+        }
+        rows.push(VisitRatioRow {
+            key: key.to_string(),
+            visits: n,
+            log_err,
+            se,
+            ci_lo: log_err - Z * se,
+            ci_hi: log_err + Z * se,
+        });
+    }
+    if rows.len() < 2 {
+        return Err(format!("only {} non-reference states — the gate cannot test a ratio", rows.len()));
+    }
+    Ok(rows)
+}
+
+/// ★★ **W5-33 — `_stat_alignsubtree_db_visit_ratio`: AlignSubtree's stationary OCCUPANCY under a
+/// finite envelope, by simultaneous log-ratio intervals.**
+///
+/// The reference suite names this the guard for the fix that made AlignSubtree's split-align pass
+/// the peel-time `φ_ln`.  ⛔ It is NOT a pairwise flux cell and must not be filed as one — see
+/// [`visit_ratio_intervals`] for the difference, and note the fixture is deliberately BIMODAL so
+/// the chain has two basins to apportion mass between.
+///
+/// # ★★ MEASURED: the ENTIRE flux-balance family is BLIND to a mis-specified target
+///
+/// This is the demonstration that the cell is not a duplicate of the 16 flux cells.  Tempering the
+/// `alignSubtree` accept to `π^1.08` leaves the chain **perfectly reversible** — it still satisfies
+/// detailed balance exactly, just with respect to the WRONG distribution — so every pairwise
+/// `N(i→j) ≈ N(j→i)` check still holds.  ✔ MEASURED under exactly that perturbation:
+///
+/// ```text
+///   flux_balance_tests  — 16 passed, 0 failed        (225 s)
+///   this cell           — 2 violations, worst |logErr| 0.527 against a baseline of 0.229
+/// ```
+///
+/// ⇒ a target that is wrong by a POWER is invisible to local balance and visible only to an
+/// occupancy-vs-`π` comparison.  Keep both.
+///
+/// ⚠ **The state key here is FINE, not W5-2's lumping.** `state_key` drops size-1 columns, so two
+/// histories that differ by a singleton insertion lump together while carrying DIFFERENT target
+/// densities — and this gate compares occupancy to `π`, so that lumping would be comparing a
+/// pooled count against one member's density. The key is the full per-branch pair list plus every
+/// node's sequence length, which determines the history exactly.
+#[cfg(test)]
+mod visit_ratio_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use std::collections::HashMap;
+
+    const A: usize = 2;
+
+    /// The reference's `historyKey` — sorted branch pair-lists + per-node sequence lengths.
+    fn history_key(h: &crate::engine::HistoryRecord) -> String {
+        let mut pw: Vec<String> = h
+            .pairwise
+            .iter()
+            .map(|(lo, hi, pairs)| {
+                let ps: Vec<String> = pairs.iter().map(|q| format!("{}-{}", q[0], q[1])).collect();
+                format!("{lo}_{hi}:{}", ps.join(";"))
+            })
+            .collect();
+        pw.sort();
+        let mut lens: Vec<(u32, usize)> = h.seq_len.clone();
+        lens.sort();
+        let lens: Vec<String> = lens.iter().map(|(n, l)| format!("{n}={l}")).collect();
+        format!("PW={}||LENS={}", pw.join("|"), lens.join(","))
+    }
+
+    /// `((A,B)P,C)R` on a binary alphabet, started at the canonical (highest-π) alignment.
+    fn data() -> HistoryData {
+        // A = 0101, B = 01--, C = 01--  ⇒ B and C carry 2 residues, A carries 4.
+        let full: Vec<[usize; 2]> = vec![[0, 0], [1, 1]];
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 4], [3, 4]],
+            branch_length: vec![(0, 3, 0.25), (1, 3, 0.55), (2, 4, 0.80), (3, 4, 0.12)],
+            seq_len: vec![(0, 4), (1, 2), (2, 2), (3, 4), (4, 4)],
+            seqs: vec![(0, vec![0, 1, 0, 1]), (1, vec![0, 1]), (2, vec![0, 1])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: (0..4).map(|i| [i, i]).collect() },
+                PairwiseData { lo: 1, hi: 3, pairs: full.clone() },
+                PairwiseData { lo: 2, hi: 4, pairs: full },
+                PairwiseData { lo: 3, hi: 4, pairs: (0..4).map(|i| [i, i]).collect() },
+            ],
+        }
+    }
+
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn align_subtree_occupancy_matches_the_target_ratios() {
+        // ⚠ The reference's OWN parameters, read off the committed oracle fixture
+        //   `experiments/oracle/fixtures/cases/marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json`
+        //   — λ 0.08, μ 0.11, r 0.37, and the tree `((A:0.25,B:0.55)P:0.12,C:0.8)R`.  ⛔ Inventing
+        //   my own first made the chain MUCH more dispersed (172 distinct states, only 13 states
+        //   clearing the pilot threshold), because a flatter posterior spreads the occupancy: the
+        //   gate then measures the fixture rather than the sampler.
+        let (lambda, mu, r_frag) = (0.08f64, 0.11f64, 0.37f64);
+        let mut q = vec![0.0f64; A * A];
+        for i in 0..A {
+            for j in 0..A {
+                // ⛔ Off-diagonal `1/k`, matching the reference's `Q.setRate(i, j, 1/k)` +
+                //   `setNegativeDiagonal()`.  My first version used 1.0, a clock TWICE as fast,
+                //   which is most of why that chain was dispersed.
+                q[i * A + j] = if i == j { -(1.0 / A as f64) } else { 1.0 / A as f64 };
+            }
+        }
+        let pi = vec![0.5f64; A];
+
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = lambda;
+        c.mu = mu;
+        c.r = r_frag;
+        c.seed = 20_270_601;
+        c.n = 200_000;
+        c.thinning = 1;
+        c.burn_in = 2_000;
+        c.scale_bound = 0.1;
+        c.max_internal_seq_len_ratio = 2.0;
+        // ⚠ A FINITE envelope (50) on purpose — the reference runs this gate banded, so the cell is
+        //   also asking whether the band restricts the support SYMMETRICALLY.
+        c.band_width = 50.0;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.w_align_subtree = 1.0;
+        c.record_trace = true;
+
+        let out = run_mcmc_native(&data(), &q, &pi, c);
+        assert!(!out.sampled_histories.is_empty(), "the chain recorded no histories");
+
+        // The trajectory of FINE keys, with each distinct state's target density memoised.
+        let table = crate::engine::ObsTable::default();
+        let mut log_pi: HashMap<String, f64> = HashMap::new();
+        let mut traj: Vec<String> = Vec::with_capacity(out.sampled_histories.len());
+        for rec in &out.sampled_histories {
+            let k = history_key(rec);
+            if !log_pi.contains_key(&k) {
+                let h = crate::engine::History::from_data(&rec_to_data(rec));
+                let v = crate::engine::engine_likelihood(
+                    &h,
+                    &crate::engine::SubFactor::Folded {
+                        q: &q,
+                        pi: &pi,
+                        mix: crate::engine::MixtureCfg::trivial(),
+                    },
+                    &crate::engine::IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 },
+                    &table,
+                    None,
+                );
+                log_pi.insert(k.clone(), v);
+            }
+            traj.push(k);
+        }
+
+        let distinct = log_pi.len();
+        // ⛔ NON-VACUITY: the gate needs MORE than the 20 states it selects, or "the top 20 match"
+        //    is a statement about essentially the whole visited space and the bimodality the
+        //    fixture exists for was never explored.
+        assert!(
+            distinct > 20,
+            "the chain visited only {distinct} distinct states — it did not explore the fixture"
+        );
+
+        let rows = visit_ratio_intervals(&traj, &log_pi).expect("visit-ratio gate could not run");
+        let violations: Vec<&VisitRatioRow> =
+            rows.iter().filter(|r| r.ci_lo > 0.0 || r.ci_hi < 0.0).collect();
+        let worst = rows.iter().map(|r| r.log_err.abs()).fold(0.0f64, f64::max);
+        println!(
+            "visit-ratio: {} rows over {distinct} distinct states, worst |logErr| = {worst:.4}, {} violation(s)",
+            rows.len(), violations.len()
+        );
+        for v in &violations {
+            println!(
+                "  VIOLATION visits={} logErr={:.4} CI=[{:.4}, {:.4}] key={}",
+                v.visits, v.log_err, v.ci_lo, v.ci_hi, &v.key[..v.key.len().min(70)]
+            );
+        }
+        assert_eq!(rows.len(), 19, "the gate must score 19 non-reference states");
+        assert!(
+            violations.is_empty(),
+            "{} state(s) have a visit ratio whose simultaneous CI excludes 0 — the sampled \
+             occupancy does not match the target",
+            violations.len()
+        );
+    }
+
+    /// `HistoryRecord` → `HistoryData`.  ⚠ They are the same content in two shapes — the record
+    /// carries `pairwise` as a tuple, `HistoryData` as a named struct — so the conversion is
+    /// written out rather than assumed.
+    fn rec_to_data(r: &crate::engine::HistoryRecord) -> HistoryData {
+        HistoryData {
+            edges: r.edges.clone(),
+            branch_length: r.branch_length.clone(),
+            seq_len: r.seq_len.clone(),
+            seqs: r.seqs.clone(),
+            pairwise: r
+                .pairwise
+                .iter()
+                .map(|(lo, hi, pairs)| PairwiseData { lo: *lo, hi: *hi, pairs: pairs.clone() })
+                .collect(),
+        }
+    }
 }

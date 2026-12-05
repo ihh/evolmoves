@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 51 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 56 owed, and 20 of those portable
+TypeScript never committed to.  **W5 is 52 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 55 owed, and 19 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -610,7 +610,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-32 — **51 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
+### W5 burn-down, increments 7-33 — **52 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -955,12 +955,35 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
 - **★ The χ² threshold helper was PROMOTED to `stat_harness` before a second copy existed** — one
   copy today, in `triad.rs`; adding mine would have been the hand-maintained-list class, so it
   moved rather than multiplied.
+- **★★★ W5-33 — `_stat_alignsubtree_db_visit_ratio`, and the MEASUREMENT that the whole
+  flux-balance family is BLIND to a mis-specified target.**  This is a stationary OCCUPANCY check,
+  not a pairwise one: `n_s/n_ref` against `π_s/π_ref` for 20 pilot-selected states, scored on
+  HELD-OUT data, each ratio carrying its OWN lugsail batch-means variance and a Bonferroni
+  simultaneous `z = 3.0233`.  ✔ 19 rows over 318 distinct states, worst `|logErr| = 0.2285`, **0
+  violations**.
+- **⛔⛔ THE DECISIVE MEASUREMENT: tempering the `alignSubtree` accept to `π^1.08` leaves the chain
+  PERFECTLY REVERSIBLE — detailed-balanced with respect to the WRONG law — so ✔ ALL SIXTEEN flux
+  cells still PASS (225 s, 0 failures), while this cell reports 2 violations at worst `|logErr|
+  0.527`.**  ⇒ a target wrong by a POWER is invisible to local balance and visible only to an
+  occupancy-vs-`π` comparison.  Keep both; they are not redundant, and now that is measured rather
+  than argued.
+- **⚠ The key must be FINE, not W5-2's lumping** — `state_key` drops size-1 columns, so two
+  histories differing by a singleton insertion lump together while carrying DIFFERENT densities,
+  and this gate compares a count to a density.
+- **⚠ And the FIXTURE had to be the reference's own**, read off the committed oracle JSON
+  (`experiments/oracle/fixtures/cases/marginal_3leaf_lam008_…`, which lives outside `ts/` and so
+  survives the attic move): λ 0.08 / μ 0.11 / r 0.37 and `((A:0.25,B:0.55)P:0.12,C:0.8)R`.  ⛔ My
+  invented parameters — and a Q with off-diagonal 1.0 instead of `1/k`, a clock TWICE as fast —
+  made the chain far more dispersed (318 → 172 distinct states, only **13** of the required 20
+  pilot states clearing the threshold), so the gate would have been measuring the fixture.
+- **★ Two guards fired on their own:** the det-math clippy seam caught a bare `f64::ln` in the new
+  helper (it is production-visible, not test-only), and the tier census took the 10.3 s module.
 - **THE THIRTY:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
   flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
-  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity) · W5-30 (the two Holmes-Rubin block-Gibbs moves, and two tolerances that could not fail) · W5-31 (the composed dated target, and a third) · W5-32 (align_nodes vs an exhaustive Delannoy-checked enumeration).
-- **GATES, every increment:** cargo (804 → **864**: FAST 824 + STAT 40) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity) · W5-30 (the two Holmes-Rubin block-Gibbs moves, and two tolerances that could not fail) · W5-31 (the composed dated target, and a third) · W5-32 (align_nodes vs an exhaustive Delannoy-checked enumeration) · W5-33 (the visit-ratio occupancy gate, and the proof that flux balance cannot see a tempered target).
+- **GATES, every increment:** cargo (804 → **865**: FAST 824 + STAT 41) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.
