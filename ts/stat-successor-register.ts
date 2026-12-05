@@ -172,7 +172,7 @@ export const STAT_STATED_COUNTS = {
   /// their only blocker.  A blocker nobody re-measures is how available work stays invisible: the
   /// "portable today" figure had been understating the ready queue by a third since that increment
   /// landed.  ⇒ re-derive this from the rows after ANY workstream completes, never inherit it.
-  portableToday: 73,
+  portableToday: 72,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1291,7 +1291,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'A 4000-point midpoint-rule quadrature of p(ℓ) ∝ exp(logIndel+logSub − ℓ_RA − ℓ_RB) over ℓ∈[1e-3,12], with the integrand supplied by makeTKFLogLikelihoodComponents (ts/mcmc.ts); asserts empirical mean within 4% and variance within 10% of the grid moments, on a 2-leaf tree with the sibling branch + alignment frozen',
     successor: 'A cargo test (new rust/tests/stat_slice.rs, or an #[ignore]d lane) driving slice_branch_move and recomputing the quadrature in-test from make_peeled_log_sub(...).evaluate(ℓ) + indel_factor.log_indel(hT) + engine/target.rs:12 log_bl_prior — every integrand piece is already Rust-side',
     size: 'S',
-    blockers: 'nothing, with one porting detail: Rust slice_branch_move picks the branch itself by a canonical-sorted uniform draw (moves.rs:1375-1381) and has NO `target` override, where the TS test passes the branch explicitly. On the 2-branch fixture ~half the draws hit the other branch, so the port must either record only the iterations that picked the target or add a test-only targeted entry point — silently keeping the random pick halves the effective sample and changes what the tolerance means',
+    blockers:
+      'a 3+-taxon REFERENCE.  ⛔ MEASURED 2026-12-04 (debt row E-8): the suite\'s own 2-leaf framing cannot be ported, because a two-sequence alignment CRASHES `mcmc` on BOTH tiers with the identical `BranchSliding returned null` invariant message (3-taxon exits 0 on both), and the same fixture HANGS in-process — one iteration did not finish in ~20 minutes.  A 3-taxon tree has three branches, so the joint is 3-D and the 2-D `grid_reference_2d` helper does not reach it.  ⚠ W5-2 is SHIPPED and is NOT the blocker.',
     ported: 'no',
   },
   {

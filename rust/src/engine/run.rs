@@ -1345,6 +1345,14 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                                 }
                             }
                         }
+                        // W5-26 — per-sample BRANCH LENGTHS, named `bl.{lo}_{hi}`.  ⚠ Only under
+                        // `record_sampled`, and the schema is fixed from the first sample, so a
+                        // chain whose TOPOLOGY moves would see its branch set change underneath the
+                        // names: a cell reading these must hold the topology fixed, which is the
+                        // only regime where a per-branch series means anything anyway.
+                        for (lo, hi, v) in s.branch_lengths_sorted() {
+                            push(&format!("bl.{lo}_{hi}"), v, &mut row);
+                        }
                         sampled_scalar_params.push(row);
                     }
                     // W5-14 — the per-column CLASS ASSIGNMENTS of whichever per-column owner is

@@ -381,3 +381,34 @@ profiles.
 
 ⚠ The TypeScript suite does not surface this either; it is visible only because the port's gate
 asserts a non-vacuity floor on accepted moves.
+
+### E-8 — a TWO-SEQUENCE alignment crashes `mcmc` on BOTH tiers (2026-12-04, found by W5-26)
+
+**MEASURED, identically on both tiers**, with default move weights on a 2-taxon DNA Stockholm:
+
+```
+native:  thread 'main' panicked at src/engine/state.rs:2858:
+         BranchSliding returned null (kernel/state invariant violation)   [exit 101]
+reference: Error: [runMCMC iter 10 move branchSlide]
+         BranchSliding returned null (kernel/state invariant violation).  [exit 1]
+```
+
+✔ CONTROL: a **3-taxon** input exits 0 on both tiers, as does 4-taxon.  So the degeneracy is
+specific to two sequences — where the unrooted tree has a single edge and no topology to sample.
+
+★ **The port is FAITHFUL here** — same message, same move, same condition — so this is a shared
+pre-existing limitation, not a port regression.  Recorded because it is nonetheless user-facing: a
+two-sequence alignment is a perfectly ordinary input, and both tiers answer it with an INTERNAL
+INVARIANT message rather than refusing by name.  Under this repo's own rule — *an exit code cannot
+say WHICH guard fired, so pin a refusal on its message* — the right behaviour is a named refusal (or
+support), not a panic.
+
+**Why it is not fixed here.**  Deciding between "refuse two sequences by name" and "make branchSlide
+total on a single-edge tree" is a behaviour change on BOTH tiers and needs an owner call; and the
+refusal wording would have to be mirrored, which is a cross-tier edit rather than a port question.
+
+⚠ It also COST this burn-down an increment: W5-26 (`_stat_slice_branch`) was built on a 2-leaf
+fixture, following the TypeScript suite's own framing, and could never run.  In-process the same
+fixture HANGS rather than panicking — a single iteration did not complete in ~20 minutes — which is
+a second, separate manifestation that is NOT diagnosed here.  ⇒ a 3+-taxon port of that suite needs
+a 3-D reference rather than the 2-D helper, so the row stays unported with this note attached.
