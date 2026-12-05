@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 45,
+  ported: 46,
   /** …and the ones whose `blockers` field says `nothing`. */
   /// ⚠ 53 → 77 on 2026-12-03 — +26, and NOT because any work was done here.
   /// W5-2 (the flux-state LUMPING) SHIPPED in Phase B increment 10, and 26 rows still named it as
@@ -363,8 +363,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'the EXACT 2-outcome DP partition posterior `P(same) = E[f0·f1] / (E[f0·f1] + α·E[f0]·E[f1])` — closed form in the CRP factor (for two items P(same):P(diff) = 1:α, the Ewens factor cancels), with the three G_0 base-measure integrals estimated by a 120k-draw Monte-Carlo average over π ~ Dir(1,1,1,1) of `exp(ColumnLogProb(col | buildF81PoissonQ(π)))`. Assertions: the reference is interior (0.05 < P(same) < 0.95) and |sampler − reference| < 0.035.',
     successor: 'in-crate #[ignore]d lane: `cat_reassign_sweep` rust/src/engine/submodels/cat.rs:506, `cat_log_sub_h` :54, `cat_log_prior` :305, `crp_log_density` :39, the F81/Poisson generator `build_cat_class_q(pi, None, normalize)` :19 (`rho: None ⇒ F81/Poisson`, config.rs:1189), `CatResident` carries `aux_classes`/`profile_kappa`/`a_pi` (config.rs:1197-1199), profileSlide is term-op code 80; `sample_dirichlet` for the G_0 draws is block_gibbs.rs:85.',
     size: 'M',
-    blockers: 'nothing. One semantic note: the TS suite hand-rolls the accept with the substitution OVERRIDE only (`override(history, {}, extra)` + `term.logProb`), whereas the Rust arms accept against the engine\'s full `cur_ll`; on this FIXED-alignment FIXED-tree fixture the extra `log_indel` term is constant and cancels, so the Rust chain targets the same conditional. The deterministic reassign→profile CYCLE is not expressible (see notes).',
-    ported: 'no',
+    blockers: 'nothing. One semantic note: the TS suite hand-rolls the accept with the substitution OVERRIDE only (`override(history, {}, extra)` + `term.logProb`), whereas the Rust arms accept against the engine\'s full `cur_ll`; on this FIXED-alignment FIXED-tree fixture the extra `log_indel` term is constant and cancels, so the Rust chain targets the same conditional. The deterministic reassign→profile CYCLE is not expressible (see notes). ★ PORTED with a STRONGER reference: the three G_0 integrals are taken by a converged midpoint-cell simplex quadrature rather than the TS suite\'s 120k-draw Monte-Carlo average, so the reference carries NO sampling error of its own and the port keeps the reference\'s 0.035 tolerance rather than loosening it. The cell asserts its own quadrature convergence (a coarser mesh must agree to 0.005) and pools THREE chains, because one chain\'s P(same) carries error of the same order as the tolerance.',
+    ported: 'rust/src/engine/submodels/cat.rs::the_dp_sampler_reproduces_the_closed_form_partition_posterior',
   },
   {
     suite: '_stat_cluster_moves.test.ts',
@@ -1292,7 +1292,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test (new rust/tests/stat_slice.rs, or an #[ignore]d lane) driving slice_branch_move and recomputing the quadrature in-test from make_peeled_log_sub(...).evaluate(ℓ) + indel_factor.log_indel(hT) + engine/target.rs:12 log_bl_prior — every integrand piece is already Rust-side',
     size: 'S',
     blockers:
-      'a 3+-taxon REFERENCE.  ⛔ MEASURED 2026-12-04 (debt row E-8): the suite\'s own 2-leaf framing cannot be ported, because a two-sequence alignment CRASHES `mcmc` on BOTH tiers with the identical `BranchSliding returned null` invariant message (3-taxon exits 0 on both), and the same fixture HANGS in-process — one iteration did not finish in ~20 minutes.  A 3-taxon tree has three branches, so the joint is 3-D and the 2-D `grid_reference_2d` helper does not reach it.  ⚠ W5-2 is SHIPPED and is NOT the blocker.',
+      'a 3+-taxon REFERENCE.  ⛔ MEASURED 2026-12-04 (debt row E-8, GitHub #71): the suite\'s own 2-leaf framing cannot be ported, because a two-sequence alignment CRASHES `mcmc` on BOTH tiers with the identical `BranchSliding returned null` invariant message (3-taxon exits 0 on both), and the same fixture HANGS in-process — one iteration did not finish in ~20 minutes.  A 3-taxon tree has three branches, so the joint is 3-D and the 2-D `grid_reference_2d` helper does not reach it.  ⚠ W5-2 is SHIPPED and is NOT the blocker.',
     ported: 'no',
   },
   {

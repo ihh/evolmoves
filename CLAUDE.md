@@ -143,7 +143,7 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 13 of 114.**
+TypeScript never committed to.  **W5 is 46 of 114.**
 
 ★★ **AND THE W12 BURN-DOWN IS RUNNING — 139 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-110"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
@@ -606,7 +606,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-25 — **45 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
+### W5 burn-down, increments 7-27 — **46 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -777,8 +777,10 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
 - **★★ W5-25 — the DATA-INFORMED CAT profile move, `_stat_db_cat_informed_profile`: the DB-critical
   cell of the CAT family**, because the move proposes a class equilibrium FROM THE DATA and its
   correctness rests entirely on the REVERSE-E-STEP FIREWALL.  Reference = a deterministic simplex
-  LATTICE quadrature (18 424 points, no Monte Carlo at all): chain `[0.4582, 0.0728, 0.3967,
-  0.0723]` vs lattice `[0.4535, 0.0745, 0.3975, 0.0745]`, π[0] marginal TV 0.034.
+  LATTICE quadrature (20 825 points, no Monte Carlo at all): chain `[0.4582, 0.0728, 0.3967,
+  0.0723]` vs lattice `[0.4560, 0.0722, 0.3997, 0.0722]`, π[0] marginal TV **0.0159**.
+  ⚠ Those reference figures are the CORRECTED ones — W5-27 found this lattice was first-order and
+  fixed it; the numbers first recorded here were `[0.4535, 0.0745, 0.3975, 0.0745]` / TV 0.034.
   ⛔⛔ **A MEASURED MIXING DEFECT, now debt row E-7: the move CANNOT FIND THE MODE from a cold
   start.**  From a uniform profile the E-step occupancy is CORRECT (`[26.6, 2.2, 23.0, 2.2]` — it
   plainly sees the data), yet all **150 000** proposals have logHR median **−15.6** and **ZERO**
@@ -789,13 +791,51 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   ⛔ **And a REFERENCE artifact worth copying:** binning a LATTICE into bins whose width is not a
   multiple of the lattice spacing produces a SAWTOOTH the continuous chain cannot match — at G = 48
   with 10 bins the means agreed to 0.0065 while the binned TV read **0.0539** against a 0.05 bound.
-  G = 50 (5 lattice rows per bin) gives 0.0341.  ⇒ align the mesh to the histogram.
+  ⇒ align the mesh to the histogram.  ⚠ The quantity that must divide is the rule's DENOMINATOR, and
+  W5-27 corrected that too: under the midpoint rule it is `G + A/2`, so the cell now runs `G = 48`
+  (denominator 50) and its own `assert_eq!((G + A/2) % BINS, 0)` fired on its own when the lattice
+  changed — which is exactly what that guard exists for.
+- **★★ W5-27 — `_stat_cat_db`, the CAT DP sampler against a CLOSED-FORM partition posterior; and
+  the increment is really about the REFERENCE.**  With two columns the Ewens prefactor cancels, so
+  `P(same) = E[f₀f₁] / (E[f₀f₁] + α·E[f₀]·E[f₁])` and the three base-measure integrals are taken by
+  the same deterministic simplex lattice as W5-25 — ⛔ **not by Monte Carlo as the reference suite
+  does**, since `Dir(1,…,1)` IS the uniform measure, so the reference carries NO sampling error and
+  the port keeps the reference's 0.035 tolerance rather than loosening it.
+- **⛔⛔ THE FINDING: THAT LATTICE WAS FIRST-ORDER, and only a convergence check could see it.**  My
+  first cell read chain 0.1565 vs reference 0.1762 — a gap I nearly accepted as "passing, margin
+  noted".  ✔ MEASURED instead: the interior lattice (`i_k ≥ 1`, points `i_k/G`) gives `0.200354 /
+  0.193811 / 0.189470 / 0.186225 / 0.184067 / 0.182451` at `G = 28/40/56/80/112/160` — successive
+  gaps falling like `1/G` with no sign of settling.  MECHANISM: dropping every point with a zero
+  component omits a boundary shell of measure `O(1/G)`, and a CONSERVED column's likelihood is
+  LARGEST exactly there.  ⇒ each cell contributes its centroid `(i_k + ½)/(G + A/2)`, every `i_k ≥ 0`
+  admissible: second-order, converging to **0.17872**, which ✔ MATCHES the Richardson limit of the
+  first-order ladder (≈0.1787) — two different rules agreeing on one integral.  **The gap was the
+  REFERENCE, not the sampler**: pooled chain 0.1755 vs 0.1791, inside the seed spread.
+- **★ AND IT PROPAGATED BACKWARDS: W5-25's committed lattice had the same defect.**  ✔ MEASURED on
+  its own fixture — interior `G = 50` gives `[0.45353, 0.07449, 0.39749, 0.07449]` against the
+  converged `[0.45526, 0.07285, 0.39904, 0.07285]`, a bias of ~0.0017 per component.  An order of
+  magnitude inside its 0.02 tolerance, so it never failed; fixed anyway, because **a reference whose
+  error is first-order and unmeasured cannot be relied on by the next cell that copies it** — which
+  is precisely what W5-27 did.  ✔ Its π[0] TV improved 0.0341 → **0.0159**, i.e. a good share of
+  what looked like sampler error was reference bias.
+- **⚠ THREE SEEDS, not one, and the reason is stated rather than inherited:** a single chain's
+  P(same) carries Monte-Carlo error of the same order as the tolerance (per-seed `0.1811 / 0.1713 /
+  0.1741`, spread 0.0098), so a one-seed cell would be flaky in one direction and uninformative in
+  the other.  The assertion is on the POOLED mean; the per-seed values are PRINTED so the next
+  reader can see the spread instead of re-measuring it.
+- **⚠ Two mistakes of mine the gates caught, both worth recording.**  (1) The new module shipped
+  WITHOUT `#[cfg(test)]`, so it compiled into the production lib — caught by the **det-math seam
+  clippy gate** flagging its bare `f64::exp`, a lint that exists for native⇔wasm bit-identity and
+  incidentally proved the module was in the wrong build.  (2) Re-authoring the cell by `str.index`
+  surgery landed in the WRONG module (the pattern occurs twice in this file) and destroyed ~90 lines
+  of a COMMITTED cell; `git checkout` recovered it because it was committed.  ⇒ append, or use an
+  anchored edit — never index into a file by a string that may repeat.
 - **THE THIRTY:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
   flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
-  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile).
-- **GATES, every increment:** cargo (804 → **857**: FAST 820 + STAT 37) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed).
+- **GATES, every increment:** cargo (804 → **858**: FAST 820 + STAT 38) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.

@@ -382,7 +382,7 @@ profiles.
 ⚠ The TypeScript suite does not surface this either; it is visible only because the port's gate
 asserts a non-vacuity floor on accepted moves.
 
-### E-8 — a TWO-SEQUENCE alignment crashes `mcmc` on BOTH tiers (2026-12-04, found by W5-26)
+### E-8 — a TWO-SEQUENCE alignment crashes `mcmc` on BOTH tiers (2026-12-04, found by W5-26) — **GitHub #71**
 
 **MEASURED, identically on both tiers**, with default move weights on a 2-taxon DNA Stockholm:
 

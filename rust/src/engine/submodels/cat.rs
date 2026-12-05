@@ -1146,8 +1146,14 @@ mod informed_profile_recovery_tests {
     /// reference histogram that the continuous chain cannot reproduce.  ✔ MEASURED: the per-
     /// component means agreed to 0.0065 (tolerance 0.02) while the binned TV read **0.0539** against
     /// a 0.05 bound — a failure produced by the reference's discretisation, not by the sampler.
-    /// ⇒ G = 50 puts exactly 5 lattice rows in each of the 10 bins.
-    const G: usize = 50;
+    /// ⇒ the mesh must put a WHOLE number of lattice rows in each bin.
+    ///
+    /// ⛔⛔ **The quantity that must divide is `G + A/2`, NOT `G`** — and that is a correction made
+    /// when W5-27 measured this lattice's accuracy.  The rule below is the MIDPOINT-CELL rule, whose
+    /// points are `(i_k + ½)/(G + A/2)`, so the effective denominator is `G + 2` here.  ⇒ `G = 48`
+    /// gives a denominator of 50 and exactly 5 rows per bin, which is the property `G = 50` used to
+    /// supply under the old interior lattice.
+    const G: usize = 48;
     const BINS: usize = 10;
 
     /// 4 taxa × 10 DNA columns, strongly SKEWED toward A and G so the posterior profile is far from
@@ -1193,22 +1199,35 @@ mod informed_profile_recovery_tests {
         lp + crate::kernels::block_gibbs::log_dirichlet_density(pi, &vec![A_PI; A])
     }
 
-    /// The uniform simplex lattice `{(i,j,k,l)/G : i+j+k+l = G, all > 0}`, with its posterior
-    /// weights normalised.  ⚠ The boundary (any component 0) is EXCLUDED: `Dir` is finite there only
-    /// for `a_π ≥ 1` and the F81 generator is degenerate, so including it would mix a different
-    /// model into the reference.
+    /// The MIDPOINT-CELL simplex lattice — each cell `{i_k ≥ 0, Σ i_k = G}` contributes its
+    /// centroid `(i_k + ½)/(G + A/2)` — with its posterior weights normalised.
+    ///
+    /// ⛔⛔ **This was an INTERIOR lattice (`i_k ≥ 1`, points `i_k/G`) until W5-27 measured its
+    /// accuracy, and the interior rule is FIRST-ORDER.**  Dropping every point with a zero
+    /// component omits a boundary shell of measure `O(1/G)`, and this fixture's posterior sits
+    /// NEAR that boundary (two of the four components are small), so the omission biases the
+    /// answer.  ✔ MEASURED on this very fixture: interior `G = 50` gives per-component means
+    /// `[0.45353, 0.07449, 0.39749, 0.07449]` against the converged `[0.45526, 0.07285, 0.39904,
+    /// 0.07285]` — a bias of `~0.0017` per component.  That is an order of magnitude inside this
+    /// cell's `0.02` tolerance, so it never showed up as a failure; it is fixed because a reference
+    /// whose error is first-order and unmeasured cannot be relied on by the NEXT cell that copies
+    /// it.  ⇒ the midpoint rule covers the whole simplex, keeps every point strictly interior (so
+    /// the degenerate-generator concern that motivated the exclusion still cannot arise), and is
+    /// second-order.
     fn lattice() -> (Vec<[f64; A]>, Vec<f64>) {
         let mut pts: Vec<[f64; A]> = Vec::new();
         let mut lw: Vec<f64> = Vec::new();
-        let g = G as f64;
-        for i in 1..G {
-            for j in 1..(G - i) {
-                for k in 1..(G - i - j) {
+        let g = G as f64 + A as f64 * 0.5;
+        for i in 0..=G {
+            for j in 0..=(G - i) {
+                for k in 0..=(G - i - j) {
                     let l = G - i - j - k;
-                    if l == 0 {
-                        continue;
-                    }
-                    let p = [i as f64 / g, j as f64 / g, k as f64 / g, l as f64 / g];
+                    let p = [
+                        (i as f64 + 0.5) / g,
+                        (j as f64 + 0.5) / g,
+                        (k as f64 + 0.5) / g,
+                        (l as f64 + 0.5) / g,
+                    ];
                     lw.push(log_post(&p));
                     pts.push(p);
                 }
@@ -1327,7 +1346,14 @@ mod informed_profile_recovery_tests {
 
         // A 10-bin marginal on π[0], so the cell checks the SHAPE and not only the mean.
         let bins = BINS;
-        assert_eq!(G % bins, 0, "the lattice must align to the bins — see the note on G");
+        // ⛔ The quantity that must divide is the midpoint rule's DENOMINATOR `G + A/2`, not `G` —
+        //    see the note on `G`.  ✔ This guard fired on its own when the lattice moved from the
+        //    interior rule to the midpoint rule, which is exactly what it exists for.
+        assert_eq!(
+            (G + A / 2) % bins,
+            0,
+            "the lattice must align to the bins — see the note on G"
+        );
         let mut href = vec![0.0f64; bins];
         for (p, &wt) in pts.iter().zip(&w) {
             href[((p[0] * bins as f64) as usize).min(bins - 1)] += wt;
@@ -1339,5 +1365,265 @@ mod informed_profile_recovery_tests {
         let tv: f64 = 0.5 * href.iter().zip(&hch).map(|(a, b)| (a - b).abs()).sum::<f64>();
         println!("CAT informed profile: π[0] marginal TV {tv:.4}");
         assert!(tv < 0.05, "π[0] marginal TV {tv:.4} ≥ 0.05 — the mean can agree while the shape does not");
+    }
+}
+
+/// ★★ **W5-27 — `_stat_cat_db`: the CAT DP sampler against a CLOSED-FORM partition posterior.**
+///
+/// With exactly TWO columns the Ewens prefactor cancels between the two partitions, so the CRP
+/// contributes only its `1 : α` ratio and the posterior is a closed form in three integrals against
+/// the base measure `G₀ = Dir(a_π·1)`:
+///
+/// ```text
+///   P(same) = E[f₀f₁] / ( E[f₀f₁] + α·E[f₀]·E[f₁] )
+/// ```
+///
+/// ⛔ The three integrals are taken by the SAME deterministic simplex lattice as W5-25, **not by
+/// Monte Carlo as the reference suite does**: `Dir(1,…,1)` IS the uniform measure on the simplex,
+/// so a lattice average is the integral and the reference carries NO sampling noise of its own.  A
+/// Monte-Carlo reference would put error on both sides of the comparison and the cell could not
+/// attribute a gap.
+///
+/// ⚠ The lattice's own DISCRETISATION error is the remaining candidate explanation for a gap, and
+/// it is ruled out IN THE CELL by re-deriving at a coarser mesh rather than asserted in prose.
+#[cfg(test)]
+mod dp_partition_recovery_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+
+    const A: usize = 4;
+    const A_PI: f64 = 1.0;
+    /// Lattice resolution for the three base-measure integrals.
+    const G: usize = 40;
+    /// ⚠ α is a CONSTANT of the cell, not a sampled quantity: the closed form above CONDITIONS on
+    /// it, so the chain must hold it fixed (`w_alpha = 0`) or it would be compared against the
+    /// wrong reference.
+    const ALPHA_Z: f64 = 2.0;
+
+    /// 3 taxa × 2 deliberately DISSIMILAR DNA columns on a star tree.
+    ///
+    /// ⛔ The dissimilarity is what makes the cell informative: column 0 is CONSERVED (all A) and
+    /// column 1 is fully DIVERGENT (C/G/T), so the two prefer different equilibrium profiles and
+    /// the data pushes P(same) well below the prior's.  With two similar columns the posterior
+    /// would sit at the CRP prior and the cell would test nothing but the Ewens ratio.
+    const ROWS: [[u32; 2]; 3] = [[0, 1], [0, 2], [0, 3]];
+    const EDGES: [[u32; 2]; 3] = [[0, 3], [1, 3], [2, 3]];
+    const BL: [(u32, u32, f64); 3] = [(0, 3, 0.35), (1, 3, 0.35), (2, 3, 0.35)];
+
+    fn data() -> HistoryData {
+        let m: Vec<[usize; 2]> = vec![[0, 0], [1, 1]];
+        HistoryData {
+            edges: EDGES.iter().map(|e| *e).collect(),
+            branch_length: BL.to_vec(),
+            seq_len: (0..4).map(|k| (k, 2)).collect(),
+            seqs: (0..3).map(|i| (i as u32, ROWS[i as usize].to_vec())).collect(),
+            pairwise: (0..3)
+                .map(|i| PairwiseData { lo: i as u32, hi: 3, pairs: m.clone() })
+                .collect(),
+        }
+    }
+
+    /// The same fixture restricted to ONE column, so a per-column likelihood is an ordinary peel.
+    fn one_col(col: usize) -> HistoryData {
+        let m: Vec<[usize; 2]> = vec![[0, 0]];
+        HistoryData {
+            edges: EDGES.iter().map(|e| *e).collect(),
+            branch_length: BL.to_vec(),
+            seq_len: (0..4).map(|k| (k, 1)).collect(),
+            seqs: (0..3).map(|i| (i as u32, vec![ROWS[i as usize][col]])).collect(),
+            pairwise: (0..3)
+                .map(|i| PairwiseData { lo: i as u32, hi: 3, pairs: m.clone() })
+                .collect(),
+        }
+    }
+
+    /// `(log f₀(π), log f₁(π))` — each column's likelihood under the F81 generator built from `π`
+    /// by the SAME builder the move uses, so the reference cannot drift from the model.
+    fn per_column_lik(pi: &[f64]) -> (f64, f64) {
+        let q = build_cat_class_q(pi, None, true);
+        let table = crate::engine::ObsTable::default();
+        let mut out = [0.0f64; 2];
+        for (i, slot) in out.iter_mut().enumerate() {
+            let d = one_col(i);
+            let hh = crate::engine::History::from_data(&d);
+            *slot = crate::engine::log_sub_history_mix(
+                &hh, &q, pi, crate::engine::MixtureCfg::trivial(), &table,
+            );
+        }
+        (out[0], out[1])
+    }
+
+    /// `(E[f₀f₁], E[f₀], E[f₁])` by uniform simplex lattice.
+    ///
+    /// ⚠ The mesh is a PARAMETER rather than `G` inline, because the lattice's discretisation error
+    /// is a candidate explanation for any gap against the chain and the only way to rule it out is
+    /// to re-derive at a different mesh.
+    ///
+    /// ⛔⛔ **MIDPOINT CELLS, not the interior lattice — and the difference is FIRST vs SECOND
+    /// ORDER.**  W5-25's lattice drops every point with a zero component, which omits a boundary
+    /// shell of measure `O(1/G)`.  That is harmless there (its integrand carries a `Dir` weight
+    /// that vanishes on the boundary) and NOT harmless here: column 0 is CONSERVED, so `f₀` is
+    /// LARGEST exactly where the dropped shell is, and the omission biases the integral.  ✔
+    /// MEASURED on the interior lattice — `0.200354 / 0.193811 / 0.189470 / 0.186225 / 0.184067 /
+    /// 0.182451` at `G = 28/40/56/80/112/160`, i.e. successive gaps falling like `1/G` with no sign
+    /// of settling; Richardson-extrapolating that first-order sequence gives ≈ `0.1787`.
+    /// ⇒ each lattice CELL contributes its centroid `(i_k + ½)/(G + A/2)` and every `i_k ≥ 0` is
+    /// admissible, so the whole simplex is covered, the points stay strictly interior, and the rule
+    /// is second-order.
+    fn integrals_at(gn: usize) -> (f64, f64, f64) {
+        let g = gn as f64 + A as f64 * 0.5;
+        let (mut both, mut e0, mut e1, mut n) = (0.0f64, 0.0f64, 0.0f64, 0usize);
+        for i in 0..=gn {
+            for j in 0..=(gn - i) {
+                for k in 0..=(gn - i - j) {
+                    let l = gn - i - j - k;
+                    let p = [
+                        (i as f64 + 0.5) / g,
+                        (j as f64 + 0.5) / g,
+                        (k as f64 + 0.5) / g,
+                        (l as f64 + 0.5) / g,
+                    ];
+                    let (l0, l1) = per_column_lik(&p);
+                    both += (l0 + l1).exp();
+                    e0 += l0.exp();
+                    e1 += l1.exp();
+                    n += 1;
+                }
+            }
+        }
+        assert!(n > 0, "the lattice is empty");
+        let n = n as f64;
+        (both / n, e0 / n, e1 / n)
+    }
+
+    fn reference_p_same(gn: usize) -> (f64, f64, f64, f64) {
+        let (both, e0, e1) = integrals_at(gn);
+        (both / (both + ALPHA_Z * e0 * e1), both, e0, e1)
+    }
+
+    /// One chain at `seed`, returning its empirical `P(same partition)`.
+    ///
+    /// ⚠ The SEED is a parameter because a single chain's estimate carries Monte-Carlo error of the
+    /// same order as the tolerance; the cell sweeps three rather than resting on one draw.
+    fn chain_p_same(seed: u32) -> f64 {
+        let base_eqm = vec![0.25; A];
+        let mut q = vec![0.0f64; A * A];
+        for i in 0..A {
+            for j in 0..A {
+                q[i * A + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = seed;
+        c.n = 120_000;
+        c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.record_trace = true;
+        c.thinning = 12;
+        c.cat = Some(crate::engine::CatWire {
+            z_map: Vec::new(),
+            profiles: vec![base_eqm.clone()],
+            alpha_z: ALPHA_Z,
+            rho: Vec::new(),
+            base_eqm,
+            a_pi: A_PI,
+            alpha_shape: 2.0,
+            alpha_rate: 2.0,
+            a_rho: 1.0,
+            normalize: true,
+            leaf_names: Vec::new(),
+            aux_classes: 3,
+            subsample: 1.0,
+            profile_kappa: 60.0,
+            rho_kappa: 100.0,
+            slice_width: 1.0,
+            w_reassign: 1.0,
+            // ⛔ α HELD FIXED — see `ALPHA_Z`.
+            w_alpha: 0.0,
+            w_profile: 1.0,
+            w_rho: 0.0,
+            w_profile_informed: 0.0,
+            profile_informed_conc: None,
+        });
+        let out = run_mcmc_native(&data(), &q, &vec![0.25; A], c);
+
+        let rows: Vec<&Vec<u32>> =
+            out.sampled_site_classes.iter().filter(|r| r.len() == 2).collect();
+        assert!(
+            rows.len() * 10 >= out.sampled_site_classes.len() * 9 && !rows.is_empty(),
+            "only {} of {} traced rows carried both columns",
+            rows.len(),
+            out.sampled_site_classes.len()
+        );
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        assert!(accepted > 2_000, "only {accepted} accepted moves — the DP sampler is not moving");
+        // ⚠ CLASS EQUALITY, never the id: the DP's class ids are not drawn from a fixed set and are
+        //   reused as classes die, so only "are these two columns together" is meaningful.
+        let same = rows.iter().filter(|r| r[0] == r[1]).count() as f64 / rows.len() as f64;
+        // ⛔ NON-VACUITY on the TRACE: a chain that never separated the columns reports 1.0 by
+        //    construction and agrees with nothing.
+        assert!(
+            same > 0.01 && same < 0.99,
+            "the chain reports P(same) = {same:.4} at seed {seed} — it never visited both partitions"
+        );
+        same
+    }
+
+
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_dp_sampler_reproduces_the_closed_form_partition_posterior() {
+        let (p_same, both, e0, e1) = reference_p_same(G);
+        println!("CAT DP: E[f0f1]={both:.6e} E[f0]={e0:.6e} E[f1]={e1:.6e} → P(same)={p_same:.4}");
+        // ⛔ INTERIOR: at P(same) near 0 or 1 the comparison is satisfied by any sampler that finds
+        //    the obvious answer, and the CRP factor — the part this cell exists to check — stops
+        //    mattering.
+        assert!(
+            (0.05..0.95).contains(&p_same),
+            "the reference P(same) = {p_same:.4} is not interior; the fixture or α cannot test the \
+             CRP factor"
+        );
+
+        // ⚠ LATTICE CONVERGENCE, asserted rather than assumed.
+        let (coarse, ..) = reference_p_same(28);
+        println!("CAT DP: lattice G=28 → {coarse:.4}, G={G} → {p_same:.4}");
+        assert!(
+            (coarse - p_same).abs() < 0.005,
+            "the lattice reference moved {:.4} between G=28 and G={G} — it has not converged, so a \
+             chain-vs-reference gap could not be attributed",
+            (coarse - p_same).abs()
+        );
+
+        // ⛔ THREE SEEDS, not one.  The assertion is on the POOLED mean; the per-seed values are
+        //    printed so a future reader can see the spread rather than re-measure it.
+        let est: Vec<f64> = [20_270_150u32, 7, 99].iter().map(|&s| chain_p_same(s)).collect();
+        let same = est.iter().sum::<f64>() / est.len() as f64;
+        let spread = est.iter().cloned().fold(f64::MIN, f64::max)
+            - est.iter().cloned().fold(f64::MAX, f64::min);
+        println!(
+            "CAT DP: pooled P(same)={same:.4} vs closed form {p_same:.4} (per-seed {est:?}, spread {spread:.4})"
+        );
+        // ⚠ 0.035 is the REFERENCE SUITE's own tolerance, kept rather than loosened: its reference
+        //   is a 120k-draw Monte-Carlo average of the three integrals and so carries error on BOTH
+        //   sides of the comparison, whereas this one is a converged quadrature with none.  A port
+        //   whose reference is strictly better has no business being the looser cell.
+        assert!(
+            (same - p_same).abs() < 0.035,
+            "pooled chain P(same) {same:.4} vs closed form {p_same:.4} — the DP sampler is not \
+             reproducing the exact partition posterior"
+        );
     }
 }

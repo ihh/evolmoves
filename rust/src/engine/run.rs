@@ -1366,7 +1366,12 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                             .site_omega
                             .as_ref()
                             .map(|r| &r.z_map)
-                            .or_else(|| s.site_nu.as_ref().map(|r| &r.z_map));
+                            .or_else(|| s.site_nu.as_ref().map(|r| &r.z_map))
+                            // W5-27 — CAT's own per-column class map.  ⚠ Unlike the fixed-grid
+                            // owners above, CAT's class COUNT grows and shrinks with the DP, so the
+                            // ids here are not drawn from a fixed set; a consumer must compare
+                            // class EQUALITY between columns rather than read an id as a label.
+                            .or_else(|| s.cat.as_ref().map(|r| &r.z_map));
                         if let Some(zm) = zm {
                             let mut ks: Vec<(&String, usize)> = zm.iter().map(|(k, &v)| (k, v)).collect();
                             ks.sort_by(|a, b| a.0.cmp(b.0));
