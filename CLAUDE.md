@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 47 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 60 owed, and 24 of those portable
+TypeScript never committed to.  **W5 is 49 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 58 owed, and 22 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -610,7 +610,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-29 — **47 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
+### W5 burn-down, increments 7-30 — **49 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -868,12 +868,45 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   `topo_key` to a constant fails the key test FIRST with its own message, and replacing the topology
   movers with a branch-length move reports *"reached only 1 of 3"* — the two failures want different
   fixes, so the cell reports them apart.
+- **★★ W5-30 — the two Holmes-Rubin block-Gibbs moves, and a lesson about where a two-samplers-
+  agree cell runs out of power.**  Both moves are DATA-INFORMED (they propose from an E-step over
+  the current history), so correctness rests entirely on the REVERSE-E-STEP FIREWALL.  The
+  reference is a SECOND MH chain with a completely different proposal — a blind multiplicative log
+  random walk with no E-step anywhere in it.  ⛔ A quadrature is the wrong instrument here and this
+  repo had already measured why (`_stat_cluster_moves`: a uniform Riemann grid mis-integrates a
+  ridge, giving resolution-unstable means while two MCMC samplers agree to ~0.01).
+- **⛔⛔ THE TOLERANCES ARE MEASURED ON BOTH SIDES, NOT COPIED — and copying would have shipped a
+  cell that CANNOT FAIL.**  The reference's bound is 0.02 for both.  ✔ MEASURED: dropping each
+  move's Hastings ENTIRELY moves exch `0.0099 → 0.0244` and freq `0.0018 → 0.0084` — so at 0.02 the
+  FREQUENCY cell would have passed a completely broken move.  ⇒ bounds of **0.015** (exch) and
+  **0.006** (freq), each sitting between a three-seed baseline (`0.0099/0.0096/0.0052` and
+  `0.0010/0.0035/0.0027`) and the broken value.  ✔ Both now fail under that perturbation.
+- **⚠⚠ AND A DECLARED NON-ASSERTION, because the perturbation that did NOT bite is the interesting
+  one.**  Substituting the FORWARD stats for the reverse ones — deleting the firewall's actual
+  correction while keeping a Hastings term — is **NOT** caught: exch reads `0.0071` against a
+  baseline of `0.0099`, i.e. *better* than the unperturbed chain.  The reason is the fixture, not
+  the gate: moving ONE exchangeability over 24 columns barely moves the E-step sufficient
+  statistics, so `stats' ≈ stats` and the correction is itself near zero.  ⛔ The obvious fix fails
+  too — ✔ quadrupling every branch length degrades the BASELINE faster than it sharpens the signal
+  (baseline `0.0202`, perturbed `0.0143`; the comparison INVERTS).  ⇒ these cells gate the PRESENCE
+  of a Hastings term and the gross correctness of the conditional; the firewall's fine structure is
+  unasserted, and closing it needs a different fixture, not a tuning of this one.
+- **⚠ The fixture is hand-written, not simulated, and its COMPOSITION is load-bearing.**  The
+  reference generates its data with a 60-step forward-EULER expm, so its committed numbers are not
+  reproducible from an exact eigensolve; the verdict is *two samplers agree*, a property of the
+  target rather than of which target.  ✔ My first fixture had an even base composition, which drove
+  the π posterior to near-uniform — the non-degeneracy floor caught it at a spread of 0.031 against
+  a 0.03 bound, passing but only just.  Re-generated skewed (`[0.125, 0.302, 0.344, 0.229]`).
+- **⚠ A new trace channel:** `gtr.exch{i}` / `gtr.freq{a}` — the only sampled substitution scalars
+  with no channel at all, so a recovery gate could read their FINAL value and never their
+  distribution.  Traced UN-NORMALISED, as the move samples them.  ✔ Every consumer of the scalar
+  schema looks names up rather than using positions, so the addition is safe.
 - **THE THIRTY:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
   flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
-  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity).
-- **GATES, every increment:** cargo (804 → **860**: FAST 822 + STAT 38) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity) · W5-30 (the two Holmes-Rubin block-Gibbs moves, and two tolerances that could not fail).
+- **GATES, every increment:** cargo (804 → **862**: FAST 822 + STAT 40) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.

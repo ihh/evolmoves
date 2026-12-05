@@ -781,3 +781,354 @@ mod gtr_fold_arity_tests {
         assert!((rate - 1.0).abs() < 1e-12, "the expected rate with a dead state is {rate}");
     }
 }
+
+/// ★★ **W5-30 — `_stat_hr_blockgibbs_db` + `_stat_hr_freqblock_db`: the two Holmes-Rubin
+/// block-Gibbs moves against INDEPENDENT random-walk chains on the same target.**
+///
+/// # Why a second sampler rather than a grid
+///
+/// Both moves are DATA-INFORMED — they propose from an E-step over the current history — so their
+/// correctness rests entirely on the REVERSE-E-STEP FIREWALL, not on the proposal being good.  A
+/// quadrature reference is available in principle but useless in practice here: the target is a
+/// 6-dimensional (exchangeabilities) or 4-dimensional (frequencies) density whose mass sits on a
+/// ridge, and this repo has already MEASURED that a uniform Riemann grid mis-integrates exactly
+/// that shape (`_stat_cluster_moves`' header: resolution-unstable means, while two independent
+/// MCMC samplers agree to ~0.01).  ⇒ the reference is a SECOND MH chain with a completely
+/// different proposal — a plain multiplicative log random walk, no E-step anywhere in it.  If the
+/// firewall were wrong, the informed chain would sit somewhere the blind one does not.
+///
+/// # ⚠ Two things stated rather than inherited from the reference suite
+///
+/// **(1) The FIXTURE is hand-written, not simulated.**  The reference generates its 4-taxon data
+/// with a 60-step forward-EULER matrix exponential, so reproducing its committed numbers would
+/// mean reproducing the Euler loop — and using Rust's exact eigensolve instead changes the DATA and
+/// hence the posterior.  The verdict here is *two samplers agree*, which is a property of the
+/// target and not of which target, so the fixture is written down directly and the committed
+/// numbers are this cell's own.
+///
+/// **(2) The comparison is on the NORMALISED exchangeability vector.**  The move samples the raw
+/// scale and the Gamma prior lives there, but the overall scale of `exch` is confounded with branch
+/// length, so the raw means of two chains need not agree even when both are correct.  Dirichlet-
+/// normalising removes exactly that nuisance direction — which is what the reference compares too.
+///
+/// # ⛔⛔ WHAT THESE CELLS MEASURABLY DO *NOT* DETECT
+///
+/// Both bounds are set from MEASURED perturbations rather than copied, and the measurement also
+/// says where the power runs out.  ✔ Dropping each move's Hastings ENTIRELY is caught — exch
+/// `0.0099 → 0.0244`, freq `0.0018 → 0.0084`, against bounds of 0.015 and 0.006.
+///
+/// ⚠ But substituting the FORWARD stats for the reverse ones — i.e. deleting the firewall's actual
+/// correction while keeping a Hastings term — is **NOT** caught: exch reads `0.0071` against a
+/// baseline of `0.0099`, which is *better* than the unperturbed chain.  The reason is a property
+/// of the fixture, not of the gate: moving ONE exchangeability over 24 columns barely moves the
+/// E-step sufficient statistics, so `stats'` ≈ `stats` and the correction those cells would have
+/// to see is itself near zero.
+///
+/// ⛔ And the obvious fix does not work — ✔ MEASURED: quadrupling every branch length (so a
+/// generator change bites harder on the expected dwell times) degrades the BASELINE faster than it
+/// sharpens the signal (baseline exch `0.0202`, perturbed `0.0143` — the comparison inverts).  So
+/// the honest statement is that these cells gate the PRESENCE of a Hastings term and the gross
+/// correctness of the conditional, and that the firewall's fine structure is unasserted here.
+/// Closing that needs a fixture on which one exchangeability materially moves the E-step, which is
+/// a different cell, not a tuning of this one.
+#[cfg(test)]
+mod hr_block_gibbs_db_tests {
+    use crate::engine::{
+        run_mcmc_native, GtrModelWire, HistoryData, NativeRunConfig, PairwiseData,
+    };
+    use crate::numerics::rng::MersenneTwister;
+
+    const A: usize = 4;
+    const NPAIR: usize = 6;
+    const ITERS: usize = 60_000;
+
+    /// 4 taxa × 24 DNA columns on a fixed binary tree.
+    ///
+    /// ⛔ The columns are deliberately NOT uniform across the alphabet: a flat column set makes
+    /// every exchangeability equally supported, the posterior collapses onto the prior, and two
+    /// samplers would agree for a reason that has nothing to do with either move.
+    fn data() -> HistoryData {
+        // ⚠ The base COMPOSITION is skewed (measured `[0.125, 0.302, 0.344, 0.229]`) to match
+        //   `TRUE_FREQ`, and that is load-bearing for the FREQUENCY cell: an even composition
+        //   drives the π posterior to near-uniform, where two samplers agree for a reason that has
+        //   nothing to do with either move.  ✔ My first fixture was even, and the non-degeneracy
+        //   floor caught it at a spread of 0.031 against a 0.03 bound — passing, but only just.
+        //   Column variability is kept healthy (5 constant, 11 two-state, 7 three-state, 1
+        //   four-state) so the EXCHANGEABILITIES still have signal.
+        let cols: [[u32; 24]; 4] = [
+            [2, 2, 0, 2, 2, 2, 3, 2, 1, 2, 1, 2, 3, 3, 2, 3, 3, 1, 3, 2, 3, 1, 2, 2],
+            [2, 2, 0, 0, 1, 2, 3, 2, 3, 1, 0, 2, 3, 1, 2, 3, 1, 1, 2, 1, 0, 1, 2, 2],
+            [2, 2, 3, 2, 1, 2, 1, 2, 3, 0, 2, 1, 1, 2, 0, 3, 3, 1, 3, 1, 1, 1, 0, 2],
+            [2, 1, 0, 1, 1, 3, 0, 2, 3, 3, 2, 1, 3, 1, 0, 1, 3, 1, 0, 1, 1, 1, 3, 2],
+        ];
+        let m: Vec<[usize; 2]> = (0..24).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![
+                (0, 4, 0.20), (1, 4, 0.25), (2, 5, 0.18), (3, 5, 0.30), (4, 6, 0.15), (5, 6, 0.22),
+            ],
+            seq_len: (0..7).map(|k| (k, 24)).collect(),
+            seqs: (0..4).map(|i| (i as u32, cols[i as usize].to_vec())).collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: m.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: m },
+            ],
+        }
+    }
+
+    const TRUE_EXCH: [f64; NPAIR] = [1.0, 2.0, 0.8, 0.9, 2.2, 1.1];
+    const TRUE_FREQ: [f64; A] = [0.15, 0.30, 0.35, 0.20];
+    /// Gamma(1,1) on each raw exchangeability, Dirichlet(1) on the frequencies — the reference's.
+    const A_RHO: f64 = 1.0;
+    const B_RHO: f64 = 1.0;
+    const A_PI: f64 = 1.0;
+
+    /// `log P(data | exch, freq) + log prior` — the target BOTH chains score.
+    fn log_target(exch: &[f64], freq: &[f64]) -> f64 {
+        if exch.iter().any(|&x| !(x > 0.0)) || freq.iter().any(|&x| !(x > 0.0)) {
+            return f64::NEG_INFINITY;
+        }
+        // ⛔ `normalize: false` — the raw scale is the sampled one, and normalising inside the
+        //    target would make the Gamma prior act on a quantity the move does not move.
+        let q = super::build_gtr_q(exch, freq, false);
+        let d = data();
+        let h = crate::engine::History::from_data(&d);
+        let ll = crate::engine::log_sub_history_mix(
+            &h,
+            &q,
+            freq,
+            crate::engine::MixtureCfg::trivial(),
+            &crate::engine::ObsTable::default(),
+        );
+        let lp: f64 = exch.iter().map(|&x| super::log_gamma_pdf(x, A_RHO, B_RHO)).sum::<f64>()
+            + super::log_dirichlet_density(freq, &vec![A_PI; A]);
+        ll + lp
+    }
+
+    /// `standard_normal` takes a `FnMut() -> f64`, so the RNG is adapted here rather than at each
+    /// call site — borrowing it inside the closure for the duration of one draw only.
+    fn normal(rng: &mut MersenneTwister) -> f64 {
+        crate::engine::standard_normal(&mut || rng.random())
+    }
+
+    /// Dirichlet-normalise, so the confounded overall scale drops out.
+    fn normalised(v: &[f64]) -> Vec<f64> {
+        let s: f64 = v.iter().sum();
+        v.iter().map(|x| x / s).collect()
+    }
+
+    fn base_cfg(seed: u32) -> NativeRunConfig {
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.01;
+        c.mu = 0.011;
+        c.r = 0.5;
+        c.seed = seed;
+        c.n = ITERS;
+        c.thinning = 6;
+        c.scale_bound = 0.1;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.record_trace = true;
+        c
+    }
+
+    /// Mean of the named traced scalars over the production chain.
+    fn production_mean(cfg: NativeRunConfig, prefix: &str, n: usize) -> (Vec<f64>, usize) {
+        let d = data();
+        let q = super::build_gtr_q(&TRUE_EXCH, &TRUE_FREQ, false);
+        let out = run_mcmc_native(&d, &q, &TRUE_FREQ.to_vec(), cfg);
+        let idx: Vec<usize> = (0..n)
+            .map(|i| {
+                let name = format!("{prefix}{i}");
+                out.scalar_param_names
+                    .iter()
+                    .position(|s| *s == name)
+                    .unwrap_or_else(|| panic!("the trace has no `{name}` — the W5-30 channel is missing"))
+            })
+            .collect();
+        let rows = &out.sampled_scalar_params;
+        assert!(!rows.is_empty(), "the chain traced no scalar rows");
+        let mut mean = vec![0.0f64; n];
+        for r in rows {
+            for (k, &i) in idx.iter().enumerate() {
+                mean[k] += r[i];
+            }
+        }
+        for m in mean.iter_mut() {
+            *m /= rows.len() as f64;
+        }
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        (mean, accepted)
+    }
+
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_exch_block_gibbs_and_a_blind_random_walk_agree() {
+        let mut cfg = base_cfg(20_270_301);
+        cfg.gtr = Some(GtrModelWire {
+            exch: TRUE_EXCH.to_vec(),
+            freq: TRUE_FREQ.to_vec(),
+            normalize: false,
+            w_freq: 0.0,
+            freq_k: 2,
+            freq_s: 2.0,
+            a_pi: A_PI,
+            // ⚠ `exch_k = 1` ISOLATES the per-component conditional and its Hastings ratio, which
+            //   is the whole point of the reference suite's `blockSize: 1`.
+            w_exch: 1.0,
+            exch_k: 1,
+            a_rho: A_RHO,
+            b_rho: B_RHO,
+        });
+        let (prod_raw, accepted) = production_mean(cfg, "gtr.exch", NPAIR);
+        assert!(accepted > 500, "only {accepted} accepts — the block-Gibbs move is not moving");
+        let prod = normalised(&prod_raw);
+
+        // ── The INDEPENDENT reference: a blind multiplicative log random walk, no E-step. ──
+        let mut rng = MersenneTwister::new(987_654);
+        let mut x = TRUE_EXCH.to_vec();
+        let mut cur = log_target(&x, &TRUE_FREQ);
+        let mut sum = vec![0.0f64; NPAIR];
+        let (mut kept, mut rw_acc) = (0usize, 0usize);
+        for it in 0..100_000usize {
+            let i = (rng.random() * NPAIR as f64) as usize % NPAIR;
+            let z = normal(&mut rng);
+            let s = 0.4 * z;
+            let mut y = x.clone();
+            y[i] = x[i] * s.exp();
+            let new = log_target(&y, &TRUE_FREQ);
+            // Hastings for a multiplicative walk: `ln(x') − ln(x)` = `s`.
+            if rng.random().ln() < (new - cur) + s {
+                x = y;
+                cur = new;
+                rw_acc += 1;
+            }
+            if it >= 20_000 && it % 6 == 0 {
+                let nx = normalised(&x);
+                for k in 0..NPAIR {
+                    sum[k] += nx[k];
+                }
+                kept += 1;
+            }
+        }
+        assert!(kept > 0, "the reference chain kept no draws");
+        assert!(
+            rw_acc > 5_000,
+            "the reference random walk accepted only {rw_acc} of 100000 — it is not exploring, so \
+             agreement with it would prove nothing"
+        );
+        let rw: Vec<f64> = sum.iter().map(|s| s / kept as f64).collect();
+
+        let worst = (0..NPAIR).map(|k| (prod[k] - rw[k]).abs()).fold(0.0f64, f64::max);
+        println!("HR exch: informed {prod:?}\n         blind    {rw:?}\n         worst {worst:.4} ({accepted} / {rw_acc} accepts)");
+        // ⛔ NON-DEGENERACY: if the posterior had collapsed onto the uniform 1/6 the comparison
+        //    would be satisfied by any sampler that ignored the data.
+        let spread = rw.iter().map(|x| (x - 1.0 / NPAIR as f64).abs()).fold(0.0f64, f64::max);
+        assert!(
+            spread > 0.03,
+            "the reference posterior is nearly UNIFORM ({rw:?}) — the fixture carries no signal, \
+             so two samplers agreeing says nothing about either"
+        );
+        // ⛔ 0.015, not the reference's 0.02, and the number is MEASURED on both sides rather than
+        //    inherited: baseline across three seeds reads 0.0099 / 0.0096 / 0.0052, and DROPPING
+        //    the move's Hastings entirely reads 0.0244.  A 0.02 bound would have passed that break.
+        assert!(
+            worst < 0.015,
+            "the informed block-Gibbs and the blind random walk disagree by {worst:.4} on the \
+             normalised exchangeabilities — the reverse-E-step firewall is not holding"
+        );
+    }
+
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_freq_block_gibbs_and_a_blind_simplex_walk_agree() {
+        let mut cfg = base_cfg(20_270_302);
+        cfg.gtr = Some(GtrModelWire {
+            exch: TRUE_EXCH.to_vec(),
+            freq: TRUE_FREQ.to_vec(),
+            normalize: false,
+            w_freq: 1.0,
+            // ⚠ `freq_k = 2` exercises the SUB-SIMPLEX path (K < A): the within-block proportions
+            //   are resampled while the block total and its complement are preserved.  At K = A it
+            //   would be an ordinary full-simplex draw and the sub-simplex algebra — the part with
+            //   a Jacobian to get wrong — would never run.
+            freq_k: 2,
+            freq_s: 2.0,
+            a_pi: A_PI,
+            w_exch: 0.0,
+            exch_k: 1,
+            a_rho: A_RHO,
+            b_rho: B_RHO,
+        });
+        let (prod, accepted) = production_mean(cfg, "gtr.freq", A);
+        assert!(accepted > 500, "only {accepted} accepts — the freq block-Gibbs move is not moving");
+
+        // ── The INDEPENDENT reference: a blind single-component simplex log walk. ──
+        let mut rng = MersenneTwister::new(123_456);
+        let mut x = TRUE_FREQ.to_vec();
+        let mut cur = log_target(&TRUE_EXCH, &x);
+        let mut sum = vec![0.0f64; A];
+        let (mut kept, mut rw_acc) = (0usize, 0usize);
+        for it in 0..100_000usize {
+            let i = (rng.random() * A as f64) as usize % A;
+            let z = normal(&mut rng);
+            let s = 0.3 * z;
+            let xi = x[i] * s.exp();
+            if xi >= 1.0 {
+                continue; // self-reject: the complement would be non-positive
+            }
+            let scale = (1.0 - xi) / (1.0 - x[i]);
+            let mut y: Vec<f64> = x.iter().map(|v| v * scale).collect();
+            y[i] = xi;
+            let new = log_target(&TRUE_EXCH, &y);
+            // Hastings for this move: `s + (A−2)(ln(1−x_i') − ln(1−x_i))`.
+            let hr = s + (A as f64 - 2.0) * ((1.0 - xi).ln() - (1.0 - x[i]).ln());
+            if rng.random().ln() < (new - cur) + hr {
+                x = y;
+                cur = new;
+                rw_acc += 1;
+            }
+            if it >= 20_000 && it % 6 == 0 {
+                for k in 0..A {
+                    sum[k] += x[k];
+                }
+                kept += 1;
+            }
+        }
+        assert!(kept > 0, "the reference chain kept no draws");
+        assert!(
+            rw_acc > 5_000,
+            "the reference simplex walk accepted only {rw_acc} of 100000 — it is not exploring"
+        );
+        let rw: Vec<f64> = sum.iter().map(|s| s / kept as f64).collect();
+
+        let worst = (0..A).map(|k| (prod[k] - rw[k]).abs()).fold(0.0f64, f64::max);
+        println!("HR freq: informed {prod:?}\n         blind    {rw:?}\n         worst {worst:.4} ({accepted} / {rw_acc} accepts)");
+        let spread = rw.iter().map(|x| (x - 0.25).abs()).fold(0.0f64, f64::max);
+        assert!(
+            spread > 0.03,
+            "the reference posterior π is nearly UNIFORM ({rw:?}) — the fixture carries no signal"
+        );
+        // ⛔ 0.006, not the reference's 0.02.  Baseline across three seeds reads 0.0010 / 0.0035 /
+        //    0.0027; dropping the Hastings reads 0.0084.  At 0.02 this cell could not tell the two
+        //    apart at all — it would have been a cell that cannot fail.
+        assert!(
+            worst < 0.006,
+            "the informed freq block-Gibbs and the blind simplex walk disagree by {worst:.4} — the \
+             reverse-E-step firewall is not holding"
+        );
+    }
+}

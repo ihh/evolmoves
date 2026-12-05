@@ -1291,6 +1291,23 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                             push("raser.nu", r.nu, &mut row);
                             push("raser.gammaAlpha", r.alpha, &mut row);
                         }
+                        // W5-30 — the BASE GTR generator's own parameters.  ⚠ These are the only
+                        // sampled substitution scalars that were absent from this schema: the
+                        // OWNER blocks below carry every per-column owner's vector, but the plain
+                        // `--gtr` exchangeabilities and frequencies — the subjects of the two
+                        // Holmes-Rubin block-Gibbs moves — had no channel at all, so a recovery
+                        // gate could only read their FINAL value and never their distribution.
+                        // ⚠ Exchangeabilities are traced UN-NORMALISED, as the move samples them:
+                        // the Gamma prior is on the raw scale and normalising here would hide a
+                        // move that drifted the overall scale.
+                        if let Some(g) = s.gtr.as_ref() {
+                            for (i, e) in g.exch.iter().enumerate() {
+                                push(&format!("gtr.exch{i}"), *e, &mut row);
+                            }
+                            for (a, f) in g.freq.iter().enumerate() {
+                                push(&format!("gtr.freq{a}"), *f, &mut row);
+                            }
+                        }
                         if let Some(m2) = s.mode2.as_ref() {
                             push("tree.ne", m2.ne, &mut row);
                         }

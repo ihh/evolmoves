@@ -203,7 +203,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 47,
+  ported: 49,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
@@ -227,7 +227,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 24,
+  portableAndOwed: 22,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1113,7 +1113,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An in-lib `#[cfg(test)]` module driving axis 14 against a hand-written Rust log-RW reference chain. The reference\'s TARGET is already Rust (`kernels/holmes_rubin.rs:69 holmes_rubin_estep` + `block_gibbs::build_gtr_q:292` + `log_gamma_pdf:112`); only the reference PROPOSAL must be written, and it is ~5 lines. `#[ignore]`d heavy lane (18k + 30k iters, each one a full E-step).',
     size: 'S',
     blockers: 'nothing. ⚠ One porting trap in the FIXTURE, not the reference: the 4-taxon DNA data are generated inline by a 60-step forward-EULER matrix exponential (`expmRow`, line 29), not by `exp(Qt)`. Reproducing it exactly means reproducing the Euler loop; using Rust\'s exact eigensolve instead changes the DATA and hence the posterior — harmless for a two-samplers-agree verdict, but it means the committed numbers will not reproduce.',
-    ported: 'no',
+    ported: 'rust/src/kernels/block_gibbs.rs::the_exch_block_gibbs_and_a_blind_random_walk_agree',
   },
   {
     suite: '_stat_hr_freqblock_db.test.ts',
@@ -1124,7 +1124,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An in-lib `#[cfg(test)]` module driving axis 15 against a hand-written Rust simplex log-RW reference chain (~8 lines). ★ THE SIBLING DIFFERENCE, and it is why this row is not a copy of _stat_hr_blockgibbs_db\'s: this suite\'s target LL goes through `holmesRubinEStepAuto` (ts/wasm/holmes-rubin-wasm.ts:62), i.e. it ALREADY executes the RUST `holmes_rubin_estep` over wasm, whereas its sibling calls the pure-TS `holmesRubinEStep` directly. So the target half of this row is effectively `rust-already` today and only the reference proposal is TS. `#[ignore]`d heavy lane (18k + 30k iters).',
     size: 'S',
     blockers: 'nothing. Same inline forward-Euler fixture-generation trap as its sibling (`expmRow`, line 30).',
-    ported: 'no',
+    ported: 'rust/src/kernels/block_gibbs.rs::the_freq_block_gibbs_and_a_blind_simplex_walk_agree',
   },
   {
     suite: '_stat_indel_ordering_joint_db.test.ts',
