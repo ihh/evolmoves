@@ -165,7 +165,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 43,
+  ported: 44,
   /** …and the ones whose `blockers` field says `nothing`. */
   /// ⚠ 53 → 77 on 2026-12-03 — +26, and NOT because any work was done here.
   /// W5-2 (the flux-state LUMPING) SHIPPED in Phase B increment 10, and 26 rows still named it as
@@ -1022,7 +1022,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An in-lib `#[cfg(test)]` cargo module (NOT rust/tests/ — see blockers) driving axes 67/68 through `run_move` against a Rust-built grid+bilinear interpolant, ingredients already Rust-side: `branch_omega_log_sub_h` (or `build_gy94_rate_matrix` + the per-class masked peel) and `kernels::block_gibbs::log_gamma_pdf:112`. `#[ignore]`d heavy lane (40k iters, ~22 A=61 eigendecompositions).',
     size: 'M',
     blockers: 'nothing — but a MECHANICAL constraint: `run_move`, `branch_omega_log_sub_h` and `BranchOmegaResident::log_sub` are all `pub(crate)`, so the successor must be an in-lib `#[cfg(test)]` module; a `rust/tests/*.rs` integration test cannot reach them. The splice trick must also be re-expressed against `PeelSpec`/`build_felsenstein_params_spec` rather than a mutable `branchMatrixLogExponentials` map.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/submodels/site_classes.rs::the_branch_omega_slides_sample_their_own_posterior',
   },
   {
     suite: '_stat_goldman_yang_omega_db.test.ts',

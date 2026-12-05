@@ -606,7 +606,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-23 — **43 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
+### W5 burn-down, increments 7-24 — **44 of 114**: the recovery harness, the FLUX-BALANCE harness, and a stale blocker hiding 26 rows (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -758,12 +758,28 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   halving the RK4 grid moved the pair from **1699 s to 1709 s** — unchanged.  Every chain proposal
   re-integrates the coupled E-system over the whole tree, so the CHAIN LENGTH is the only lever;
   240 k → 60 k gave **441 s**.  ⇒ the STAT lane is now 35 tests / **488 s**.
-- **THE TWENTY-EIGHT:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
+- **★ W5-24 — the PAML two-ratio BRANCH model, `_stat_goldman_yang_branch_omega_db`.**  Route (b)
+  again: a 2-D quadrature of the EXACT posterior against the production arm.
+  ⛔⛔ **MY FIRST FIXTURE FAILED ITS OWN DISCRIMINATOR** — both classes recovered ω ≈ 0.65/0.63, so
+  the cell would have passed against an engine that ignored `fg_set` entirely, which is the one
+  thing a two-ratio model must get right.  ⇒ the classes are separated by the TYPE of change, not
+  its amount: background columns differ only SYNONYMOUSLY, foreground only NON-SYNONYMOUSLY.  dN/dS
+  is a RATIO, so a fixture that does not control the two counts separately cannot move it in a
+  known direction.  ✔ After: ln ω_bg **−2.64** vs ln ω_fg **+0.48**, a 3.1-log-unit separation.
+  ⛔⛔ **AND THE GRID HAD TO MOVE TO LOG SPACE** — the two marginals differ 16× in scale (0.10 vs
+  1.8), so a uniform mesh resolves one and TRUNCATES the other: the chain returned 1.7806 against a
+  grid's 1.6322, a truncation signature.  ★ Widening would coarsen the background past usability, so
+  the fix is the COORDINATE not the range — `ln ω` is monotone, is the scale the multiplicative
+  slide already lives on, and costs only a `+ln ω` Jacobian.
+  ⚠⚠ **A DECLARED NON-ASSERTION:** the correlation check I added has NO POWER here — ✔ reference
+  0.0037, chain −0.0063.  The two classes' evidence is DISJOINT by construction, so it survives as a
+  guard against a spurious coupling, not as a test of a real one.
+- **THE TWENTY-NINE:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
   flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
-  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair).
-- **GATES, every increment:** cargo (804 → **855**: FAST 820 + STAT 35) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model).
+- **GATES, every increment:** cargo (804 → **856**: FAST 820 + STAT 36) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.

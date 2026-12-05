@@ -1326,6 +1326,14 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                                 push("mutsel.kappa", ms.kappa, &mut row);
                             }
                         }
+                        // W5-24 — the per-CLASS branch-ω values.  ⚠ `classOf` is always {0,1}, but
+                        // every declared class gets a slide and enters the prior, so ALL of them are
+                        // traced rather than just the two that a branch can carry.
+                        if let Some(bo) = s.branch_omega.as_ref() {
+                            for (c, w) in bo.grid_omegas.iter().enumerate() {
+                                push(&format!("branchOmega.w{c}"), *w, &mut row);
+                            }
+                        }
                         sampled_scalar_params.push(row);
                     }
                     // W5-14 — the per-column CLASS ASSIGNMENTS of whichever per-column owner is

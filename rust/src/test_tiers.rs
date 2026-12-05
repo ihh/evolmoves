@@ -54,11 +54,12 @@ const TIERS: [&str; 2] = ["stat-tier", "perf-probe"];
 /// ⚠ Hand-written ON PURPOSE, and compared to the source as a SET in both directions below.  A list
 /// derived from the source would always agree with itself: the point is that moving a cell between
 /// tiers has to be a visible edit here, next to the number that justifies it.
-const STAT_TIER_MODULES: [(&str, f64); 12] = [
+const STAT_TIER_MODULES: [(&str, f64); 13] = [
     ("engine::submodels::site_classes::mutsel_fitness_recovery_tests", 363.7),
     ("engine::topology::moves::flux_balance_tests", 219.6),
     ("engine::timetree::densities::bdmm_db_tests", 441.4),
     ("engine::submodels::site_classes::codon_site_omega_class_pair_tests", 155.4),
+    ("engine::submodels::site_classes::branch_omega_recovery_tests", 139.1),
     ("models::codon::omega_recovery_tests", 30.9),
     ("engine::timetree::densities::epiinf_growth_db_tests", 27.2),
     ("models::raser::nu_recovery_tests", 8.9),

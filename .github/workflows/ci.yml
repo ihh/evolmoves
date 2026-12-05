@@ -27,7 +27,7 @@
 ##   native-cli      73 suites / ~745 tests    ~37 min     must be --runInBand
 ##   backstop        1 suite / ~1019 cases     ~93 min     nightly/dispatch only
 ##   cargo FAST      819 tests                 ~1.5 min + the release compile (~4 min cold)
-##   cargo STAT      35 tests                  ~8 min      nightly/dispatch only
+##   cargo STAT      36 tests                  ~8 min      nightly/dispatch only
 ## ⚠ These are the recorded justification for the `timeout-minutes` values, so they exist to let a
 ## reader tell a HANG from genuine suite growth — which means they have to move with the suites.  They
 ## were stale by 9 cargo tests and 4 jest tests until an adversarial review measured them (2026-11-24);

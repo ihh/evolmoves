@@ -2040,3 +2040,178 @@ mod mutsel_fitness_recovery_tests {
         run_cell("MutSel codon", true, C_AAA, C_AAG, 20261210);
     }
 }
+
+/// ★★ **W5-24 — `_stat_goldman_yang_branch_omega_db`: the PAML two-ratio branch model.**
+///
+/// A FOREGROUND clade evolves under its own dN/dS while the background uses another — so unlike the
+/// per-column mixtures, the class is a property of the BRANCH, and the two ω's are coupled through
+/// a single tree-wide likelihood rather than factorising over columns.
+///
+/// ★ **ROUTE (b) again: the reference is a QUADRATURE of the EXACT posterior and the chain is the
+/// PRODUCTION arm.**  The TypeScript suite builds a 23×23 grid, bilinearly interpolates it, and
+/// makes that interpolant the MCMC target — exact at any mesh, but it tests the interpolant.  Sound
+/// here because every other term in the engine's target (indel, branch-length prior) is CONSTANT in
+/// ω and cancels out of the ω marginal exactly.
+///
+/// ⚠⚠ **A DECLARED NON-ASSERTION: the correlation check has NO POWER on this fixture.**  I added it
+/// expecting the two ω's to be coupled through a single tree-wide likelihood — ✔ MEASURED, the
+/// reference correlation is **0.0037** and the chain's is **−0.0063**, i.e. they are essentially
+/// INDEPENDENT here.  That is a property of the fixture, by construction: the background columns
+/// carry only synonymous change and the foreground only non-synonymous, so each class's evidence is
+/// disjoint.  ⇒ the check survives as a guard against a SPURIOUS coupling, and is NOT the test of a
+/// real one that its presence would otherwise suggest.
+#[cfg(test)]
+mod branch_omega_recovery_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::stat_harness::{assert_recovers, assert_reference_is_usable, assert_sample_is_live,
+                              grid_reference_2d, sample_correlation};
+
+    const KAPPA: f64 = 2.0;
+    const SHAPE: f64 = 2.0;
+    const RATE: f64 = 2.0;
+    /// ⛔⛔ **THE GRID IS IN LOG ω, and that is forced by the fixture rather than chosen.**  The two
+    /// marginals differ 16× in scale — ω_bg ≈ 0.10 (sd 0.09) against ω_fg ≈ 1.8 — so a UNIFORM grid
+    /// cannot resolve both: ✔ MEASURED on [0.02, 3] × 41 cells, the background was fine while the
+    /// foreground's upper tail was TRUNCATED, and the chain (which has no upper bound) returned
+    /// 1.7806 against the grid's 1.6322 — a truncation signature, not a sampler defect.
+    ///
+    /// ★ Widening the window would coarsen the background past usability, so the fix is the
+    /// COORDINATE, not the range: `ln ω` is monotone (quantiles map exactly), it is the scale the
+    /// prior and the multiplicative slide already live on, and it gives both marginals comparable
+    /// resolution.  ⚠ The density picks up the Jacobian `+ ln ω` per coordinate.
+    const LOG_LO: f64 = -4.6; // ω ≈ 0.010
+    const LOG_HI: f64 = 2.3;  // ω ≈ 9.97
+    const MESH: usize = 61;
+
+    /// 4 taxa × 8 codon columns, `((0,1)4,(2,3)5)6`, with `(2,3)5` plus its stem as FOREGROUND.
+    ///
+    /// ⛔⛔ **THE CODON CHOICES ARE THE FIXTURE, and my first attempt failed its own discriminator.**
+    /// Picking codons that merely "differ" gave ω_bg 0.651 against ω_fg 0.625 — indistinguishable,
+    /// so the cell would have passed against an engine that ignored `fg_set` entirely, which is the
+    /// one thing a two-ratio model must get right.  ✔ Caught by the separation assertion below.
+    ///
+    /// ⇒ the classes are separated by the TYPE of change, not its amount: the background pair
+    /// (leaves 0,1) differs only SYNONYMOUSLY (TTT/TTC = Phe, TCT/TCC = Ser, AAA/AAG = Lys,
+    /// GTT/GTC = Val), which drives ω_bg DOWN, while the foreground pair (2,3) differs only
+    /// NON-SYNONYMOUSLY (Phe↔Ser, Lys↔Asn, Val↔Ala, Phe↔Leu, Ser↔Ile, Lys↔Ala, Val↔Thr), which
+    /// drives ω_fg UP.  dN/dS is a RATIO, so a fixture that does not control the synonymous and
+    /// non-synonymous counts separately cannot move it in a known direction.
+    fn data() -> HistoryData {
+        let m: Vec<[usize; 2]> = (0..8).map(|i| [i, i]).collect();
+        //          c0  c1  c2  c3  c4  c5  c6  c7
+        let rows: [[u32; 8]; 4] = [
+            [ 0,  4, 39, 45,  0,  4, 39, 45], // background, reference
+            [ 1,  5, 40, 46,  1,  5, 40, 46], // background: SYNONYMOUS partner of every column
+            [ 0,  4, 39, 45,  0,  4, 39, 45], // foreground, reference
+            [ 4,  0, 37, 49, 13, 29, 50, 33], // foreground: NON-SYNONYMOUS in every column
+        ];
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.30), (1, 4, 0.30), (2, 5, 0.45), (3, 5, 0.45), (4, 6, 0.25), (5, 6, 0.40)],
+            seq_len: (0..7).map(|k| (k, 8)).collect(),
+            seqs: (0..4).map(|i| (i as u32, rows[i as usize].to_vec())).collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: m.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: m },
+            ],
+        }
+    }
+
+    /// The foreground: the clade `(2,3)5` and its stem `5-6`.
+    fn fg() -> Vec<(Node, Node)> {
+        vec![(2, 5), (3, 5), (5, 6)]
+    }
+
+    fn codon_freqs() -> Vec<f64> {
+        vec![1.0 / 61.0; 61]
+    }
+
+    fn log_gamma_prior(x: f64) -> f64 {
+        crate::kernels::block_gibbs::log_gamma_pdf(x, SHAPE, RATE)
+    }
+
+    /// The posterior in LOG coordinates, Jacobian included.
+    fn log_post(l_bg: f64, l_fg: f64) -> f64 {
+        let (bg, fgw) = (l_bg.exp(), l_fg.exp());
+        if !(bg > 0.0) || !(fgw > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        branch_omega_logsub_from_data(&data(), &[bg, fgw], KAPPA, &codon_freqs(), true, &fg())
+            + log_gamma_prior(bg)
+            + log_gamma_prior(fgw)
+            + l_bg  // d ω / d(ln ω) = ω
+            + l_fg
+    }
+
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_branch_omega_slides_sample_their_own_posterior() {
+        let (rbg, rfg, corr) =
+            grid_reference_2d(LOG_LO, LOG_HI, MESH, LOG_LO, LOG_HI, MESH, log_post);
+        assert_reference_is_usable("branch-ω ln bg", &rbg, 0.02);
+        assert_reference_is_usable("branch-ω ln fg", &rfg, 0.02);
+        // ⛔ The fixture must SEPARATE the two classes.  If background and foreground recovered the
+        //    same ω the cell would pass against an engine that ignored `fg_set` entirely — which is
+        //    the one thing a two-ratio model must get right.
+        assert!(
+            (rbg.mean - rfg.mean).abs() > 1.0,
+            "the two classes recover the SAME ln ω ({:.3} vs {:.3}) — this fixture cannot tell a \
+             two-ratio model from a one-ratio one",
+            rbg.mean, rfg.mean
+        );
+
+        let (bq, bpi) = {
+            let pi = codon_freqs();
+            let q = crate::models::codon::build_gy94_rate_matrix(1.0, KAPPA, &pi, true)
+                .expect("the base GY94 generator must build")
+                .0;
+            (q, pi)
+        };
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05; c.mu = 0.06; c.r = 0.4;
+        c.seed = 20270120; c.n = 40_000; c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY; c.max_seq_length = f64::INFINITY; c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY; c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0; c.temperature_sub = 1.0; c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5; c.reattach_attach_beta = 0.1;
+        c.record_trace = true; c.thinning = 4;
+        c.branch_omega = Some(crate::engine::BranchOmegaWire {
+            grid_omegas: vec![1.0, 1.0],
+            kappa: KAPPA,
+            codon_freqs: codon_freqs(),
+            normalize: true,
+            fg_set: fg(),
+            omega_shape: SHAPE,
+            omega_rate: RATE,
+            sigma: vec![0.6, 0.6],
+            w_omega: 1.0,
+        });
+        let out = run_mcmc_native(&data(), &bq, &bpi, c);
+
+        let pick = |name: &str| -> Vec<f64> {
+            let i = out.scalar_param_names.iter().position(|n| n == name)
+                .unwrap_or_else(|| panic!("no {name} in the scalar-param schema"));
+            out.sampled_scalar_params.iter().map(|row| row[i]).collect()
+        };
+        // Compared in LOG coordinates, to match the reference above.
+        let vbg: Vec<f64> = pick("branchOmega.w0").iter().map(|x| x.ln()).collect();
+        let vfg: Vec<f64> = pick("branchOmega.w1").iter().map(|x| x.ln()).collect();
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        assert_sample_is_live("branch-ω ln bg", &vbg, accepted, 2_000);
+        assert_recovers("branch-ω ln bg", &vbg, &rbg, 0.18, 0.30);
+        assert_recovers("branch-ω ln fg", &vfg, &rfg, 0.18, 0.30);
+        let cs = sample_correlation(&vbg, &vfg);
+        println!("branch-ω: corr chain {cs:.4} ref {corr:.4}");
+        assert!(
+            (cs - corr).abs() < 0.15,
+            "correlation chain {cs:.4} vs reference {corr:.4} — the two ω's are coupled through one \
+             likelihood, so a chain moving them independently would still match both marginals"
+        );
+    }
+}
