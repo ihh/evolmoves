@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 46 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 61 owed, and 25 of those portable
+TypeScript never committed to.  **W5 is 47 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 60 owed, and 24 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -610,7 +610,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-27 — **46 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
+### W5 burn-down, increments 7-29 — **47 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -851,12 +851,29 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
 - **Proven to BITE, all three directions** (and the drop-claims-a-port case fails TWO tests, the
   set equality and the count): an undeclared drop, a declared drop that someone later ports, and a
   placeholder reason.
+- **★ W5-29 — `_stat_ergodicity`, the one cell in the estate with NO density oracle.**  It asserts
+  REACHABILITY against an exactly enumerated space: four leaves have exactly three unrooted
+  topologies, and each of 9 chains (3 move cocktails × 3 pinned starts) must reach all three in 300
+  iterations.  ✔ All 9 reach 3/3 with 113-160 accepts, in **0.42 s** — the FAST lane, no `#[ignore]`
+  needed.  ⚠ Its limit is quoted rather than quietly dropped: *"a coarse mixing check, not a
+  stationarity check"* — a chain can reach every topology in badly wrong proportions and nothing
+  here would notice.  Stationarity is the FLUX-BALANCE family's job; this answers the prior question
+  that family cannot — **whether the move graph is connected at all**.
+- **⚠ The fixture is FLAT on purpose** (all four leaves carry the same two residues): a peaked one
+  would let a CORRECT sampler fail simply by preferring a topology, turning a reachability gate into
+  a mixing-rate gate with an arbitrary threshold.
+- **★ And the KEY's discrimination is asserted, not assumed.**  The Rust readout keys a topology by
+  leaf ID where the reference keys by leaf NAME; equally discriminating here, but that is a claim, so
+  the three pinned starts must produce three DISTINCT keys.  ✔ Proven to bite BOTH ways: collapsing
+  `topo_key` to a constant fails the key test FIRST with its own message, and replacing the topology
+  movers with a branch-length move reports *"reached only 1 of 3"* — the two failures want different
+  fixes, so the cell reports them apart.
 - **THE THIRTY:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
   flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
-  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed).
-- **GATES, every increment:** cargo (804 → **858**: FAST 820 + STAT 38) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity).
+- **GATES, every increment:** cargo (804 → **860**: FAST 822 + STAT 38) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.

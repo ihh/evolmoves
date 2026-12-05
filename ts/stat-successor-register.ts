@@ -203,7 +203,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 46,
+  ported: 47,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
@@ -227,7 +227,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 25,
+  portableAndOwed: 24,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1045,7 +1045,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test — home `rust/tests/stat_ergodicity.rs` (or a plain `#[test]`; 9 × 300 iterations is cheap enough not to need an `#[ignore]`d lane). All three moves exist: `prune_graft_move` (rust/src/engine/topology/moves.rs:17), `prune_graft_align_move` (:1095), `align_subtree_move` (rust/src/engine/align/moves.rs:1227); drive them via `engine_move_chain` / `run_mcmc_native` move weights and bin each sampled history with `calib_topo_bipartitions` (rust/src/engine/readouts.rs:336, the pub wrapper over `bipartitions_leaf_id` at engine/state.rs:14). ⚠ the Rust key is leaf-ID-based where TS is leaf-NAME-based — equally discriminating on a 4-leaf fixture, but state it in the test.',
     size: 'S',
     blockers: 'nothing — the cheapest row in this batch, portable today with zero new reference code.',
-    ported: 'no',
+    ported: 'rust/tests/stat_ergodicity.rs::every_move_cocktail_reaches_all_three_topologies_from_every_start,the_three_pinned_starts_have_three_distinct_topology_keys',
   },
   {
     suite: '_stat_fbd_db.test.ts',

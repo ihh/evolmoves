@@ -26,7 +26,7 @@
 ##   tier-1          367 suites / 3235 tests   ~4.6 min    (~28 min on a 2-core runner by 2026-09)
 ##   native-cli      73 suites / ~745 tests    ~37 min     must be --runInBand
 ##   backstop        1 suite / ~1019 cases     ~93 min     nightly/dispatch only
-##   cargo FAST      820 tests                 ~1.5 min + the release compile (~4 min cold)
+##   cargo FAST      822 tests                 ~1.5 min + the release compile (~4 min cold)
 ##   cargo STAT      38 tests                  ~8.5 min    nightly/dispatch only
 ## ⚠ These are the recorded justification for the `timeout-minutes` values, so they exist to let a
 ## reader tell a HANG from genuine suite growth — which means they have to move with the suites.  They
