@@ -24,6 +24,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
   ASSERT_NOTHING_TODAY,
+  DROPPED_BY_DIRECTIVE,
+  STAT_DROPS,
   STAT_SUCCESSOR_REGISTER,
   STAT_STATED_COUNTS,
   WROTE_THE_MISSING_ASSERTION,
@@ -229,7 +231,7 @@ describe('the W5 burn-down cannot overstate itself', () => {
   test('every ported row names a Rust file that exists and fns that are IN it', () => {
     const problems: string[] = [];
     for (const r of STAT_SUCCESSOR_REGISTER) {
-      if (r.ported === 'no') continue;
+      if (r.ported === 'no' || r.ported === DROPPED_BY_DIRECTIVE) continue;
       const groups = parsePorted(r.ported);
       if (!groups) {
         problems.push(`${r.suite}: ported=${JSON.stringify(r.ported)} is not '<rust path>::<fn>[,<fn>][; …]'`);
@@ -260,9 +262,21 @@ describe('the W5 burn-down cannot overstate itself', () => {
 
   test('the stated counts are the derived ones, exactly', () => {
     expect(STAT_SUCCESSOR_REGISTER.length).toBe(STAT_STATED_COUNTS.suites);
-    expect(STAT_SUCCESSOR_REGISTER.filter((r) => r.ported !== 'no').length).toBe(STAT_STATED_COUNTS.ported);
+    // ⛔ A DROP is not a PORT.  `ported !== 'no'` would count the seven dynfield rows as ported and
+    //    overstate the burn-down by exactly the amount the drop mechanism exists to remove.
+    expect(
+      STAT_SUCCESSOR_REGISTER.filter((r) => r.ported !== 'no' && r.ported !== DROPPED_BY_DIRECTIVE)
+        .length,
+    ).toBe(STAT_STATED_COUNTS.ported);
+    expect(
+      STAT_SUCCESSOR_REGISTER.filter((r) => r.ported === DROPPED_BY_DIRECTIVE).length,
+    ).toBe(STAT_STATED_COUNTS.droppedByDirective);
     const free = STAT_SUCCESSOR_REGISTER.filter((r) => /^nothing\b/i.test(r.blockers.trim())).length;
     expect(free).toBe(STAT_STATED_COUNTS.portableToday);
+    const queue = STAT_SUCCESSOR_REGISTER.filter(
+      (r) => r.ported === 'no' && /^nothing\b/i.test(r.blockers.trim()),
+    ).length;
+    expect(queue).toBe(STAT_STATED_COUNTS.portableAndOwed);
   });
 
   /**
@@ -274,6 +288,7 @@ describe('the W5 burn-down cannot overstate itself', () => {
     const undeclared = STAT_SUCCESSOR_REGISTER.filter(
       (r) =>
         r.ported !== 'no' &&
+        r.ported !== DROPPED_BY_DIRECTIVE &&
         ASSERT_NOTHING_TODAY.includes(r.suite) &&
         !(r.suite in WROTE_THE_MISSING_ASSERTION),
     ).map((r) => r.suite);
@@ -291,6 +306,30 @@ describe('the W5 burn-down cannot overstate itself', () => {
    * ⛔ The declaration list must not OUTLIVE its reason: an entry for a suite nobody has ported yet
    * is a claim about work that has not happened.
    */
+  /**
+   * ⛔ The DROP list is guarded in BOTH directions, which is what stops it becoming an excuse list.
+   * An undeclared drop fails (a row cannot carry the sentinel without a written reason), and a
+   * declared drop that someone later ports fails as STALE (the reason cannot outlive itself).
+   */
+  test('every declared drop carries the sentinel and a substantive reason, and vice versa', () => {
+    const declared = Object.keys(STAT_DROPS).sort();
+    const carrying = STAT_SUCCESSOR_REGISTER.filter((r) => r.ported === DROPPED_BY_DIRECTIVE)
+      .map((r) => r.suite)
+      .sort();
+    expect(carrying).toEqual(declared);
+
+    for (const [suite, why] of Object.entries(STAT_DROPS)) {
+      // A placeholder reason makes the list worse than absent — the standing rule for every
+      // register field in this repo.
+      expect(why.trim().length).toBeGreaterThan(80);
+      // ...and the drop must name a suite the register actually carries.
+      expect(STAT_SUCCESSOR_REGISTER.map((r) => r.suite)).toContain(suite);
+      // ⛔ Every reason must rest on the DIRECTIVE, not on a judgement made here: D-A leaves no
+      //    room for a drop decided locally.
+      expect(why).toMatch(/dynfield/);
+    }
+  });
+
   test('the declaration list carries no entry for an unported suite', () => {
     const stale = Object.keys(WROTE_THE_MISSING_ASSERTION).filter(
       (suite) => STAT_SUCCESSOR_REGISTER.find((r) => r.suite === suite)?.ported === 'no',

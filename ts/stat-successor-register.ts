@@ -161,11 +161,56 @@ export const WROTE_THE_MISSING_ASSERTION: Readonly<Record<string, string>> = {
     'a critical value of 75), so the power that matters is untouched.',
 };
 
+/**
+ * ★★ **The sentinel `ported` value for a suite that will NEVER be ported, because its SUBJECT is
+ * omitted from the port by owner directive.**
+ *
+ * ⛔ D-A says there is no "drop it" option, and that stands: this is NOT a judgement made here.  It
+ * records the ONE standing pre-existing exception — cap>2 dynfield — which `rust-endgame.md` §0
+ * lists in its "Stays" table and reaffirms as the single exception to D-C.  A suite whose subject
+ * does not exist in the port cannot be ported, and pretending otherwise would leave seven rows
+ * permanently indistinguishable from owed work.
+ */
+export const DROPPED_BY_DIRECTIVE = 'DROPPED-BY-DIRECTIVE' as const;
+
+/**
+ * The suites carrying `ported: DROPPED_BY_DIRECTIVE`, each with the reason spelled out.
+ *
+ * ⛔ Guarded in BOTH directions by `stat-successor-register.test.ts`: an undeclared drop fails, and
+ * a declared drop that someone later ports fails as STALE — so the excuse list cannot outlive its
+ * reason, and a new drop is a visible edit to a reviewed file rather than a row slipped into the
+ * data.  This mirrors `ts/unit-census.ts`'s `D13_DROPS`, which has carried the same shape since W12
+ * began; the asymmetry between the two registers is what this closes.
+ */
+export const STAT_DROPS: Readonly<Record<string, string>> = {
+  '_stat_db_dynfield_column_changing.test.ts':
+    'cap>2 dynfield: the column-changing repair hook has NO Rust subject — only the MM kernel is ported (rust/src/models/dynfield.rs dynfield_mm_kernel); the term, its moves and the repair are absent and `--sample-dynfield` dies by name at bin/evolmoves/commands/mcmc.rs:210.',
+  '_stat_dynfield_arch_split_merge_db.test.ts':
+    'cap>2 dynfield: the Jain-Neal archetype split-merge operator has no Rust counterpart; the whole `--dynfield-*` family is omitted by directive.',
+  '_stat_dynfield_field_rate_db.test.ts':
+    'cap>2 dynfield: the per-cluster field-flip-rate Γ+I axis has no Rust counterpart; the whole `--dynfield-*` family is omitted by directive.',
+  '_stat_dynfield_piarch_db.test.ts':
+    'cap>2 dynfield: the tempered augmented-Dirichlet archetype-stationary block Gibbs has no Rust counterpart; the whole `--dynfield-*` family is omitted by directive.',
+  '_stat_dynfield_rhochain_db.test.ts':
+    'cap>2 dynfield: the per-archetype chain-rate Gibbs has no Rust counterpart; the whole `--dynfield-*` family is omitted by directive.',
+  '_stat_dynfield_sbc.test.ts':
+    'cap>2 dynfield: a generative SBC over dynfield parameters that do not exist in the port; the whole `--dynfield-*` family is omitted by directive.',
+  '_stat_dynfield_site_rate_db.test.ts':
+    'cap>2 dynfield: the per-site substitution-rate Γ+I axis has no Rust counterpart; the whole `--dynfield-*` family is omitted by directive.',
+};
+
 export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
   ported: 46,
+  /**
+   * …the ones that will never have one, by the standing dynfield directive.
+   *
+   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 46 − 7 = **61**).
+   * Before this field existed the seven sat as `ported: 'no'` and inflated the owed count by 11 %.
+   */
+  droppedByDirective: 7,
   /** …and the ones whose `blockers` field says `nothing`. */
   /// ⚠ 53 → 77 on 2026-12-03 — +26, and NOT because any work was done here.
   /// W5-2 (the flux-state LUMPING) SHIPPED in Phase B increment 10, and 26 rows still named it as
@@ -173,6 +218,16 @@ export const STAT_STATED_COUNTS = {
   /// "portable today" figure had been understating the ready queue by a third since that increment
   /// landed.  ⇒ re-derive this from the rows after ANY workstream completes, never inherit it.
   portableToday: 72,
+  /**
+   * …and the figure that actually describes the QUEUE: rows that are portable today AND still
+   * owed (not ported, not dropped).
+   *
+   * ⛔ `portableToday` counts every row whose `blockers` says `nothing`, INCLUDING ones already
+   * ported and the seven permanent drops — so it answers "is this row blocked?", never "what is
+   * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
+   * once, which is how a register starts lying without any row being wrong.
+   */
+  portableAndOwed: 25,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -511,7 +566,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield (`--sample-dynfield` and its 26-flag `--dynfield-*` / `--weight-dynfield-*` family) is OMITTED FROM THE PORT BY PRE-EXISTING OWNER DIRECTIVE — rust-endgame.md §0 "Stays" table (line 104), reaffirmed as the ONE standing exception to D-C at line 42 and to W5-5\'s no-write-off rule at line 780, and recorded as the DEFAULT disposition for this population at W12-5 (line 1519: "record it once, not per suite"). This is the only admissible empty cell in the batch.',
     size: 'XS',
     blockers: 'nothing — the row is the deliverable, not a port.',
-    ported: 'no',
+    ported: DROPPED_BY_DIRECTIVE,
   },
   {
     suite: '_stat_db_electric_monk_topology.test.ts',
@@ -913,7 +968,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield (`--sample-dynfield` + its 26-flag family) is OMITTED BY DIRECTIVE — doc/plans/rust-endgame.md:104 (§0 "Stays"), refused as one named refusal at rust/src/bin/evolmoves/commands/mcmc.rs:181-183, and W5-5 names exactly this shape as the one admissible empty cell. If the directive were ever lifted the port is: the archetype-DP state (`piArch`/`archAssign`/`rhoArch`/`alphaArch`), the split/merge operator with its restricted-Gibbs scan + randomised-k_dead bijection, `PiArchBlockGibbsOperator`, the field-param prior, AND the host half of `dynfieldHistoryBlockLogLikMM` (see notes — only the inner recursion is Rust).',
     size: 'XL',
     blockers: 'none to drop. To port: the cap>2 dynfield directive would have to be reversed, and then the host half of the MM scorer (per-(c,θ) generator construction + expm + β/P_F tables + `buildClusterContext`) must be ported — only `dynfield_mm_kernel` (rust/src/models/dynfield.rs:243) exists Rust-side.',
-    ported: 'no',
+    ported: DROPPED_BY_DIRECTIVE,
   },
   {
     suite: '_stat_dynfield_field_rate_db.test.ts',
@@ -924,7 +979,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield omitted by directive (doc/plans/rust-endgame.md:104; refusal at rust/src/bin/evolmoves/commands/mcmc.rs:181-183). The generic stat primitives it needs DO exist Rust-side (`log_gamma_pdf` rust/src/kernels/block_gibbs.rs:112); what does not is `dynfieldBlockLogLikMarginalised` (ts/cluster/dynfield-moves.ts:223) + `fieldRateBins` + the two slide operators.',
     size: 'L',
     blockers: 'none to drop. To port: the directive, then `dynfieldBlockLogLikMarginalised` and the MM scorer\'s TS-side host half (the Rust kernel takes `branch_p`/`beta`/`pf_row` as precomputed inputs).',
-    ported: 'no',
+    ported: DROPPED_BY_DIRECTIVE,
   },
   {
     suite: '_stat_dynfield_piarch_db.test.ts',
@@ -935,7 +990,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield omitted by directive (doc/plans/rust-endgame.md:104). `sample_dirichlet` (rust/src/kernels/block_gibbs.rs:85) and `log_dirichlet_density` (:93) already exist Rust-side, so the IS wrapper is trivial; the missing pieces are the operator itself and `dynfieldHistoryBlockLogLikMM`\'s host half.',
     size: 'L',
     blockers: 'none to drop. To port: the directive, then the MM scorer host half + the tempered augmented block-Gibbs operator (incl. `subSimplexBlockAlpha`\'s 1e-300 concentration floor and the α<1 density floor).',
-    ported: 'no',
+    ported: DROPPED_BY_DIRECTIVE,
   },
   {
     suite: '_stat_dynfield_rhochain_db.test.ts',
@@ -946,7 +1001,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield omitted by directive (doc/plans/rust-endgame.md:104). `log_gamma_pdf` + `sample_gamma_block` already exist (rust/src/kernels/block_gibbs.rs:112/:54); the missing pieces are the ρ_chain operator and `dynfieldHistoryBlockLogLikMM`\'s host half.',
     size: 'M',
     blockers: 'none to drop. To port: the directive, then the MM scorer host half. The smallest of the six dynfield rows — one scalar, one grid, generic Gamma primitives already Rust-side.',
-    ported: 'no',
+    ported: DROPPED_BY_DIRECTIVE,
   },
   {
     suite: '_stat_dynfield_sbc.test.ts',
@@ -957,7 +1012,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield omitted by directive (doc/plans/rust-endgame.md:104). ⚠ W5-1 (`evolmoves simulate`) does NOT unblock this one — that subcommand wraps `simulate_history_capped` (a forward TKF92 history simulator), whereas this SBC needs `simulateDynfieldBlock`, a dynfield-specific augmented (field, residue) forward process on a FIXED gapless cherry with no indel simulation. Generic SBC helpers `histogramRanks`/`chiSquaredUniformity` (ts/experiments/sbc.ts) are also TS-only but small.',
     size: 'XL',
     blockers: 'none to drop. To port: the directive, then `simulateDynfieldBlock`, the exact A^m oracle `dynfieldHistoryBlockLogLik` (for the depth-1 premise), the MM scorer host half, the four field moves + site-class Gibbs, and the SBC rank/χ² helpers.',
-    ported: 'no',
+    ported: DROPPED_BY_DIRECTIVE,
   },
   {
     suite: '_stat_dynfield_site_rate_db.test.ts',
@@ -968,7 +1023,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'DROPPED-BECAUSE: cap>2 dynfield omitted by directive (doc/plans/rust-endgame.md:104). Same missing pieces as the field-rate sibling, with `siteRateBins` in place of `fieldRateBins` — ⚠ and the two are NOT the same axis (C folds the mixture INSIDE the per-column `branchP` as a linear matrix mixture; B is an OUTER logSumExp over bins), so one port does not give the other.',
     size: 'L',
     blockers: 'none to drop. To port: the directive, then `dynfieldBlockLogLikMarginalised` + the MM scorer host half + the two slides.',
-    ported: 'no',
+    ported: DROPPED_BY_DIRECTIVE,
   },
   {
     suite: '_stat_empirical_hr.test.ts',

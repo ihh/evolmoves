@@ -143,7 +143,11 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 46 of 114.**
+TypeScript never committed to.  **W5 is 46 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 61 owed, and 25 of those portable
+today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
+counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
+both are CHECKED literals.
 
 ★★ **AND THE W12 BURN-DOWN IS RUNNING — 139 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-110"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
@@ -830,6 +834,23 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   surgery landed in the WRONG module (the pattern occurs twice in this file) and destroyed ~90 lines
   of a COMMITTED cell; `git checkout` recovered it because it was committed.  ⇒ append, or use an
   anchored edit — never index into a file by a string that may repeat.
+- **★★ W5-28 — the register could not say "this one is never coming", and seven rows paid for it.**
+  The cap>2 dynfield family is omitted from the port by STANDING OWNER DIRECTIVE
+  (`rust-endgame.md` §0 "Stays", the one exception to D-C), so its seven `_stat_dynfield_*` suites
+  have no SUBJECT to port — yet they sat at `ported: 'no'`, indistinguishable from owed work, and
+  inflated the owed figure by 11 %.  ⛔ This is NOT a local judgement and D-A still has no "drop it"
+  option: the sentinel records a PRE-EXISTING directive, and every reason must name dynfield (a
+  checked condition), so a drop decided here could not pass.  ⇒ `DROPPED_BY_DIRECTIVE` +
+  `STAT_DROPS`, mirroring `ts/unit-census.ts`'s `D13_DROPS` — an asymmetry between the two
+  registers that had been open since W12 began.
+- **⚠ And it exposed a COUNT that was quietly answering a different question.**  `portableToday`
+  counts every row whose `blockers` says `nothing` — INCLUDING rows already ported and the seven
+  drops — so it answers *"is this row blocked?"* and never *"what is there to pick up?"*.  Read as
+  a queue it overstates by both populations at once, which is how a register starts lying without
+  any row being wrong.  ⇒ a second checked literal, `portableAndOwed` (**25** against 72).
+- **Proven to BITE, all three directions** (and the drop-claims-a-port case fails TWO tests, the
+  set equality and the count): an undeclared drop, a declared drop that someone later ports, and a
+  placeholder reason.
 - **THE THIRTY:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
