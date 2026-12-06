@@ -2215,3 +2215,318 @@ mod branch_omega_recovery_tests {
         );
     }
 }
+
+/// ★★ **W5-36 — `_stat_db_mutsel_sites`: the two MutSel-sites Gibbs kernels.**
+///
+/// # Part 1 — the class-pair posterior, in CLOSED FORM
+///
+/// With the K profiles held FIXED and two columns, the augmented `(z, w)` Gibbs has an exact
+/// z-marginal and no Monte-Carlo reference is needed at all:
+///
+/// ```text
+///   P(z₀ = a, z₁ = b) ∝ E_w[w_a w_b] · f₀(a) · f₁(b),
+///   E_w[w_a w_b] = (δ + 1[a=b])·δ / (Kδ(Kδ + 1))   for  w ~ Dir(δ·1_K)
+/// ```
+///
+/// ⛔ The `1[a=b]` term is the whole content: it is why a sampler that drew the weights
+/// independently per column — rather than ONCE from the shared Dirichlet — would get the diagonal
+/// wrong while every marginal stayed right.
+///
+/// # Part 2 — K = 1 is BIT-IDENTICAL to global MutSel
+///
+/// The register routes Part 2 as a re-run of the `_stat_db_mutsel` interpolant grid.  ⚠ **PLAN
+/// CORRECTION: that is the weaker test and it is not needed.**  At K = 1 the mixture has one
+/// component, so the sites factor is not merely *close* to the global MutSel factor — it is the
+/// SAME arithmetic, and an exact bit-equality says so with no threshold, no mesh and no sampling.
+/// The recovery behaviour it would otherwise re-measure is already carried by
+/// `mutsel_fitness_recovery_tests` (W5-16); re-running a grid here would duplicate that cell while
+/// proving strictly less about the reduction.
+#[cfg(test)]
+mod mutsel_sites_db_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, MutSelSitesWire, NativeRunConfig, PairwiseData};
+    use crate::stat_harness::{assert_recovers_class_pair, class_pair_reference};
+
+    const K: usize = 3;
+    const DELTA: f64 = 1.0;
+    const KAPPA: f64 = 2.0;
+    const NAA: usize = 20;
+
+    fn nuc_freqs() -> Vec<f64> {
+        vec![0.28, 0.24, 0.22, 0.26]
+    }
+
+    /// 4 taxa × 2 codon columns, deliberately carrying DIFFERENT amino acids so the two columns
+    /// prefer different profiles and the class pair is informative.
+    ///
+    /// ⚠ Column 0 is Lys/Asn-flavoured, column 1 Val/Ala — the same two groups the three profiles
+    /// below are built to separate.  A fixture whose columns preferred the SAME profile would make
+    /// the reference nearly diagonal and the comparison uninformative, which is what the harness's
+    /// `max_cell` floor exists to catch.
+    fn data() -> HistoryData {
+        let m: Vec<[usize; 2]> = (0..2).map(|i| [i, i]).collect();
+        let rows: [[u32; 2]; 4] = [[39, 45], [40, 45], [39, 46], [37, 45]];
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![
+                (0, 4, 0.30), (1, 4, 0.42), (2, 5, 0.26), (3, 5, 0.51), (4, 6, 0.22), (5, 6, 0.35),
+            ],
+            seq_len: (0..7).map(|k| (k, 2)).collect(),
+            seqs: (0..4).map(|i| (i as u32, rows[i as usize].to_vec())).collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: m.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: m },
+            ],
+        }
+    }
+
+    /// Three amino-acid fitness profiles: flat, Lys/Asn-favouring, Val/Ala-favouring.
+    fn profiles() -> Vec<Vec<f64>> {
+        // `AA_ORDER` is the project's canonical amino-acid order; the indices are looked up rather
+        // than hardcoded so a reordering cannot silently point the fixture at other residues.
+        // ⚠ `AA_ORDER` is a byte string, so the lookup compares BYTES — not `char`s.
+        let idx = |c: u8| {
+            crate::models::codon::AA_ORDER
+                .iter()
+                .position(|&x| x == c)
+                .unwrap_or_else(|| panic!("amino acid {} is not in AA_ORDER", c as char))
+        };
+        let mut p0 = vec![0.0f64; NAA];
+        let mut p1 = vec![0.0f64; NAA];
+        let mut p2 = vec![0.0f64; NAA];
+        for (c, v) in [(b'K', 1.6), (b'N', 1.4)] {
+            p1[idx(c)] = v;
+        }
+        for (c, v) in [(b'V', 1.6), (b'A', 1.4)] {
+            p2[idx(c)] = v;
+        }
+        p0[0] = 0.0;
+        vec![p0, p1, p2]
+    }
+
+    /// `f_h(k)` — column `h`'s likelihood under profile `k`, via a one-column history.
+    fn column_f(col: usize, profile: &[f64]) -> f64 {
+        let (q, pi) = crate::models::codon::build_mutsel_rate_matrix(profile, KAPPA, &nuc_freqs(), true)
+            .expect("the MutSel generator must build");
+        let full = data();
+        let m: Vec<[usize; 2]> = vec![[0, 0]];
+        let d = HistoryData {
+            edges: full.edges.clone(),
+            branch_length: full.branch_length.clone(),
+            seq_len: (0..7).map(|k| (k, 1)).collect(),
+            seqs: (0..4)
+                .map(|i| {
+                    let row = &full.seqs.iter().find(|(n, _)| *n == i).unwrap().1;
+                    (i, vec![row[col]])
+                })
+                .collect(),
+            pairwise: full
+                .edges
+                .iter()
+                .map(|e| PairwiseData { lo: e[0], hi: e[1], pairs: m.clone() })
+                .collect(),
+        };
+        let h = crate::engine::History::from_data(&d);
+        crate::engine::log_sub_history_mix(
+            &h,
+            &q,
+            &pi,
+            crate::engine::MixtureCfg::trivial(),
+            &crate::engine::ObsTable::default(),
+        )
+        .exp()
+    }
+
+    fn wire(k_profiles: Vec<Vec<f64>>, w_reassign: f64, w_weight: f64, w_fitness: f64) -> MutSelSitesWire {
+        let k = k_profiles.len();
+        MutSelSitesWire {
+            profiles: k_profiles,
+            free_indices: Vec::new(),
+            kappa: KAPPA,
+            nuc_freqs: nuc_freqs(),
+            normalize: true,
+            z_map: Vec::new(),
+            weights: vec![1.0 / k as f64; k],
+            delta: DELTA,
+            fitness_prior_sd: 2.0,
+            leaf_names: Vec::new(),
+            sigma_fitness: 0.3,
+            w_reassign,
+            w_weight,
+            w_fitness,
+        }
+    }
+
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_class_and_weight_gibbs_reproduce_the_closed_form_class_pair_posterior() {
+        let profs = profiles();
+        let f0: Vec<f64> = profs.iter().map(|p| column_f(0, p)).collect();
+        let f1: Vec<f64> = profs.iter().map(|p| column_f(1, p)).collect();
+        println!("mutsel-sites: f0 {f0:?}\n              f1 {f1:?}");
+        // ⛔ NON-DEGENERACY of the FIXTURE: the two columns must actually prefer different
+        //    profiles, or the reference collapses onto the diagonal and TV stops being evidence.
+        let best = |f: &[f64]| f.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
+        assert_ne!(
+            best(&f0),
+            best(&f1),
+            "both columns prefer profile {} — the fixture cannot test an off-diagonal class pair",
+            best(&f0)
+        );
+        let reference = class_pair_reference(K, DELTA, &f0, &f1);
+
+        let (lambda, mu, r_frag) = (0.05f64, 0.06f64, 0.4f64);
+        // The BASE generator is irrelevant to the sites factor (it overrides substitution), but a
+        // well-formed one is still required at the config boundary.
+        let (q, pi) = crate::models::codon::build_mutsel_rate_matrix(&profs[0], KAPPA, &nuc_freqs(), true)
+            .expect("base generator");
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = lambda;
+        c.mu = mu;
+        c.r = r_frag;
+        c.seed = 20_270_901;
+        c.n = 60_000;
+        c.thinning = 3;
+        c.burn_in = 2_000;
+        c.scale_bound = 0.1;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.record_trace = true;
+        // ⛔ `w_fitness = 0`: the profiles are FIXED, which is what makes the closed form exact.
+        c.mutsel_sites = Some(wire(profs.clone(), 1.0, 1.0, 0.0));
+
+        let out = run_mcmc_native(&data(), &q, &pi, c);
+        let draws: Vec<(usize, usize)> = out
+            .sampled_site_classes
+            .iter()
+            .filter(|r| r.len() == 2)
+            .map(|r| (r[0] as usize, r[1] as usize))
+            .collect();
+        assert!(
+            draws.len() * 10 >= out.sampled_site_classes.len() * 9 && !draws.is_empty(),
+            "only {} of {} traced rows carried both columns",
+            draws.len(),
+            out.sampled_site_classes.len()
+        );
+        let distinct: std::collections::BTreeSet<(usize, usize)> = draws.iter().cloned().collect();
+        assert!(
+            distinct.len() >= 4,
+            "the chain visited only {} of the {} class pairs — it is not mixing over z",
+            distinct.len(),
+            K * K
+        );
+        assert_recovers_class_pair("mutsel-sites", &draws, &reference, K, 0.03, 0.97);
+    }
+
+}
+
+/// ★ **W5-36 Part 2 — the K = 1 REDUCTION.**
+///
+/// ⚠ In its OWN module, and that was the TIER CENSUS's call: `no_stat_tier_module_is_only_half_ignored`
+/// refuses a declared stat module that holds a non-ignored test, because a cell added later to such a
+/// module would land in the FAST lane with nobody deciding.  This one is 0.02 s and belongs there; its
+/// sibling is 253 s and does not.  ⇒ two modules, not a loosened guard.
+#[cfg(test)]
+mod mutsel_sites_reduction_tests {
+    use super::*;
+    use crate::engine::{HistoryData, PairwiseData};
+
+    const KAPPA: f64 = 2.0;
+    const NAA: usize = 20;
+
+    fn nuc_freqs() -> Vec<f64> {
+        vec![0.28, 0.24, 0.22, 0.26]
+    }
+
+    fn profiles() -> Vec<Vec<f64>> {
+        let idx = |c: u8| {
+            crate::models::codon::AA_ORDER
+                .iter()
+                .position(|&x| x == c)
+                .unwrap_or_else(|| panic!("amino acid {} is not in AA_ORDER", c as char))
+        };
+        let (mut p0, mut p1, mut p2) = (vec![0.0f64; NAA], vec![0.0f64; NAA], vec![0.0f64; NAA]);
+        for (c, v) in [(b'K', 1.6), (b'N', 1.4)] {
+            p1[idx(c)] = v;
+        }
+        for (c, v) in [(b'V', 1.6), (b'A', 1.4)] {
+            p2[idx(c)] = v;
+        }
+        p0[0] = 0.0;
+        vec![p0, p1, p2]
+    }
+
+    fn data() -> HistoryData {
+        let m: Vec<[usize; 2]> = (0..2).map(|i| [i, i]).collect();
+        let rows: [[u32; 2]; 4] = [[39, 45], [40, 45], [39, 46], [37, 45]];
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![
+                (0, 4, 0.30), (1, 4, 0.42), (2, 5, 0.26), (3, 5, 0.51), (4, 6, 0.22), (5, 6, 0.35),
+            ],
+            seq_len: (0..7).map(|k| (k, 2)).collect(),
+            seqs: (0..4).map(|i| (i as u32, rows[i as usize].to_vec())).collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: m.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: m },
+            ],
+        }
+    }
+
+    /// Part 2 — the K = 1 REDUCTION, as an exact bit-equality.
+    #[test]
+    fn at_k_equals_one_the_sites_factor_is_bitwise_the_global_mutsel_factor() {
+        let profs = profiles();
+        let d = data();
+        let h = crate::engine::History::from_data(&d);
+        let table = crate::engine::ObsTable::default();
+        for (i, p) in profs.iter().enumerate() {
+            let sites = mutsel_sites_log_sub_h(
+                &h,
+                std::slice::from_ref(p),
+                KAPPA,
+                &nuc_freqs(),
+                true,
+                None,
+                None,
+                None,
+                &table,
+            );
+            let (q, pi) = crate::models::codon::build_mutsel_rate_matrix(p, KAPPA, &nuc_freqs(), true)
+                .expect("generator");
+            let global = crate::engine::log_sub_history_mix(
+                &h,
+                &q,
+                &pi,
+                crate::engine::MixtureCfg::trivial(),
+                &table,
+            );
+            assert!(sites.is_finite(), "profile {i}: the sites factor is not finite");
+            // ⛔ BITWISE, not within a tolerance: at K = 1 these are the SAME arithmetic, and a
+            //    tolerance here would hide exactly the kind of drift (a re-spelled generator, a
+            //    different normalisation) that the reduction exists to forbid.
+            assert_eq!(
+                sites.to_bits(),
+                global.to_bits(),
+                "profile {i}: the K=1 sites factor {sites} differs from global MutSel {global}"
+            );
+        }
+    }
+}

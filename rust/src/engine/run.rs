@@ -1427,7 +1427,10 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                             // owners above, CAT's class COUNT grows and shrinks with the DP, so the
                             // ids here are not drawn from a fixed set; a consumer must compare
                             // class EQUALITY between columns rather than read an id as a label.
-                            .or_else(|| s.cat.as_ref().map(|r| &r.z_map));
+                            .or_else(|| s.cat.as_ref().map(|r| &r.z_map))
+                            // W5-36 — MutSel-sites.  ⚠ Back to a FIXED grid: its K profiles are a
+                            // constant of the run, so unlike CAT the id IS a label here.
+                            .or_else(|| s.mutsel_sites.as_ref().map(|r| &r.z_map));
                         if let Some(zm) = zm {
                             let mut ks: Vec<(&String, usize)> = zm.iter().map(|(k, &v)| (k, v)).collect();
                             ks.sort_by(|a, b| a.0.cmp(b.0));

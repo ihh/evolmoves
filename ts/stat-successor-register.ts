@@ -203,7 +203,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 54,
+  ported: 55,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
@@ -227,7 +227,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 17,
+  portableAndOwed: 16,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -746,7 +746,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'TWO cargo tests. ★ Part 1 ports TODAY with NO seam and no interpolant decision — it is the ONLY slide-free row in this batch: both ops are kind:\'gibbs\' (always-accept) and both already exist as standalone Rust fns (`mutsel_sites_reassign_sweep`, `sample_dirichlet`), and the per-(column, profile) `f_h(k)` comes straight from `column_log_prob_probspace` (rust/src/kernels/felsenstein_probspace.rs:252) + `build_mutsel_rate_matrix` (models/codon.rs:391). Part 2 inherits the route (a)/(b) choice from `_stat_db_mutsel`.',
     size: 'L',
     blockers: 'Nothing for Part 1. Part 2: as `_stat_db_mutsel` — route (b) needs nothing, route (a) needs the arm-77 propose seam. Sizing is L because the file is two gates with two DIFFERENT references, not one gate twice.',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/site_classes.rs::the_class_and_weight_gibbs_reproduce_the_closed_form_class_pair_posterior,at_k_equals_one_the_sites_factor_is_bitwise_the_global_mutsel_factor',
   },
   {
     suite: '_stat_db_nni.test.ts',
