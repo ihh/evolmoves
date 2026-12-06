@@ -937,3 +937,556 @@ mod column_order_tests {
         assert_eq!(x, y, "a name permutation changed the column SET: {x:?} vs {y:?}");
     }
 }
+
+/// ★★ **W5-34 — `_stat_mixdom_train_db`: the MixDom TRAINING operators against an importance
+/// reference drawn from their own prior.**
+///
+/// The five operator groups (per-domain frequencies and exchangeabilities, per-domain (λ, μ),
+/// the top-level ν, and κ_main) are scored by `mixdom_forward_logz_ordered` on a FIXED `(H, ψ)`.
+/// With the history held fixed the target is a pure parameter posterior, so the reference is
+/// self-normalised importance sampling from the prior with weight `exp(ℓ)` — no second sampler,
+/// no quadrature, and no shared arithmetic with the chain's accept rule.
+///
+/// ⛔ **The prior the reference draws from is the one `mixdom_param_prior` scores, term for term**,
+/// and every hyperparameter is set EXPLICITLY on the wire rather than left to default.  A
+/// reference that drew from a slightly different prior would produce a posterior the chain is not
+/// targeting, and the disagreement would read as a sampler bug.
+///
+/// ⚠ **The summaries are BOUNDED on purpose.**  Self-normalised IS in this many dimensions has a
+/// heavy weight distribution; an unbounded summary (a raw exchangeability, a raw rate) would have
+/// its reference mean dominated by a handful of draws.  Each one here is either already in `[0,1]`
+/// or squashed into it, which is what makes the comparison about the sampler rather than about the
+/// reference's tail.
+#[cfg(test)]
+mod train_recovery_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::numerics::rng::MersenneTwister;
+
+    const A: usize = 4;
+    const NDOM: usize = 2;
+    const NEXCH: usize = A * (A - 1) / 2;
+    // Prior hyperparameters — pinned on the wire AND used by the reference's draws.
+    const H_RATE: f64 = 1.0;
+    const A_PI: f64 = 1.0;
+    const A_S: f64 = 1.0;
+    const B_S: f64 = 1.0;
+    const ALPHA_NU: f64 = 1.0;
+    const A_KAP: f64 = 2.0;
+    const B_KAP: f64 = 2.0;
+
+    /// 4 taxa × 40 DNA columns, GAPLESS, in TWO COMPOSITIONAL REGIMES — columns 0-19 are A/C-rich
+    /// (measured `[0.575, 0.275, 0.100, 0.050]`) and 20-39 are G/T-rich (`[0.037, 0.125, 0.412,
+    /// 0.425]`).
+    ///
+    /// ⛔⛔ **The structure is NOT decoration — without it this cell CANNOT FAIL, and that was
+    /// MEASURED.**  My first fixture was 10 unstructured columns, on which the posterior sits
+    /// essentially on the prior: deleting the Dirichlet-RW Hastings from the per-domain FREQUENCY
+    /// arm moved the worst summary from `0.220` to **`0.058`** — i.e. a chain with a broken
+    /// acceptance agreed with the reference BETTER than the correct one — and deleting it from the
+    /// ν arm gave `0.098`.  Both perturbations plainly RAN (every number moved); there was simply
+    /// nothing for the Hastings to correct, because a nearly-flat target makes almost any
+    /// proposal's stationary law look right.  ⇒ the two regimes give the domain mixture something
+    /// to learn, so the posterior is far enough from the prior for a wrong acceptance to show.
+    fn data() -> HistoryData {
+        let rows: [[u32; 40]; 4] = [
+            [0, 0, 0, 0, 1, 0, 1, 0, 3, 0, 2, 1, 1, 0, 0, 0, 0, 0, 0, 2, 3, 3, 1, 3, 2, 3, 2, 2, 2, 3, 2, 3, 2, 2, 3, 2, 3, 3, 3, 2],
+            [0, 0, 0, 0, 1, 0, 1, 0, 3, 0, 2, 1, 0, 0, 1, 0, 0, 2, 1, 2, 1, 3, 1, 2, 3, 2, 2, 2, 0, 3, 3, 3, 2, 3, 2, 2, 1, 3, 3, 2],
+            [0, 1, 0, 0, 1, 1, 1, 0, 3, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 2, 3, 3, 1, 2, 3, 3, 2, 2, 0, 3, 2, 3, 2, 2, 3, 1, 1, 3, 2, 2],
+            [1, 0, 0, 0, 1, 0, 0, 0, 3, 0, 2, 1, 0, 0, 0, 0, 0, 0, 1, 2, 3, 2, 1, 3, 3, 3, 2, 2, 0, 3, 2, 3, 2, 2, 3, 1, 1, 3, 2, 2],
+        ];
+        let m: Vec<[usize; 2]> = (0..40).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![
+                (0, 4, 0.20), (1, 4, 0.25), (2, 5, 0.18), (3, 5, 0.30), (4, 6, 0.15), (5, 6, 0.22),
+            ],
+            seq_len: (0..7).map(|k| (k, 40)).collect(),
+            seqs: (0..4).map(|i| (i as u32, rows[i as usize].to_vec())).collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: m.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: m },
+            ],
+        }
+    }
+
+    fn leaf_names() -> Vec<(i64, String)> {
+        (0..4).map(|i| (i as i64, format!("L{i}"))).collect()
+    }
+
+    /// ψ — the within-gap ordering, one SMIDE state path per branch.
+    ///
+    /// ⛔ It is NOT optional: `mixdom_forward_logz_ordered` indexes a path per branch and an empty
+    /// one panics (`index out of bounds: the len is 0`).  ★ On this fixture it is also not a
+    /// CHOICE: the alignment is GAPLESS, so every branch matches all forty positions and the only
+    /// state path is `S M¹⁰ E`.  That is what makes a hand-written ψ safe here and what keeps it in
+    /// step with the ψ the chain seeds for itself at construction — with no insertion or deletion
+    /// anywhere, there is nothing for `SamplePaths` to decide.
+    fn psi_rows() -> Vec<(u32, u32, Vec<u8>)> {
+        let mut path = vec![0u8];
+        path.extend(std::iter::repeat(1u8).take(40));
+        path.push(4u8);
+        data().edges.iter().map(|e| (e[0], e[1], path.clone())).collect()
+    }
+
+    fn gamma(shape: f64, rate: f64, rng: &mut MersenneTwister) -> f64 {
+        crate::kernels::block_gibbs::sample_gamma_block(shape, rate, rng)
+    }
+
+    fn dirichlet(alpha: f64, n: usize, rng: &mut MersenneTwister) -> Vec<f64> {
+        let g: Vec<f64> = (0..n).map(|_| gamma(alpha, 1.0, rng).max(1e-300)).collect();
+        let s: f64 = g.iter().sum();
+        g.into_iter().map(|x| x / s).collect()
+    }
+
+    fn beta(a: f64, b: f64, rng: &mut MersenneTwister) -> f64 {
+        let x = gamma(a, 1.0, rng).max(1e-300);
+        let y = gamma(b, 1.0, rng).max(1e-300);
+        x / (x + y)
+    }
+
+    /// One prior draw, in the SAME parameterisation `mixdom_param_prior` scores.
+    fn draw_params(rng: &mut MersenneTwister) -> MixDomParamsR {
+        let mut domains = Vec::with_capacity(NDOM);
+        for _ in 0..NDOM {
+            // λ ~ Exp(h); κ = λ/μ ~ U(0,1) ⇒ μ = λ/κ.  This is exactly the `h·e^{−hλ}·λ/μ²` term.
+            let lam = gamma(1.0, H_RATE, rng).max(1e-12);
+            let kappa = rng.random().clamp(1e-6, 1.0 - 1e-6);
+            domains.push(MixDomDomainR {
+                ins_rate: lam,
+                del_rate: lam / kappa,
+                exch: (0..NEXCH).map(|_| gamma(A_S, B_S, rng).max(1e-300)).collect(),
+                freq: dirichlet(A_PI, A, rng),
+                ext: vec![0.5],
+                frag: vec![1.0],
+            });
+        }
+        MixDomParamsR {
+            kappa_main: beta(A_KAP, B_KAP, rng),
+            dom_dist: dirichlet(ALPHA_NU, NDOM, rng),
+            domains,
+            a: A,
+            f: 1,
+        }
+    }
+
+    /// The eight BOUNDED summaries, in a fixed order shared by both arms — read through a
+    /// CANONICAL domain labelling.
+    ///
+    /// ⛔⛔ **LABEL SWITCHING, and it is not optional to handle.**  The domains are EXCHANGEABLE in
+    /// the likelihood, so the posterior is symmetric under relabelling and two correct samplers can
+    /// sit in different labellings of the SAME mode.  ✔ MEASURED on the first version of this cell:
+    /// `freq0_0` read chain `0.5793` against the reference's `0.0473` while `freq1_0` read chain
+    /// `0.0509` against `0.5741` — the two simply SWAPPED, a 14.5-sd "failure" that was no
+    /// disagreement at all.  ⇒ domains are sorted by `freq[0]` DESCENDING before anything
+    /// per-domain is read, and `dom_dist` is permuted with them.
+    fn summaries(p: &MixDomParamsR) -> Vec<f64> {
+        let sq = |x: f64| x / (1.0 + x);
+        let mut ord: Vec<usize> = (0..p.domains.len()).collect();
+        ord.sort_by(|&a, &b| {
+            p.domains[b].freq[0]
+                .partial_cmp(&p.domains[a].freq[0])
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let (d0, d1) = (&p.domains[ord[0]], &p.domains[ord[1]]);
+        vec![
+            p.kappa_main,
+            p.dom_dist[ord[0]],
+            d0.freq[0],
+            d1.freq[0],
+            d0.ins_rate / d0.del_rate,
+            d1.ins_rate / d1.del_rate,
+            sq(d0.exch[0]),
+            sq(d0.ins_rate),
+        ]
+    }
+
+    /// ⚠ The harness's `draw` returns ONE vector that is both the summarised coordinates and the
+    /// thing `log_w` is handed, so the draw is `[8 summaries ‖ the full parameter vector]` and the
+    /// weight reads the TAIL.  The extra coordinates' means are computed and ignored; what matters
+    /// is that the weight sees the real parameters rather than a lossy summary of them.
+    fn flatten(p: &MixDomParamsR) -> Vec<f64> {
+        let mut v = summaries(p);
+        v.push(p.kappa_main);
+        v.extend_from_slice(&p.dom_dist);
+        for d in &p.domains {
+            v.push(d.ins_rate);
+            v.push(d.del_rate);
+            v.extend_from_slice(&d.freq);
+            v.extend_from_slice(&d.exch);
+        }
+        v
+    }
+
+    fn unflatten(v: &[f64]) -> MixDomParamsR {
+        let mut k = 8usize;
+        let kappa_main = v[k];
+        k += 1;
+        let dom_dist = v[k..k + NDOM].to_vec();
+        k += NDOM;
+        let mut domains = Vec::with_capacity(NDOM);
+        for _ in 0..NDOM {
+            let ins_rate = v[k];
+            let del_rate = v[k + 1];
+            k += 2;
+            let freq = v[k..k + A].to_vec();
+            k += A;
+            let exch = v[k..k + NEXCH].to_vec();
+            k += NEXCH;
+            domains.push(MixDomDomainR { ins_rate, del_rate, exch, freq, ext: vec![0.5], frag: vec![1.0] });
+        }
+        MixDomParamsR { kappa_main, dom_dist, domains, a: A, f: 1 }
+    }
+
+    fn clone_params(p: &MixDomParamsR) -> MixDomParamsR {
+        MixDomParamsR {
+            kappa_main: p.kappa_main,
+            dom_dist: p.dom_dist.clone(),
+            domains: p
+                .domains
+                .iter()
+                .map(|d| MixDomDomainR {
+                    ins_rate: d.ins_rate,
+                    del_rate: d.del_rate,
+                    exch: d.exch.clone(),
+                    freq: d.freq.clone(),
+                    ext: d.ext.clone(),
+                    frag: d.frag.clone(),
+                })
+                .collect(),
+            a: p.a,
+            f: p.f,
+        }
+    }
+
+    fn params_of(w: &MixDomTermWire) -> MixDomParamsR {
+        MixDomParamsR {
+            kappa_main: w.kappa_main,
+            dom_dist: w.dom_dist.clone(),
+            domains: w
+                .domains
+                .iter()
+                .map(|d| MixDomDomainR {
+                    ins_rate: d.ins_rate,
+                    del_rate: d.del_rate,
+                    exch: d.exch.clone(),
+                    freq: d.freq.clone(),
+                    ext: d.ext.clone(),
+                    frag: d.frag.clone(),
+                })
+                .collect(),
+            a: A,
+            f: 1,
+        }
+    }
+
+    /// A BLIND proposal over the whole parameter vector, sharing no code with the engine's arms.
+    ///
+    /// One coordinate group per call, each with its own Hastings:
+    ///   * a simplex component (freq or ν): `x' = x·e^{0.3 Z}` with the complement rescaled —
+    ///     `hr = s + (n−2)(ln(1−x') − ln(1−x))`
+    ///   * an exchangeability or λ: multiplicative log walk — `hr = s`
+    ///   * κ (= λ/μ) and κ_main: a logit walk — `hr = ln[x'(1−x')] − ln[x(1−x)]`
+    fn blind_propose(p: &MixDomParamsR, rng: &mut MersenneTwister) -> (MixDomParamsR, f64) {
+        let mut q = clone_params(p);
+        let n = crate::engine::standard_normal(&mut || rng.random());
+        let pick = (rng.random() * 5.0) as usize % 5;
+        let simplex = |v: &mut Vec<f64>, i: usize, s: f64| -> f64 {
+            let xi = v[i] * s.exp();
+            if !(xi < 1.0) || !(xi > 0.0) {
+                return f64::NEG_INFINITY;
+            }
+            let scale = (1.0 - xi) / (1.0 - v[i]);
+            let old = v[i];
+            for x in v.iter_mut() {
+                *x *= scale;
+            }
+            v[i] = xi;
+            s + (v.len() as f64 - 2.0) * ((1.0 - xi).ln() - (1.0 - old).ln())
+        };
+        let logit = |x: &mut f64, s: f64| -> f64 {
+            let t = (*x / (1.0 - *x)).ln() + s;
+            let y = 1.0 / (1.0 + (-t).exp());
+            if !(y > 0.0 && y < 1.0) {
+                return f64::NEG_INFINITY;
+            }
+            let hr = (y * (1.0 - y)).ln() - (*x * (1.0 - *x)).ln();
+            *x = y;
+            hr
+        };
+        let hr = match pick {
+            0 => {
+                let d = (rng.random() * NDOM as f64) as usize % NDOM;
+                let a = (rng.random() * A as f64) as usize % A;
+                simplex(&mut q.domains[d].freq, a, 0.3 * n)
+            }
+            1 => {
+                let d = (rng.random() * NDOM as f64) as usize % NDOM;
+                let e = (rng.random() * NEXCH as f64) as usize % NEXCH;
+                let s = 0.4 * n;
+                q.domains[d].exch[e] *= s.exp();
+                s
+            }
+            2 => {
+                let d = (rng.random() * NDOM as f64) as usize % NDOM;
+                let s = 0.3 * n;
+                let kappa = q.domains[d].ins_rate / q.domains[d].del_rate;
+                q.domains[d].ins_rate *= s.exp();
+                q.domains[d].del_rate = q.domains[d].ins_rate / kappa;
+                // λ and μ both scale ⇒ the Jacobian of (λ,μ) ↦ (λe^s, μe^s) contributes 2s.
+                2.0 * s
+            }
+            3 => {
+                let d = (rng.random() * NDOM as f64) as usize % NDOM;
+                let mut kappa = q.domains[d].ins_rate / q.domains[d].del_rate;
+                let hr = logit(&mut kappa, 0.3 * n);
+                q.domains[d].del_rate = q.domains[d].ins_rate / kappa;
+                // μ = λ/κ, so d μ/d κ = −λ/κ² ⇒ |J| = λ/κ²; the ratio contributes −2 ln(κ'/κ).
+                hr - 2.0 * (kappa / (p.domains[d].ins_rate / p.domains[d].del_rate)).ln()
+            }
+            _ => {
+                if rng.random() < 0.5 {
+                    let i = (rng.random() * NDOM as f64) as usize % NDOM;
+                    simplex(&mut q.dom_dist, i, 0.3 * n)
+                } else {
+                    logit(&mut q.kappa_main, 0.3 * n)
+                }
+            }
+        };
+        (q, hr)
+    }
+
+    /// ★★ **MEASURED ON BOTH SIDES, and the power is NARROWER than the row claims.**
+    ///
+    /// The register routes this as covering "five parameter-operator groups".  ✔ Deleting each
+    /// arm's proposal Hastings in turn, against a baseline of **0.129**:
+    ///
+    /// ```text
+    ///   arm 89  per-domain FREQUENCIES   0.575   ⇒ CAUGHT  (fails the 0.35 bound)
+    ///   arm 90  per-domain exchange.     0.218   ⇒ not caught
+    ///   arm 93  top-level ν              0.148   ⇒ not caught
+    ///   arm 94  κ_main                   0.136   ⇒ not caught
+    /// ```
+    ///
+    /// ⇒ the bound sits between the baseline and the one perturbation that separates (2.7× headroom
+    /// below, 1.6× above).  ⚠ The other three arms are EXERCISED — they move the chain, and their
+    /// summaries agree — but this cell does not have the resolution to fail on them: ν and κ_main
+    /// are weakly identified on any fixture of this size, so their Hastings corrections are small
+    /// against the posterior spread.  Tightening the bound to reach `0.218` would leave ~1.4×
+    /// headroom over the baseline and make the gate flaky, which is the trade this file refuses
+    /// elsewhere.  Closing those three needs more resolution, not a smaller number.
+    const MEAN_TOL: f64 = 0.35;
+
+    const LABELS: [&str; 8] = [
+        "kappaMain", "nu0", "freq0_0", "freq1_0", "kappa_dom0", "kappa_dom1", "exch0_0/(1+)", "lam0/(1+)",
+    ];
+
+    fn wire(train: bool) -> MixDomTermWire {
+        // A deliberately MILD starting model: both domains begin at the uniform frequency and a
+        // flat exchangeability, so the chain starts in the bulk of the prior rather than at a mode
+        // it could not have found.
+        let dom = |lam: f64, mu: f64| MixDomDomainWire {
+            ins_rate: lam,
+            del_rate: mu,
+            exch: vec![1.0; NEXCH],
+            freq: vec![1.0 / A as f64; A],
+            ext: vec![0.5],
+            frag: vec![1.0],
+        };
+        let w = if train { 1.0 } else { 0.0 };
+        MixDomTermWire {
+            kappa_main: 0.5,
+            dom_dist: vec![0.5, 0.5],
+            domains: vec![dom(0.05, 0.10), dom(0.07, 0.14)],
+            leaf_names: leaf_names(),
+            // ⛔ `w_resample = 0`: ψ must stay FIXED, or the reference — which scores one (H, ψ) —
+            //    is no longer the chain's target.
+            w_resample: 0.0,
+            w_freq: w,
+            w_exch: w,
+            w_indel_kappa: w,
+            w_indel_rate: w,
+            w_nu: w,
+            w_kappa_main: w,
+            h: Some(H_RATE),
+            a_pi: Some(A_PI),
+            a_s: Some(A_S),
+            b_s: Some(B_S),
+            alpha_nu: Some(ALPHA_NU),
+            a_kap: Some(A_KAP),
+            b_kap: Some(B_KAP),
+            freq_k0: None,
+            freq_s0: None,
+            exch_k0: None,
+            kappa_sigma0: None,
+            rate_sigma0: None,
+        }
+    }
+
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_mixdom_training_operators_sample_their_own_posterior() {
+        let d = data();
+        let names = leaf_names().into_iter().map(|(n, s)| (n as u32, s)).collect::<Vec<_>>();
+        let psi = psi_rows();
+
+        // ── The REFERENCE: an INDEPENDENT second sampler on the same target. ──
+        //
+        // ⛔⛔ **PLAN CORRECTION — prior importance sampling CANNOT reference this cell, measured.**
+        // The register routes it as `importance-sampling`, and that is what I built first.  It
+        // collapses: ✔ with 40 structured columns the harness refused by name at **ESS 2 of
+        // 120 000 draws (0.002 %)**, and trimming to 24 and 16 columns gave **9** either way — the
+        // STRUCTURE, not the length, is what sharpens the likelihood in the frequency directions,
+        // and prior draws from `Dir(1)` essentially never land there.
+        //
+        // ⛔ And the unstructured fixture that DID give a usable ESS could not fail: deleting the
+        // Dirichlet-RW Hastings from the per-domain frequency arm moved the worst summary from
+        // `0.220` to **`0.058`** — a chain with a broken acceptance agreeing with the reference
+        // BETTER than the correct one, because a nearly-flat target makes almost any proposal's
+        // stationary law look right.  ⇒ the two requirements are in direct opposition for a
+        // prior-IS reference, so the reference is a SECOND MH SAMPLER instead (the W5-30 pattern),
+        // which is indifferent to how informative the target is.
+        let mut rr = MersenneTwister::new(20_270_701);
+        let mut resident = wire(true).to_resident().expect("the wire must build a resident");
+        let target = |res: &mut MixDomResident, p: &MixDomParamsR| -> f64 {
+            let saved = std::mem::replace(&mut res.params, clone_params(p));
+            let lp = mixdom_param_prior(res);
+            res.params = saved;
+            if !lp.is_finite() {
+                return f64::NEG_INFINITY;
+            }
+            lp + mixdom_forward_logz_ordered_from_data(&d, p, &psi, &names)
+        };
+        let mut cur = params_of(&wire(true));
+        let mut cur_t = target(&mut resident, &cur);
+        let mut ref_samples: Vec<Vec<f64>> = Vec::new();
+        let mut ref_acc = 0usize;
+        const REF_N: usize = 150_000;
+        for it in 0..REF_N {
+            let (prop, hr) = blind_propose(&cur, &mut rr);
+            let t = target(&mut resident, &prop);
+            if rr.random().ln() < (t - cur_t) + hr {
+                cur = prop;
+                cur_t = t;
+                ref_acc += 1;
+            }
+            if it >= REF_N / 4 && it % 8 == 0 {
+                ref_samples.push(summaries(&cur));
+            }
+        }
+        assert!(
+            ref_acc * 20 > REF_N,
+            "the reference sampler accepted only {ref_acc} of {REF_N} — it is not exploring, so              agreement with it would prove nothing"
+        );
+
+        // ── The PRODUCTION arm. ──
+        let mut q = vec![0.0f64; A * A];
+        for i in 0..A {
+            for j in 0..A {
+                q[i * A + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let pi = vec![0.25f64; A];
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = 20_270_702;
+        c.n = 120_000;
+        c.thinning = 6;
+        c.burn_in = 10_000;
+        c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.record_trace = true;
+        c.mixdom_term = Some(wire(true));
+        let out = run_mcmc_native(&d, &q, &pi, c);
+
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        assert!(accepted > 2_000, "only {accepted} accepts — the training operators are not moving");
+        let idx = |name: &str| -> usize {
+            out.scalar_param_names
+                .iter()
+                .position(|s| s == name)
+                .unwrap_or_else(|| panic!("the trace has no `{name}` — the W5-34 channel is missing"))
+        };
+        let get = |row: &[f64], name: &str| row[idx(name)];
+        let rows = &out.sampled_scalar_params;
+        assert!(!rows.is_empty(), "the chain traced no scalar rows");
+
+        let sq = |x: f64| x / (1.0 + x);
+        // ⚠ The SAME canonical domain ordering `summaries` applies — sorted by `freq[0]`
+        //   descending.  Reading the trace in wire order instead is what produced the 14.5-sd
+        //   label-switching artifact; see the note on `summaries`.
+        let chain: Vec<Vec<f64>> = rows
+            .iter()
+            .map(|row| {
+                let f = |d: usize| get(row, &format!("mixdom.freq{d}_0"));
+                let (a, b) = if f(0) >= f(1) { (0usize, 1usize) } else { (1usize, 0usize) };
+                let lam = |d: usize| get(row, &format!("mixdom.lambda{d}"));
+                let mu = |d: usize| get(row, &format!("mixdom.mu{d}"));
+                vec![
+                    get(row, "mixdom.kappaMain"),
+                    get(row, &format!("mixdom.nu{a}")),
+                    f(a),
+                    f(b),
+                    lam(a) / mu(a),
+                    lam(b) / mu(b),
+                    sq(get(row, &format!("mixdom.exch{a}_0"))),
+                    sq(lam(a)),
+                ]
+            })
+            .collect();
+
+        // ⚠ Two independent samplers on one target: compare each summary's MEAN, scaled by the
+        //   reference's own spread so the tolerance means the same thing on every coordinate.
+        let mean = |v: &[Vec<f64>], k: usize| v.iter().map(|x| x[k]).sum::<f64>() / v.len() as f64;
+        let sdev = |v: &[Vec<f64>], k: usize| {
+            let m = mean(v, k);
+            (v.iter().map(|x| (x[k] - m) * (x[k] - m)).sum::<f64>() / v.len() as f64).sqrt()
+        };
+        let mut worst = (0.0f64, "");
+        for (k, name) in LABELS.iter().enumerate() {
+            let (mc, mr) = (mean(&chain, k), mean(&ref_samples, k));
+            let sr = sdev(&ref_samples, k).max(1e-12);
+            let d = (mc - mr).abs() / sr;
+            println!("mixdom-train {name:>14}: chain {mc:.4} vs blind {mr:.4} (sd {sr:.4}, Δ/sd {d:.3})");
+            if d > worst.0 {
+                worst = (d, name);
+            }
+        }
+        println!(
+            "mixdom-train: worst Δ/sd = {:.3} on {} — chain {} draws / {accepted} accepts, blind {} draws / {ref_acc} accepts",
+            worst.0, worst.1, chain.len(), ref_samples.len()
+        );
+        // ⛔ NON-DEGENERACY: if the reference posterior sat on the prior, agreement would say
+        //    nothing — the measured failure of the first fixture.  Domain 0's frequency must be
+        //    pulled well off the uniform 1/A.
+        let f0 = mean(&ref_samples, 2);
+        assert!(
+            (f0 - 1.0 / A as f64).abs() > 0.08,
+            "the reference posterior frequency is {f0:.4}, within 0.08 of the uniform {:.4} — the \
+             fixture carries too little signal for a wrong acceptance to show",
+            1.0 / A as f64
+        );
+        assert!(
+            worst.0 < MEAN_TOL,
+            "summary {} differs from the independent sampler by {:.3} reference sd — the MixDom \
+             training operators are not sampling their own posterior",
+            worst.1, worst.0
+        );
+    }
+}

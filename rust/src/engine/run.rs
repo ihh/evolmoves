@@ -1308,6 +1308,29 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                                 push(&format!("gtr.freq{a}"), *f, &mut row);
                             }
                         }
+                        // W5-34 — the MixDom TRAINING parameters.  Like the GTR pair above, these
+                        // were readable only as a FINAL value (`final_mixdom`), so a recovery gate
+                        // could see where the chain stopped and never where it spent its time.
+                        // ⚠ The per-domain indel rates are traced as (λ, μ) — the coordinates the
+                        // moves and the prior are both written in — NOT as the κ = λ/μ a reader may
+                        // expect; a consumer that wants κ forms it, so the channel cannot bake in
+                        // one summary's choice.
+                        if let Some(md) = s.mixdom_term.as_ref() {
+                            push("mixdom.kappaMain", md.params.kappa_main, &mut row);
+                            for (d, v) in md.params.dom_dist.iter().enumerate() {
+                                push(&format!("mixdom.nu{d}"), *v, &mut row);
+                            }
+                            for (d, dom) in md.params.domains.iter().enumerate() {
+                                push(&format!("mixdom.lambda{d}"), dom.ins_rate, &mut row);
+                                push(&format!("mixdom.mu{d}"), dom.del_rate, &mut row);
+                                for (a, f) in dom.freq.iter().enumerate() {
+                                    push(&format!("mixdom.freq{d}_{a}"), *f, &mut row);
+                                }
+                                for (i, e) in dom.exch.iter().enumerate() {
+                                    push(&format!("mixdom.exch{d}_{i}"), *e, &mut row);
+                                }
+                            }
+                        }
                         if let Some(m2) = s.mode2.as_ref() {
                             push("tree.ne", m2.ne, &mut row);
                         }

@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 52 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 55 owed, and 19 of those portable
+TypeScript never committed to.  **W5 is 53 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 54 owed, and 18 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -610,7 +610,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-33 — **52 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
+### W5 burn-down, increments 7-34 — **53 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -978,12 +978,41 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   pilot states clearing the threshold), so the gate would have been measuring the fixture.
 - **★ Two guards fired on their own:** the det-math clippy seam caught a bare `f64::ln` in the new
   helper (it is production-visible, not test-only), and the tier census took the 10.3 s module.
+- **★★★ W5-34 — `_stat_mixdom_train_db`, and THREE ways a recovery cell can be unfalsifiable,
+  all hit in one increment.**  The five MixDom training arms against an independent sampler on the
+  same target.  ✔ All eight summaries agree, worst `Δ/sd = 0.129`.
+- **⛔⛔ (1) PLAN CORRECTION: prior importance sampling CANNOT reference this cell.**  The row routes
+  it as `importance-sampling` and that is what I built.  ✔ MEASURED: on a structured 40-column
+  fixture the harness refused BY NAME at **ESS 2 of 120 000 (0.002 %)**, and trimming to 24 and 16
+  columns gave **9** either way — the STRUCTURE, not the length, sharpens the likelihood in the
+  frequency directions and prior draws from `Dir(1)` never land there.  ⇒ the reference is a SECOND
+  MH SAMPLER (the W5-30 pattern), which is indifferent to how informative the target is.
+- **⛔⛔ (2) The fixture that DID give a usable ESS could not fail.**  On 10 unstructured columns,
+  deleting the Dirichlet-RW Hastings from the frequency arm moved the worst summary `0.220 →
+  **0.058**` — a chain with a BROKEN acceptance agreeing with the reference BETTER than the correct
+  one.  Both perturbations plainly ran; a nearly-flat target simply makes almost any proposal's
+  stationary law look right.  ⇒ the two requirements are in direct opposition for a prior-IS
+  reference, which is why the design had to change rather than the tolerance.
+- **⛔⛔ (3) LABEL SWITCHING produced a 14.5-sd "failure" that was no disagreement at all.**  The
+  domains are EXCHANGEABLE, so the posterior is symmetric under relabelling: `freq0_0` read chain
+  `0.5793` vs reference `0.0473` while `freq1_0` read `0.0509` vs `0.5741` — simply SWAPPED.  ⇒ both
+  arms now read through a CANONICAL labelling (domains sorted by `freq[0]`), and the trace side
+  sorts identically or the artifact returns.
+- **⚠ AND THE POWER IS NARROWER THAN THE ROW CLAIMS, measured arm by arm** against a baseline of
+  0.129: frequencies **0.575 ⇒ CAUGHT**, exchangeabilities 0.218, ν 0.148, κ_main 0.136 — all three
+  NOT caught at the 0.35 bound.  The three are exercised and agree, but ν and κ_main are weakly
+  identified at this size so their corrections are small against the posterior spread; tightening
+  to reach 0.218 would leave ~1.4× over baseline and make the gate flaky.  Closing them needs more
+  resolution, not a smaller number.
+- **⚠ A new trace channel** `mixdom.{kappaMain,nu*,lambda*,mu*,freq*,exch*}` — per-domain rates are
+  traced as (λ, μ), the coordinates the moves and the prior are written in, so a consumer forms κ
+  rather than the channel baking in one summary's choice.
 - **THE THIRTY:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
   flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
-  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity) · W5-30 (the two Holmes-Rubin block-Gibbs moves, and two tolerances that could not fail) · W5-31 (the composed dated target, and a third) · W5-32 (align_nodes vs an exhaustive Delannoy-checked enumeration) · W5-33 (the visit-ratio occupancy gate, and the proof that flux balance cannot see a tempered target).
-- **GATES, every increment:** cargo (804 → **865**: FAST 824 + STAT 41) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity) · W5-30 (the two Holmes-Rubin block-Gibbs moves, and two tolerances that could not fail) · W5-31 (the composed dated target, and a third) · W5-32 (align_nodes vs an exhaustive Delannoy-checked enumeration) · W5-33 (the visit-ratio occupancy gate, and the proof that flux balance cannot see a tempered target) · W5-34 (the MixDom training arms, and three ways a recovery cell can be unfalsifiable).
+- **GATES, every increment:** cargo (804 → **866**: FAST 824 + STAT 42) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.

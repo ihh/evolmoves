@@ -203,7 +203,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 52,
+  ported: 53,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
@@ -227,7 +227,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 19,
+  portableAndOwed: 18,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1214,7 +1214,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '`#[ignore]`d heavy lane `rust/tests/stat_mixdom_train_db.rs` driving arms 89-94 on a fixed (H,ψ) against an in-test IS loop; the IS weight is `mixdom_forward_logz_ordered`, the prior is `mixdom_param_prior`, and the prior DRAWS need only `sample_dirichlet`/`sample_beta`/Exp from `kernels/block_gibbs.rs`.',
     size: 'M',
     blockers: 'nothing — every ingredient (all six operator arms, ℓ, the E-step, the prior, the samplers) is already Rust-side. ⚠ the port must reproduce the TS driver\'s ROUND-ROBIN op schedule (`paramOps[it % paramOps.length]`, line 190) or use equal weights: the engine selects an arm by weight, and while DB is schedule-insensitive the calibrated maxZ≈0.57 is not.',
-    ported: 'no',
+    ported: 'rust/src/engine/mixdom.rs::the_mixdom_training_operators_sample_their_own_posterior',
   },
   {
     suite: '_stat_mixdom_train_sbc.test.ts',
