@@ -1430,7 +1430,17 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                             .or_else(|| s.cat.as_ref().map(|r| &r.z_map))
                             // W5-36 — MutSel-sites.  ⚠ Back to a FIXED grid: its K profiles are a
                             // constant of the run, so unlike CAT the id IS a label here.
-                            .or_else(|| s.mutsel_sites.as_ref().map(|r| &r.z_map));
+                            .or_else(|| s.mutsel_sites.as_ref().map(|r| &r.z_map))
+                            // W5-38 — branch-site ω (4 fixed site classes).
+                            .or_else(|| s.branch_site_omega.as_ref().map(|r| &r.z_map));
+                        // ⚠⚠ THIS CHAIN IS A HAND-MAINTAINED LIST OF OWNERS, and an owner missing
+                        // from it traces NOTHING — silently, since an empty channel is also what a
+                        // run with no per-column owner legitimately produces.  ✔ That is not
+                        // hypothetical: branch-site ω was absent until W5-38, and the only thing
+                        // that caught it was a consumer asserting the channel is PARALLEL to
+                        // `sampled_histories`.  ⇒ every consumer should assert that length match,
+                        // and a new per-column owner must be added here.
+                        // [[hand-maintained-list-drift-class]]
                         if let Some(zm) = zm {
                             let mut ks: Vec<(&String, usize)> = zm.iter().map(|(k, &v)| (k, v)).collect();
                             ks.sort_by(|a, b| a.0.cmp(b.0));

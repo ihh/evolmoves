@@ -1538,3 +1538,277 @@ mod branch_site_repair_tests {
         assert_eq!(again.fwd_seat.to_bits(), out.fwd_seat.to_bits(), "the seat is not reproducible at a fixed seed");
     }
 }
+
+/// ★★ **W5-38 — `_stat_db_branch_site_omega_moving`: the branch-site born-column re-seat, against
+/// an ANALYTICALLY w-MARGINALISED closed form.**
+///
+/// ```text
+///   log π(H, z) = log P_indel(H) + log DirMult(n(z); δ·1₄) + log P_sub(H | z)
+/// ```
+///
+/// ★ The mixture is FINITE (four fixed generators), so the weights `w` are integrated out in CLOSED
+/// FORM by a Dirichlet-multinomial — no importance sampling at all, which is the stated contrast
+/// with the CAT sibling `moving_align_db_tests`, whose profiles are continuous and must be
+/// estimated.  The substitution term is the engine's own `log P_sub(H | z)`: the INDEPENDENT
+/// content of this gate is the `w`-marginalisation, so re-deriving the peel would test two of my
+/// own functions against each other.
+///
+/// ⚠ **PLAN CORRECTION — this drives the REAL alignment kernel, where the reference could not.**
+/// The TypeScript suite uses a SYNTHETIC column toggle only because of a TS-side codon realign
+/// crash ([[codon-alignment-rewind-bug]]); the native `--branch-site-omega-moving` path is wired
+/// with the real `alignBranch`, so this port is strictly stronger than its reference.  ✔ Verified
+/// by running it, not assumed — the non-vacuity assertion below requires the chain to visit
+/// alignments with DIFFERENT column counts, which only a working realign produces.
+#[cfg(test)]
+mod branch_site_moving_db_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, BranchSiteOmegaWire, HistoryData, NativeRunConfig, PairwiseData};
+    use std::collections::HashMap;
+
+    const NCLASS: usize = 4;
+    const DELTA: f64 = 1.0;
+    const KAPPA: f64 = 2.0;
+    const OMEGA0: f64 = 0.2;
+    const OMEGA2: f64 = 2.5;
+
+    /// 3 taxa of RAGGED codon sequence, so `alignBranch` has work to do.
+    fn data() -> HistoryData {
+        // ⚠ THREE codons, not four, and the reason is RESOLUTION rather than speed: at four the
+        //   chain spread over 318 states with only 40 well-visited, and TV read 0.0437 against a
+        //   0.05 bound — passing on 1.15× headroom, which is not a gate.  A smaller state space
+        //   concentrates the visits AND costs less.
+        let a = vec![0u32, 4, 13];
+        let b = vec![0u32, 4];
+        let c = vec![0u32, 5, 14];
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 4], [3, 4]],
+            branch_length: vec![(0, 3, 0.30), (1, 3, 0.35), (2, 4, 0.40), (3, 4, 0.25)],
+            seq_len: vec![(0, 3), (1, 2), (2, 3), (3, 3), (4, 3)],
+            seqs: vec![(0, a), (1, b), (2, c)],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: (0..3).map(|i| [i, i]).collect() },
+                PairwiseData { lo: 1, hi: 3, pairs: (0..2).map(|i| [i, i]).collect() },
+                PairwiseData { lo: 2, hi: 4, pairs: (0..3).map(|i| [i, i]).collect() },
+                PairwiseData { lo: 3, hi: 4, pairs: (0..3).map(|i| [i, i]).collect() },
+            ],
+        }
+    }
+
+    /// The FOREGROUND branch — the whole point of a branch-site model.
+    fn fg() -> Vec<(Node, Node)> {
+        vec![(2, 4)]
+    }
+
+    fn codon_freqs() -> Vec<f64> {
+        let n = crate::models::codon::N_SENSE_CODONS;
+        vec![1.0 / n as f64; n]
+    }
+
+    fn rec_to_data(r: &crate::engine::HistoryRecord) -> HistoryData {
+        HistoryData {
+            edges: r.edges.clone(),
+            branch_length: r.branch_length.clone(),
+            seq_len: r.seq_len.clone(),
+            seqs: r.seqs.clone(),
+            pairwise: r
+                .pairwise
+                .iter()
+                .map(|(lo, hi, pairs)| PairwiseData { lo: *lo, hi: *hi, pairs: pairs.clone() })
+                .collect(),
+        }
+    }
+
+    /// `log DirMult(n; δ·1_K)` — the exact weight marginal for a FINITE mixture.
+    fn log_dirichlet_multinomial(counts: &[usize]) -> f64 {
+        let lg = crate::numerics::gamma::log_gamma;
+        let k = counts.len() as f64;
+        let n: usize = counts.iter().sum();
+        let mut v = lg(k * DELTA) - lg(n as f64 + k * DELTA);
+        for &c in counts {
+            v += lg(c as f64 + DELTA) - lg(DELTA);
+        }
+        v
+    }
+
+    fn wire(moving: bool) -> BranchSiteOmegaWire {
+        BranchSiteOmegaWire {
+            kappa: KAPPA,
+            codon_freqs: codon_freqs(),
+            normalize: true,
+            fg_set: fg(),
+            omega0: OMEGA0,
+            omega2: OMEGA2,
+            z_map: Vec::new(),
+            weights: vec![1.0 / NCLASS as f64; NCLASS],
+            delta: DELTA,
+            omega0_shape: 2.0,
+            omega0_rate: 2.0,
+            omega2_shape: 2.0,
+            omega2_rate: 2.0,
+            leaf_names: Vec::new(),
+            sigma0: 0.3,
+            sigma2: 0.3,
+            w_reassign: 1.0,
+            w_weight: 1.0,
+            // ⛔ ω FIXED: the closed form conditions on the four generators, so a moving ω would
+            //    compare the chain against the wrong reference.
+            w_omega0: 0.0,
+            w_omega2: 0.0,
+            subsample: 1.0,
+            moving,
+        }
+    }
+
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_branch_site_repair_samples_the_w_marginalised_joint() {
+        let n = crate::models::codon::N_SENSE_CODONS;
+        let (lambda, mu, r_frag) = (0.05f64, 0.06f64, 0.4f64);
+        // A base generator is still required at the config boundary even though the branch-site
+        // factor overrides substitution.
+        let (q, pi) = crate::models::codon::build_gy94_rate_matrix(1.0, KAPPA, &codon_freqs(), true)
+            .expect("base GY94 generator");
+        assert_eq!(pi.len(), n);
+
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = lambda;
+        c.mu = mu;
+        c.r = r_frag;
+        c.seed = 20_271_101;
+        // ⚠ 60 000, not the reference's 200 000, and the reason is MEASURED cost rather than
+        //   impatience: this is a 61-state CODON peel under a MOVING alignment, and the reference
+        //   additionally evaluates a full branch-site log-sub per DISTINCT visited state.  At 200k
+        //   the cell ran past 20 minutes on its own — longer than the entire STAT lane — so it
+        //   would have been a cell nobody runs.
+        c.n = 60_000;
+        c.thinning = 10;
+        c.burn_in = 3_000;
+        c.scale_bound = 0.1;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.w_align_branch = 1.0;
+        c.record_trace = true;
+        c.branch_site_omega = Some(wire(true));
+
+        let out = run_mcmc_native(&data(), &q, &pi, c);
+        assert_eq!(
+            out.sampled_histories.len(),
+            out.sampled_site_classes.len(),
+            "the class channel is not parallel to the history channel"
+        );
+        assert!(!out.sampled_histories.is_empty(), "the chain traced nothing");
+
+        let mut counts: HashMap<String, f64> = HashMap::new();
+        let mut logpi: HashMap<String, f64> = HashMap::new();
+        let mut col_counts: std::collections::BTreeSet<usize> = Default::default();
+
+        for (rec, zrow) in out.sampled_histories.iter().zip(&out.sampled_site_classes) {
+            let hd = rec_to_data(rec);
+            let h = crate::engine::History::from_data(&hd);
+            let root = canonical_root(&h.tree);
+            let dir = directed_topology(&h.tree, root);
+            let post = crate::tree::postorder_from_dir(&dir, root);
+            let msa = build_msa(&h, root, &dir, &post);
+            let canon = canonicalize_tree(&h.tree, root, None);
+            let keys: Vec<String> =
+                msa.iter().map(|col| crate::engine::column_coords_key(col, &canon)).collect();
+            col_counts.insert(keys.len());
+            // ⛔ CHECKED: the traced row is the z_map flattened by SORTED coord key, so the
+            //    re-association below is valid only if the map's keys ARE this MSA's columns.
+            assert_eq!(
+                zrow.len(),
+                keys.len(),
+                "the traced class row has {} entries for an MSA of {} columns",
+                zrow.len(),
+                keys.len()
+            );
+            let mut order: Vec<usize> = (0..keys.len()).collect();
+            order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+            let mut z = vec![0usize; keys.len()];
+            for (slot, &ci) in order.iter().enumerate() {
+                z[ci] = zrow[slot] as usize;
+            }
+
+            let state = format!(
+                "{}||Z={}",
+                keys.join("|"),
+                z.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")
+            );
+            *counts.entry(state.clone()).or_insert(0.0) += 1.0;
+            if logpi.contains_key(&state) {
+                continue;
+            }
+            let mut nz = vec![0usize; NCLASS];
+            for &cl in &z {
+                nz[cl.min(NCLASS - 1)] += 1;
+            }
+            let lp = crate::engine::engine_log_indel(&hd, lambda, mu, r_frag)
+                + log_dirichlet_multinomial(&nz)
+                + crate::engine::branch_site_omega_logsub_from_data(
+                    &hd, KAPPA, &codon_freqs(), true, &fg(), OMEGA0, OMEGA2, &z,
+                );
+            logpi.insert(state, lp);
+        }
+
+        // ⛔ NON-VACUITY, and it is what PROVES the plan correction: the real realign must produce
+        //    alignments of DIFFERENT column counts.  A chain pinned at one column set would reduce
+        //    this to the fixed-alignment cell, and the TypeScript suite's synthetic toggle exists
+        //    precisely because its own kernel could not get here.
+        assert!(
+            col_counts.len() >= 2,
+            "every sample had {:?} columns — the alignment never moved, so this is not a \
+             MOVING-alignment gate",
+            col_counts
+        );
+
+        let mut keys: Vec<&String> = counts.keys().filter(|k| counts[*k] >= 30.0).collect();
+        keys.sort();
+        assert!(keys.len() >= 6, "only {} well-visited states — too few to compare", keys.len());
+        let cv: Vec<f64> = keys.iter().map(|k| counts[*k]).collect();
+        let lv: Vec<f64> = keys.iter().map(|k| logpi[*k]).collect();
+        let tot: f64 = cv.iter().sum();
+        let mx = lv.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let w: Vec<f64> = lv.iter().map(|l| (l - mx).exp()).collect();
+        let z: f64 = w.iter().sum();
+        let tv = 0.5 * cv.iter().zip(&w).map(|(a, b)| (a / tot - b / z).abs()).sum::<f64>();
+
+        // ⛔⛔ The bound is DERIVED from the sample size and the support, not chosen.  A PERFECT
+        //    sampler still shows a positive TV: with `n` draws over `K` cells each cell's count is
+        //    binomial, so `E|p̂_k − p_k| ≈ √(2p_k(1−p_k)/(πn))` and the expected TV is half their
+        //    sum.  ✔ MEASURED: at four codons the chain read TV 0.0437 against a FIXED 0.05 — a
+        //    1.15× margin that is noise, not evidence — and the observed TV tracks this formula
+        //    closely, i.e. the chain is already as close as the sample size allows.  A constant
+        //    bound here is simultaneously near-vacuous (it can't resolve a small defect) and
+        //    flaky (a thinner chain drifts through it), which is exactly what this repo's
+        //    no-invisible-constants rule is about.
+        let tv_exp: f64 = 0.5
+            * w.iter()
+                .map(|wi| {
+                    let p = wi / z;
+                    (2.0 * p * (1.0 - p) / (std::f64::consts::PI * tot)).sqrt()
+                })
+                .sum::<f64>();
+        let ratio = tv / tv_exp;
+        println!(
+            "branch-site moving: {} states (of {} visited), column counts {:?}, TV {tv:.4} vs \
+             sampling-noise floor {tv_exp:.4} (ratio {ratio:.2}), {tot} draws",
+            keys.len(),
+            counts.len(),
+            col_counts
+        );
+        assert!(
+            ratio < 2.0,
+            "the chain is {tv:.4} from the w-marginalised joint target — {ratio:.2}× the TV a \
+             CORRECT sampler would show at this sample size ({tv_exp:.4})"
+        );
+    }
+}

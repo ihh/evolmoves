@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 56 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 51 owed, and 15 of those portable
+TypeScript never committed to.  **W5 is 57 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 50 owed, and 14 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -610,7 +610,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-37 — **56 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
+### W5 burn-down, increments 7-38 — **57 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -1078,12 +1078,35 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   sign of `rev − fwd`, instantly and exactly; ✔ proven to bite on the perturbation the statistical
   cell could not see.  **When a statistical gate is measured blind to a defect, move the assertion
   rather than loosening the bound.**
+- **★★★ W5-38 — `_stat_db_branch_site_omega_moving`, and a BOUND DERIVED FROM THE SAMPLE SIZE.**
+  The branch-site mixture is FINITE (four fixed generators), so the weights are integrated out in
+  CLOSED FORM by a Dirichlet-multinomial — no importance sampling at all, the stated contrast with
+  the CAT sibling.  ✔ `log π = log P_indel + log DirMult(n(z); δ·1₄) + log P_sub(H|z)`.
+- **★★ PLAN CORRECTION CONFIRMED BY MEASUREMENT: this drives the REAL alignment kernel.**  The
+  reference uses a SYNTHETIC column toggle only because of a TS-side codon realign crash
+  ([[codon-alignment-rewind-bug]]); the native path is wired with the real `alignBranch`.  ✔ The
+  chain visits column counts **{3, 4}**, which only a working realign produces ⇒ the port is
+  strictly STRONGER than its reference, and the non-vacuity assertion is what proves it.
+- **⛔⛔ THE BOUND IS DERIVED, NOT CHOSEN — and the fixed one was nearly vacuous.**  A PERFECT
+  sampler still shows a positive TV: with `n` draws over `K` cells, `E|p̂−p| ≈ √(2p(1−p)/πn)`, so
+  the expected TV is half their sum.  ✔ MEASURED: TV **0.0382** against a noise floor of
+  **0.0349** — **ratio 1.09**, i.e. the chain is within 9 % of what a correct sampler must show.
+  The reference's fixed `0.05` sat barely above that floor: simultaneously unable to resolve a
+  small defect AND flaky if the chain thinned.  ⇒ the assertion is `TV / TV_noise < 2`.
+  ✔ Proven to bite: replacing the Dirichlet-multinomial with a FLAT class prior gives TV 0.1804,
+  **ratio 4.89** — so the `w`-marginalisation, the gate's unique content, is load-bearing.
+- **⚠ And the class channel silently traced NOTHING for this owner.**  `sampled_site_classes`'s
+  owner fallback is a HAND-MAINTAINED chain and branch-site ω was absent from it; an empty channel
+  is also what a run with no per-column owner legitimately produces, so there was no error — only
+  a consumer asserting the channel is PARALLEL to `sampled_histories` caught it.  The hazard is now
+  written at the site, and every consumer asserts that length match.
+  [[hand-maintained-list-drift-class]]
 - **THE THIRTY:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
   flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
-  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity) · W5-30 (the two Holmes-Rubin block-Gibbs moves, and two tolerances that could not fail) · W5-31 (the composed dated target, and a third) · W5-32 (align_nodes vs an exhaustive Delannoy-checked enumeration) · W5-33 (the visit-ratio occupancy gate, and the proof that flux balance cannot see a tempered target) · W5-34 (the MixDom training arms, and three ways a recovery cell can be unfalsifiable) · W5-35 (which target the MixDom chain samples — the verdict flips under the defect) · W5-36 (the MutSel-sites class-pair closed form, and a bitwise K=1 reduction) · W5-37 (the CAT moving-alignment oracle, and a source guard for what it cannot see).
-- **GATES, every increment:** cargo (804 → **871**: FAST 826 + STAT 45) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity) · W5-30 (the two Holmes-Rubin block-Gibbs moves, and two tolerances that could not fail) · W5-31 (the composed dated target, and a third) · W5-32 (align_nodes vs an exhaustive Delannoy-checked enumeration) · W5-33 (the visit-ratio occupancy gate, and the proof that flux balance cannot see a tempered target) · W5-34 (the MixDom training arms, and three ways a recovery cell can be unfalsifiable) · W5-35 (which target the MixDom chain samples — the verdict flips under the defect) · W5-36 (the MutSel-sites class-pair closed form, and a bitwise K=1 reduction) · W5-37 (the CAT moving-alignment oracle, and a source guard for what it cannot see) · W5-38 (the branch-site w-marginal, on the REAL kernel, against a sample-size-derived bound).
+- **GATES, every increment:** cargo (804 → **872**: FAST 826 + STAT 46) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.

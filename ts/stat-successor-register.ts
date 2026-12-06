@@ -203,7 +203,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 56,
+  ported: 57,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
@@ -227,7 +227,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 15,
+  portableAndOwed: 14,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -509,7 +509,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'cargo heavy lane (#[ignore]d, 200k iters) in rust/src/engine/align/moves.rs tests or a new rust/tests/stat_branch_site.rs: the engine already has every piece — branch_site_column_changing_repair, branch_site_omega_log_sub_h, engine_log_indel, numerics::gamma::log_gamma (rust/src/numerics/gamma.rs:11) for the Dirichlet-multinomial. The synthetic H2<->H3 column toggle + the DirMult reference are the new code.',
     size: 'M',
     blockers: 'nothing — portable today. ⚠ Candidate UPGRADE (unmeasured): the TS suite uses a SYNTHETIC toggle only because of a TS-side codon realign crash ([[codon-alignment-rewind-bug]], AlignSubtreeRewindSplits/rewindIterDeg); the native `--branch-site-omega-moving` IS wired with the REAL alignBranch+alignNode (bin/evolmoves/commands/mcmc.rs:2243-2247), so the Rust successor may be able to drive the real kernel and be strictly stronger. Verify before relying on it.',
-    ported: 'no',
+    ported: 'rust/src/engine/align/moves.rs::the_branch_site_repair_samples_the_w_marginalised_joint',
   },
   {
     suite: '_stat_db_cat_informed_profile.test.ts',
