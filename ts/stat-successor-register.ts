@@ -203,7 +203,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 53,
+  ported: 54,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
@@ -227,7 +227,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 18,
+  portableAndOwed: 17,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1203,7 +1203,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers:
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
-    ported: 'no',
+    ported: 'rust/src/engine/mixdom.rs::the_mixdom_chain_samples_the_subtracted_target_not_the_double_counted_one',
   },
   {
     suite: '_stat_mixdom_train_db.test.ts',

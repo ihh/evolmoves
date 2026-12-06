@@ -1574,6 +1574,13 @@ pub struct MoveChainOut {
     /// (`site_omega`, else `site_nu`), flattened by SORTED coord key.  Empty when no such owner is
     /// resident, and (like its siblings) populated only under `record_sampled`.
     pub sampled_site_classes: Vec<Vec<u32>>,
+    /// W5-35 — the per-sample MixDom within-gap ORDERING ψ, one `(lo, hi, state path)` row per
+    /// branch, parallel to [`Self::sampled_histories`].
+    ///
+    /// ⛔ It is traced because `(H, ψ)` is the JOINT state of a MixDom chain: the ordered forward
+    /// `mixdom_forward_logz_ordered` is a function of BOTH, so a gate that binned by `H` alone
+    /// would be pooling states with different densities.  Empty unless a MixDom term is resident.
+    pub sampled_psi: Vec<Vec<(Node, Node, Vec<u8>)>>,
     /// W5-18 — the LUMPED STATE KEY of the initial state followed by the state after every ACCEPTED
     /// move (`analysis::state_lumping::state_key`).  Empty unless `record_state_keys`.
     ///

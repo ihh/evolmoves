@@ -1194,6 +1194,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let mut sampled_sub_mix: Vec<(f64, f64)> = Vec::new();
     let mut sampled_tree_prior_params: Vec<Vec<f64>> = Vec::new();
     let mut sampled_site_classes: Vec<Vec<u32>> = Vec::new();
+    let mut sampled_psi: Vec<Vec<(Node, Node, Vec<u8>)>> = Vec::new(); // W5-35
     let mut state_key_trace: Vec<String> = Vec::new();
     let mut state_key_move_type: Vec<u8> = Vec::new();
     let mut scalar_param_names: Vec<String> = Vec::new();
@@ -1262,6 +1263,21 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                 // as the thinned scalar series; a standalone deep copy via serialize_history_record — L-clone).
                 if record_sampled {
                     sampled_histories.push(serialize_history_record(&s));
+                    // W5-35 — ψ alongside the history, in CANONICAL branch-key order so the row is
+                    // comparable across samples (an `FxHashMap`'s iteration order is not a property
+                    // of the model).
+                    if let Some(md) = s.mixdom_term.as_ref() {
+                        let mut rows: Vec<(Node, Node, Vec<u8>)> = md
+                            .psi
+                            .iter()
+                            .map(|(bk, path)| {
+                                let (lo, hi) = crate::tree::parse_branch(*bk);
+                                (lo, hi, path.clone())
+                            })
+                            .collect();
+                        rows.sort_by_key(|(lo, hi, _)| (*lo, *hi));
+                        sampled_psi.push(rows);
+                    }
                     // §A4 T2.8 — parallel to sampled_histories: each draw's (α_γ, p_inv) for the rate4site report.
                     sampled_sub_mix.push((s.sub.mix.gamma_alpha, s.sub.mix.p_inv));
                     // W5-3 — the dated chain's own state, which no length-derived channel can see
@@ -1604,7 +1620,7 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
         s.sub_owner().sub_factor(&s.q, &s.pi, mix_ut).log_sub(&s.history, &s.obs_table)
     };
     let final_log_indel_untempered = log_indel_history(&s.history, s.lambda, s.mu, s.r, 1.0);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, state_key_trace, state_key_move_type, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, sampled_psi, state_key_trace, state_key_move_type, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma }
 }
 
 /// ★★ **W2-1 — the `--dump-engine-config` round-trip contract.**

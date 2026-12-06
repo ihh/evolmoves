@@ -1490,3 +1490,279 @@ mod train_recovery_tests {
         );
     }
 }
+
+/// ★★ **W5-35 — `_stat_mixdom_joint_db`: WHICH target is the MixDom chain sampling?**
+///
+/// MixDom owns BOTH likelihood factors through the `withIndelOrdering` seam, so the ordered forward
+/// `ℓ = mixdom_forward_logz_ordered(H, ψ)` REPLACES the base substitution and indel terms rather
+/// than adding to them.  That subtraction is the whole correctness question, and it is invisible to
+/// any gate that only asks whether the chain is reversible: a chain that forgot it would be
+/// perfectly detailed-balanced with respect to the DOUBLE-COUNTED law.
+///
+/// ⇒ the cell scores TWO candidate steady states on the visited `(H, ψ)` support and asks which the
+/// empirical frequencies match:
+///
+/// ```text
+///   π_full  ∝ exp(ℓ)                               — the intended target
+///   π_buggy ∝ exp(log_sub + log_indel + ℓ)         — what a missing subtraction would sample
+/// ```
+///
+/// ⛔ Three assertions, and the middle one is what stops the cell being vacuous: `tv_full` small,
+/// `tv_buggy` NOT small (the two candidates must be distinguishable ON THIS FIXTURE at all), and
+/// `tv_full < tv_buggy`.  Without the second, a fixture on which the base factors happen to be
+/// nearly constant would pass both ways and prove nothing.
+#[cfg(test)]
+mod joint_target_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use std::collections::HashMap;
+
+    const A: usize = 4;
+
+    /// 2 taxa × 12 DNA columns with a GAP on each side, so ψ has real freedom and
+    /// `resampleOrdering` is not a no-op.
+    fn data() -> HistoryData {
+        // Leaf 0 carries 12 residues, leaf 1 carries 9 — three deletions give the ordering
+        // something to decide.
+        let a: Vec<u32> = vec![0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3];
+        let b: Vec<u32> = vec![0, 1, 2, 0, 1, 3, 0, 2, 3];
+        let pairs: Vec<[usize; 2]> = vec![
+            [0, 0], [1, 1], [2, 2], [4, 3], [5, 4], [7, 5], [8, 6], [10, 7], [11, 8],
+        ];
+        HistoryData {
+            edges: vec![[0, 1]],
+            branch_length: vec![(0, 1, 0.45)],
+            seq_len: vec![(0, a.len()), (1, b.len())],
+            seqs: vec![(0, a), (1, b)],
+            pairwise: vec![PairwiseData { lo: 0, hi: 1, pairs }],
+        }
+    }
+
+    fn leaf_names() -> Vec<(i64, String)> {
+        vec![(0, "L0".to_string()), (1, "L1".to_string())]
+    }
+
+    /// A 2-domain DNA MixDom model — FIXED (no training weights): this cell is about the TARGET,
+    /// not the parameter moves.
+    fn wire() -> MixDomTermWire {
+        let dom = |lam: f64, mu: f64, f: Vec<f64>| MixDomDomainWire {
+            ins_rate: lam,
+            del_rate: mu,
+            exch: vec![1.0; A * (A - 1) / 2],
+            freq: f,
+            ext: vec![0.5],
+            frag: vec![1.0],
+        };
+        MixDomTermWire {
+            kappa_main: 0.5,
+            dom_dist: vec![0.5, 0.5],
+            domains: vec![
+                dom(0.06, 0.10, vec![0.40, 0.30, 0.20, 0.10]),
+                dom(0.09, 0.13, vec![0.10, 0.20, 0.30, 0.40]),
+            ],
+            leaf_names: leaf_names(),
+            w_resample: 1.0,
+            w_freq: 0.0,
+            w_exch: 0.0,
+            w_indel_kappa: 0.0,
+            w_indel_rate: 0.0,
+            w_nu: 0.0,
+            w_kappa_main: 0.0,
+            h: None,
+            a_pi: None,
+            a_s: None,
+            b_s: None,
+            alpha_nu: None,
+            a_kap: None,
+            b_kap: None,
+            freq_k0: None,
+            freq_s0: None,
+            exch_k0: None,
+            kappa_sigma0: None,
+            rate_sigma0: None,
+        }
+    }
+
+    fn key_of(h: &crate::engine::HistoryRecord, psi: &[(u32, u32, Vec<u8>)]) -> String {
+        let mut pw: Vec<String> = h
+            .pairwise
+            .iter()
+            .map(|(lo, hi, pairs)| {
+                let ps: Vec<String> = pairs.iter().map(|q| format!("{}-{}", q[0], q[1])).collect();
+                format!("{lo}_{hi}:{}", ps.join(";"))
+            })
+            .collect();
+        pw.sort();
+        let ps: Vec<String> = psi
+            .iter()
+            .map(|(lo, hi, p)| {
+                format!("{lo}_{hi}:{}", p.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(""))
+            })
+            .collect();
+        format!("{}||PSI={}", pw.join("|"), ps.join("|"))
+    }
+
+    fn rec_to_data(r: &crate::engine::HistoryRecord) -> HistoryData {
+        HistoryData {
+            edges: r.edges.clone(),
+            branch_length: r.branch_length.clone(),
+            seq_len: r.seq_len.clone(),
+            seqs: r.seqs.clone(),
+            pairwise: r
+                .pairwise
+                .iter()
+                .map(|(lo, hi, pairs)| PairwiseData { lo: *lo, hi: *hi, pairs: pairs.clone() })
+                .collect(),
+        }
+    }
+
+    /// Total variation between TWO log-densities over the same support, each self-normalised —
+    /// the FIXTURE's own discriminating power, independent of any chain.
+    fn tv_densities(la: &[f64], lb: &[f64]) -> f64 {
+        let norm = |l: &[f64]| -> Vec<f64> {
+            let mx = l.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+            let w: Vec<f64> = l.iter().map(|x| (x - mx).exp()).collect();
+            let z: f64 = w.iter().sum();
+            w.into_iter().map(|x| x / z).collect()
+        };
+        let (a, b) = (norm(la), norm(lb));
+        0.5 * a.iter().zip(&b).map(|(x, y)| (x - y).abs()).sum::<f64>()
+    }
+
+    /// Total variation between an empirical distribution and a log-density, both restricted to the
+    /// same visited support and self-normalised there.
+    fn tv(counts: &[f64], logp: &[f64]) -> f64 {
+        let n: f64 = counts.iter().sum();
+        let mx = logp.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let w: Vec<f64> = logp.iter().map(|l| (l - mx).exp()).collect();
+        let z: f64 = w.iter().sum();
+        0.5 * counts.iter().zip(&w).map(|(c, wi)| (c / n - wi / z).abs()).sum::<f64>()
+    }
+
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_mixdom_chain_samples_the_subtracted_target_not_the_double_counted_one() {
+        let d = data();
+        let names: Vec<(u32, String)> =
+            leaf_names().into_iter().map(|(n, s)| (n as u32, s)).collect();
+        let params = wire().to_resident().expect("resident").params;
+
+        let (lambda, mu, r_frag) = (0.05f64, 0.06f64, 0.4f64);
+        let mut q = vec![0.0f64; A * A];
+        for i in 0..A {
+            for j in 0..A {
+                q[i * A + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let pi = vec![0.25f64; A];
+
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = lambda;
+        c.mu = mu;
+        c.r = r_frag;
+        c.seed = 20_270_801;
+        c.n = 300_000;
+        c.thinning = 3;
+        c.burn_in = 10_000;
+        c.scale_bound = 0.1;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        // alignBranch (scored DECOUPLED + the onHistoryProposed correction) interleaved with
+        // `mixdom.resampleOrdering` — the two moves that together explore (H, ψ).
+        c.w_align_branch = 1.0;
+        c.record_trace = true;
+        c.mixdom_term = Some(wire());
+
+        let out = run_mcmc_native(&d, &q, &pi, c);
+        assert_eq!(
+            out.sampled_histories.len(),
+            out.sampled_psi.len(),
+            "the ψ channel is not parallel to the history channel"
+        );
+        assert!(!out.sampled_psi.is_empty(), "no ψ was traced — is a MixDom term resident?");
+
+        let table = crate::engine::ObsTable::default();
+        let mut counts: HashMap<String, f64> = HashMap::new();
+        let mut lfull: HashMap<String, f64> = HashMap::new();
+        let mut lbuggy: HashMap<String, f64> = HashMap::new();
+        for (rec, psi) in out.sampled_histories.iter().zip(&out.sampled_psi) {
+            let k = key_of(rec, psi);
+            *counts.entry(k.clone()).or_insert(0.0) += 1.0;
+            if !lfull.contains_key(&k) {
+                let hd = rec_to_data(rec);
+                let l = mixdom_forward_logz_ordered_from_data(&hd, &params, psi, &names);
+                let h = crate::engine::History::from_data(&hd);
+                let base = crate::engine::engine_likelihood(
+                    &h,
+                    &crate::engine::SubFactor::Folded {
+                        q: &q,
+                        pi: &pi,
+                        mix: crate::engine::MixtureCfg::trivial(),
+                    },
+                    &crate::engine::IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 },
+                    &table,
+                    None,
+                );
+                lfull.insert(k.clone(), l);
+                lbuggy.insert(k, l + base);
+            }
+        }
+
+        // Restrict to well-visited states: a bin seen twice contributes noise, not evidence.
+        let mut keys: Vec<&String> = counts.keys().filter(|k| counts[*k] >= 30.0).collect();
+        keys.sort();
+        assert!(
+            keys.len() >= 8,
+            "only {} well-visited (H, ψ) states — the chain did not explore enough to tell two \
+             candidate targets apart",
+            keys.len()
+        );
+        let cv: Vec<f64> = keys.iter().map(|k| counts[*k]).collect();
+        let lf: Vec<f64> = keys.iter().map(|k| lfull[*k]).collect();
+        let lb: Vec<f64> = keys.iter().map(|k| lbuggy[*k]).collect();
+        let (tv_full, tv_buggy) = (tv(&cv, &lf), tv(&cv, &lb));
+        println!(
+            "mixdom-joint: {} states (of {} visited), tv_full {tv_full:.4} vs tv_buggy {tv_buggy:.4}",
+            keys.len(),
+            counts.len()
+        );
+
+        // ⛔ NON-VACUITY FIRST, and it is a statement about the FIXTURE, not about the chain: the
+        //    two candidate DENSITIES must differ from each other over the visited support.  If the
+        //    base factors were near constant there, a chain would match both and agreeing with one
+        //    would prove nothing.
+        //
+        // ⚠ This was originally phrased as `tv_buggy > 0.05` — i.e. "the chain is far from the
+        //   buggy law" — and that is the WRONG DIAGNOSIS the moment the chain actually IS buggy.
+        //   ✔ MEASURED: with the owned-base subtraction removed the run reads `tv_full 0.2689,
+        //   tv_buggy 0.0060`, so the old form fired the INDISTINGUISHABLE message about a fixture
+        //   that distinguishes the two perfectly well.  A gate that fails for the wrong reason
+        //   sends the reader to the wrong place.
+        let tv_between = tv_densities(&lf, &lb);
+        assert!(
+            tv_between > 0.05,
+            "the two candidate targets are only {tv_between:.4} apart over the visited support — \
+             this FIXTURE cannot tell them apart, so agreeing with one proves nothing"
+        );
+        assert!(
+            tv_full < 0.05,
+            "the chain is {tv_full:.4} from the intended subtracted target (and {tv_buggy:.4} from \
+             the double-counted one) — if the second number is the SMALL one, the owned-base \
+             subtraction is missing"
+        );
+        assert!(
+            tv_full * 2.0 < tv_buggy,
+            "tv_full {tv_full:.4} is not clearly below tv_buggy {tv_buggy:.4} — the cell cannot say \
+             which target the chain sampled"
+        );
+    }
+}

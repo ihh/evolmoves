@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 53 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 54 owed, and 18 of those portable
+TypeScript never committed to.  **W5 is 54 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 53 owed, and 17 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -610,7 +610,7 @@ Plus the register repair that made the burn-down measurable at all.
 - **GATES:** cargo (801 → **804**) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved ·
   `stat-successor-register` 9/9 · clippy 0 · typecheck 0.  Test-only.
 
-### W5 burn-down, increments 7-34 — **53 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
+### W5 burn-down, increments 7-35 — **54 of 114**: the recovery harness, the FLUX-BALANCE harness, a stale blocker hiding 26 rows, and a FIRST-ORDER quadrature (2026-12-03/04)
 The statistical tier continues.  Every cell has the same shape — an INDEPENDENT reference (grid
 quadrature, importance sampling, or a closed form), the PRODUCTION arm driven through
 `run_mcmc_native`, a non-vacuity floor, and at least one perturbation proven to fail it.
@@ -1007,12 +1007,36 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
 - **⚠ A new trace channel** `mixdom.{kappaMain,nu*,lambda*,mu*,freq*,exch*}` — per-domain rates are
   traced as (λ, μ), the coordinates the moves and the prior are written in, so a consumer forms κ
   rather than the channel baking in one summary's choice.
+- **★★★ W5-35 — `_stat_mixdom_joint_db`: WHICH target is the chain sampling?  The sharpest
+  discrimination in the estate.**  MixDom owns BOTH likelihood factors through `withIndelOrdering`,
+  so `ℓ = mixdom_forward_logz_ordered` REPLACES the base substitution and indel terms rather than
+  adding to them.  ⛔ That subtraction is invisible to any reversibility check — a chain that forgot
+  it would be perfectly detailed-balanced w.r.t. the DOUBLE-COUNTED law (the same lesson W5-33
+  measured).  ⇒ the cell scores TWO candidate steady states on the visited `(H, ψ)` support and asks
+  which the empirical frequencies match.
+- **✔ MEASURED, and the verdict FLIPS COMPLETELY under the defect:**
+  ```text
+    correct engine   185 states   tv_full 0.0191   tv_buggy 0.3605     (19× apart)
+    subtraction off   39 states   tv_full 0.2689   tv_buggy 0.0060
+  ```
+  ⇒ the broken chain is not merely rejected — it is correctly IDENTIFIED as sampling the
+  double-counted law, to within 0.006.
+- **⚠ AND THE FIRST VERSION FAILED FOR THE WRONG REASON, which is why the perturbation was worth
+  running past "it goes red".**  The non-vacuity assert was phrased `tv_buggy > 0.05` — *"the chain
+  is far from the buggy law"* — so under the real defect it fired the INDISTINGUISHABLE-FIXTURE
+  message about a fixture that distinguishes the two perfectly.  ⇒ non-vacuity is now a statement
+  about the FIXTURE (`tv` between the two candidate DENSITIES, chain-independent), and the failure
+  message prints BOTH numbers and names the missing subtraction.  **A gate that fails for the wrong
+  reason sends the reader to the wrong place.**
+- **⚠ A new trace channel `sampled_psi`**, parallel to `sampled_histories` and in canonical
+  branch-key order: `(H, ψ)` is the JOINT state of a MixDom chain — ℓ is a function of both — so a
+  gate binning by `H` alone would pool states with different densities.
 - **THE THIRTY:** W5-7…W5-10 (BDSKY · BDSIR · PhyDyn · FBD) · W5-11/-12 (partition rate · unlinked
   GTR) · W5-13 (EpiInf · growth-exp · growth-logistic) · W5-14/-15 (per-site RASER · codon site-ω
   class-pair) · W5-16 (MutSel amino-acid · codon) · W5-17 (calibration ×2) · W5-18/-19 (seven
   flux-balance cells) · W5-20 (three dated-topology flux cells) · W5-21 (four more, with the
-  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity) · W5-30 (the two Holmes-Rubin block-Gibbs moves, and two tolerances that could not fail) · W5-31 (the composed dated target, and a third) · W5-32 (align_nodes vs an exhaustive Delannoy-checked enumeration) · W5-33 (the visit-ratio occupancy gate, and the proof that flux balance cannot see a tempered target) · W5-34 (the MixDom training arms, and three ways a recovery cell can be unfalsifiable).
-- **GATES, every increment:** cargo (804 → **866**: FAST 824 + STAT 42) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  per-move breakdown) · W5-22 (three more: electric monk, the realign downgrade, the engine loop) · W5-23 (the BDMM pair) · W5-24 (the two-ratio branch model) · W5-25 (the CAT informed profile) · W5-27 (the CAT DP partition posterior, and the first-order quadrature it exposed) · W5-28 (the drop mechanism) · W5-29 (ergodicity) · W5-30 (the two Holmes-Rubin block-Gibbs moves, and two tolerances that could not fail) · W5-31 (the composed dated target, and a third) · W5-32 (align_nodes vs an exhaustive Delannoy-checked enumeration) · W5-33 (the visit-ratio occupancy gate, and the proof that flux balance cannot see a tempered target) · W5-34 (the MixDom training arms, and three ways a recovery cell can be unfalsifiable) · W5-35 (which target the MixDom chain samples — the verdict flips under the defect).
+- **GATES, every increment:** cargo (804 → **867**: FAST 824 + STAT 43) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved throughout** · all three clippy seam-gates 0 · typecheck 0 · the four jest censuses 31/31
   · and, for the increments that touched engine source to add a trace channel, a wasm rebuild +
   `WASM-PROVENANCE.json` regenerated in the SAME commit + `npm run test:wasm-tier` 4/4 cells.
