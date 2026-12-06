@@ -1627,3 +1627,433 @@ mod dp_partition_recovery_tests {
         );
     }
 }
+
+/// ★★★ **W5-37 — `_stat_db_cat_moving_align`: the CAT column-changing repair under a MOVING
+/// alignment, against a PROFILE-MARGINALISED oracle.**
+///
+/// The chain samples `(alignment, partition, profiles)`; the reference integrates the continuous
+/// profiles OUT and compares occupancy on `(alignment ⊕ partition)`:
+///
+/// ```text
+///   log π(H, z) = log P_indel(H) + log CRP(block sizes; α) + Σ_block log M_block
+///   M_block     = ∫ Dir(π | a_π) · Π_{col ∈ block} ColumnProb(col | Q_F81(π)) dπ
+/// ```
+///
+/// # ⛔⛔ The ORACLE is the hard part, and this repo has already been burned by it
+///
+/// `doc/findings/cat-moving-align-oracle-blocksum-is-2026-07-10.md` records a systematic **TV ≈
+/// 0.63** on this gate that was NOT a kernel defect: a plain `π ~ Dir(a_π)` Monte-Carlo average for
+/// `M_block` is severely downward-biased IN LOG SPACE for peaked (conserved) blocks, and the bias
+/// varies with the alignment — so it looked exactly like a sampler that mis-weighted alignments.
+/// ⇒ `M_block` here is a **DEFENSIVE-MIXTURE** self-normalised importance sampler with proposal
+/// `q = ½·Dir(a_π) + ½·Dir(a_π + κ·n_block)` and weight `Dir(π|a_π)/q(π)`, which covers the peaked
+/// and the diffuse case at once.  ⛔ Do NOT "simplify" it back to a prior average.
+///
+/// ⚠ The estimate is CACHED by the block's residue signature: the tree and branch lengths are fixed
+/// across states, so a block's marginal depends only on its columns' content.  Without the cache
+/// this cell is quadratic in the number of visited states and does not finish.
+///
+/// # ⚠⚠ WHAT THIS CELL MEASURABLY DOES *NOT* DETECT — read before trusting a green run
+///
+/// Baseline **TV 0.0224** against a 0.05 bound.  ✔ FOUR perturbations were run and NONE separated:
+///
+/// ```text
+///   the born-seat CRP weights made UNIFORM          0.0185   (not caught)
+///   the repair's (rev_draws − fwd_draws) dropped    0.0285   (not caught)
+///   the repair_ratio dropped                        0.0241   (not caught)
+///   the defensive mixture → a plain prior average   0.0267   (not caught)
+/// ```
+///
+/// The FIRST is correct behaviour, not a gap: the born seat is a PROPOSAL inside an MH accept, so
+/// changing its weights moves mixing and not the stationary law.  The next two are real defects
+/// this cell simply cannot resolve at this fixture size — the residual oracle noise (~0.02, which
+/// ✔ falls to 0.0224 from 0.0303 when the IS draws go 4 000 → 16 000) sits well above their
+/// signal.  ⇒ they are pinned instead by the SOURCE guard
+/// [`repair_hastings_consumed_tests`], which is exact, instant, and was written precisely because
+/// this cell could not see them.
+///
+/// ⚠ The LAST one is a scope note, not a licence: the defensive mixture is retained because the
+/// recorded finding measured a TV ≈ 0.63 bias from the plain estimator on a fixture with PEAKED
+/// (conserved) blocks.  This fixture's DNA blocks at `a_π = 1` are not peaked enough for it to
+/// matter, which is a property of the fixture — NOT evidence that the plain form is adequate.
+///
+/// ★ What the cell DID catch, and the reason to keep it: keying states on the DP's raw class ids
+/// gave **TV 0.3334**, because the same partition under different ids splits across keys.  It is a
+/// strong check on the oracle's own bookkeeping and on the composition as a whole.
+#[cfg(test)]
+mod moving_align_db_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::numerics::rng::MersenneTwister;
+    use std::collections::HashMap;
+
+    const A: usize = 4;
+    const A_PI: f64 = 1.0;
+    const ALPHA_Z: f64 = 1.0;
+    /// The informed proposal's sharpening, and the IS sample count — the finding's `STAT_KAPPA` /
+    /// `STAT_MC` defaults.
+    const KAPPA: f64 = 4.0;
+    const N_IS: usize = 16_000;
+
+    /// `((A,B)P,C)R` with RAGGED leaves, so the alignment genuinely moves.
+    fn data() -> HistoryData {
+        // A = 4 residues, B = 2, C = 3.
+        let a = vec![0u32, 1, 2, 3];
+        let b = vec![0u32, 1];
+        let c = vec![0u32, 1, 2];
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 4], [3, 4]],
+            branch_length: vec![(0, 3, 0.25), (1, 3, 0.30), (2, 4, 0.35), (3, 4, 0.20)],
+            seq_len: vec![(0, 4), (1, 2), (2, 3), (3, 4), (4, 4)],
+            seqs: vec![(0, a), (1, b), (2, c)],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: (0..4).map(|i| [i, i]).collect() },
+                PairwiseData { lo: 1, hi: 3, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 2, hi: 4, pairs: vec![[0, 0], [1, 1], [2, 2]] },
+                PairwiseData { lo: 3, hi: 4, pairs: (0..4).map(|i| [i, i]).collect() },
+            ],
+        }
+    }
+
+    fn rec_to_data(r: &crate::engine::HistoryRecord) -> HistoryData {
+        HistoryData {
+            edges: r.edges.clone(),
+            branch_length: r.branch_length.clone(),
+            seq_len: r.seq_len.clone(),
+            seqs: r.seqs.clone(),
+            pairwise: r
+                .pairwise
+                .iter()
+                .map(|(lo, hi, pairs)| PairwiseData { lo: *lo, hi: *hi, pairs: pairs.clone() })
+                .collect(),
+        }
+    }
+
+    /// One column's content, as the oracle sees it: the present nodes and the observed residues.
+    struct Col {
+        nodes: Vec<Node>,
+        residues: Vec<(Node, u8)>,
+        sroot: Node,
+        sig: String,
+    }
+
+    /// The current MSA's columns, in build order, each with its coord key.
+    fn columns(h: &crate::engine::History) -> (Vec<Col>, Vec<String>) {
+        let root = canonical_root(&h.tree);
+        let dir = directed_topology(&h.tree, root);
+        let post = crate::tree::postorder_from_dir(&dir, root);
+        let msa = build_msa(h, root, &dir, &post);
+        let canon = canonicalize_tree(&h.tree, root, None);
+        let mut cols = Vec::with_capacity(msa.len());
+        let mut keys = Vec::with_capacity(msa.len());
+        for col in &msa {
+            let (nodes, residues, sroot) = column_peel_inputs(h, col, root, &dir);
+            let mut rs: Vec<String> = residues.iter().map(|(n, r)| format!("{n}:{r}")).collect();
+            rs.sort();
+            let mut ns: Vec<String> = nodes.iter().map(|n| n.to_string()).collect();
+            ns.sort();
+            let sig = format!("N{}|R{}", ns.join(","), rs.join(","));
+            cols.push(Col { nodes, residues, sroot, sig });
+            keys.push(column_coords_key(col, &canon));
+        }
+        (cols, keys)
+    }
+
+    /// `Σ_col log ColumnProb(col | Q_F81(π))` for one block.
+    fn block_log_lik(h: &crate::engine::History, cols: &[&Col], pi: &[f64]) -> f64 {
+        let root = canonical_root(&h.tree);
+        let q = build_cat_class_q(pi, None, true);
+        let (params, branch) = build_felsenstein_params(h, root, &q, pi, &ObsTable::default());
+        let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, pi.len());
+        cols.iter()
+            .map(|c| {
+                column_log_prob_probspace(&params, &branch, &c.nodes, &c.residues, c.sroot, &mut scratch)
+            })
+            .sum()
+    }
+
+    /// Relabel a partition by FIRST OCCURRENCE in column order, so that two samples carrying the
+    /// same grouping under different DP ids collapse to one state.
+    fn canonical_partition(z: &[u32]) -> Vec<u32> {
+        let mut map: HashMap<u32, u32> = HashMap::new();
+        let mut next = 0u32;
+        z.iter()
+            .map(|c| {
+                *map.entry(*c).or_insert_with(|| {
+                    let v = next;
+                    next += 1;
+                    v
+                })
+            })
+            .collect()
+    }
+
+    fn sample_dir(alpha: &[f64], rng: &mut MersenneTwister) -> Vec<f64> {
+        let g: Vec<f64> = alpha
+            .iter()
+            .map(|&a| crate::kernels::block_gibbs::sample_gamma_block(a, 1.0, rng).max(1e-300))
+            .collect();
+        let s: f64 = g.iter().sum();
+        g.into_iter().map(|x| x / s).collect()
+    }
+
+    /// `log M_block` by DEFENSIVE-MIXTURE importance sampling — see the module header for why a
+    /// plain prior average is not acceptable here.
+    fn log_block_marginal(h: &crate::engine::History, cols: &[&Col], rng: &mut MersenneTwister) -> f64 {
+        let prior = vec![A_PI; A];
+        // `n_block` — the block's pooled observed-residue counts, which sharpen the informed arm.
+        let mut n = vec![0.0f64; A];
+        for c in cols {
+            for (_, r) in &c.residues {
+                if (*r as usize) < A {
+                    n[*r as usize] += 1.0;
+                }
+            }
+        }
+        let informed: Vec<f64> = prior.iter().zip(&n).map(|(a, c)| a + KAPPA * c).collect();
+        let mut lw: Vec<f64> = Vec::with_capacity(N_IS);
+        for i in 0..N_IS {
+            // Alternate the two arms deterministically — an exact ½/½ mixture with no extra draws.
+            let pi = if i % 2 == 0 { sample_dir(&prior, rng) } else { sample_dir(&informed, rng) };
+            let lp = crate::kernels::block_gibbs::log_dirichlet_density(&pi, &prior);
+            let li = crate::kernels::block_gibbs::log_dirichlet_density(&pi, &informed);
+            // log q(π) = log[ ½ e^{lp} + ½ e^{li} ]
+            let lq = crate::numerics::math::log_sum_exp(&[lp, li]) - std::f64::consts::LN_2;
+            lw.push(block_log_lik(h, cols, &pi) + lp - lq);
+        }
+        crate::numerics::math::log_sum_exp(&lw) - (N_IS as f64).ln()
+    }
+
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_cat_repair_samples_the_profile_marginalised_joint() {
+        let base_eqm = vec![0.25; A];
+        let mut q = vec![0.0f64; A * A];
+        for i in 0..A {
+            for j in 0..A {
+                q[i * A + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let (lambda, mu, r_frag) = (0.05f64, 0.06f64, 0.4f64);
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = lambda;
+        c.mu = mu;
+        c.r = r_frag;
+        c.seed = 20_271_001;
+        c.n = 240_000;
+        c.thinning = 20;
+        c.burn_in = 5_000;
+        c.scale_bound = 0.1;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.w_align_branch = 1.0;
+        c.record_trace = true;
+        c.cat = Some(crate::engine::CatWire {
+            z_map: Vec::new(),
+            profiles: vec![base_eqm.clone()],
+            alpha_z: ALPHA_Z,
+            rho: Vec::new(),
+            base_eqm,
+            a_pi: A_PI,
+            alpha_shape: 2.0,
+            alpha_rate: 2.0,
+            a_rho: 1.0,
+            normalize: true,
+            leaf_names: Vec::new(),
+            aux_classes: 3,
+            subsample: 1.0,
+            profile_kappa: 60.0,
+            rho_kappa: 100.0,
+            slice_width: 1.0,
+            w_reassign: 1.0,
+            // ⛔ α FIXED — the Ewens factor in the oracle is exact only if α does not move.
+            w_alpha: 0.0,
+            w_profile: 1.0,
+            w_rho: 0.0,
+            w_profile_informed: 0.0,
+            profile_informed_conc: None,
+        });
+
+        let out = run_mcmc_native(&data(), &q, &vec![0.25; A], c);
+        assert_eq!(
+            out.sampled_histories.len(),
+            out.sampled_site_classes.len(),
+            "the class channel is not parallel to the history channel"
+        );
+        assert!(!out.sampled_histories.is_empty(), "the chain traced nothing");
+
+        let mut rng = MersenneTwister::new(777_777);
+        let mut counts: HashMap<String, f64> = HashMap::new();
+        let mut logpi: HashMap<String, f64> = HashMap::new();
+        let mut block_cache: HashMap<String, f64> = HashMap::new();
+        let mut moved = 0usize;
+        let first_key = {
+            let h0 = crate::engine::History::from_data(&data());
+            columns(&h0).1.join("|")
+        };
+
+        for (rec, zrow) in out.sampled_histories.iter().zip(&out.sampled_site_classes) {
+            let hd = rec_to_data(rec);
+            let h = crate::engine::History::from_data(&hd);
+            let (cols, keys) = columns(&h);
+            // ⛔ CHECKED, not assumed: the traced row is the z_map flattened by SORTED coord key,
+            //    so re-associating it with THIS sample's columns is only valid if the z_map's key
+            //    set IS the current MSA's column set.  `cat_column_changing_repair` rebuilds
+            //    `z_prime` from persisting ∪ born, which prunes dead keys — this asserts it.
+            assert_eq!(
+                zrow.len(),
+                keys.len(),
+                "the traced class row has {} entries for an MSA of {} columns — the z_map is \
+                 carrying keys the alignment no longer has, so the re-association is invalid",
+                zrow.len(),
+                keys.len()
+            );
+            let mut order: Vec<usize> = (0..keys.len()).collect();
+            order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+            let mut z = vec![0u32; keys.len()];
+            for (slot, &ci) in order.iter().enumerate() {
+                z[ci] = zrow[slot];
+            }
+
+            let akey = keys.join("|");
+            if akey != first_key {
+                moved += 1;
+            }
+            // ⛔⛔ CANONICAL relabelling, and it is NOT cosmetic.  CAT's class ids are a DP
+            //    bookkeeping artifact — the same PARTITION can carry different ids after classes
+            //    die and are reused — so keying on raw ids splits one state's visits across
+            //    several keys while `log π` is identical for all of them.  ✔ MEASURED: keying on
+            //    raw ids gave **TV 0.3334**; relabelling by first occurrence in column order is
+            //    the whole difference.  (W5-27's channel note says exactly this — "compare class
+            //    EQUALITY, never read an id as a label" — and I keyed on the id anyway.)
+            let zc = canonical_partition(&z);
+            let state = format!("{akey}||Z={}", zc.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
+            *counts.entry(state.clone()).or_insert(0.0) += 1.0;
+            if logpi.contains_key(&state) {
+                continue;
+            }
+
+            // Blocks, in ascending class id.
+            let mut by_class: HashMap<u32, Vec<&Col>> = HashMap::new();
+            for (i, cl) in zc.iter().enumerate() {
+                by_class.entry(*cl).or_default().push(&cols[i]);
+            }
+            let mut classes: Vec<&u32> = by_class.keys().collect();
+            classes.sort();
+            let mut block_sum = 0.0f64;
+            let mut sizes: Vec<usize> = Vec::new();
+            for cl in classes {
+                let blk = &by_class[cl];
+                sizes.push(blk.len());
+                let mut sig: Vec<&str> = blk.iter().map(|c| c.sig.as_str()).collect();
+                sig.sort();
+                let bsig = sig.join("#");
+                let m = match block_cache.get(&bsig) {
+                    Some(v) => *v,
+                    None => {
+                        let v = log_block_marginal(&h, blk, &mut rng);
+                        block_cache.insert(bsig, v);
+                        v
+                    }
+                };
+                block_sum += m;
+            }
+            let lp = crate::engine::engine_log_indel(&hd, lambda, mu, r_frag)
+                + crp_log_density(&sizes, ALPHA_Z)
+                + block_sum;
+            logpi.insert(state, lp);
+        }
+
+        // ⛔ NON-VACUITY: the alignment must MOVE.  A chain pinned at its start would reduce this
+        //    to the fixed-alignment cell `_stat_cat_db` already covers.
+        assert!(
+            moved * 5 > out.sampled_histories.len(),
+            "only {moved} of {} samples left the starting alignment — this is not a MOVING-alignment \
+             gate",
+            out.sampled_histories.len()
+        );
+
+        let mut keys: Vec<&String> = counts.keys().filter(|k| counts[*k] >= 30.0).collect();
+        keys.sort();
+        assert!(
+            keys.len() >= 6,
+            "only {} well-visited (alignment ⊕ partition) states — too few to compare",
+            keys.len()
+        );
+        let cv: Vec<f64> = keys.iter().map(|k| counts[*k]).collect();
+        let lv: Vec<f64> = keys.iter().map(|k| logpi[*k]).collect();
+        let n: f64 = cv.iter().sum();
+        let mx = lv.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let w: Vec<f64> = lv.iter().map(|l| (l - mx).exp()).collect();
+        let z: f64 = w.iter().sum();
+        let tv = 0.5 * cv.iter().zip(&w).map(|(c, wi)| (c / n - wi / z).abs()).sum::<f64>();
+        println!(
+            "cat-moving: {} states (of {} visited), {} distinct blocks cached, {moved} moved, TV {tv:.4}",
+            keys.len(),
+            counts.len(),
+            block_cache.len()
+        );
+        assert!(
+            tv < 0.05,
+            "the chain is {tv:.4} from the profile-marginalised joint target — ⚠ before blaming the \
+             kernel, re-read the module header: a biased `M_block` estimator produced a systematic \
+             TV ≈ 0.63 here once already"
+        );
+    }
+}
+
+/// ★★ **W5-37b — the CAT repair's Hastings terms must be CONSUMED, not merely returned.**
+///
+/// ⛔⛔ This exists because W5-37's statistical cell MEASURABLY CANNOT see these defects.  Dropping
+/// `(rev_draws − fwd_draws)` from the fold gives TV `0.0285` and dropping `repair_ratio` gives
+/// `0.0241`, against a baseline of `0.0224` and a bound of `0.05` — no separation at all.  And the
+/// existing unit test `a_changed_column_set_pays_a_forward_draw_and_moves_the_repair_ratio` asserts
+/// only that `cat_column_changing_repair` RETURNS non-zero terms; it never looks at whether the
+/// caller adds them.  ⇒ a term could be computed, returned, documented, and silently discarded.
+///
+/// ⚠ A SOURCE-TEXT guard, the `factor_source_guards` idiom this crate already uses for the
+/// likelihood-factor seam: it is the only form that catches a future fold written without the
+/// terms, since any value-level assertion would have to re-derive the very sum it is checking.
+#[cfg(test)]
+mod repair_hastings_consumed_tests {
+    /// The one line in `align/moves.rs` that assembles the CAT repair hook's Hastings.
+    const FOLD: &str = "let hook_log_hr = ";
+
+    #[test]
+    fn the_cat_realign_fold_consumes_both_repair_hastings_terms() {
+        let src = include_str!("../align/moves.rs");
+        let line = src
+            .lines()
+            .map(str::trim)
+            .find(|l| l.starts_with(FOLD) && l.contains("rep.l_cat_new"))
+            .expect(
+                "no CAT repair hook fold found in align/moves.rs — if it was renamed, RE-POINT this \
+                 guard rather than deleting it: it is the only thing asserting the terms are used",
+            );
+        for needle in ["rep.repair_ratio", "rep.rev_draws", "rep.fwd_draws"] {
+            assert!(
+                line.contains(needle),
+                "the CAT repair hook's Hastings does not read `{needle}`:\n  {line}\n\
+                 ⛔ Dropping it biases column-creating realigns SILENTLY — both histories stay \
+                 valid, and W5-37's statistical cell was MEASURED unable to see it (TV 0.0285 / \
+                 0.0241 against a 0.05 bound)."
+            );
+        }
+        // ⚠ And the SIGN matters: the reverse draw is credited, the forward charged.  A fold that
+        //   wrote `fwd − rev` would contain every needle above and be exactly backwards.
+        assert!(
+            line.contains("rep.rev_draws - rep.fwd_draws"),
+            "the CAT repair hook must credit the REVERSE draw and charge the FORWARD one \
+             (`rev_draws - fwd_draws`); found:\n  {line}"
+        );
+    }
+}

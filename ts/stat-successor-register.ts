@@ -203,7 +203,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 55,
+  ported: 56,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
@@ -227,7 +227,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 16,
+  portableAndOwed: 15,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -532,7 +532,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'cargo #[ignore]d heavy lane; the IS ESTIMATOR itself must be ported (it is the only TS-only construction here). Its primitives already exist in Rust: sample_dirichlet / log_dirichlet_density (rust/src/kernels/block_gibbs.rs:85/:93), crp_log_density (rust/src/engine/submodels/cat.rs:39), log_sum_exp, and the F81 peel. ⛔ The port must reproduce the DEFENSIVE MIXTURE, not a plain π~Dir(a_π) average — doc/findings/cat-moving-align-oracle-blocksum-is-2026-07-10.md records that the plain form is severely downward-biased in log-space for peaked blocks and inflated TV to ≈0.63 against a chain that was in fact DB-correct.',
     size: 'M',
     blockers: 'nothing — the engine side and every IS primitive are already Rust; the work is the ~40-line estimator plus the state key (buildClusterContext colHash ⊕ class partition, whose core column_coords_key is already Rust at engine/coord_keys.rs:70).',
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/cat.rs::the_cat_repair_samples_the_profile_marginalised_joint,the_cat_realign_fold_consumes_both_repair_hastings_terms',
   },
   {
     suite: '_stat_db_cat_topology.test.ts',
