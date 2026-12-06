@@ -253,7 +253,7 @@ pub fn lugsail_ess(chains: &[&[f64]], batch_size: Option<usize>) -> f64 {
 
 /// `geweke` (ts/diagnostics.ts:660-677): z = (x̄_A − x̄_B)/√(τ̂²_A/n_A + τ̂²_B/n_B), windows first 10% vs last
 /// 50%; returns `(z, stationary=|z|<2)`.  `n<8 || n_A+n_B>n ⇒ (NaN, true)`; `se==0 ⇒ (0, true)`.
-fn geweke(samples: &[f64]) -> (f64, bool) {
+pub(crate) fn geweke(samples: &[f64]) -> (f64, bool) {
     let n = samples.len();
     let n_a = ((n as f64 * 0.1).floor() as usize).max(2);
     let n_b = ((n as f64 * 0.5).floor() as usize).max(2);
@@ -711,5 +711,279 @@ mod visit_ratio_tests {
                 .map(|(lo, hi, pairs)| PairwiseData { lo: *lo, hi: *hi, pairs: pairs.clone() })
                 .collect(),
         }
+    }
+}
+
+/// The CLASSICAL Gelman-Rubin `R̂` — `√( ((n−1)/n)·W + B/n ) / √W )` over `m` chains of length `n`.
+///
+/// ⚠ **This module had NO classical `R̂` until W5-39**, only the Vats-Knudson lugsail form
+/// [`vats_knudson_r_hat`].  The two are not interchangeable and the reference suite asserts BOTH:
+/// the lugsail version replaces the between/within ratio with a batch-means estimate of the
+/// asymptotic variance, so it sees serial correlation a classical `R̂` is blind to — and
+/// conversely a classical `R̂` reacts to BETWEEN-chain separation that a single long chain's batch
+/// means cannot express.  A gate that checked only one would be satisfied by the other's blind
+/// spot.
+pub(crate) fn r_hat(chains: &[&[f64]]) -> f64 {
+    let m = chains.len();
+    if m < 2 {
+        return f64::NAN;
+    }
+    let n = chains.iter().map(|c| c.len()).min().unwrap();
+    if n < 4 {
+        return f64::NAN;
+    }
+    let means: Vec<f64> = chains.iter().map(|c| c[..n].iter().sum::<f64>() / n as f64).collect();
+    let grand = means.iter().sum::<f64>() / m as f64;
+    // B/n — the between-chain variance of the means (the usual `B` is n× this).
+    let b_over_n = means.iter().map(|x| (x - grand) * (x - grand)).sum::<f64>() / (m as f64 - 1.0);
+    let w = chains
+        .iter()
+        .zip(&means)
+        .map(|(c, mu)| c[..n].iter().map(|x| (x - mu) * (x - mu)).sum::<f64>() / (n as f64 - 1.0))
+        .sum::<f64>()
+        / m as f64;
+    if !(w > 0.0) {
+        // Every chain is constant: identical constants ⇒ converged, different ⇒ maximally not.
+        return if b_over_n > 0.0 { f64::INFINITY } else { 1.0 };
+    }
+    let v = (n as f64 - 1.0) / n as f64 * w + b_over_n;
+    (v / w).max(0.0).sqrt()
+}
+
+/// A SCALAR effective sample size by Geyer's initial-positive-sequence rule — the `essGeyer` the
+/// reference's `convergenceReport` sums.
+///
+/// ⚠ Also absent from this module until W5-39; [`distance_trace_ess`] carried the only Geyer loop
+/// and it is distance-based, so it cannot be pointed at a scalar series like `logL`.
+pub(crate) fn effective_sample_size(samples: &[f64]) -> f64 {
+    let n = samples.len();
+    if n < 8 {
+        return n as f64;
+    }
+    let mean = samples.iter().sum::<f64>() / n as f64;
+    let var = samples.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / n as f64;
+    if !(var > 0.0) {
+        return 1.0; // a constant series carries one sample's worth of information
+    }
+    let max_lag = (n / 2).min(1000);
+    let mut sum_rho = 0.0f64;
+    let mut t = 1usize;
+    while t < max_lag {
+        // Geyer pairs successive lags and stops at the first NON-POSITIVE pair sum — the
+        // initial-positive-sequence rule, which is what makes the estimate conservative rather
+        // than letting noisy high-lag terms accumulate.
+        let rho = |k: usize| -> f64 {
+            if k >= n {
+                return 0.0;
+            }
+            (0..n - k).map(|i| (samples[i] - mean) * (samples[i + k] - mean)).sum::<f64>()
+                / (n as f64 * var)
+        };
+        let pair = rho(t) + rho(t + 1);
+        if pair <= 0.0 {
+            break;
+        }
+        sum_rho += pair;
+        t += 2;
+    }
+    (n as f64 / (1.0 + 2.0 * sum_rho)).clamp(1.0, n as f64)
+}
+
+/// ★★ **W5-39 — `_stat_m1_fixture_validation`: the convergence ESTIMATORS on REAL runner traces.**
+///
+/// ⛔ There is NO external oracle here and there cannot be one: the subject is a set of
+/// DIAGNOSTICS, so the reference is a CONSTRUCTED CONTRAST and the cell's power is the
+/// DISCRIMINATION, never the absolute numbers.  Three chains from one start must look converged;
+/// three chains pinned at deliberately separated branch-length scales must not.
+///
+/// ⚠ **The scales must be WIDE, and the reference's header explains why in a way worth keeping:**
+/// `logL` is NON-MONOTONE in divergence, so scales clustered near 1-5× would put the chains at the
+/// SAME `logL` and a correct diagnostic would report convergence.  0.05× / 0.2× / 8× straddles the
+/// optimum on both sides.
+///
+/// ⚠ **The transient fixture had to be RE-TUNED for Rust, exactly as the row warns.**  A Rust
+/// chain is a different trace, so the reference's hand-picked `(scale, seed)` carries no authority
+/// here; what is ported is the PROPERTY (a detectable, settling transient), with the numbers
+/// re-measured.  ⛔ The thresholds were NOT relaxed to make it pass.
+#[cfg(test)]
+mod estimator_contrast_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+
+    const A: usize = 4;
+
+    /// 4 taxa × 12 DNA columns.
+    fn data(scale: f64) -> HistoryData {
+        let rows: [[u32; 12]; 4] = [
+            [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3],
+            [0, 1, 2, 0, 0, 1, 2, 3, 1, 1, 2, 3],
+            [0, 3, 2, 3, 0, 1, 0, 3, 0, 2, 2, 3],
+            [1, 1, 2, 3, 0, 1, 2, 0, 0, 1, 3, 3],
+        ];
+        let m: Vec<[usize; 2]> = (0..12).map(|i| [i, i]).collect();
+        let bl = [(0u32, 4u32, 0.20), (1, 4, 0.25), (2, 5, 0.18), (3, 5, 0.30), (4, 6, 0.15), (5, 6, 0.22)];
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: bl.iter().map(|(a, b, l)| (*a, *b, l * scale)).collect(),
+            seq_len: (0..7).map(|k| (k, 12)).collect(),
+            seqs: (0..4).map(|i| (i as u32, rows[i as usize].to_vec())).collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: m.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: m },
+            ],
+        }
+    }
+
+    /// One chain's `logL` trace.  `free_bl = false` FREEZES the branch lengths, which is what pins
+    /// a chain at its starting scale.
+    fn chain(scale: f64, seed: u32, n: usize, free_bl: bool) -> (Vec<f64>, Vec<HistSig>) {
+        let mut q = vec![0.0f64; A * A];
+        for i in 0..A {
+            for j in 0..A {
+                q[i * A + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = seed;
+        c.n = n;
+        c.thinning = 1;
+        c.scale_bound = 0.2;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.w_align_branch = 1.0;
+        c.w_reattach_mtm = 1.0;
+        c.pendant_tries = 4;
+        if free_bl {
+            c.w_branch_slide = 1.0;
+            c.w_tree_scale = 1.0;
+        }
+        c.record_trace = true;
+        let out = run_mcmc_native(&data(scale), &q, &vec![0.25; A], c);
+        (out.log_likelihood_thinned.clone(), out.sampled_histories.iter().map(hist_sig_of).collect())
+    }
+
+    fn hist_sig_of(r: &crate::engine::HistoryRecord) -> HistSig {
+        let d = HistoryData {
+            edges: r.edges.clone(),
+            branch_length: r.branch_length.clone(),
+            seq_len: r.seq_len.clone(),
+            seqs: r.seqs.clone(),
+            pairwise: r
+                .pairwise
+                .iter()
+                .map(|(lo, hi, pairs)| PairwiseData { lo: *lo, hi: *hi, pairs: pairs.clone() })
+                .collect(),
+        };
+        crate::engine::history_signature(&crate::engine::History::from_data(&d))
+    }
+
+    const N: usize = 400;
+
+    /// ⚠ NOT `#[ignore]`d — ✔ both cells together run in **1.54 s**, below the tier census's 3 s
+    /// fast-lane budget, so they run per-PR.  These are 400-sample chains on a 12-column fixture;
+    /// the expensive thing in this estate is a long chain, not a diagnostic.
+    #[test]
+    fn the_diagnostics_separate_converged_chains_from_pinned_divergent_ones() {
+        // ── CONVERGED: three chains from ONE start, every mover live. ──
+        let cvg: Vec<Vec<f64>> = [11u32, 22, 33].iter().map(|&s| chain(1.0, s, N, true).0).collect();
+        let cvg_refs: Vec<&[f64]> = cvg.iter().map(|v| v.as_slice()).collect();
+        let r_vk_cvg = vats_knudson_r_hat(&cvg_refs, None);
+        let r_cl_cvg = r_hat(&cvg_refs);
+        let ess_cvg = lugsail_ess(&cvg_refs, None);
+
+        // ── SEPARATED: branch lengths FROZEN at three widely different scales. ──
+        let sep: Vec<Vec<f64>> = [(0.02f64, 44u32), (0.2, 55), (20.0, 66)]
+            .iter()
+            .map(|&(sc, s)| chain(sc, s, N, false).0)
+            .collect();
+        let sep_refs: Vec<&[f64]> = sep.iter().map(|v| v.as_slice()).collect();
+        let r_vk_sep = vats_knudson_r_hat(&sep_refs, None);
+        let r_cl_sep = r_hat(&sep_refs);
+        let ess_sep = lugsail_ess(&sep_refs, None);
+
+        let means: Vec<f64> = sep.iter().map(|c| c.iter().sum::<f64>() / c.len() as f64).collect();
+        let spread = means.iter().cloned().fold(f64::MIN, f64::max)
+            - means.iter().cloned().fold(f64::MAX, f64::min);
+        println!(
+            "m1: converged rHatVK {r_vk_cvg:.3} rHat {r_cl_cvg:.3} essLugsail {ess_cvg:.1} | \
+             separated rHatVK {r_vk_sep:.3} rHat {r_cl_sep:.3} essLugsail {ess_sep:.1} | \
+             logL spread {spread:.2} nats"
+        );
+
+        // ⛔ NON-VACUITY of the CONTRAST: the separated chains must really be at different logL.
+        //    If the scales landed them at the SAME likelihood — which `logL`'s non-monotonicity
+        //    makes easy — a correct diagnostic would call them converged and the cell would be
+        //    testing nothing.
+        assert!(
+            spread > 3.0,
+            "the pinned chains' mean logL spans only {spread:.2} nats — the scales do not separate \
+             them, so 'the diagnostics notice' is not a question this fixture asks"
+        );
+
+        assert!(r_vk_cvg < 1.3, "converged chains report rHatVK {r_vk_cvg:.3}");
+        assert!(r_vk_sep > 1.5, "separated chains report rHatVK {r_vk_sep:.3}");
+        assert!(
+            r_vk_sep > r_vk_cvg + 0.3,
+            "rHatVK separated {r_vk_sep:.3} is not clearly above converged {r_vk_cvg:.3}"
+        );
+        // ⚠ The CLASSICAL R̂ is asserted alongside, not instead: see the note on `r_hat` for why
+        //   one of the two alone would be satisfied by the other's blind spot.
+        assert!(r_cl_sep > r_cl_cvg + 0.3, "classical R̂ did not separate ({r_cl_cvg:.3} → {r_cl_sep:.3})");
+        assert!(ess_sep < ess_cvg, "lugsail ESS did not collapse ({ess_cvg:.1} → {ess_sep:.1})");
+    }
+
+    #[test]
+    fn a_relaxing_chain_shows_a_geweke_transient_that_auto_burn_in_removes() {
+        // Start FAR from the optimum with branch-length moves ON, so the chain relaxes.
+        let (trace, sigs) = chain(10.0, 20_271_201, 1_200, true);
+        let (z0, _) = geweke(&trace);
+        let cut = auto_burn_in(&trace);
+        let (z1, _) = geweke(&trace[cut..]);
+        println!(
+            "m1 transient: geweke |z| {:.2} → {:.2} after an auto burn-in of {cut} of {} samples",
+            z0.abs(),
+            z1.abs(),
+            trace.len()
+        );
+        assert!(z0.abs() > 2.0, "no detectable transient (|z| {:.2}) — RE-TUNE the (scale, seed), do NOT relax this", z0.abs());
+        assert!(cut > 0 && cut < trace.len() / 2, "auto_burn_in cut {cut} of {}", trace.len());
+        assert!(
+            z1.abs() < z0.abs(),
+            "removing the burn-in did not reduce the Geweke statistic ({:.2} → {:.2})",
+            z0.abs(),
+            z1.abs()
+        );
+
+        // Structure ESS must be finite and in [1, N] — the reference's third check.
+        let (a_ess, t_ess) = (alignment_trace_ess(&sigs, 60), topology_trace_ess(&sigs, 60));
+        let n = sigs.len() as f64;
+        println!("m1 structure: alignment ESS {a_ess:.1}, topology ESS {t_ess:.1} of {n} samples");
+        for (name, v) in [("alignment", a_ess), ("topology", t_ess)] {
+            assert!(v.is_finite() && v >= 1.0 && v <= n, "{name} trace ESS {v} is outside [1, {n}]");
+        }
+        // ⛔ A scalar ESS on the SAME trace must also be sane — the estimator W5-39 added, which
+        //    had no caller and therefore no gate before this cell.
+        let s_ess = effective_sample_size(&trace);
+        assert!(
+            s_ess.is_finite() && s_ess >= 1.0 && s_ess <= trace.len() as f64,
+            "scalar ESS {s_ess} is outside [1, {}]",
+            trace.len()
+        );
     }
 }

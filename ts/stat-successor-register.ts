@@ -203,7 +203,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 57,
+  ported: 58,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
@@ -227,7 +227,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 14,
+  portableAndOwed: 13,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1169,7 +1169,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An in-lib `#[cfg(test)]` module in rust/src/analysis/trace_diag.rs: generate the chains with `run_mcmc_native` / `engine_move_chain` (frozen-bl variants by zeroing the branch-length move weights) and run the Rust estimators. ⚠ TWO MEASURED ESTIMATOR GAPS must be closed first — `trace_diag.rs` has NO classical `r_hat` (Gelman-Rubin) and NO scalar `effective_sample_size` (the `essGeyer` sum); only the distance-based `distance_trace_ess:62` carries the Geyer loop. Both are small pure statistics. `geweke` is a private `fn` and needs widening or an in-module test. Likely fast enough to run un-`#[ignore]`d (7 chains × 400 iters).',
     size: 'M',
     blockers: 'nothing technical. ⚠ But this is the clearest row where W5-5\'s "reproduce the VERDICT, not the bytes" rule bites, and the suite says so itself: "the (scale, seed) pair is hand-picked to land a geweke-detectable transient that still settles within 400 iters; it was re-tuned (×6 s21 → ×10 s22, |z|≈13) when the canonical-sampler RNG order shifted the trace." A Rust chain is a different trace, so the transient fixture must be RE-TUNED, and the port must not silently relax the thresholds to make it pass.',
-    ported: 'no',
+    ported: 'rust/src/analysis/trace_diag.rs::the_diagnostics_separate_converged_chains_from_pinned_divergent_ones,a_relaxing_chain_shows_a_geweke_transient_that_auto_burn_in_removes',
   },
   {
     suite: '_stat_makeTKFLogLikelihood_vs_boss.test.ts',
