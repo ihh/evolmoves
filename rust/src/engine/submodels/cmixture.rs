@@ -364,3 +364,210 @@ mod class_weight_tests {
         assert!(cmixture_log_prior(&rs).is_finite());
     }
 }
+
+/// ★★ **W12 — `substmodels-cmixture-ops.test.ts`'s ACTUAL subject: the three block-Gibbs
+/// OPERATORS and their slot contracts.**
+///
+/// ⛔⛔ **The first port of this row asserted something else entirely.**  It carried the mixture's
+/// likelihood REDUCTIONS and its prior — both worth having, and neither in the reference suite —
+/// while the suite's own content is the operator set: their default weights, and the fact that each
+/// one moves ITS slot and leaves the other two alone.  `grep` found `mixWeightGibbs` /
+/// `mixProfileGibbs` / `mixExchGibbs` only in production code, with no test anywhere.  Found by the
+/// 2026-12-06 port-faithfulness audit (debt row H-2).
+///
+/// ★ **The SLOT-ISOLATION contract is the load-bearing half**, and it is a correctness property,
+/// not tidiness: these three moves share one resident, so an arm that wrote through to a
+/// neighbouring slot would silently couple two conditionals and the chain would no longer be a
+/// Gibbs sweep over the factorisation its DB argument assumes.  ⚠ The reference asserts this by
+/// object identity on the untouched slots; here it is asserted BITWISE over the traced values,
+/// which is the same claim on a sampler that cannot hand back the caller's object.
+#[cfg(test)]
+mod operator_contract_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+
+    /// 4 taxa × 10 DNA columns — enough signal for the E-step the two data-informed arms consume.
+    fn data() -> HistoryData {
+        let rows: [[u32; 10]; 4] = [
+            [0, 1, 2, 3, 0, 1, 2, 3, 0, 1],
+            [0, 1, 2, 0, 0, 1, 2, 3, 1, 1],
+            [0, 3, 2, 3, 0, 1, 0, 3, 0, 2],
+            [1, 1, 2, 3, 0, 1, 2, 0, 0, 1],
+        ];
+        let m: Vec<[usize; 2]> = (0..10).map(|i| [i, i]).collect();
+        let bl = [(0u32, 4u32, 0.20), (1, 4, 0.25), (2, 5, 0.18), (3, 5, 0.30), (4, 6, 0.15), (5, 6, 0.22)];
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: bl.to_vec(),
+            seq_len: (0..7).map(|k| (k, 10)).collect(),
+            seqs: (0..4).map(|i| (i as u32, rows[i as usize].to_vec())).collect(),
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: m.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: m.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: m.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: m },
+            ],
+        }
+    }
+
+    fn two_class_wire(
+        w_weight: f64,
+        w_profile: f64,
+        w_exch: f64,
+    ) -> crate::engine::submodels::config::CMixtureWire {
+        crate::engine::submodels::config::CMixtureWire {
+            weights: vec![0.5, 0.5],
+            frequencies: vec![
+                vec![0.40, 0.20, 0.25, 0.15],
+                vec![0.10, 0.35, 0.30, 0.25],
+            ],
+            exchangeabilities: vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7],
+            normalize: true,
+            a: 4,
+            alpha_w: 1.0,
+            a_pi: 1.0,
+            a_rho: 1.0,
+            b_rho: 1.0,
+            w_weight,
+            w_profile,
+            w_exch,
+            profile_k: 1,
+            profile_s: 8.0,
+            exch_k: 1,
+            class_q: Vec::new(),
+        }
+    }
+
+    /// Run a short chain with exactly one of the three arms live, and return the traced
+    /// `(weights, per-class frequencies, exchangeabilities)` series.
+    #[allow(clippy::type_complexity)]
+    fn run_one(w_weight: f64, w_profile: f64, w_exch: f64) -> (Vec<Vec<f64>>, Vec<String>) {
+        let rs = two_class_wire(w_weight, w_profile, w_exch);
+        let pi = vec![0.25; 4];
+        let q = crate::kernels::block_gibbs::build_gtr_q(&[1.0; 6], &pi, true);
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = 20261206;
+        c.n = 4_000;
+        c.thinning = 20;
+        c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.record_trace = true;
+        c.cmixture = Some(rs);
+        let out = run_mcmc_native(&data(), &q, &pi, c);
+        (out.sampled_scalar_params.clone(), out.scalar_param_names.clone())
+    }
+
+    fn col(rows: &[Vec<f64>], names: &[String], want: &str) -> Vec<f64> {
+        let i = names
+            .iter()
+            .position(|n| n == want)
+            .unwrap_or_else(|| panic!("no `{want}` in the scalar-param schema: {names:?}"));
+        rows.iter().map(|r| r[i]).collect()
+    }
+
+    fn moved(v: &[f64]) -> bool {
+        v.iter().any(|x| x.to_bits() != v[0].to_bits())
+    }
+
+    /// ⛔ **THE DOCUMENTED DEFAULT WEIGHTS ARE 1 / 1 / 0** — `mixExchGibbs` is OFF by default.
+    ///
+    /// ⚠ That zero is a real decision, not an oversight: the exchangeabilities are SHARED across
+    /// classes, so sampling them coupled to the per-class profiles mixes badly, and the reference
+    /// ships the arm available-but-silent.  A port that defaulted it ON would run a different
+    /// sampler from every documented invocation while every likelihood reduction stayed green.
+    #[test]
+    fn the_three_operators_carry_the_documented_default_weights() {
+        let src = include_str!("../../bin/evolmoves/args.rs");
+        for (flag, want) in [
+            ("weight-cmixture-weights", "1.0"),
+            ("weight-cmixture-profiles", "1.0"),
+            ("weight-cmixture-exch", "0.0"),
+        ] {
+            let needle = format!("long = \"{flag}\", default_value_t = {want}");
+            assert!(
+                src.contains(&needle),
+                "`--{flag}` no longer defaults to {want}; the reference pins the C-mixture operator \
+                 weights at 1 / 1 / 0 (weights / profiles / exch)"
+            );
+        }
+    }
+
+    /// ★★ **SLOT ISOLATION: each arm moves its own slot and leaves the other two BITWISE unchanged.**
+    #[test]
+    fn each_block_gibbs_arm_moves_only_its_own_slot() {
+        // (label, weights, which slot must move)
+        let cases: [(&str, (f64, f64, f64), &str); 3] = [
+            ("mixWeightGibbs", (1.0, 0.0, 0.0), "weights"),
+            ("mixProfileGibbs", (0.0, 1.0, 0.0), "profiles"),
+            ("mixExchGibbs", (0.0, 0.0, 1.0), "exch"),
+        ];
+        for (label, (ww, wp, we), owns) in cases {
+            let (rows, names) = run_one(ww, wp, we);
+            assert!(rows.len() > 10, "{label}: only {} thinned samples", rows.len());
+
+            let w0 = col(&rows, &names, "cmixture.weight0");
+            let f00 = col(&rows, &names, "cmixture.freq0_0");
+            let e0 = col(&rows, &names, "cmixture.exch0");
+
+            let (mw, mf, me) = (moved(&w0), moved(&f00), moved(&e0));
+            // ⛔ NON-VACUITY: the arm under test must actually have fired.  An arm that never
+            //    proposed would satisfy every "unchanged" clause below perfectly.
+            let own_moved = match owns {
+                "weights" => mw,
+                "profiles" => mf,
+                _ => me,
+            };
+            assert!(own_moved, "{label}: its OWN slot never moved — the arm did not fire");
+
+            for (other, did) in [("weights", mw), ("profiles", mf), ("exch", me)] {
+                if other == owns {
+                    continue;
+                }
+                assert!(
+                    !did,
+                    "{label} moved the `{other}` slot as well as its own. These three arms share one \
+                     resident, so writing through to a neighbouring slot couples two conditionals \
+                     and the sweep is no longer Gibbs over the factorisation its DB argument assumes."
+                );
+            }
+        }
+    }
+
+    /// The simplex/positivity invariants the reference asserts per operator, on the traced values.
+    #[test]
+    fn every_arm_keeps_its_slot_in_bounds() {
+        for (ww, wp, we) in [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)] {
+            let (rows, names) = run_one(ww, wp, we);
+            for r in &rows {
+                let g = |n: &str| r[names.iter().position(|x| x == n).unwrap()];
+                let wsum = g("cmixture.weight0") + g("cmixture.weight1");
+                assert!((wsum - 1.0).abs() < 1e-9, "class weights sum to {wsum}, not 1");
+                for k in 0..2 {
+                    let s: f64 = (0..4).map(|a| g(&format!("cmixture.freq{k}_{a}"))).sum();
+                    assert!((s - 1.0).abs() < 1e-9, "class {k} profile sums to {s}, not 1");
+                    for a in 0..4 {
+                        assert!(g(&format!("cmixture.freq{k}_{a}")) > 0.0, "class {k} has a zero entry");
+                    }
+                }
+                for i in 0..6 {
+                    assert!(g(&format!("cmixture.exch{i}")) > 0.0, "exchangeability {i} is not positive");
+                }
+            }
+        }
+    }
+}

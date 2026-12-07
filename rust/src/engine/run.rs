@@ -1370,6 +1370,26 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
                                 }
                             }
                         }
+                        // ★ The C-MIXTURE's three sampled slots — class weights, per-class profiles
+                        //   and the SHARED exchangeabilities.  ⛔ Added 2026-12-06: the C-mixture was
+                        //   the only sampled-parameter owner with NO per-sample channel, which is why
+                        //   its three block-Gibbs operators had no test at all — the slot-isolation
+                        //   contract they rest on is not expressible without reading the slots per
+                        //   sample.  Additive and gated on the existing `record_sampled` path, so a
+                        //   run that traces nothing is untouched.
+                        if let Some(cm) = s.cmixture.as_ref() {
+                            for (k, w) in cm.weights.iter().enumerate() {
+                                push(&format!("cmixture.weight{k}"), *w, &mut row);
+                            }
+                            for (k, f) in cm.frequencies.iter().enumerate() {
+                                for (a, v) in f.iter().enumerate() {
+                                    push(&format!("cmixture.freq{k}_{a}"), *v, &mut row);
+                                }
+                            }
+                            for (i, v) in cm.exchangeabilities.iter().enumerate() {
+                                push(&format!("cmixture.exch{i}"), *v, &mut row);
+                            }
+                        }
                         // W5-16 — the MutSel FREE fitness coordinates (and κ when sampled), named by
                         // their index in the fitness vector.  ⚠ Only the FREE ones: a pinned
                         // reference coordinate never moves, and tracing it would put a constant

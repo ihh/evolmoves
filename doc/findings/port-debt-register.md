@@ -511,10 +511,20 @@ bound between them.
   TypeScript suite does"*; the reference crosses both models with both regimes). Both cells now loop
   over both regimes, with a non-vacuity assertion that the `dated` flag really moves the tip ages.
   All four pass: exp 14.4 % / 12.9 % importance ESS, logistic 18.0 % / 21.4 %.
-- ⬜ **W12 `substmodels-cmixture-ops`** — the reference suite is about the three block-Gibbs
-  OPERATORS (default weights 1/1/0, per-class simplex preservation, slot-object identity for unowned
-  slots, the BlockyRateMatrix requirement throw). The Rust row asserts likelihood reductions and the
-  prior instead. `grep` finds the operators only in production code. Undeclared.
+- ✔ **FIXED** **W12 `substmodels-cmixture-ops`** — the reference suite is about the three
+  block-Gibbs OPERATORS; the Rust row asserted likelihood reductions and the prior instead, and
+  `grep` found the operators only in production code. Ported 2026-12-06: the documented 1/1/0 default
+  weights (read out of the clap definitions, so a changed default is a red test), the SLOT-ISOLATION
+  contract, and the per-slot simplex/positivity invariants.
+  ★ **It required adding a `cmixture.*` trace channel, and the gap is the point**: the C-mixture was
+  the ONLY sampled-parameter owner with no per-sample channel, which is precisely why these
+  contracts had no test — the property is not expressible without reading the slots per sample.
+  ⚠ Slot isolation is a CORRECTNESS property, not tidiness: the three arms share one resident, so an
+  arm writing through to a neighbouring slot couples two conditionals and the sweep is no longer
+  Gibbs over the factorisation its detailed-balance argument assumes. Proven to bite — a 1e-7
+  cross-slot write from `mixWeightGibbs` fails it by name.
+  ⬜ The one block still not ported is the `BlockyRateMatrix`-required THROW, which has no Rust
+  analogue (the wire carries per-class vectors, so the precondition is unrepresentable).
 
 ### H-3 — assertions weakened in the unit ports — ✔ **ALL FOUR FIXED (2026-12-06)**
 
