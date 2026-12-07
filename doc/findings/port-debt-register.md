@@ -571,3 +571,22 @@ measurement showing they have no power on their fixtures: branch-ω's `|Δcorr| 
 ⚠ The unit-port sample was otherwise healthy — 6 of 12 assertions STRENGTHENED, and three scope
 reductions were properly declared with a measurement showing the dropped code is dead or the
 condition unreachable. The problem is concentrated in the statistical tier.
+
+
+### H-4 — ✔ the one OWNER-DECISION row, CLOSED (2026-12-07)
+
+`--max-branch-length <finite>` was the W6.B row that could not be sized because it was not an
+engineering question: the reference MIS-CARRIED its likelihood across a length-cap reversion and the
+native was the correct tier, so a faithful port would have reproduced a reference bug.
+
+✔ **Owner decision: fix and re-baseline.**  `ts/mcmc-runner.ts` now snapshots `{LL, prior}` before the
+move and RESTORES them on ANY post-acceptance reversion — the `isValidHistory` hook included, which was
+a SECOND path flipping the same flag for the same reason and which no prior write-up had named.
+
+MEASURED: byte-neutral on 8 of 8 configs where no cap binds (each reporting `Length-cap rejections:
+none`); 400/400 and 316/400 trace rows re-baselined where it does; native == TS byte-for-byte at caps
+0.3 / 1.5 / 999 with 294 / 66 reversions.  The refusal is lifted, its register row deleted, and
+`UNSIZED_PORT_ROWS` is down to its last member (the extended-residue guard whose trigger could not be
+made to fire).
+
+⇒ **port rows 42 → 41; UNSIZED 2 → 1.**

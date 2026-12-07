@@ -558,31 +558,38 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG);
     }, 1_800_000);
   });
 
-  describe('J2. the length-cap carried-likelihood defect (a TS defect, REFUSED + PINNED)', () => {
-    // `ts/mcmc-runner.ts` adopts the proposal's `newLL` at :4679 and applies the length-cap reversion at
-    // :4715, which flips `accepted` without rolling `currentLL`/`currentPrior` back (the refresh at
-    // :4784 is itself inside `if (outcome.accepted)` and skips treeScale/branchSlide).  So after a
-    // cap-reverted accept TS carries a likelihood belonging to a state it DISCARDED.  The native
-    // restores both the lengths and `cur_ll`, so it is the CORRECT tier — fixing TS would re-baseline
-    // the sampler, which is not ours to do, so the native refuses by name and this cell PINS the defect.
+  describe('J2. the length-cap carried-likelihood defect — FIXED at the source, now a PARITY cell', () => {
+    // ★★ HISTORY, kept because the gap between what this cell asserted and what it asserts now IS the
+    // finding.  `ts/mcmc-runner.ts` adopted a `treeScale`/`branchSlide` proposal's recomputed `newLL`
+    // INLINE on accept, while the length cap is a POST-acceptance reversion that flipped `accepted`
+    // back WITHOUT rolling `currentLL`/`currentPrior` back — so after a cap-reverted accept the
+    // reference carried a likelihood belonging to a state it had DISCARDED, and every later accept
+    // ratio used it.  The native restores both the lengths and `cur_ll`, so it was the CORRECT tier,
+    // and a finite `--max-branch-length` was REFUSED by name rather than port a reference bug.
+    //
+    // ✔ FIXED 2026-12-07 (owner decision — *"fix and re-baseline"*): the runner snapshots {LL, prior}
+    // before the move and RESTORES them on ANY post-acceptance reversion, the `isValidHistory` hook
+    // included.  This cell previously asserted the DEFECT and was written to FAIL the day it was
+    // repaired.  It failed.  So it is RE-BASELINED to the repaired behaviour rather than deleted — the
+    // same discipline the `--gtr` summed-out row took when its refusal was lifted.
     const BRANCH_SLIDE_ONLY = ['--weight-scale', '0', '--weight-branch', '0', '--weight-node', '0',
       '--weight-align', '0', '--weight-spr', '0', '--weight-spra-pendant-mtm', '0',
       '--weight-nni', '0', '--weight-nnia', '0', '--weight-slide', '1'];
 
-    it('the native REFUSES a finite --max-branch-length by name', () => {
+    it('a finite --max-branch-length now RUNS natively (the refusal is lifted)', () => {
       const r = runNative(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '20',
-        '-o', '/dev/null', '--max-branch-length', '1.5']);
-      expect(r.status).toBe(1);
-      expect(r.stderr).toMatch(/--max-branch-length <finite>: the TypeScript reference MIS-CARRIES/);
+        '-o', path.join(dir, 'mbl-lifted.sto'), '--max-branch-length', '1.5']);
+      expect(r.status).toBe(0);
+      expect(r.stderr ?? '').not.toMatch(/MIS-CARRIES/);
     }, 300_000);
 
-    // ★ THE DISCRIMINATING EXPERIMENT, as the pin.  At cap 0.3 EVERY initial branch already violates, so
-    // every accept is reverted; TS then reports the UNREVERTED initial tree_height together with a logL
-    // that is BIT-IDENTICAL to the one it reports at cap 999, where the same move was genuinely
-    // ACCEPTED.  That equality is the signature of keeping a discarded state's likelihood, and it is
-    // what must break when the reference is repaired — at which point this test FAILS and the refusal
-    // above can be lifted.
-    it('TS keeps the ACCEPTED proposal likelihood after a cap reversion (fails when TS is fixed)', () => {
+    // ★ THE DISCRIMINATING EXPERIMENT, inverted.  At cap 0.3 EVERY initial branch already violates, so
+    // every accept is reverted.  BEFORE the fix TS reported the UNREVERTED initial `tree_height`
+    // together with a logL BIT-IDENTICAL to the cap-999 run where the same move was genuinely
+    // ACCEPTED — the signature of keeping a discarded state's score.  Now the height still shows the
+    // rollback AND the logL is the reverted state's own.  ⚠ The `not.toBe` is the load-bearing half:
+    // it is exactly the equality that used to hold, so this cell fails if the defect ever returns.
+    it('TS now reports the REVERTED state likelihood after a cap reversion', () => {
       const tsRow1 = (cap: string) => {
         const tr = path.join(dir, `cap-${cap}.tsv`);
         const r = runTS(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '3',
@@ -594,17 +601,38 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG);
       };
       const capped = tsRow1('0.3');
       const free = tsRow1('999');
-      // NON-VACUITY: the cap must actually have reverted accepts.
+      // NON-VACUITY: the cap must actually have reverted accepts, or this cell asserts nothing.
       expect(capped.capRejections).toBeDefined();
-      // The state WAS rolled back (the initial height), …
+      // The state WAS rolled back (the initial height) — true before AND after the fix …
       expect(capped.height).not.toBe(free.height);
-      // … but the likelihood was NOT: it is bit-identical to the accepted-proposal value.
-      expect(capped.logL).toBe(free.logL);
+      // … and NOW the likelihood is rolled back with it.  This inequality is the repair.
+      expect(capped.logL).not.toBe(free.logL);
     }, 600_000);
 
-    // THE SCOPE BOUND, asserted rather than argued: the refusal is about the CAP, not about the
-    // branchSlide-only chain.  With no cap that same chain is byte-identical native == TS, so nothing
-    // about the branch-length mover itself is in question — only the reversion path is.
+    // ★★ THE CELL THE REFUSAL WAS BLOCKING: with the cap BINDING, the two tiers agree byte-for-byte.
+    // ⚠ The rejection-count floor is what stops this going vacuous — at a cap the chain never reaches,
+    // this would be the no-cap cell wearing a flag.
+    it.each([['0.3', 294], ['1.5', 66]])(
+      'native == TS byte-for-byte at a BINDING --max-branch-length %s', (cap, minRej) => {
+      const run = (o: string, tr: string) => ['--input', input, '-m', LG, '--seed', SEED,
+        '--iterations', N, '--thinning', '1', '--trace', tr, '-o', o,
+        '--max-branch-length', cap, ...BRANCH_SLIDE_ONLY];
+      const nTr = path.join(dir, `bind-n-${cap}.tsv`);
+      const tTr = path.join(dir, `bind-t-${cap}.tsv`);
+      expect(runNative(run(path.join(dir, `bind-n-${cap}.sto`), nTr)).status).toBe(0);
+      const t = runTS(run(path.join(dir, `bind-t-${cap}.sto`), tTr));
+      expect(t.status).toBe(0);
+      // MEASURED 2026-12-07: 294 reversions at cap 0.3, 66 at cap 1.5 over 400 iterations.
+      const rej = Number(/Length-cap rejections: (\d+)/.exec(t.stderr ?? '')?.[1] ?? '0');
+      expect(rej).toBeGreaterThanOrEqual(minRej);
+      expect(fs.readFileSync(nTr, 'utf-8')).toBe(fs.readFileSync(tTr, 'utf-8'));
+      expect(fs.readFileSync(path.join(dir, `bind-n-${cap}.sto`)))
+        .toEqual(fs.readFileSync(path.join(dir, `bind-t-${cap}.sto`)));
+    }, 1_200_000);
+
+    // THE SCOPE BOUND, asserted rather than argued: the no-cap chain was byte-identical native == TS
+    // BEFORE the fix too, so nothing about the branch-length mover itself was ever in question — only
+    // the reversion path was.  Retained as the control that keeps the cells above interpretable.
     it('with NO cap the same branchSlide-only chain is byte-identical native == TS', () => {
       const run = (o: string, tr: string) => ['--input', input, '-m', LG, '--seed', SEED,
         '--iterations', N, '--thinning', '1', '--trace', tr, '-o', o, ...BRANCH_SLIDE_ONLY];
@@ -614,7 +642,6 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG);
       expect(runTS(run(path.join(dir, 'ncap-t.sto'), tTr)).status).toBe(0);
       expect(fs.readFileSync(nTr, 'utf-8')).toBe(fs.readFileSync(tTr, 'utf-8'));
       expect(fs.readFileSync(path.join(dir, 'ncap-n.sto')))
-        .toEqual(fs.readFileSync(path.join(dir, 'ncap-t.sto')));
-    }, 1_200_000);
+        .toEqual(fs.readFileSync(path.join(dir, 'ncap-t.sto')));    }, 1_200_000);
   });
 });

@@ -487,6 +487,48 @@ crate; the arrow now points the other way.
   no wasm rebuild, no backstop.
 
 
+### ★★ THE `--max-branch-length` REFERENCE DEFECT — FIXED AT THE SOURCE + re-baselined (2026-12-07)
+Owner decision: *"Fix and re-baseline the --max-branch-length issue."*  The W6.B sizing pass had left
+this row `UNSIZED` precisely because it was **not** an engineering question — the native was the CORRECT
+tier and porting faithfully would have meant REPRODUCING a reference bug (debt row H, `UNSIZED_PORT_ROWS`).
+- **THE DEFECT (`ts/mcmc-runner.ts`):** `treeScale`/`branchSlide` ADOPT their recomputed `{newLL,
+  newPrior}` INLINE on accept, and the length cap is a POST-acceptance reversion that flipped
+  `accepted` back to false **without rolling `currentLL`/`currentPrior` back** — so after a cap-reverted
+  accept the chain went on scoring every LATER accept against a state it had DISCARDED.  A wrong
+  stationary law, at exit 0, with a plausible output file.
+- **⛔⛔ AND THE SAME FLAG WAS FLIPPED BY A SECOND PATH NOBODY HAD NAMED: the F5.5 extension-G
+  `isValidHistory` hook**, four lines below, for the identical reason.  ⇒ the fix is ONE rollback with
+  TWO triggers, so a third post-acceptance reversion cannot reintroduce the defect by forgetting it.
+- **★ A Pattern-8 comment asserted the opposite, and is corrected IN PLACE rather than deleted:** the
+  ESJD block's *"every type leaves them unchanged on reject"* was FALSE for exactly this case.  The gap
+  between what it promised and what the code did is the thing worth reading.
+- **✔ THE DISCRIMINATING EXPERIMENT, INVERTED.**  branchSlide-only, 3 iters, protein-4 seed 42.  At
+  `--max-branch-length 0.3` every initial branch violates, so all 3 accepts revert.  BEFORE: TS reported
+  `logL -157.6735765662146`, BIT-IDENTICAL to the cap-999 run where the move was genuinely ACCEPTED —
+  the signature.  AFTER: `-158.2309320537461`, the reverted state's own likelihood.
+- **✔ BYTE-NEUTRAL WHERE THE CAP DOES NOT BIND — 8 of 8 configs** (base, `--gtr`, `--gamma 4`,
+  `--sample-indel`, `--sample-cat`, `--max-branch-length 100`, `--max-seq-length 40`,
+  `--time-tree --yule`) byte-identical pre-vs-post on `-o` AND the full `--trace --thinning 1`, each
+  reporting **`Length-cap rejections: none`** — which is WHY, not merely that.
+- **✔ RE-BASELINED WHERE IT DOES BIND, and quantified:** 400/400 trace rows move at cap 0.3 and 316/400
+  at cap 1.5, from row 1.  ⇒ a real re-baseline of the capped chain, confined to it.
+- **★★ THE REFUSAL IS LIFTED and the cell it was blocking now exists:** native == TS **byte-for-byte**
+  (trace AND `-o`) at caps 0.3 / 1.5 / 999 over 400 iterations, with **294 / 66** cap reversions — the
+  rejection-count floor is asserted so the cell cannot go vacuous.
+- **★ TWO GATES RE-BASELINED RATHER THAN DELETED, each by its own design.**  `native-cli-tranche0-guards`
+  J2 was written to FAIL the day the reference was repaired — it failed, so its `toBe` became the
+  `not.toBe` that now catches a regression.  And `native-cli-tuning-flags`' cell has now been all three
+  things: a VACUOUS parity claim (*"the cap may not bind in 60 iters"* — which is why the defect lived
+  there undetected), then a refusal, now a parity cell **with the non-vacuity the first version lacked**.
+- **⚠ THE SCOPE DERIVATION HELD** and is why one predicate sufficed: the mis-carry needs a proposal that
+  supplies `newLL` (only treeScale/branchSlide — the term-op arm refreshes inside `if (accepted)` and so
+  was always safe) AND is then cap-reverted; those movers change branch LENGTHS not `seqLen`, so the
+  seq caps cannot newly bind for them.  The fix sits at the REVERSION, shared by every trigger, so it
+  closes the CLASS rather than the instance.
+- **GATES:** TS tier-1 **370/370 suites, 3271/3271 tests, ZERO skips** · cargo **832 passed / 0 failed** ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · all three clippy seam-gates 0 · typecheck 0
+  · `refusal-register` 5/5 after removing the now-deleted row (sites 246→245, rows 222→221, port 42→41).
+
 ### ⛔⛔ THE PORT-FAITHFULNESS AUDIT — fixtures and thresholds WERE being invented (2026-12-06)
 Ian asked, after the W5-39 correction below: *"Have you been inventing fixtures and thresholds
 throughout?  That is decidedly NOT in the spirit of porting the tests."*  ✔ **MEASURED across all 58

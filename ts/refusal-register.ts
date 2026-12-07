@@ -131,12 +131,6 @@ export const W6B_NOT_APPLICABLE = 'not a W6.B item';
  * that would retire it.
  */
 export const UNSIZED_PORT_ROWS: Readonly<Record<string, string>> = {
-  '--max-branch-length':
-    'Blocked on an OWNER DECISION, not on analysis. MEASURED: the reference RUNS a finite ' +
-    '--max-branch-length and MIS-CARRIES the likelihood across a cap-reverted move (it adopts newLL, then ' +
-    'reverts without rolling currentLL back). Porting faithfully REPRODUCES a measured reference defect; ' +
-    'fixing the reference re-baselines its sampler. Neither is an agent decision under D-C. ' +
-    'NEXT ACTION: ask the owner which tier is right, then size.',
   'an EXTENDED observed residue':
     'The refusal could not be made to FIRE. MEASURED 2026-12-06: an IUPAC code with --sample-cat runs on ' +
     'both tiers (exit 0), and `*` placeholder rows with --sample-tkfdp also run on both — matching the ' +
@@ -239,9 +233,9 @@ export const DECLARED_DROPS: readonly string[] = [
  */
 export const STATED_COUNTS = {
   /** `die()` call sites in the native binary. */
-  sites: 246,
+  sites: 245,
   /** Distinct `file + message` keys — the register's row count. */
-  rows: 222,
+  rows: 221,
   byClass: {
     'argument-validation': 56,
     'composition-guard': 7,
@@ -250,7 +244,7 @@ export const STATED_COUNTS = {
     'internal-invariant': 2,
     'mirrored-refusal': 17,
     'native-only-tooling': 20,
-    port: 42,
+    port: 41,
     precondition: 30,
   },
   /** PORT rows whose `w6b` records that W6.B's sized table has no row for them. */
@@ -867,16 +861,6 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [703],
     message: 'gammaIidRateMixture: K must be an integer ≥ 1, got {gamma}',
     cls: 'argument-validation',
-  },
-  {
-    file: 'commands/mcmc.rs',
-    lines: [735],
-    message: '--max-branch-length <finite>: the TypeScript reference MIS-CARRIES the likelihood across a length-cap reversion (ts/mcmc-runner.ts adopts the proposal\'s newLL at :4679 but the cap reversion at :4715 flips `accepted` without rolling currentLL/currentPrior back), so after a cap-reverted treeScale/branchSlide it scores every later accept against a state it discarded. The native restores both the lengths and cur_ll and is the CORRECT tier here, so matching it would mean reproducing a reference bug. Refused by name until the reference is fixed; the other caps (--max-seq-length / --max-internal-seq-len-ratio / --scale-bound) are unaffected and remain available.',
-    cls: 'port',
-    w6b:
-      "W6.B UNSIZED (2026-12-06) \u2014 blocked on an OWNER DECISION, not on analysis; see UNSIZED_PORT_ROWS. MEASURED: the reference RUNS this and MIS-CARRIES the likelihood across a cap-reverted move. Porting faithfully reproduces a measured reference defect; fixing the reference re-baselines its sampler.",
-    size: 'UNSIZED',
-    why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--max-branch-length 0.3` (exit 0, 150-byte history) ⇒ the native is narrower. ⛔ But the refusal exists because the REFERENCE IS WRONG: TS adopts the proposal\'s `newLL` then applies the cap reversion without rolling `currentLL` back, so it scores later accepts against a discarded state. The native already behaves CORRECTLY. ⇒ the port is to LIFT the refusal and retire the gate that pins the TS defect; it becomes free the day TS is gone. ⚠ NOT a permanent narrowing — an earlier reading allowed that and §3 W6.B corrects it by name.',
   },
   {
     file: 'commands/mcmc.rs',

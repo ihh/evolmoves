@@ -4575,6 +4575,10 @@ export async function runMCMC(
         // squared jump (ESJD).  Pure local read of the chain's current
         // {LL, prior} — no RNG/state touched ⇒ safe to compute unconditionally.
         const _targetBefore = currentLL + currentPrior;
+        // ⛔⛔ And the two COMPONENTS, for the post-acceptance reversion rollback below.  `_targetBefore`
+        //    is their SUM, which cannot restore them separately — `currentLL` and `currentPrior` are
+        //    pushed to the trace independently and read independently by the next iteration's accept.
+        const _llBefore = currentLL, _priorBefore = currentPrior;
 
         let outcome: MoveOutcome;
         try {
@@ -4711,9 +4715,24 @@ export async function runMCMC(
         wallByMove.set(moveType, _ws);
         bumpPerf('move:' + moveType, _moveDt);   // live per-move-type breakdown for the dashboard perf diag
 
-        // Length cap as post-acceptance reversion (mirrors mcmc-runner.ts:1126-1129).
+        // ⛔⛔ **POST-ACCEPTANCE REVERSION — and the {LL, prior} ROLLBACK is the load-bearing half.**
+        // `treeScale`/`branchSlide` ADOPT the proposal's recomputed `{newLL, newPrior}` INLINE on accept
+        // (the dispatch block above).  A reversion here flips `accepted` back to false — so WITHOUT
+        // restoring the pre-move cache the chain goes on scoring every LATER accept against a state it
+        // DISCARDED, i.e. a wrong stationary law, at exit 0 with a plausible output file.
+        // ✔ MEASURED (2026-12-07): with `--max-branch-length 0.3` the pre-fix runner reported the
+        //   UNREVERTED `tree_height 2.2` together with a logL BIT-IDENTICAL to the one it reports at cap
+        //   999 where the move is genuinely ACCEPTED — i.e. it had kept the discarded state's score.
+        // ⚠ Both reversion paths need it, not just the cap: the `isValidHistory` hook below flips the
+        //   same flag for the same reason.  They are therefore ONE rollback with two triggers, so a
+        //   third post-acceptance reversion cannot reintroduce the defect by forgetting to roll back.
+        // ⚠ BYTE-NEUTRAL when nothing reverts (the restore is inside the `if`), and a NO-OP for every
+        //   move type except treeScale/branchSlide — all the others refresh `{LL, prior}` INSIDE the
+        //   `if (outcome.accepted)` block further down, which a reversion skips, so their cache still
+        //   holds the pre-move values and restoring them assigns the same bits.
+        let _forcedReject: string | null = null;
         if (outcome.accepted && !respectsLengthCap(outcome.h_prime)) {
-            outcome.accepted = false;
+            _forcedReject = 'lengthCap';
             result.lengthCapRejections++;
         }
         // F5.5 framework extension G: post-acceptance topology-validity
@@ -4726,11 +4745,16 @@ export async function runMCMC(
         // comment for the perf trade-off (cost of LL/prior delta still
         // paid; future optimisation can move the check earlier inside
         // each try* move kernel).
-        if (outcome.accepted) {
+        if (outcome.accepted && _forcedReject === null) {
             const violation = checkAllTermsValidHistory(terms, outcome.h_prime);
             if (violation !== null) {
-                outcome.accepted = false;
+                _forcedReject = 'isValidHistory';
             }
+        }
+        if (_forcedReject !== null) {
+            outcome.accepted = false;
+            currentLL = _llBefore;
+            currentPrior = _priorBefore;
         }
 
         if (outcome.logHR !== undefined) result.logHRs.push(outcome.logHR);
@@ -4789,7 +4813,11 @@ export async function runMCMC(
         // #71: accumulate the windowed ESJD for the chosen built-in move.  By
         // here `currentLL`/`currentPrior` reflect the post-move state for ALL
         // move types (TS/BS update inline on accept; AS/PGA/PG refresh just
-        // above; every type leaves them unchanged on reject).  A rejected move
+        // above; every type leaves them unchanged on reject — ⚠ which was FALSE
+        // for a treeScale/branchSlide move reverted by the length cap or the
+        // isValidHistory hook until the rollback above was added 2026-12-07; the
+        // clause is retained because the gap between what it promised and what
+        // the code did is the thing worth reading).  A rejected move
         // contributes (0)² but still counts as a proposal, so the windowed mean
         // is a true expected squared jump.
         if (adaptMoveWeights && sel.kind === 'builtin' && mwCur.has(moveType)) {

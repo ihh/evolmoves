@@ -76,22 +76,29 @@ const ready = fs.existsSync(NATIVE);
     });
   }
 
-  // ★ 2026-11-01 — THIS CELL USED TO BE A PARITY CLAIM, AND IT WAS VACUOUS BY ITS OWN ADMISSION.
-  // It read `{ name: 'max-branch-length 1.5', flags: [...] }` with the comment "the cap may not bind in
-  // 60 iters (non-vacuity not asserted)" — i.e. a cell that never fired the feature under test, which is
-  // precisely why the reference's cap-reversion defect lived here undetected.  A parity claim whose
-  // feature never fires asserts nothing; it is now a REFUSAL cell, pinned on the message.
+  // ★★ THIS CELL HAS BEEN BOTH THINGS, AND THE SEQUENCE IS THE POINT.
+  // 2026-10-xx it was a PARITY claim that was VACUOUS BY ITS OWN ADMISSION — `{ name:
+  // 'max-branch-length 1.5', … }` with the comment *"the cap may not bind in 60 iters (non-vacuity
+  // not asserted)"*, i.e. a cell that never fired the feature under test, which is precisely why the
+  // reference's cap-reversion defect lived here undetected.  2026-11-01 it became a REFUSAL cell,
+  // because the reference MIS-CARRIED its likelihood across a cap reversion and the native was the
+  // correct tier.  2026-12-07 the reference was FIXED at the source, so it is a parity cell again —
+  // but now with the NON-VACUITY the first version lacked, asserted from the reversion COUNT.
   //
-  // THE DEFECT the refusal names: `ts/mcmc-runner.ts` adopts the proposal's `newLL` at :4679 but applies
-  // the length-cap reversion at :4715, which flips `accepted` without rolling `currentLL`/`currentPrior`
-  // back — so after a cap-reverted treeScale/branchSlide TS scores every later accept against a state it
-  // discarded.  The native restores both the lengths and `cur_ll`, so it is the CORRECT tier and must
-  // NOT be changed to match.  The discriminating reproduction + the TS pin live in
-  // `native-cli-tranche0-guards.test.ts` (mechanism J), so this file only pins the refusal.
-  test('--max-branch-length <finite> is refused by name (the reference mis-carries its likelihood)', () => {
-    const r = runNative(base(path.join(dir, 'mbl.sto'), ['--max-branch-length', '1.5']));
-    expect(r.status).toBe(1);
-    expect(r.stderr ?? '').toMatch(/--max-branch-length <finite>: the TypeScript reference MIS-CARRIES/);
+  // ⚠ A cap that never binds makes this the no-cap cell wearing a flag.  The cap is therefore chosen
+  // to BIND on this fixture and the rejection count is asserted, so the cell cannot silently go back
+  // to being the thing it was criticised for.
+  test('--max-branch-length <finite> runs and is native == TS byte-for-byte, cap BINDING', () => {
+    const nOut = path.join(dir, 'mbl-n.sto'); const tOut = path.join(dir, 'mbl-t.sto');
+    const flags = ['--max-branch-length', '0.3'];
+    const n = runNative(base(nOut, flags));
+    const t = runTS(base(tOut, flags));
+    expect(n.status).toBe(0);
+    expect(t.status).toBe(0);
+    // NON-VACUITY: the cap must actually have reverted accepts on this fixture.
+    const rej = Number(/Length-cap rejections: (\d+)/.exec(t.stderr ?? '')?.[1] ?? '0');
+    expect(rej).toBeGreaterThan(0);
+    expect(fs.readFileSync(nOut, 'utf-8')).toBe(fs.readFileSync(tOut, 'utf-8'));
   });
 
   // The SIBLING caps stay available: `treeScale`/`branchSlide` are the only movers that supply `newLL`,
