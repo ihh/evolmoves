@@ -123,6 +123,28 @@ export type RefusalClass =
  */
 export const W6B_NOT_APPLICABLE = 'not a W6.B item';
 
+/**
+ * ★ PORT rows deliberately left `size: 'UNSIZED'`, each with the reason and the NEXT ACTION.
+ *
+ * ⛔ Keep it SHORT and keep it moving.  Under D-C the port list IS the programme's remaining scope, so an
+ * unsized row understates it — the escape is honest only while it is rare and every entry names the step
+ * that would retire it.
+ */
+export const UNSIZED_PORT_ROWS: Readonly<Record<string, string>> = {
+  '--max-branch-length':
+    'Blocked on an OWNER DECISION, not on analysis. MEASURED: the reference RUNS a finite ' +
+    '--max-branch-length and MIS-CARRIES the likelihood across a cap-reverted move (it adopts newLL, then ' +
+    'reverts without rolling currentLL back). Porting faithfully REPRODUCES a measured reference defect; ' +
+    'fixing the reference re-baselines its sampler. Neither is an agent decision under D-C. ' +
+    'NEXT ACTION: ask the owner which tier is right, then size.',
+  'an EXTENDED observed residue':
+    'The refusal could not be made to FIRE. MEASURED 2026-12-06: an IUPAC code with --sample-cat runs on ' +
+    'both tiers (exit 0), and `*` placeholder rows with --sample-tkfdp also run on both — matching the ' +
+    'source comment that tkfdp works with `*` and is refused only under --electric-monk. So the guard is ' +
+    'narrower than its message, or its live trigger is an owner not probed. ' +
+    'NEXT ACTION: find the owner that trips it; a size before that would be a guess.',
+};
+
 /** The four classes whose disposition is NOT determined by the class, so the row must say. */
 export const CLASSES_OWING_PROSE: readonly RefusalClass[] = [
   'port',
@@ -181,7 +203,16 @@ export interface RefusalRow {
   /** Which W6.B item this maps to, or that W6.B's table has no row for it. Required where the class owes prose. */
   readonly w6b?: string;
   /** PORT rows only: the port's size, on W6.B's scale. */
-  readonly size?: 'XS' | 'S' | 'M' | 'L' | 'XL';
+  /**
+   * PORT rows only: the port's size, on W6.B's scale.
+   *
+   * ⛔ `'UNSIZED'` is a DECLARED escape, not an omission, and it costs a line: the row must also appear in
+   * {@link UNSIZED_PORT_ROWS} with the reason a number cannot be given.  It exists because the 2026-12-06
+   * measurement pass found two rows where estimating would have been INVENTING — one blocked on an owner
+   * decision, one whose refusal could not be made to fire at all.  Writing a plausible size for either
+   * would have been exactly the defect that pass was cleaning up.
+   */
+  readonly size?: 'XS' | 'S' | 'M' | 'L' | 'XL' | 'UNSIZED';
   /** Required where the class does not determine the disposition. */
   readonly why?: string;
 }
@@ -217,13 +248,13 @@ export const STATED_COUNTS = {
     'dropped-because': 3,
     'error-propagation': 45,
     'internal-invariant': 2,
-    'mirrored-refusal': 14,
+    'mirrored-refusal': 17,
     'native-only-tooling': 20,
-    port: 45,
+    port: 42,
     precondition: 30,
   },
   /** PORT rows whose `w6b` records that W6.B's sized table has no row for them. */
-  portAbsentFromW6B: 25,
+  portAbsentFromW6B: 0,
 } as const;
 
 /**
@@ -594,7 +625,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [139],
     message: '--max-seconds (wall-clock budget stop) is not ported — deferred-by-name. The native binary stops on -n iterations, --target-ess, or --auto-burn-in.',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED S (2026-12-06 measurement pass) \u2014 a wall-clock budget checked in the runner loop; run_mcmc_native already carries the loop and a stop reason, so this is one clock read per iteration plus a reason variant. MEASURED gap: reference 0, native 1.",
     size: 'S',
     why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--max-seconds 60` (exit 0, output written) ⇒ a real capability gap. A wall-clock budget stop is independent of the chain, so porting it cannot move a trajectory.',
   },
@@ -603,7 +635,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [142],
     message: '--ledger-tier (the declared reproducibility tier recorded for the ledger) is not ported — deferred-by-name. The native binary selects its tier with --reproducible (the bit-identical audit tier) vs the fast default.',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED S (2026-12-06 measurement pass) \u2014 a DECLARED field recorded for the ledger, not a behaviour change: exec_mode already distinguishes Audit from Throughput, so this is plumbing a string into the manifest/trace header. MEASURED gap.",
     size: 'S',
     why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--ledger-tier wasm-f64` ⇒ a real gap. ⚠ Its native counterpart is `--reproducible`, which SELECTS a tier rather than DECLARING one, so the port is a declaration recorded in the output, not a second way to pick the exec mode.',
   },
@@ -612,7 +645,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [145],
     message: '--manifest (write the run manifest JSON) is not ported for `mcmc` — deferred-by-name (the TS-exact manifestDigest is a named deferral). Use the TypeScript CLI, or `evolmoves import` for a manifest you can `launch`.',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED S (2026-12-06 measurement pass) \u2014 cli/manifest_builder.rs is already native and already emits a 310-key manifest for import and __build-manifest; this wires the SAME builder to the mcmc path. MEASURED gap.",
     size: 'S',
     why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--manifest <file>` ⇒ a real gap. ⚠ DISTINCT from the table\'s "TS-exact manifestDigest" row: that is about the digest VALUE matching cross-tier, this is about `mcmc` being able to WRITE a manifest at all. Porting the flag without the digest gives a manifest `launch` can replay natively but whose digest a TS reader would reject.',
   },
@@ -621,7 +655,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [148],
     message: '--diagnostics-json (write the convergence-diagnostics JSON) is not ported — deferred-by-name. The native binary prints no diagnostics block; use --trace and `evolmoves trace-diag`.',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED S (2026-12-06 measurement pass) \u2014 analysis/trace_diag.rs now carries every estimator the reference reports (both R-hats, lugsail and Geyer ESS, Geweke, auto burn-in, the structure ESSs) after W5-39, so this is a serialiser over values that already exist. MEASURED gap.",
     size: 'S',
     why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--diagnostics-json <file>` ⇒ a real gap. The native prints no diagnostics block; `evolmoves trace-diag` computes the same quantities from a `--trace`, so the port is a SINK over existing values rather than new numerics.',
   },
@@ -682,7 +717,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [176],
     message: '--leaf-annotations (per-leaf annotation sidecars, `feature=file`) is not ported — deferred-by-name. The native structured tree priors + trait CTMC take their own sidecars (--masco-deme-data / --bdmm-deme-data / --seir-phydyn-deme-data / --trait-data / --dates).',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED M (2026-12-06 measurement pass) \u2014 a feature=file sidecar reader plus the routing that hands a parsed annotation to its consuming term; the native already reads --dates and --masco-deme-data, so the parse is shared and the work is the generic FEATURE dispatch. MEASURED gap.",
     size: 'M',
     why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--leaf-annotations phylogeography.deme=<tsv>` ⇒ a real gap. ⚠ It is the GENERIC sidecar channel; the native has only the per-prior ones (`--masco-deme-data`, `--bdmm-deme-data`, `--trait-data`), so the port is one channel that subsumes three — and F1.6 declares the feature registry it keys on, which Rust does not have.',
   },
@@ -691,7 +727,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [179],
     message: '--tabulate-time-grid (the tabulated-transition time grid) is not ported — deferred-by-name.',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED M (2026-12-06 measurement pass) \u2014 the cMin:ratio:K tabulated-transition grid \u2014 a distinct interpolated RateMatrix variant with its own log-expm path. MEASURED gap (with the correct 1e-4:1.414:30 syntax; a malformed value is refused by BOTH tiers).",
     size: 'M',
     why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--tabulate-time-grid 1e-4:1.414:30` ⇒ a real gap. (⚠ the first measurement passed `8` and got a FORMAT refusal from TS — the flag takes `cMin:ratio:K`; a value-shaped refusal is not evidence of a missing capability, and reading it as one would have mis-classified this row.)',
   },
@@ -708,7 +745,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [213],
     message: '--trait-kind {trait_kind}: the native binary reads the trait under the DEFAULT leaf-annotation kind \'phylogeography.deme\' only; a custom kind is deferred-by-name (refused rather than silently ignored).',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED S (2026-12-06 measurement pass) \u2014 MEASURED gap: --trait-ctmc X,Y --trait-data t.tsv --trait-kind trait.host exits 0 on the reference and 1 natively. A key selector threaded into the same reader \u2014 it shares the --leaf-annotations increment and should land with it.",
     size: 'S',
     why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--trait-ctmc us,uk --trait-data <tsv> --trait-kind trait.host` (exit 0) ⇒ a real gap. The native reads the DEFAULT `phylogeography.deme` kind only. ★ It is refused rather than ignored precisely because ignoring it would silently read a DIFFERENT annotation than the user named.',
   },
@@ -737,7 +775,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [261],
     message: '--summed-out-msa --align-aux uniform is not ported to the native engine (deferred-by-name); use the default --align-aux tkf92',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED M (2026-12-06 measurement pass) \u2014 the uniform auxiliary alignment proposal for the summed-out target \u2014 a second align_aux policy alongside the current one. MEASURED gap.",
     size: 'M',
     why: '`--summed-out-msa --align-aux uniform`: the native engine implements only the `tkf92` auxiliary. One of the five `summed-out ×` narrowings the prose list names as a family.',
   },
@@ -772,7 +811,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [294],
     message: '--reattach-attach nn is not ported (use likelihood or uniform)',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED M (2026-12-06 measurement pass) \u2014 the symmetric nearest-neighbour attachment policy. The KERNEL EXISTS natively \u2014 propose_nni_point / enumerate_nni_moves implement exactly this for the NNI movers \u2014 so the work is exposing it as a reattach_attach policy, not writing a new proposal. MEASURED gap.",
     size: 'M',
     why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--reattach-attach nn` (exit 0, output written) ⇒ a real capability gap. ⚠ The ENGINE has the nn policy (it is what `nni`/`nniAlign` use internally, `propose_nni_point`); what is missing is the WIRE from this flag to a reattachMtm whose attachment policy is nn. Sized M not S because the nn attach has a count-invariant `logAttach = 0` the MTM weight path must honour.',
   },
@@ -805,7 +845,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [405],
     message: 'tree-less --electric-monk input is DEFERRED-BY-NAME in the native port (supply a `#=GF NH` tree)',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED M (2026-12-06 measurement pass) \u2014 MEASURED gap: a tree-less protein FASTA under --electric-monk exits 0 on the reference and 1 natively. The native already has a tree-less warm start (init / BioNJ), so the work is running it under the gaps-as-missing ingest, whose column connectivity differs.",
     size: 'M',
     why: '`treeless-electric-monk`: the native requires a `#=GF NH` tree for the gaps-as-missing ingest, where TS builds one. ⚠ Related to W6.A-20 (native `mcmc` cannot read an aligned FASTA at all) — the same tree-less ingest path — so sequence them together or the port is done twice.',
   },
@@ -832,8 +873,9 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [735],
     message: '--max-branch-length <finite>: the TypeScript reference MIS-CARRIES the likelihood across a length-cap reversion (ts/mcmc-runner.ts adopts the proposal\'s newLL at :4679 but the cap reversion at :4715 flips `accepted` without rolling currentLL/currentPrior back), so after a cap-reverted treeScale/branchSlide it scores every later accept against a state it discarded. The native restores both the lengths and cur_ll and is the CORRECT tier here, so matching it would mean reproducing a reference bug. Refused by name until the reference is fixed; the other caps (--max-seq-length / --max-internal-seq-len-ratio / --scale-bound) are unaffected and remain available.',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
-    size: 'M',
+    w6b:
+      "W6.B UNSIZED (2026-12-06) \u2014 blocked on an OWNER DECISION, not on analysis; see UNSIZED_PORT_ROWS. MEASURED: the reference RUNS this and MIS-CARRIES the likelihood across a cap-reverted move. Porting faithfully reproduces a measured reference defect; fixing the reference re-baselines its sampler.",
+    size: 'UNSIZED',
     why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--max-branch-length 0.3` (exit 0, 150-byte history) ⇒ the native is narrower. ⛔ But the refusal exists because the REFERENCE IS WRONG: TS adopts the proposal\'s `newLL` then applies the cap reversion without rolling `currentLL` back, so it scores later accepts against a discarded state. The native already behaves CORRECTLY. ⇒ the port is to LIFT the refusal and retire the gate that pins the TS defect; it becomes free the day TS is gone. ⚠ NOT a permanent narrowing — an earlier reading allowed that and §3 W6.B corrects it by name.',
   },
   {
@@ -878,18 +920,20 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     file: 'commands/mcmc.rs',
     lines: [831],
     message: '--final-target is not supported with a substitution-owner/sampler plugin (both would claim the substitution factor{}). Drop the plugin. ; TS validateLikelihoodOverrideOwnership throws ; TS runs this one, but the native composition is a MEASURED native-vs-TS divergence (the profile-mixture proposal seam), so it is deferred-by-name rather than emitting an unreproducible trajectory',
-    cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
-    size: 'L',
-    why: '`--final-target × a substitution owner`. ⚠ MIXED, and the message itself says so: for `--summed-out-msa` TS ALSO refuses (that branch is mirrored, see the :814 row), but for `--sample-cmixture` TS RUNS it — which CLAUDE.md records as lifted-and-measured-DIVERGENT. So only the cmixture/folded-mixture branch is a gap; the register keeps them as separate rows because they have different dispositions.',
+    cls: 'mirrored-refusal',
+    w6b:
+      "not a W6.B item",
+    why:
+      "RECLASSIFIED 2026-12-06 (W6.B sizing pass). MEASURED with `--final-target lg.json --sample-cat`: the reference THROWS from validateLikelihoodOverrideOwnership (exit 1) where the native refuses by name. Both tiers decline the composition, so it is a MIRROR \u2014 the native is simply the tier that says which flag is wrong. The native message's own ts_throws conditional already encoded this; the row had not been updated.",
   },
   {
     file: 'commands/mcmc.rs',
     lines: [841],
     message: '--final-target with --gtr / --gamma / --invariable is deferred-by-name in the native binary (the resident substitution generator + rate mixture are shared by the proposal and target). Run --final-target against a fixed base -m model.',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
-    size: 'L',
+    w6b:
+      "W6.B SIZED M (2026-12-06 measurement pass) \u2014 the resident substitution generator and the rate mixture are shared between the base and final targets; separating them extends the B3 SubSpace/TargetSpace seam to carry a SECOND generator. MEASURED gap.",
+    size: 'M',
     why: '`--final-target × {--gtr, --gamma, --invariable}` — the `final-target × folded mixture` item. The resident generator and the rate mixture are shared by the proposal and the target, so a second target needs the proposal/target split W6 has elsewhere.',
   },
   {
@@ -903,7 +947,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [872],
     message: '--rate4site with a per-column / compound / domain mixture substitution owner (--sample-site-omega / --sample-raser[-persite] / --sample-cat / --sample-cmixture / --sample-tkfdp / --mixdom / --sample-mixdom / --partition / branch-(site)-ω) is deferred-by-name (TS reads a blocky-params representative Q + a column-keyed latent off the sampled extra, which the native trace does not record). Use --rate4site on a plain or rate-mixture model (optionally --gamma / --invariable / --gtr / --sample-gy-omega / --sample-mutsel).',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED M (2026-12-06 measurement pass) \u2014 the Rate4Site readout under a per-column/compound/domain mixture owner. The readout is chain-INERT (a trace-averaged report), so this is a reporting-path composition, not a sampler change. MEASURED gap at --rate4site --sample-cat.",
     size: 'M',
     why: '`rate4site × column owner`. ★ The refusal is STRICTLY STRONGER than necessary and the register should say so: the Rate4Site readout is chain-INERT, so refusing the whole RUN is broader than refusing the readout. The port is to compute the readout under the owner, or to narrow the refusal to the report.',
   },
@@ -912,7 +957,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [892],
     message: '--samples with sampled parameters or a dated time-tree is deferred-by-name (v2: the per-draw `#=GF param.<slot>` trace is not recorded natively); v1 supports FIXED-parameter Mode-1 runs.{} v1 supports // FIXED-parameter Mode-1 runs sampled parameters For --mixdom specifically the parameters ARE fixed; what blocks it is a CONSTANT 1.7053025658242404e-13 offset in the reported `#=GF logL` (an unmatched summation order in the MixDom ordered-forward READOUT — the chain itself is byte-identical), which would make the samples file differ from TS. Tracked as a named canary.',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED M (2026-12-06 measurement pass) \u2014 the per-draw #=GF param.* records. The native already emits the unsimulable marker and the scalar-param trace channels exist, so this is a WRITER over values already traced. MEASURED gap at --samples --sample-indel.",
     size: 'M',
     why: '`samples-v2-per-draw-params`: `--samples` with sampled parameters or a dated tree needs the per-draw `#=GF param.<slot>` trace. ⚠ Load-bearing beyond the sink: `posterior-predictive` REFUSES a trace carrying `#=GF param.unsimulable`, so a natively-produced samples file that omits the per-draw block loses a guard rather than just a column.',
   },
@@ -1041,8 +1087,9 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [1252],
     message: '--tkfdp-realign (S-1 pinned-pair realign co-sampling) is not ported to the native binary (deferred-by-name); --sample-tkfdp is cap-2 FIXED-alignment',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
-    size: 'M',
+    w6b:
+      "W6.B SIZED L (2026-12-06 measurement pass) \u2014 the S-1 pinned-pair realign co-sampling kernel \u2014 a distinct realign path, not a flag. MEASURED gap (needs a profile-mixture model to reach).",
+    size: 'L',
     why: '`--tkfdp-realign` (S-1 pinned-pair realign co-sampling) — the TKF-DP co-sampling family. ⚠ The table\'s `--weight-cat-topology` row says "+ TKF-DP co-sampling", so :1255 is ARGUABLY covered there; :1252 and :1258 are not, and the three are one engine capability, so they should be sized as one item rather than three.',
   },
   {
@@ -1050,8 +1097,9 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [1255],
     message: '--weight-tkfdp-topology (TKF-DP topology co-sampling) is not ported to the native binary (deferred-by-name); --sample-tkfdp is FIXED-topology',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
-    size: 'M',
+    w6b:
+      "W6.B SIZED L (2026-12-06 measurement pass) \u2014 the tkfdpTopology move (symmetric NNI over the cap-2 partition). SHARED with --weight-cat-topology, already a sized W6.B row \u2014 porting one supplies the other. MEASURED gap.",
+    size: 'L',
     why: '`--weight-tkfdp-topology` (TKF-DP topology co-sampling) — the TKF-DP co-sampling family. ⚠ The table\'s `--weight-cat-topology` row says "+ TKF-DP co-sampling", so :1255 is ARGUABLY covered there; :1252 and :1258 are not, and the three are one engine capability, so they should be sized as one item rather than three.',
   },
   {
@@ -1059,8 +1107,9 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [1258],
     message: '--tkfdp-anneal-rungs (DP-6b annealed column-changing repair) is not ported to the native binary (deferred-by-name)',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
-    size: 'M',
+    w6b:
+      "W6.B SIZED L (2026-12-06 measurement pass) \u2014 an annealing schedule over the existing column-changing repair kernel. MEASURED gap.",
+    size: 'L',
     why: '`--tkfdp-anneal-rungs` (DP-6b annealed column-changing repair) — the TKF-DP co-sampling family. ⚠ The table\'s `--weight-cat-topology` row says "+ TKF-DP co-sampling", so :1255 is ARGUABLY covered there; :1252 and :1258 are not, and the three are one engine capability, so they should be sized as one item rather than three.',
   },
   {
@@ -1373,10 +1422,11 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     file: 'commands/mcmc.rs',
     lines: [1806],
     message: '--calibrate-correction currently supports only the default constant-size coalescent tree prior; drop the tree-prior flag or --calibrate-correction.',
-    cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
-    size: 'M',
-    why: '`--calibrate-correction` with a non-coalescent tree prior. The Heled-Drummond correction needs the tree prior\'s OWN marginal on the calibrated node, which exists in closed form only for the constant coalescent. ⚠ This is the one row where the TS side is ALSO narrow — TS refuses the same combination — so verify before sizing: if TS refuses too it is MIRRORED, not a gap. NOT measured today.',
+    cls: 'mirrored-refusal',
+    w6b:
+      "not a W6.B item",
+    why:
+      "RECLASSIFIED 2026-12-06 (W6.B sizing pass). MEASURED with `--time-tree --yule --calibrate ... --calibrate-correction`: the reference refuses with the IDENTICAL sentence. A MIRROR, not a gap. The underlying limitation is real on BOTH tiers (the Heled-Drummond marginal is derived only for the constant-size coalescent), so lifting it is a SPEC item, not a port item.",
   },
   {
     file: 'commands/mcmc.rs',
@@ -1465,8 +1515,9 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [2176],
     message: '--summed-out-msa × {flag} is refused by name: {why}. Deferred-by-name. {SUB_CLAIMANT_FIX}',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
-    size: 'XL',
+    w6b:
+      "W6.B SIZED L (2026-12-06 measurement pass) \u2014 the summed-out ancestral overlay composed with a rate mixture / indel sampler / per-column owner. W6.A-2 fixed the --gtr case and BOTH defects it found were in the SCORING, so each remaining composition is a scoring question rather than plumbing. MEASURED gap at --summed-out-msa --gamma 4.",
+    size: 'L',
     why: '`--summed-out-msa × <flag>`, the generic claimant refusal — part of the `owner-fixed-alignment-narrowings` XL family. ⛔ The XL bucket NAMES that family but the sized table has NO ROW for it, which is why this register exists.  ★ **W6.A-2 (shipped 2026-11-27) removed `--gtr` from this list and is the TEMPLATE for the rest**: the two defects it fixed were the §A7 term-op POOL POSITION and `summed_out_ell` evaluating the P_seq half at the LIVE rather than the BASE equilibrium, plus the GTR arms differencing `engine_likelihood` against a `summed_out_ell` `cur_ll`. ⚠ The `--weight-slice-branch` sibling (`move_classes.rs:160-175`) is the SAME wrong-factor shape — `slice_branch_move` scores the folded peel while the target is `summed_out_ell` — so it is a scoring fix of the same kind, not a new investigation.',
   },
   {
@@ -1511,7 +1562,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [2397],
     message: '--adapt-weights does not yet cover {} — the native adapt table tracks only {{treeScale, branchSlide, alignBranch, alignNode, alignSubtree, pruneGraft, reattachMtm, nni, nniAlign}}, while the reference renormalises within each move class over its FULL nineteen-move membership, so an untracked move with a nonzero weight makes the per-class denominators diverge from the reference at the first adapt interval. Drop --adapt-weights or zero that move\'s weight; deferred-by-name. ,',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED M (2026-12-06 measurement pass) \u2014 extend engine/adapt.rs adapt_move_class + parse_adapt's selection order to carry the 9 untracked codes (spra, sliceBranch, slideNode, slideNodeAlign, batchReattach, timeValidSlide, timeValidSlideMtm, tkfdpTopology x2). MEASURED gaps at --adapt-weights --weight-slide-node 1 and --weight-spra 1; at DEFAULT weights both tiers agree, which is why no gate saw it.",
     size: 'M',
     why: '`adapt-weights with an untracked move`: TS renormalises within each class over NINETEEN moves, the native adapt table tracks NINE, so the per-class denominators diverge at the first adapt interval (measured first differing row 101-127 across four moves). A DECLARED NARROWING today; under D-C it is a PORT.',
   },
@@ -1526,8 +1578,9 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [2577],
     message: '--electric-monk gaps-as-missing wildcards composed with {flag} is deferred-by-name: that owner\'s substitution peel runs over an m·A compound / profile-mixture alphabet, and the extended observation table is built over the BASE alphabet (it is widened only for a FOLDED rate mixture), so the Felsenstein leaf fill would index outside it. --electric-monk composes with a single-class model, --gtr, the folded rate mixture (--gamma / --invariable), --sample-cat and --partition.',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
-    size: 'XL',
+    w6b:
+      "W6.B SIZED L (2026-12-06 measurement pass) \u2014 MEASURED gap at --electric-monk --sample-tkfdp. \u26a0 The guard is DECLARED over-broad at the site: --sample-raser / --sample-raser-persite are byte-identical native == TS on GAPLESS input and fail only when the fixed alignment really contains a gap, so part of this row is a NARROWING of the guard rather than a port.",
+    size: 'L',
     why: '`gaps-as-missing × m·A`: `--electric-monk` wildcards composed with an owner whose peel runs over a compound alphabet. Part of `owner-fixed-alignment-narrowings`.',
   },
   {
@@ -1535,8 +1588,9 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [2584],
     message: 'an EXTENDED observed residue in the input (an IUPAC degenerate code, or a `*` placeholder) composed with {flag} is deferred-by-name: that owner\'s substitution peel runs over the m·A COMPOUND alphabet while the observation table is built over the BASE alphabet, so the Felsenstein leaf fill would index outside it (it previously PANICKED). Use canonical residues with this owner, or drop the owner.',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
-    size: 'XL',
+    w6b:
+      "W6.B UNSIZED (2026-12-06) \u2014 the refusal could not be made to FIRE; see UNSIZED_PORT_ROWS. An IUPAC code with --sample-cat runs on BOTH tiers, and `*` placeholder rows with --sample-tkfdp also run on both. The NEXT ACTION is to find the owner that trips it, not to estimate a size.",
+    size: 'UNSIZED',
     why: '`extended-obs × m·A`: an IUPAC degenerate code or `*` placeholder composed with a compound-alphabet owner. ⚠ Entangled with W6.A-19 (`uses_extended` read by one of five consumers) — that is the FAITHFULNESS half, this is the CAPABILITY half; fixing one does not close the other.',
   },
   {
@@ -1544,7 +1598,8 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [2595],
     message: '--trait-ctmc composed with {flag} is deferred-by-name: that owner\'s likelihood target is not the additive logSub+logIndel+logTrait sum, so the trait factor cannot be folded into it (it would be silently dropped from the carried likelihood and then overwritten by the trait parameter moves). Run --trait-ctmc without a both-factor owner.',
     cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
+    w6b:
+      "W6.B SIZED L (2026-12-06 measurement pass) \u2014 MEASURED: --trait-ctmc composes fine with --sample-cat on both tiers, so the guard is narrower than its message. Its live trigger is the {mixdom, mixdom-sampled, summed-out} set, whose carried targets have NO additive trait term \u2014 a measured CONSTANT offset of 14.9491 nat (mixdom) and ~100 nat (summed-out). The reference RUNS these, so it is funded work: folding trait_log_likelihood into both owner targets at the reference's exact float sites.",
     size: 'L',
     why: '`owner × trait-ctmc`: the owner\'s carried target is not the additive logSub+logIndel+logTrait sum, so the trait factor cannot be folded in. ★ Measured as a CONSTANT offset (14.9491 nat for mixdom, ~100 nat for summed-out) with exit 0 — i.e. the refusal replaced a SILENT WRONG ANSWER, which is why it must not simply be lifted.',
   },
@@ -1552,10 +1607,11 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     file: 'commands/mcmc.rs',
     lines: [2617],
     message: '--checkpoint / --resume is not compatible with --adapt-weights (move-weight adaptation is iteration-index-dependent, so a resumed run would not be bit-identical). This is a named deferred extension.',
-    cls: 'port',
-    w6b: 'ABSENT from W6.B\'s sized table — named only in its ~28-item PROSE list (§3 W6.B, "the register must cover them all"). THIS ROW is the disposition.',
-    size: 'M',
-    why: '`checkpoint × adapt-weights`: `snapshot.rs` has no adapt field and there is no `resume_adapt`, so a resume would silently restart from the TEMPLATE weights. ⚠ TS refuses this too (F4.6 deferred it by name) ⇒ verify before sizing; if TS still refuses, this is MIRRORED and the gap is only that BOTH tiers lack it.',
+    cls: 'mirrored-refusal',
+    w6b:
+      "not a W6.B item",
+    why:
+      "RECLASSIFIED 2026-12-06 (W6.B sizing pass). MEASURED: the reference refuses with the IDENTICAL message (exit 1, 'move-weight adaptation is iteration-index-dependent, so a resumed run would not be bit-identical'). A MIRROR, not a capability the native lacks, so it is not funded work under D-C. It had sat in the PORT class with no size since the register was built.",
   },
   {
     file: 'commands/mcmc.rs',

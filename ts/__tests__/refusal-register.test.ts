@@ -26,6 +26,7 @@
 import { describe, test, expect } from '@jest/globals';
 import * as path from 'path';
 import {
+  UNSIZED_PORT_ROWS,
   CLASSES_OWING_PROSE,
   CLASS_DISPOSITION,
   DECLARED_DROPS,
@@ -102,7 +103,24 @@ describe('the W10-5 refusal register cannot drift from the native binary', () =>
       }
       // ⛔ A PORT row with no size is a funded item nobody can schedule — and under D-C the port list IS
       //    the programme's remaining scope, so an unsized row understates it silently.
-      if (r.cls === 'port') expect(['XS', 'S', 'M', 'L', 'XL']).toContain(r.size);
+      // ⛔ 'UNSIZED' is allowed ONLY with a declared reason in `UNSIZED_PORT_ROWS` — the escape has to
+      //    cost a line, or it becomes the default for every row somebody did not want to measure.
+      if (r.cls === 'port') {
+        if (r.size === 'UNSIZED') {
+          const key = Object.keys(UNSIZED_PORT_ROWS).find(k => r.message.startsWith(k));
+          if (!key) {
+            throw new Error(
+              `${r.file}:${r.lines[0]} is size 'UNSIZED' but has no entry in UNSIZED_PORT_ROWS. An ` +
+                `unsized PORT row understates the programme's remaining scope, so the escape must name ` +
+                `the reason AND the next action that would retire it.`,
+            );
+          }
+          expect(UNSIZED_PORT_ROWS[key].length).toBeGreaterThan(80);
+          expect(UNSIZED_PORT_ROWS[key]).toMatch(/NEXT ACTION/);
+        } else {
+          expect(['XS', 'S', 'M', 'L', 'XL']).toContain(r.size);
+        }
+      }
       else expect(r.size).toBeUndefined();
     }
     // The sentinel's exemption is only safe while the sentinel is really in use: if it fell out of the
