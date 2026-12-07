@@ -478,21 +478,40 @@ fixture cannot exercise the Rust path (several are, and say so in their reason);
 legitimate where the reference asserts nothing. What the audit found is that the estate was doing
 both BY DEFAULT and recording neither.
 
-### H-1 — bounds measured LOOSER than the reference's, with no derivation (7 cells, OWED)
+### H-1 — bounds measured LOOSER than the reference's — ✔ **ALL SEVEN CLOSED (2026-12-06)**
 
-Each must be re-derived the way `_stat_bdsky_db` and the two Holmes-Rubin cells now are: measure a
-clean multi-seed baseline AND a perturbation that breaks what the cell exists to catch, then set the
-bound between them.
+Each now has a measured clean baseline AND a measured **chain-only** perturbation (the oracle left
+untouched), with the bound set between them and both numbers recorded at the site.
 
-| cell | reference | port |
-|---|---|---|
-| `_stat_goldman_yang_omega_db` | mean 0.10·sd+0.01, q 0.12/0.15, sd 0.15 | (0.15, 0.20) |
-| `_stat_raser_nu_db` | mean 0.10·sd+0.02, q 0.12/0.15, sd 0.15 | (0.15, 0.20) |
-| `_stat_db_partition_rate` | mean 0.12·sd+0.01, q50 0.15, q 0.18, sd 0.18 | (0.15, 0.25) |
-| `_stat_db_partition_unlinked` | mean 0.12·sd+0.01, q50 0.15, q 0.18, sd 0.20 | (0.15, 0.25) |
-| `_stat_goldman_yang_branch_omega_db` | mean 0.12·sd+0.02, spread 0.2·sd+0.02 | (0.18, 0.30) + a chosen \|Δcorr\| < 0.15 |
-| `_stat_db_mutsel`, `_stat_db_mutsel_codon` | mean 0.15·sd+0.05, spread 0.2·sd+0.05 | (0.15, 0.25), additive slack dropped, corr tol 0.12 chosen |
-| `_stat_mixdom_joint_db` | tvFull < 0.010 | tv_full < 0.05 — **5× looser** |
+| cell | baseline | break | old → new |
+|---|---|---|---|
+| `_stat_goldman_yang_omega_db` | 0.0225·sd | 0.562·sd | (0.15, 0.20) → **(0.10, 0.12)** |
+| `_stat_raser_nu_db` | 0.00086·sd | 0.600·sd | (0.15, 0.20) → **(0.10, 0.12)** |
+| `_stat_db_partition_rate` | 0.0013·sd | 0.182·sd | (0.15, 0.25) → **(0.08, 0.12)** |
+| `_stat_db_partition_unlinked` | 0.0294·sd | 0.308·sd | (0.15, 0.25) → **(0.10, 0.12)** |
+| `_stat_goldman_yang_branch_omega_db` | 0.103–0.111·sd (2 seeds) | 1.511·sd | **KEPT (0.18, 0.30)** |
+| `_stat_db_mutsel`, `_stat_db_mutsel_codon` | 0.0128/0.0115·sd | **0.102·sd** | (0.15, 0.25) → **(0.08, 0.12)** |
+| `_stat_mixdom_joint_db` | 0.0191 TV | 0.2689 TV | 0.05 KEPT, now derived |
+
+**Three findings the measurements produced that reading could not:**
+
+1. ⛔ **MutSel was genuinely unfalsifiable, not merely undeclared.** Biasing the additive fitness
+   proposal by `0.05σ` — which breaks the symmetry that makes the slide's `logHR = 0` correct —
+   moves the means only to `0.102·sd`, **below the old 0.15 bound**. The cell could not fail against
+   a real defect class. It now can.
+2. ⛔ **branch-ω's loose bound was VINDICATED.** Its background class sits at `0.103–0.111·sd` where
+   the ω and ν cells sit at 0.02 and 0.0009, so tightening to the reference's 0.12 would put the
+   bound BELOW a measured clean baseline and make the cell flaky. ⚠ The thin ~1.7× margin is a
+   fixture/chain-length property — the background ω is weakly identified at 40 000 iterations — so
+   closing it needs a longer chain, not a smaller number. *"Restore the reference's number" is not a
+   rule either.*
+3. ⚠ **partition-rate's window is narrow** (break only ~6× the baseline spread, against ~25× for ω
+   and ν), and the reference's own 0.18 spread would NOT fail the perturbation — so its bound is set
+   inside the measured window rather than restored.
+
+⬜ Two CHOSEN correlation tolerances remain, both declared non-assertions at their sites with the
+measurement showing they have no power on their fixtures: branch-ω's `|Δcorr| < 0.15` and MutSel's
+`0.12`. They guard against a spurious coupling, not a real one.
 
 ### H-2 — coverage dropped from a ported suite (3 OWED, 1 FIXED)
 

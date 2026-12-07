@@ -2012,8 +2012,20 @@ mod mutsel_fitness_recovery_tests {
         let vb = pick(&format!("mutsel.f{ib}"));
         let accepted = out.trace.iter().filter(|r| r.accepted).count();
         assert_sample_is_live(&format!("{label} A"), &va, accepted, 5_000);
-        assert_recovers(&format!("{label} A"), &va, &rx, 0.15, 0.25);
-        assert_recovers(&format!("{label} B"), &vb, &ry, 0.15, 0.25);
+        // ⛔⛔ **DERIVED, AND THE MEASUREMENT CHANGED THE ANSWER (2026-12-06 audit, H-1).**
+        //   The first port used `(0.15, 0.25)` — looser than the reference's `mean 0.15·sd+0.05,
+        //   spread 0.2·sd+0.05` once the additive slack is accounted for — with no derivation.
+        //   ✔ MEASURED on the AA fixture: the correct chain sits at **0.0128 / 0.0115·sd** on the
+        //   two means and **0.0045 / 0.0100·sd** on the spreads.
+        //   ⛔⛔ The decisive number is the PERTURBATION: biasing the additive fitness proposal by
+        //   `0.05σ` — which breaks the symmetry that makes this slide's `logHR = 0` correct, so
+        //   the chain no longer targets its own posterior — moves the means only to **0.102 /
+        //   0.0954·sd**, i.e. BELOW the old 0.15 bound.  **The cell could not fail against it.**
+        //   ⇒ `(0.08, 0.12)`: ~6× above a measured baseline and below a measured break.
+        //   ⚠ Note this is the opposite finding to the other H-1 cells, where the loose bound was
+        //   merely undeclared.  Here it was genuinely unfalsifiable for a real defect class.
+        assert_recovers(&format!("{label} A"), &va, &rx, 0.08, 0.12);
+        assert_recovers(&format!("{label} B"), &vb, &ry, 0.08, 0.12);
         // ★ The CORRELATION is checked because two marginal comparisons cannot see a ridge: a chain
         //   that moved the two coordinates independently could match both marginals exactly.
         let cs = sample_correlation(&va, &vb);
@@ -2204,6 +2216,20 @@ mod branch_omega_recovery_tests {
         let vfg: Vec<f64> = pick("branchOmega.w1").iter().map(|x| x.ln()).collect();
         let accepted = out.trace.iter().filter(|r| r.accepted).count();
         assert_sample_is_live("branch-ω ln bg", &vbg, accepted, 2_000);
+        // ⛔⛔ **DERIVED AND KEPT — the one H-1 cell whose loose bound turned out to be
+        //   NECESSARY, and whose POWER is therefore worse than its siblings (2026-12-06 audit).**
+        //   ✔ MEASURED across two seeds, the BACKGROUND class — the wide one — sits at
+        //   **0.103 / 0.111·sd** on the mean and **0.120 / 0.139·sd** on the spread, where the
+        //   ω and ν cells sit at 0.02 and 0.0009.  Dropping this slide's multiplicative
+        //   Jacobian (chain-only; the grid untouched) moves it to **1.511·sd**.
+        //   ⇒ the bound stays `(0.18, 0.30)`: it is between a measured baseline and a measured
+        //   break, but with only ~1.7× margin on the mean, where the siblings have ~25×.
+        //   ⛔ Tightening to the reference's 0.12 would put the bound BELOW a measured clean
+        //   baseline and make the cell flaky — the opposite error to the one the audit found,
+        //   and the reason "restore the reference's number" is not a rule either.
+        //   ⚠ The thin margin is a FIXTURE/chain-length property, not a tuning choice: the
+        //   background ω is weakly identified at 40 000 iterations because its posterior is
+        //   wide.  Closing the gap needs a longer chain, not a smaller number.
         assert_recovers("branch-ω ln bg", &vbg, &rbg, 0.18, 0.30);
         assert_recovers("branch-ω ln fg", &vfg, &rfg, 0.18, 0.30);
         let cs = sample_correlation(&vbg, &vfg);
