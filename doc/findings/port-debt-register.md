@@ -498,10 +498,14 @@ bound between them.
 
 - ✔ **FIXED** `_stat_bdsky_db` — ran L=1 where the reference runs L=2, so the per-interval `R_e`
   vector was never exercised. Restored, with the bound re-derived.
-- ⬜ `_stat_db_partition_unlinked` **Part 2 is not ported**, and the stated reason is WRONG: it says
-  *"on a binary alphabet it is a no-op"*, which describes the PORT's fixture. ✔ VERIFIED — the
-  reference's Part 2 is explicitly DNA (`// Part 2 — DNA exchSlide + freqSlide recovery`), so the
-  exchangeability move is unexercised and the justification does not apply to the thing omitted.
+- ✔ **FIXED** `_stat_db_partition_unlinked` **Part 2** — had not been ported, on a stated reason
+  that was measurably wrong: *"on a binary alphabet it is a no-op"* describes the PORT's Part 1
+  fixture, while the reference's Part 2 is explicitly DNA (`// Part 2 — DNA exchSlide + freqSlide
+  recovery`) with six exchangeabilities per category. Ported 2026-12-06 with the reference's own
+  fixture TRANSCRIBED, and stronger than it: the reference drives the two operators in a hand-written
+  MH loop, the port runs the production chain so a defect in the arm-83/84 dispatch is visible.
+  MEASURED 0.6282 vs 0.2664 against a uniform 0.3333, inverting to 0.2462/0.6398 under a swapped
+  category mapping. ⚠ Part 1's looser CHOSEN tolerance is unaffected and remains owed under H-1.
 - ⬜ `_stat_growth_coalescent_db` runs **2 of the reference's 4 cases** (the reference crosses both
   models with both tip regimes; the port runs exp on contemporaneous and logistic on dated only).
 - ⬜ **W12 `substmodels-cmixture-ops`** — the reference suite is about the three block-Gibbs

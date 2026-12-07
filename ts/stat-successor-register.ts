@@ -297,7 +297,7 @@ export const STAT_STATED_COUNTS = {
    * would always agree with itself:
    *
    *   fixture   transcribed  5 · adapted 27 · authored 26
-   *   threshold inherited    5 · derived 23 · chosen   29 · n/a 1
+   *   threshold inherited    5 · derived 24 · chosen   28 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -309,8 +309,8 @@ export const STAT_STATED_COUNTS = {
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 5,
-  thresholdDerived: 23,
-  thresholdChosen: 29,
+  thresholdDerived: 24,
+  thresholdChosen: 28,
   thresholdNotApplicable: 1,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
@@ -991,11 +991,11 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers: 'Nothing. ⚠ Unmeasured: Part 2 runs 30k iterations each recomputing `partitionedUnlinkedLogSub` over 8 columns with per-category GTR rebuilds, so it may want an `#[ignore]`d lane — I could not benchmark.',
     ported:
-      'rust/src/engine/submodels/partition.rs::the_unlinked_frequency_slide_samples_each_category_posterior',
+      'rust/src/engine/submodels/partition.rs::the_unlinked_frequency_slide_samples_each_category_posterior; rust/src/engine/submodels/partition.rs::the_transition_biased_category_recovers_more_transition_exchangeability',
     fixture: 'adapted',
     threshold: 'chosen',
     provenanceWhy:
-      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference mean 0.12*sd+0.01 / q50 0.15 / q 0.18 / sd 0.20 vs the port's (0.15, 0.25).",
+      "PART 1 fixture adapted (12 columns, alternating labels, where the reference uses 8 contiguous); PART 2 fixture TRANSCRIBED \u2014 the reference's own tree, its eight DNA columns and its 1-4/5-8 partition. \u26d4 Part 2 had NOT been ported, on a stated reason that is measurably wrong: it said 'on a binary alphabet exchSlide is a no-op', which describes the PORT's Part 1 fixture, while the reference's Part 2 is explicitly DNA with six exchangeabilities per category. Ported 2026-12-06 and STRONGER than the reference, which drives the two operators in a hand-written MH loop: this runs the production chain through run_mcmc_native, so a defect in the arm-83/84 dispatch is visible. MEASURED transition-fraction 0.6282 (transition data) vs 0.2664 (transversion data) against a uniform 0.3333, and the verdict INVERTS to 0.2462/0.6398 under a swapped category mapping. \u26a0 Part 1's tolerance is still the looser CHOSEN one and remains owed (debt row H-1).",
   },
   {
     suite: '_stat_db_pga_mtm_wz.test.ts',
@@ -1481,9 +1481,9 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported: 'rust/src/engine/mixdom.rs::the_mixdom_chain_samples_the_subtracted_target_not_the_double_counted_one',
     fixture: 'authored',
-    threshold: 'chosen',
+    threshold: 'derived',
     provenanceWhy:
-      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference tvFull < 0.010 vs the port's tv_full < 0.05 \u2014 FIVE TIMES looser. The fixture is authored too (2-leaf DNA, 2 domains, where the reference is protein d3f1 with 3 domains).",
+      "Fixture AUTHORED (2-taxon DNA with two domains, where the reference is 2-leaf protein d3f1 with three), and the reason the reference's bound does not transfer: how close a correct chain gets to its own target is a property of the fixture. Threshold DERIVED, and the 2026-12-06 audit was right that it had never been stated as such \u2014 re-measured here: a correct chain sits at tv_full 0.0191, so the reference's 0.010 is BELOW the floor a correct sampler can reach on this fixture and would fail every run; with the owned-base subtraction removed the same run reads 0.2689. The 0.05 bound therefore sits at ~2.6x a measured baseline and ~5.4x below a measured break. \u26a0 The break figure is the one recorded when the cell was written, not re-run here.",
   },
   {
     suite: '_stat_mixdom_train_db.test.ts',

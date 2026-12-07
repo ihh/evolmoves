@@ -1761,6 +1761,17 @@ mod joint_target_tests {
             "the two candidate targets are only {tv_between:.4} apart over the visited support — \
              this FIXTURE cannot tell them apart, so agreeing with one proves nothing"
         );
+        // ⛔⛔ **WHY 0.05 AND NOT THE REFERENCE'S 0.010 — stated because the 2026-12-06 audit
+        //    flagged this bound as five times LOOSER than the reference's with no derivation.**
+        //    ✔ The bound IS derived; it had simply never been written down.  MEASURED on THIS
+        //    fixture: a correct chain sits at `tv_full = 0.0191`, so the reference's `0.010` is not
+        //    merely tight here, it is BELOW the floor a correct sampler can reach and would fail
+        //    every run.  With the owned-base subtraction removed the same run reads `tv_full
+        //    0.2689` (see the note above).  ⇒ 0.05 sits between a measured baseline and a measured
+        //    break, at ~2.6x the baseline and ~5.4x below the defect.
+        //    ⚠ The reference's number is not transferable because its fixture is not this one: it
+        //    runs 2-leaf PROTEIN d3f1 with three domains where this cell runs 2-taxon DNA with two,
+        //    and how close a correct chain gets to its own target is a property of the fixture.
         assert!(
             tv_full < 0.05,
             "the chain is {tv_full:.4} from the intended subtracted target (and {tv_buggy:.4} from \

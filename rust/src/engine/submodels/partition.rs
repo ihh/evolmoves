@@ -565,3 +565,194 @@ mod unlinked_freq_recovery_tests {
         assert_recovers("partition freq cat1", &v1, &r1, 0.15, 0.25);
     }
 }
+
+/// ★★ **W5-12 PART 2 — `_stat_db_partition_unlinked.test.ts`'s SECOND describe: does the
+/// per-category EXCHANGEABILITY slide recover DIFFERENT per-category models?**
+///
+/// ⛔⛔ **This existed in the reference and was NOT ported, on a reason that is measurably wrong.**
+/// The sibling module above declares `exchSlide` (arm 84) *"deliberately NOT exercised: on a binary
+/// alphabet it is a no-op"* — true of THAT module's fixture, and irrelevant to this one.  ✔ The
+/// reference's Part 2 is explicitly DNA (`// Part 2 — DNA exchSlide + freqSlide recovery`), where a
+/// category carries SIX exchangeabilities and the unit-rate normalisation divides out only their
+/// scale, not their shape.  ⇒ the justification described the port's own fixture rather than the
+/// test it omitted, and the exchangeability arm — half of what `unlinked-gtr` means — went
+/// unexercised.  Found by the 2026-12-06 port-faithfulness audit; recorded in the port-debt
+/// register as **H-2**.
+///
+/// ★ **The fixture is the reference's, TRANSCRIBED**: `(((A:0.4,B:0.4)P:0.3,C:0.5)Q:0.2,D:0.6)R`
+/// over its eight DNA columns, with its partition `1-4:transition,5-8:transversion`.  Columns 1-4
+/// evolve by A↔G / C↔T (TRANSITIONS), columns 5-8 by A↔C / G↔T (TRANSVERSIONS), so the two
+/// categories' recovered exchangeability simplices must differ in a KNOWN DIRECTION.
+///
+/// ⚠ The port is STRICTLY STRONGER than the reference in one respect and that is why it is worth
+/// the increment: the reference drives the two operators in a hand-written MH loop against its own
+/// `partitionedUnlinkedLogSub`, while this runs the PRODUCTION chain through `run_mcmc_native` and
+/// reads the per-category exchangeabilities off the trace channel.  A defect in the arm-83/84
+/// dispatch, which the reference's loop bypasses entirely, is visible here.
+#[cfg(test)]
+mod unlinked_exch_recovery_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, History, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::stat_harness::assert_sample_is_live;
+
+    const A_FREQ: f64 = 1.0;
+
+    /// ⛔ NODE IDS follow the Newick TOKEN STREAM: `(((A,B)P,C)Q,D)R` is
+    /// `A=0 B=1 P=2 C=3 Q=4 D=5 R=6`, NOT letter order.
+    fn data() -> HistoryData {
+        let seqs: [(u32, Vec<u32>); 4] = [
+            (0, vec![0, 2, 1, 3, 0, 1, 2, 3]), // A agctacgt
+            (1, vec![2, 2, 3, 3, 1, 1, 2, 0]), // B ggttccga
+            (3, vec![0, 0, 1, 3, 3, 1, 0, 0]), // C aacttcaa
+            (5, vec![2, 2, 1, 1, 0, 2, 3, 3]), // D ggccagtt
+        ];
+        let m: Vec<[usize; 2]> = (0..8).map(|i| [i, i]).collect();
+        let bl = [(0u32, 2u32, 0.4), (1, 2, 0.4), (2, 4, 0.3), (3, 4, 0.5), (4, 6, 0.2), (5, 6, 0.6)];
+        HistoryData {
+            edges: vec![[0, 2], [1, 2], [2, 4], [3, 4], [4, 6], [5, 6]],
+            branch_length: bl.to_vec(),
+            seq_len: seqs
+                .iter()
+                .map(|(n, s)| (*n, s.len()))
+                .chain([(2u32, 8), (4, 8), (6, 8)])
+                .collect(),
+            seqs: seqs.to_vec(),
+            pairwise: [(0u32, 2u32), (1, 2), (3, 4), (5, 6)]
+                .iter()
+                .map(|(a, b)| PairwiseData { lo: *a, hi: *b, pairs: m.clone() })
+                .chain([
+                    PairwiseData { lo: 2, hi: 4, pairs: m.clone() },
+                    PairwiseData { lo: 4, hi: 6, pairs: m.clone() },
+                ])
+                .collect(),
+        }
+    }
+
+    /// `1-4:transition, 5-8:transversion` — the reference's own partition, 0-based.
+    fn labels() -> Vec<usize> {
+        (0..8).map(|i| usize::from(i >= 4)).collect()
+    }
+
+    fn wire() -> crate::engine::PartitionWire {
+        let pi = vec![0.25; 4];
+        let bq = crate::kernels::block_gibbs::build_gtr_q(&[1.0; 6], &pi, true);
+        crate::engine::PartitionWire {
+            p: vec![0.5, 0.5],
+            labels: labels(),
+            q: vec![0.5, 0.5],
+            unlinked: true,
+            base_q: bq,
+            base_pi: pi.clone(),
+            freqs: vec![pi.clone(), pi],
+            exch: vec![vec![1.0; 6], vec![1.0; 6]],
+            delta: 1.0,
+            a_freq: A_FREQ,
+            a_exch: A_FREQ,
+            normalize: true,
+            rate_kappa: 300.0,
+            freq_kappa: 300.0,
+            exch_kappa: 300.0,
+            w_rate: 0.0,
+            w_freq: 1.0,
+            w_exch: 1.0,
+        }
+    }
+
+    /// The reference's readout: `(ρ_AG + ρ_CT) / Σρ` on the normalised simplex.  DNA exchangeability
+    /// order is `i<j` lexicographic — AC AG AT CG CT GT — so the TRANSITIONS are indices 1 and 4.
+    fn transition_fraction(e: &[f64]) -> f64 {
+        let s: f64 = e.iter().sum();
+        (e[1] + e[4]) / s
+    }
+
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_transition_biased_category_recovers_more_transition_exchangeability() {
+        let d = data();
+        let h = History::from_data(&d);
+        assert_eq!(h.seq_len.len(), 7, "the reference's fixture has 7 nodes");
+
+        let w = wire();
+        let (bq, bpi) = (w.base_q.clone(), w.base_pi.clone());
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.02;
+        c.mu = 0.025;
+        c.r = 0.5; // the reference's dnaBase indel parameters
+        c.seed = 20261206;
+        c.n = 160_000;
+        c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.subtree_expansion_prob = 0.5;
+        c.reattach_attach_beta = 0.1;
+        c.record_trace = true;
+        c.thinning = 16;
+        c.partition = Some(w);
+        let out = run_mcmc_native(&d, &bq, &bpi, c);
+
+        // Read both categories' six exchangeabilities off the trace channel.
+        let idx = |k: usize, a: usize| {
+            out.scalar_param_names
+                .iter()
+                .position(|n| n == &format!("partition.exch{k}_{a}"))
+                .unwrap_or_else(|| panic!("no partition.exch{k}_{a} in the scalar-param schema"))
+        };
+        let cols: Vec<Vec<usize>> = (0..2).map(|k| (0..6).map(|a| idx(k, a)).collect()).collect();
+        let n = out.sampled_scalar_params.len();
+        assert!(n > 100, "only {n} thinned samples — the partition wire did not take");
+
+        let mut tf = [0.0f64; 2];
+        for row in &out.sampled_scalar_params {
+            for k in 0..2 {
+                let e: Vec<f64> = cols[k].iter().map(|&i| row[i]).collect();
+                tf[k] += transition_fraction(&e);
+            }
+        }
+        let (tf0, tf1) = (tf[0] / n as f64, tf[1] / n as f64);
+
+        // ⛔ NON-VACUITY: the exch arm must actually have moved.  A frozen chain would report both
+        //    categories at the uniform 2/6 = 0.3333 and the comparison below would be noise.
+        let accepted = out.trace.iter().filter(|r| r.accepted).count();
+        let first: Vec<f64> = cols[0].iter().map(|&i| out.sampled_scalar_params[0][i]).collect();
+        assert_sample_is_live(
+            "partition exch cat0 (ρ_AG)",
+            &out.sampled_scalar_params.iter().map(|r| r[cols[0][1]]).collect::<Vec<_>>(),
+            accepted,
+            5_000,
+        );
+        assert!(
+            transition_fraction(&first).is_finite(),
+            "the first traced exchangeability vector is not finite"
+        );
+
+        println!(
+            "partition unlinked exch: transition-fraction cat0 (transition data) {tf0:.4} vs \
+             cat1 (transversion data) {tf1:.4} over {n} samples, {accepted} accepts"
+        );
+
+        // The reference's own assertion: the transition-biased category must carry MORE transition
+        // exchangeability mass than the transversion-biased one.
+        //
+        // ✔ MEASURED: cat0 0.6282 vs cat1 0.2664, against a UNIFORM baseline of 2/6 = 0.3333 — so
+        //   one category is pulled well above uniform and the other below, in the directions their
+        //   data dictate.  ✔ PROVEN TO BITE: mapping each column to the OTHER category's generator
+        //   (`k -> (k+1) % K` in `partition_log_sub_h`) INVERTS the verdict exactly, 0.2462 vs
+        //   0.6398, so the cell is reading the per-category wiring and not a global trend.
+        //   ⚠ A tempting weaker perturbation does NOT bite and is recorded so nobody re-runs it:
+        //   making the slide always pick category 0 leaves cat1 frozen at the uniform 0.3333, which
+        //   still satisfies `tf0 > tf1`.  The non-vacuity floor above is what covers that case.
+        assert!(
+            tf0 > tf1,
+            "cat0 (transition-biased data) recovered transition-fraction {tf0:.4}, which is NOT \
+             above cat1 (transversion-biased data) at {tf1:.4} — the per-category exchangeability \
+             slide is not tracking its own category's data"
+        );
+    }
+}
