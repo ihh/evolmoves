@@ -943,9 +943,17 @@ mod column_order_tests {
 ///
 /// The five operator groups (per-domain frequencies and exchangeabilities, per-domain (λ, μ),
 /// the top-level ν, and κ_main) are scored by `mixdom_forward_logz_ordered` on a FIXED `(H, ψ)`.
-/// With the history held fixed the target is a pure parameter posterior, so the reference is
-/// self-normalised importance sampling from the prior with weight `exp(ℓ)` — no second sampler,
-/// no quadrature, and no shared arithmetic with the chain's accept rule.
+/// With the history held fixed the target is a pure parameter posterior.
+///
+/// ⛔⛔ **CORRECTED — this header used to say the reference is "self-normalised importance sampling
+/// from the prior … NO SECOND SAMPLER", which is the OPPOSITE of what the cell below does.**  The
+/// cell builds exactly a second sampler, and says so at the site: prior IS was MEASURED unusable
+/// here (ESS **2 of 120 000** on a structured fixture, and the unstructured fixture that gave a
+/// usable ESS could not fail — deleting the frequency arm's Hastings IMPROVED the agreement).  The
+/// stale sentence survived the change because nothing checks a doc header against the code beneath
+/// it; it is the [[machine-precision-residual-is-a-canary]] discipline applied to prose.  ⇒ the
+/// reference is an INDEPENDENT second MH sampler on the same target, sharing no arithmetic with the
+/// chain's accept rule.
 ///
 /// ⛔ **The prior the reference draws from is the one `mixdom_param_prior` scores, term for term**,
 /// and every hyperparameter is set EXPLICITLY on the wire rather than left to default.  A

@@ -103,23 +103,43 @@ describe('the W5-6 stat-successor register cannot drift from the filesystem', ()
   });
 
   /**
-   * ★ The seven suites that assert NOTHING are named in the register's own docs, and that list must
-   * stay true — in BOTH directions.
+   * ★ The suites that assert NOTHING about their statistic are named in the register's own docs,
+   * and that list must stay true — in BOTH directions.
    *
-   * ⛔ It is the register's most consequential claim: for those seven, "port the suite" has no
+   * ⛔ It is the register's most consequential claim: for those suites, "port the suite" has no
    * meaning, because there is no assertion to reproduce.  Porting them requires DECIDING a threshold
    * the TypeScript never committed to.  If one of them acquires a real assertion the list must shrink;
    * if a new suite is written as a diagnostic printer the list must grow, or the next reader believes
-   * the problem is bounded at seven when it is not.
+   * the problem is bounded at the stated count when it is not.  ⚠ It HAS been under-stated once:
+   * the detector below matched only the tautology until 2026-12-06 and so missed five members.
    */
   test('the ASSERT_NOTHING_TODAY list matches the suites that really have no live assertion', () => {
     const trivialOnly: string[] = [];
     for (const suite of disk) {
       const src = fs.readFileSync(path.join(HERE, suite), 'utf-8');
-      const total = (src.match(/\bexpect\s*\(/g) ?? []).length;
-      const trivial = (src.match(/expect\(true\)\s*\.toBe\(true\)/g) ?? []).length;
-      // No `expect` at all, or every `expect` is the tautology.
-      if (total === 0 || (total > 0 && total === trivial)) trivialOnly.push(suite);
+      // ⛔⛔ **WIDENED 2026-12-06: counting `expect(true).toBe(true)` MISSED HALF THE POPULATION.**
+      //    ✔ MEASURED — five suites whose ONLY `expect` is a NON-VACUITY FLOOR on a collection size
+      //    (`expect(samples.length).toBeGreaterThan(100)`, `expect(chains.length).toBe(seeds.length)`)
+      //    were absent from the list, while the statistic they exist to check was only
+      //    `console.log`ged.  Three of the five had ALREADY been ported, two of them supplying a
+      //    numeric bound with no declaration anywhere, because this detector never flagged them and
+      //    so `WROTE_THE_MISSING_ASSERTION` never demanded one.
+      //    ⚠ The distinction is the COMPARATOR, not the `.length`: `expect(violations.length).toBe(0)`
+      //    and `expect(mismatches.length).toBe(0)` ARE the statistic — a zero-violation claim is the
+      //    assertion.  A floor (`toBeGreaterThan*`) or an equality against an INPUT-derived size is
+      //    not.  So a `.length` expect counts as substantive only when it is compared to ZERO.
+      const calls = [...src.matchAll(/\bexpect\s*\(([^;]{0,200}?)\)\s*\.\s*(to[A-Za-z]+)\s*\(([^;)]{0,80})/g)];
+      const isTrivial = (arg: string, matcher: string, expected: string): boolean => {
+        if (/^\s*true\s*$/.test(arg) && /^\s*true\s*$/.test(expected)) return true; // the tautology
+        if (!/\.length\s*$/.test(arg.trim())) return false; // not a collection-size claim at all
+        const zero = /^\s*0\s*$/.test(expected);
+        if ((matcher === 'toBe' || matcher === 'toEqual') && zero) return false; // "no violations"
+        return true; // a floor, or an equality against an input-derived size
+      };
+      const total = calls.length;
+      const trivial = calls.filter(c => isTrivial(c[1], c[2], c[3])).length;
+      // No `expect` at all, or every `expect` asserts nothing about the statistic.
+      if (total === 0 || total === trivial) trivialOnly.push(suite);
     }
     trivialOnly.sort();
     const declared = [...ASSERT_NOTHING_TODAY].sort();
@@ -133,7 +153,8 @@ describe('the W5-6 stat-successor register cannot drift from the filesystem', ()
     }
     if (newlyTrivial.length) {
       throw new Error(
-        `These suites assert NOTHING (only expect(true).toBe(true), or no expect at all) and are not in ` +
+        `These suites assert NOTHING about their statistic (no expect at all, only the tautology, or `+
+          `only a non-vacuity floor on a collection size) and are not in ` +
           `ASSERT_NOTHING_TODAY:\n  ${newlyTrivial.join('\n  ')}\n` +
           `A statistical gate that cannot fail reads as coverage. Either give it a real assertion, or ` +
           `add it to the list so the port knows it must INVENT one rather than translate one.`,
@@ -281,7 +302,7 @@ describe('the W5 burn-down cannot overstate itself', () => {
 
   /**
    * ⛔ A suite that ASSERTS NOTHING cannot be "ported" — porting it faithfully would port a no-op.
-   * The nine in `ASSERT_NOTHING_TODAY` need a THRESHOLD decided first, which is new work, not
+   * Those in `ASSERT_NOTHING_TODAY` need a THRESHOLD decided first, which is new work, not
    * translation; claiming one as ported would record that decision as already made.
    */
   test('a ported ASSERT_NOTHING_TODAY suite must DECLARE what assertion it supplied', () => {

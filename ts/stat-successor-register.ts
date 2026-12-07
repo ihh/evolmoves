@@ -102,7 +102,7 @@ export type StatAssertKind =
 
 export type StatReferenceTier = 'mathematics' | 'rust-already' | 'ts-only' | 'both';
 
-/** ★ The seven suites that assert NOTHING today — see the module docs. Porting them requires DECIDING
+/** ★ The FOURTEEN suites that assert NOTHING about their statistic today — see the module docs. Porting them requires DECIDING
  *  a threshold, so they are named here rather than left to be discovered one at a time. */
 export const ASSERT_NOTHING_TODAY: readonly string[] = [
   '_stat_alignnodes_unbalanced.test.ts',
@@ -118,6 +118,20 @@ export const ASSERT_NOTHING_TODAY: readonly string[] = [
   //   `_stat_samplemidpoint_unbalanced.test.ts:143` and `_ultrastat_db_3leaf_Kinf.test.ts:262`.
   '_stat_samplemidpoint_unbalanced.test.ts',
   '_ultrastat_db_3leaf_Kinf.test.ts',
+  // ⛔⛔ **FIVE MORE, added 2026-12-06, and their absence was a DETECTOR defect, not an oversight.**
+  //   The census test matched only `expect(true).toBe(true)` / no-`expect`, so it was blind to the
+  //   commoner shape: a suite whose ONLY `expect` is a NON-VACUITY FLOOR on a collection size
+  //   (`expect(samples.length).toBeGreaterThan(100)`, `expect(chains.length).toBe(seeds.length)`)
+  //   while the statistic it exists to check is `console.log`ged and never bounded.
+  //   ⇒ the list read 9 when the true population was 14 — it UNDERSTATED by more than a third.
+  //   ⚠ THREE of the five had already been PORTED, and because the guard below never fired, two of
+  //   them supplied a numeric bound with no declaration anywhere.  Those declarations are now in
+  //   `WROTE_THE_MISSING_ASSERTION`, written after the fact, which is the honest record of it.
+  '_stat_db_isolation_no_brlen.test.ts',
+  '_stat_db_mixed_labeled_brlen.test.ts',
+  '_stat_db_mixed_labeled_long.test.ts',
+  '_ultrastat_db_mixed_labeled.test.ts',
+  '_ultrastat_db_multichain.test.ts',
 ];
 
 /**
@@ -135,7 +149,7 @@ export const ASSERT_NOTHING_TODAY: readonly string[] = [
  * ⛔ The guard in `stat-successor-register.test.ts` refuses a `ported` claim on a suite that asserts
  * nothing, because porting a no-op faithfully ports NOTHING and "porting" one really means DECIDING
  * a threshold the reference never committed to.  ⚠ But that decision is legitimate work — it is the
- * ONLY way those nine ever get a Rust home under D-A — so the guard does not forbid it, it forbids
+ * ONLY way those suites ever get a Rust home under D-A — so the guard does not forbid it, it forbids
  * doing it SILENTLY.  Naming the suite here is a visible edit in a reviewed diff, and the entry must
  * say WHAT was decided.
  *
@@ -159,6 +173,35 @@ export const WROTE_THE_MISSING_ASSERTION: Readonly<Record<string, string>> = {
     'would make it flaky and the first response to a flaky gate is to weaken it; a sampler whose ' +
     'probabilities are WRONG exceeds the bound by orders of magnitude (MEASURED: chi2 = 2355 against ' +
     'a critical value of 75), so the power that matters is untouched.',
+
+  // ── The three ported members of the five added 2026-12-06. ───────────────────────────────────
+  // ⚠ These declarations are written AFTER the ports shipped, because the detector that should
+  //   have demanded them was blind to this shape.  Said plainly rather than back-dated.
+  '_stat_db_isolation_no_brlen.test.ts':
+    'The reference runs a discrete-only chain (continuous movers zeroed), computes a flux-balance ' +
+    'deviation over the lumped states and its closing comment says "report only"; its ONLY expect ' +
+    'is `samples.length > 100`.  The port DECIDES the estate-standard flux bound `maxDev < 0.5` on ' +
+    'the statistic `|ln(a/b)|`, together with the harness`s 30-count-per-state floor and a minimum ' +
+    'qualifying-pair count.  The bound is only meaningful WITH that floor: `|ln(a/b)|` has sampling ' +
+    'sd about 2/sqrt(a+b), so a correct chain assessed on thin pairs breaches 0.5 from the pair ' +
+    'COUNT alone (MEASURED: 0.566 at 231 pairs).  This cell`s own doc states the decision too.',
+
+  '_ultrastat_db_mixed_labeled.test.ts':
+    'The reference runs the mixed move set and prints a PER-MOVE-TYPE flux breakdown; its only ' +
+    'expect is `samples.length > 100`, and the breakdown is console.log only.  The port DECIDES ' +
+    '`maxDev < 0.5` per move type plus a floor of at least two movers contributing, so a chain in ' +
+    'which one mover never fires cannot pass by averaging.  ⚠ The per-move split is the point: the ' +
+    'pooled figure flattens a MEASURED 150x spread (treeScale 0.0016 to pruneGraft 0.2534) into one ' +
+    'number.  ⛔ Until 2026-12-06 this bound shipped with NO declaration anywhere.',
+
+  '_ultrastat_db_multichain.test.ts':
+    'The reference runs four independent seeds and prints a coefficient of variation across chains ' +
+    'for each shared state; its only expect is `chains.length === seeds.length`, so the CV is never ' +
+    'bounded.  The port DECIDES `CV < 0.25` over states common to all four chains, with a floor of ' +
+    'at least five such states.  This is the one gate in the family that can catch a chain which is ' +
+    'detailed-balanced but NOT MIXING — flux balance is a pairwise property and is satisfied by a ' +
+    'chain that never leaves a basin.  MEASURED worst CV 0.1312 over 57 common states.  ' +
+    '⛔ Until 2026-12-06 this bound shipped with NO declaration anywhere.',
 };
 
 /**

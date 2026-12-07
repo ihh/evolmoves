@@ -255,9 +255,18 @@ pub(crate) fn assert_sample_is_live(label: &str, v: &[f64], accepted: usize, min
 
 /// Compare a chain's marginal to the reference on mean, sd and the three quartiles.
 ///
-/// ⚠ Tolerances are FRACTIONS OF THE REFERENCE SD, following the TypeScript suites: an absolute
-/// bound would be arbitrary and would not scale with how peaked the posterior happens to be.
-/// `(mean_tol, spread_tol)` — the spread bound applies to the sd and all three quartiles.
+/// ⚠ Tolerances are FRACTIONS OF THE REFERENCE SD: an absolute bound would be arbitrary and would
+/// not scale with how peaked the posterior happens to be.  `(mean_tol, spread_tol)` — the spread
+/// bound applies to the sd and all three quartiles.
+///
+/// ⛔⛔ **PROVENANCE, stated precisely because an earlier version of this comment OVER-CLAIMED it.**
+/// It read *"following the TypeScript suites"* without qualification.  ✔ MEASURED: that is true of
+/// the MutSel family (`_stat_db_mutsel*` bound `0.15·sd + 0.05`) and of the codon/RASER/partition
+/// slides, which is where the scheme came from — and FALSE of the twelve tree-prior suites that
+/// also route through this function, every one of which bounds a BINNED TOTAL VARIATION instead.
+/// ⇒ for those callers the fractions-of-sd bound is a **NEW decision taken here**, not an inherited
+/// one, and a caller must say so at its own site.  A shared helper claiming a provenance on behalf
+/// of callers that do not have it is how an unexamined constant acquires borrowed authority.
 pub(crate) fn assert_recovers(label: &str, samples: &[f64], r: &GridRef, mean_tol: f64, spread_tol: f64) {
     let mut v = samples.to_vec();
     v.sort_by(|a, b| a.partial_cmp(b).expect("NaN in the sample"));
