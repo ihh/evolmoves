@@ -386,7 +386,16 @@ mod rate_slide_recovery_tests {
         let v: Vec<f64> = out.sampled_scalar_params.iter().map(|row| row[i]).collect();
         let accepted = out.trace.iter().filter(|r| r.accepted).count();
         assert_sample_is_live("partition q0", &v, accepted, 5_000);
-        assert_recovers("partition q0", &v, &r, 0.15, 0.25);
+        // ⛔⛔ **DERIVED (2026-12-06 audit, H-1).**  The first port used `(0.15, 0.25)` — looser
+        //   than the reference's `mean 0.12·sd+0.01, q50 0.15, q25/q75 0.18, sd 0.18` — with no
+        //   derivation.  ✔ MEASURED: baseline **0.0013·sd** (mean) and **0.0325·sd** (spread);
+        //   dropping the Dirichlet-RW Hastings moves the mean to **0.182·sd**.
+        //   ⚠ That window is NARROW — the break is only ~6× the baseline spread, far tighter
+        //   than the ~25× the ω and ν cells enjoy — so the bound is set INSIDE it rather than
+        //   restored to the reference's: `(0.08, 0.12)` leaves the correct chain 60× of margin
+        //   while still failing the break.  ⛔ The reference's own 0.18 spread would NOT fail
+        //   this perturbation, so copying it here would have been the weaker choice.
+        assert_recovers("partition q0", &v, &r, 0.08, 0.12);
     }
 }
 
@@ -561,8 +570,14 @@ mod unlinked_freq_recovery_tests {
         let accepted = out.trace.iter().filter(|r| r.accepted).count();
         assert_sample_is_live("partition freq cat0", &v0, accepted, 5_000);
         assert_sample_is_live("partition freq cat1", &v1, accepted, 5_000);
-        assert_recovers("partition freq cat0", &v0, &r0, 0.15, 0.25);
-        assert_recovers("partition freq cat1", &v1, &r1, 0.15, 0.25);
+        // ⛔⛔ **DERIVED (2026-12-06 audit, H-1).**  The first port used `(0.15, 0.25)`,
+        //   looser than the reference's `mean 0.12·sd+0.01, q50 0.15, q 0.18, sd 0.20`, with
+        //   no derivation.  ✔ MEASURED: baseline **0.0294·sd** (cat0 mean), **0.0065·sd**
+        //   (spread); dropping the per-category Dirichlet-RW Hastings moves cat0 to
+        //   **0.308·sd**.  ⇒ `(0.10, 0.12)` sits between, and is tighter than the
+        //   reference in every role.
+        assert_recovers("partition freq cat0", &v0, &r0, 0.10, 0.12);
+        assert_recovers("partition freq cat1", &v1, &r1, 0.10, 0.12);
     }
 }
 

@@ -1112,7 +1112,15 @@ mod omega_recovery_tests {
         let v: Vec<f64> = out.sampled_scalar_params.iter().map(|row| row[i]).collect();
         let accepted = out.trace.iter().filter(|r| r.accepted).count();
         assert_sample_is_live("ω", &v, accepted, 6_000);
-        assert_recovers("ω", &v, &r, 0.15, 0.20);
+        // ⛔⛔ **DERIVED, and TIGHTENED back to the reference's own numbers (2026-12-06 audit,
+        //   H-1).**  The first port used `(0.15, 0.20)` — LOOSER than the reference's
+        //   `mean 0.10·sd+0.01, q50 0.12, q25/q75 0.15, sd 0.15` — with no derivation stated.
+        //   ✔ MEASURED on this fixture: the correct chain is at **0.0225·sd** on the mean and
+        //   **0.0485·sd** on the spread, and dropping this slide's multiplicative Jacobian —
+        //   a chain-only defect, the grid reference untouched — moves the mean to
+        //   **0.562·sd**.  ⇒ `(0.10, 0.12)` sits between a measured baseline and a measured
+        //   break, and is at least as tight as the reference in every role.
+        assert_recovers("ω", &v, &r, 0.10, 0.12);
     }
 
 }

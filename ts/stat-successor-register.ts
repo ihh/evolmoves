@@ -297,7 +297,7 @@ export const STAT_STATED_COUNTS = {
    * would always agree with itself:
    *
    *   fixture   transcribed  5 · adapted 27 · authored 26
-   *   threshold inherited    5 · derived 24 · chosen   28 · n/a 1
+   *   threshold inherited    5 · derived 28 · chosen   24 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -309,8 +309,8 @@ export const STAT_STATED_COUNTS = {
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 5,
-  thresholdDerived: 24,
-  thresholdChosen: 28,
+  thresholdDerived: 28,
+  thresholdChosen: 24,
   thresholdNotApplicable: 1,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
@@ -977,9 +977,9 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     ported:
       'rust/src/engine/submodels/partition.rs::the_partition_rate_slide_samples_its_own_posterior',
     fixture: 'adapted',
-    threshold: 'chosen',
+    threshold: 'derived',
     provenanceWhy:
-      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference mean 0.12*sd+0.01 / q50 0.15 / q25,q75 0.18 / sd 0.18 vs the port's (0.15, 0.25).",
+      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference mean 0.12*sd+0.01 / q50 0.15 / q25,q75 0.18 / sd 0.18 vs the port's (0.15, 0.25). Threshold re-DERIVED 2026-12-06 (audit H-1): baseline 0.0013*sd mean / 0.0325*sd spread against a measured break (the Dirichlet-RW Hastings dropped) at 0.182*sd. \u26a0 That window is NARROW \u2014 about 6x, against the ~25x the omega/nu cells enjoy \u2014 so the bound is set INSIDE it at (0.08, 0.12) rather than restored to the reference's, whose 0.18 spread would NOT fail this perturbation.",
   },
   {
     suite: '_stat_db_partition_unlinked.test.ts',
@@ -993,9 +993,9 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     ported:
       'rust/src/engine/submodels/partition.rs::the_unlinked_frequency_slide_samples_each_category_posterior; rust/src/engine/submodels/partition.rs::the_transition_biased_category_recovers_more_transition_exchangeability',
     fixture: 'adapted',
-    threshold: 'chosen',
+    threshold: 'derived',
     provenanceWhy:
-      "PART 1 fixture adapted (12 columns, alternating labels, where the reference uses 8 contiguous); PART 2 fixture TRANSCRIBED \u2014 the reference's own tree, its eight DNA columns and its 1-4/5-8 partition. \u26d4 Part 2 had NOT been ported, on a stated reason that is measurably wrong: it said 'on a binary alphabet exchSlide is a no-op', which describes the PORT's Part 1 fixture, while the reference's Part 2 is explicitly DNA with six exchangeabilities per category. Ported 2026-12-06 and STRONGER than the reference, which drives the two operators in a hand-written MH loop: this runs the production chain through run_mcmc_native, so a defect in the arm-83/84 dispatch is visible. MEASURED transition-fraction 0.6282 (transition data) vs 0.2664 (transversion data) against a uniform 0.3333, and the verdict INVERTS to 0.2462/0.6398 under a swapped category mapping. \u26a0 Part 1's tolerance is still the looser CHOSEN one and remains owed (debt row H-1).",
+      "PART 1 fixture adapted (12 columns, alternating labels, where the reference uses 8 contiguous); PART 2 fixture TRANSCRIBED \u2014 the reference's own tree, its eight DNA columns and its 1-4/5-8 partition. \u26d4 Part 2 had NOT been ported, on a stated reason that is measurably wrong: it said 'on a binary alphabet exchSlide is a no-op', which describes the PORT's Part 1 fixture, while the reference's Part 2 is explicitly DNA with six exchangeabilities per category. Ported 2026-12-06 and STRONGER than the reference, which drives the two operators in a hand-written MH loop: this runs the production chain through run_mcmc_native, so a defect in the arm-83/84 dispatch is visible. MEASURED transition-fraction 0.6282 (transition data) vs 0.2664 (transversion data) against a uniform 0.3333, and the verdict INVERTS to 0.2462/0.6398 under a swapped category mapping. \u26a0 Part 1's tolerance is still the looser CHOSEN one and remains owed (debt row H-1). Part 1's threshold re-DERIVED 2026-12-06 (audit H-1): baseline 0.0294*sd mean / 0.0065*sd spread against a measured break (the per-category Dirichlet-RW Hastings dropped) at 0.308*sd; bound now (0.10, 0.12), tighter than the reference in every role.",
   },
   {
     suite: '_stat_db_pga_mtm_wz.test.ts',
@@ -1348,9 +1348,9 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'nothing (same `pub(crate)` placement constraint as its branch-ω sibling).',
     ported: 'rust/src/models/codon.rs::the_omega_slide_samples_its_own_posterior',
     fixture: 'adapted',
-    threshold: 'chosen',
+    threshold: 'derived',
     provenanceWhy:
-      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference mean 0.10*sd+0.01 / q 0.12 / 0.15 / sd 0.15 vs the port's (0.15, 0.20).",
+      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference mean 0.10*sd+0.01 / q 0.12 / 0.15 / sd 0.15 vs the port's (0.15, 0.20). Threshold re-DERIVED 2026-12-06 (audit H-1): baseline 0.0225*sd mean / 0.0485*sd spread against a measured chain-only break (the omega slide's multiplicative Jacobian dropped) at 0.562*sd. The bound is now (0.10, 0.12) \u2014 at least as tight as the reference in every role, where the first port used a looser (0.15, 0.20) with no derivation.",
   },
   {
     suite: '_stat_growth_coalescent_db.test.ts',
@@ -1559,9 +1559,9 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'nothing — `build_raser_compound_q`, the per-column peel (`column_log_prob`, rust/src/kernels/felsenstein.rs:168), `yang_gamma_rates` (rust/src/numerics/gamma.rs:145) and the Gamma prior (`raser_scalar_prior`, rust/src/engine/submodels/config.rs:498; `log_gamma_pdf`, rust/src/kernels/block_gibbs.rs:112) are all Rust-side. Only the grid + Riemann normaliser are new, and they are trivial.',
     ported: 'rust/src/models/raser.rs::the_nu_slide_samples_its_own_posterior',
     fixture: 'adapted',
-    threshold: 'chosen',
+    threshold: 'derived',
     provenanceWhy:
-      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference mean 0.10*sd+0.02 / q 0.12 / 0.15 / sd 0.15 vs the port's (0.15, 0.20).",
+      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference mean 0.10*sd+0.02 / q 0.12 / 0.15 / sd 0.15 vs the port's (0.15, 0.20). Threshold re-DERIVED 2026-12-06 (audit H-1): baseline 0.00086*sd mean / 0.0057*sd spread against a measured break (the nu slide's Jacobian dropped) at 0.600*sd. Bound now (0.10, 0.12), tighter than the reference; the first port used (0.15, 0.20) with no derivation.",
   },
   {
     suite: '_stat_raser_persite_db.test.ts',

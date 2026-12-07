@@ -273,6 +273,12 @@ mod nu_recovery_tests {
         let v: Vec<f64> = out.sampled_scalar_params.iter().map(|row| row[i]).collect();
         let accepted = out.trace.iter().filter(|r| r.accepted).count();
         assert_sample_is_live("ν", &v, accepted, 6_000);
-        assert_recovers("ν", &v, &r, 0.15, 0.20);
+        // ⛔⛔ **DERIVED, and TIGHTENED to the reference's own numbers (2026-12-06 audit, H-1).**
+        //   The first port used `(0.15, 0.20)`, LOOSER than the reference's `mean 0.10·sd+0.02,
+        //   q 0.12/0.15, sd 0.15`, with no derivation stated.  ✔ MEASURED: the correct chain is
+        //   at **0.00086·sd** on the mean and **0.0057·sd** on the spread; dropping this slide's
+        //   multiplicative Jacobian — chain-only, the grid untouched — moves the mean to
+        //   **0.600·sd**.  ⇒ `(0.10, 0.12)` sits between a measured baseline and a measured break.
+        assert_recovers("ν", &v, &r, 0.10, 0.12);
     }
 }
