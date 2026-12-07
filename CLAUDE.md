@@ -531,6 +531,24 @@ the owed work: `doc/findings/port-debt-register.md` **§H**.
 - **★ THE REUSABLE RULE:** *porting a statistical cell means porting its FIXTURE, its CONFIG and its
   SEEDS — then comparing the traces element-wise.*  Anything else leaves the reference's thresholds
   without the ground they were measured on.  [[port-the-fixture-not-just-the-statistic]]
+- **★★ ALL OWED ITEMS CLOSED (2026-12-06, commits `6e8bfd7c`…`66014239`).**  **H-1** — all 7 bounds
+  re-derived with a measured baseline AND a measured CHAIN-ONLY perturbation.  **H-2** — all 4
+  coverage losses restored (BDSKY L=1→2 · partition-unlinked Part 2 · growth-coalescent 2→4 cases ·
+  the cmixture OPERATOR contracts).  **H-3** — all 4 weakened unit assertions, three of them
+  tightened PAST the reference.  Split now **derived 31 · chosen 21 · inherited 5 · n/a 1**.
+- **⛔⛔ AND THE MEASUREMENTS OVERTURNED THE AUDIT'S OWN READING TWICE — which is why "restore the
+  reference's number" is NOT the rule either.**  **(1)** `_stat_db_mutsel` was genuinely
+  UNFALSIFIABLE, not merely undeclared: biasing its additive proposal by `0.05σ` (breaking the
+  symmetry that makes `logHR = 0` correct) moves the mean only to **0.102·sd**, BELOW the old 0.15
+  bound.  **(2)** `_stat_goldman_yang_branch_omega_db`'s loose `(0.18, 0.30)` was VINDICATED — its
+  background class baseline is **0.103-0.111·sd** over two seeds, so the reference's 0.12 would sit
+  BELOW a measured clean baseline and make the cell flaky.  ⇒ a bound is right or wrong against
+  MEASUREMENT, never against provenance.
+- **★ Three more things only the perturbations could show:** the `bdsir` and `felsenstein` tolerances
+  were weaker than NECESSARY (residual exactly `0.000e0` — both now BITWISE); the obvious BDSKY
+  perturbation moves BOTH arms because the IS reference shares the density, so it proves nothing; and
+  the C-mixture had **no per-sample trace channel at all**, which is exactly why its three operators
+  had no test — slot isolation is not expressible without reading the slots per sample.
 
 ### W5 increments 3-8 + two PRODUCTION fixes the statistical gates flushed out (2026-12-03)
 **W5 is 13 of 114.**  The recovery family (`_stat_*_db`, `_stat_*_prior`) now has a shared harness,
