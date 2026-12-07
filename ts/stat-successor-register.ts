@@ -86,7 +86,47 @@ export interface StatSuccessorRow {
    * than silently overstating progress.
    */
   ported: string;
+  /**
+   * ★★ **PROVENANCE — what the port did with the reference's FIXTURE.  Required once `ported`.**
+   *
+   * ⛔⛔ **Added 2026-12-06 after an audit of all 58 ported cells, and the audit is the reason it
+   * exists.**  MEASURED across the estate: **4 fixtures transcribed, 26 adapted, 26 authored** — and
+   * **57 of 58 rows recorded nothing about which**.  So a reader could not tell a faithful port from
+   * an invented one without opening both files, and `W5-39` shipped an INHERITED threshold on an
+   * AUTHORED fixture with that fact visible nowhere.  An inherited bound is only an inherited bound
+   * if the fixture is the reference's; otherwise it is a new number wearing borrowed authority.
+   *
+   * - `transcribed` — the reference's tree, data and model parameters, as written.
+   * - `adapted` — some kept, some changed.  The reason MUST name what changed and why.
+   * - `authored` — built independently.  The reason MUST say why the reference's was not usable.
+   *
+   * ⚠ `authored` is NOT forbidden and is often right (the reference's fixture may be unable to
+   * exercise the Rust path at all, or its oracle may be the TypeScript being retired).  What is
+   * forbidden is doing it SILENTLY — the `WROTE_THE_MISSING_ASSERTION` discipline, applied to the
+   * other half of a statistical cell.
+   */
+  fixture?: StatFixtureProvenance;
+  /**
+   * ★★ **PROVENANCE — where the port's numeric BOUND came from.  Required once `ported`.**
+   *
+   * - `inherited` — the reference's own number, on the reference's own fixture and statistic.
+   * - `derived` — computed from the sample size, or set between a MEASURED clean baseline and a
+   *   MEASURED perturbation.  The reason MUST carry both numbers.
+   * - `chosen` — a number with no derivation.  The reason MUST say so plainly, and say whether it
+   *   is TIGHTER or LOOSER than the reference's.
+   * - `n/a` — the port asserts an exact identity (bitwise, or a structural zero), so there is no
+   *   tolerance to account for.  This is the strongest outcome, not an exemption.
+   *
+   * ⛔ `inherited` is REFUSED when `fixture` is `authored`: that combination is exactly the W5-39
+   * defect, and the guard in `stat-successor-register.test.ts` names it.
+   */
+  threshold?: StatThresholdProvenance;
+  /** Why — mandatory for `adapted`/`authored` fixtures and for `derived`/`chosen` thresholds. */
+  provenanceWhy?: string;
 }
+
+export type StatFixtureProvenance = 'transcribed' | 'adapted' | 'authored';
+export type StatThresholdProvenance = 'inherited' | 'derived' | 'chosen' | 'n/a';
 
 export type StatAssertKind =
   | 'closed-form'
@@ -248,6 +288,31 @@ export const STAT_STATED_COUNTS = {
   /** …of those, the ones with a Rust home already built. */
   ported: 58,
   /**
+   * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
+   * and where its bound came from.**
+   *
+   * ⛔ These are the numbers an audit (2026-12-06) produced after Ian asked whether fixtures and
+   * thresholds had been invented throughout.  They are stated as CHECKED LITERALS, re-derived
+   * exactly by the census, precisely because the answer is uncomfortable and a derived constant
+   * would always agree with itself:
+   *
+   *   fixture   transcribed  5 · adapted 27 · authored 26
+   *   threshold inherited    5 · derived 22 · chosen   30 · n/a 1
+   *
+   * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
+   * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
+   * the reference asserts nothing.  What the audit found, and what these numbers now make visible,
+   * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
+   * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
+   */
+  fixtureTranscribed: 5,
+  fixtureAdapted: 27,
+  fixtureAuthored: 26,
+  thresholdInherited: 5,
+  thresholdDerived: 22,
+  thresholdChosen: 30,
+  thresholdNotApplicable: 1,
+  /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
    * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 46 − 7 = **61**).
@@ -284,6 +349,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'XS',
     blockers: 'nothing',
     ported: 'rust/src/engine/tests.rs::align_nodes_draws_from_the_density_it_reports,align_nodes_returns_the_density_that_scores_its_own_path',
+    fixture: 'authored',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The REFERENCE ASSERTS NOTHING; the bound is decided here and recorded in WROTE_THE_MISSING_ASSERTION. Fixture authored. \u26a0 The port covers only the unbalanced case, not the reference's balanced/unbalanced contrast.",
   },
   {
     suite: '_stat_alignsubtree_always_accept.test.ts',
@@ -317,6 +386,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers: 'nothing (one visibility widening: `lugsail_batch_means_variance` -> `pub(crate)`)',
     ported: 'rust/src/analysis/trace_diag.rs::align_subtree_occupancy_matches_the_target_ratios,visit_ratio_intervals',
+    fixture: 'transcribed',
+    threshold: 'inherited',
+    provenanceWhy:
+      "The reference's OWN parameters, read off the committed oracle JSON, with its iteration count, burn-in, thinning, envelope and its simultaneous Z = 3.023341. The cell records that an invented fixture made the chain too dispersed to pilot (318 distinct states against 172, only 13 of the required 20 clearing the threshold).",
   },
   {
     suite: '_stat_alignsubtree_envelope_consistency.test.ts',
@@ -373,6 +446,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing',
     ported: 'rust/src/engine/timetree/densities.rs::the_crbd_slides_sample_their_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The reference bounds a BINNED TOTAL VARIATION; the port bounds fractions of the reference sd via `assert_recovers`, so no number was copied and none could be \u2014 the two statistics are not comparable. The house constants are CHOSEN, not derived, and that is stated here rather than implied by the shared helper. Fixture adapted: topology and prior hyperparameters largely kept, node ages and some rates re-picked for the Rust fixture. KNOWN DEBT: these bounds should be re-derived against a measured perturbation, as the two Holmes-Rubin cells were.",
   },
   {
     suite: '_stat_bd_sbc.test.ts',
@@ -396,6 +473,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'nothing',
     ported:
       'rust/src/engine/timetree/densities.rs::the_bdmm_slides_sample_their_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The reference bounds a BINNED TOTAL VARIATION; the port bounds fractions of the reference sd via `assert_recovers`, so no number was copied and none could be \u2014 the two statistics are not comparable. The house constants are CHOSEN, not derived, and that is stated here rather than implied by the shared helper. Fixture adapted: topology and prior hyperparameters largely kept, node ages and some rates re-picked for the Rust fixture. KNOWN DEBT: these bounds should be re-derived against a measured perturbation, as the two Holmes-Rubin cells were.",
   },
   {
     suite: '_stat_bdsir_db.test.ts',
@@ -407,6 +488,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing',
     ported: 'rust/src/engine/timetree/densities.rs::the_bdsir_slides_sample_their_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The reference bounds a BINNED TOTAL VARIATION; the port bounds fractions of the reference sd via `assert_recovers`, so no number was copied and none could be \u2014 the two statistics are not comparable. The house constants are CHOSEN, not derived, and that is stated here rather than implied by the shared helper. Fixture adapted: topology and prior hyperparameters largely kept, node ages and some rates re-picked for the Rust fixture. KNOWN DEBT: these bounds should be re-derived against a measured perturbation, as the two Holmes-Rubin cells were.",
   },
   {
     suite: '_stat_bdsky_db.test.ts',
@@ -418,6 +503,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing — but it is the FIRST of its kind, so it must create the shared stat harness (prior-draw helpers: Box-Muller gauss, Exp inverse-CDF; a weighted-marginal-TV helper). Two adaptations: (a) the TS suite scores an EMPTY history (`emptyHistory()`, no seqs, no branchLength) which `EngineState` cannot hold ⇒ use a 1-column fixture with `beta_power = 0` (`temper(0, ll) == 0.0` exactly, rust/src/engine/adapt.rs:300) and every node-time/clock move weight 0 so the tree stays fixed and the constant indel/bl prior terms cancel in the accept ratio; (b) the root-age prior that the Rust arm adds and the TS IS reference omits is a CONSTANT under a fixed tree, so it cancels on both legs.',
     ported: 'rust/src/engine/timetree/densities.rs::the_bdsky_slides_sample_their_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The reference bounds a BINNED TOTAL VARIATION; the port bounds fractions of the reference sd via `assert_recovers`, so no number was copied and none could be \u2014 the two statistics are not comparable. The house constants are CHOSEN, not derived, and that is stated here rather than implied by the shared helper. Fixture adapted: topology and prior hyperparameters largely kept, node ages and some rates re-picked for the Rust fixture. KNOWN DEBT: these bounds should be re-derived against a measured perturbation, as the two Holmes-Rubin cells were.",
   },
   {
     suite: '_stat_branch_site_omega_db.test.ts',
@@ -452,6 +541,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'nothing. One adaptation: the TS suite reads `current.branchLength.get(bkCR)` through an `onIterStart` callback; the Rust lane reads `self.mode2.node_times` directly between `step()` calls (no hook needed).',
     ported:
       'rust/src/engine/timetree/state.rs::the_corrected_calibration_recovers_its_own_lognormal,the_naive_calibration_recovers_the_double_counted_product',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The reference bounds a BINNED TOTAL VARIATION; the port bounds fractions of the reference sd via `assert_recovers`, so no number was copied and none could be \u2014 the two statistics are not comparable. The house constants are CHOSEN, not derived, and that is stated here rather than implied by the shared helper. Fixture adapted: topology and prior hyperparameters largely kept, node ages and some rates re-picked for the Rust fixture. KNOWN DEBT: these bounds should be re-derived against a measured perturbation, as the two Holmes-Rubin cells were.",
   },
   {
     suite: '_stat_cat_db.test.ts',
@@ -463,6 +556,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers: 'nothing. One semantic note: the TS suite hand-rolls the accept with the substitution OVERRIDE only (`override(history, {}, extra)` + `term.logProb`), whereas the Rust arms accept against the engine\'s full `cur_ll`; on this FIXED-alignment FIXED-tree fixture the extra `log_indel` term is constant and cancels, so the Rust chain targets the same conditional. The deterministic reassign→profile CYCLE is not expressible (see notes). ★ PORTED with a STRONGER reference: the three G_0 integrals are taken by a converged midpoint-cell simplex quadrature rather than the TS suite\'s 120k-draw Monte-Carlo average, so the reference carries NO sampling error of its own and the port keeps the reference\'s 0.035 tolerance rather than loosening it. The cell asserts its own quadrature convergence (a coarser mesh must agree to 0.005) and pools THREE chains, because one chain\'s P(same) carries error of the same order as the tolerance.',
     ported: 'rust/src/engine/submodels/cat.rs::the_dp_sampler_reproduces_the_closed_form_partition_posterior',
+    fixture: 'authored',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The fixture is the port's (3-taxon star, uniform equilibrium) where the reference uses a 3-leaf cherry with a skewed equilibrium. The 0.035 tolerance is the reference's and is kept DELIBERATELY: the port's reference is a deterministic simplex lattice rather than the reference's Monte-Carlo average, so it carries no sampling error and has no business being the looser cell. \u26d4 RECLASSIFIED 2026-12-06 from 'inherited' to 'chosen', because the register's own guard refused the combination and was RIGHT to: the number equals the reference's, but a total variation is NOT fixture-independent \u2014 how large a TV a correct sampler shows depends on how peaked the posterior is, which is a property of the fixture. On a fixture of my own it is therefore a NEW bound, and calling it inherited borrowed an authority it does not have. KNOWN DEBT: re-derive against a measured perturbation, or transcribe the reference's fixture.",
   },
   {
     suite: '_stat_cluster_moves.test.ts',
@@ -497,6 +594,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'nothing — this is the cheapest row in the batch and the right first W5-5 increment for the per-column-mixture family. ★ Its header\'s claim is TRUE and worth quoting: "Because the ω-grid is FIXED and finite, the exact 2-column posterior over the class pair (z_0,z_1) is CLOSED FORM (no Monte-Carlo reference, stronger than CAT\'s)" — i.e. unlike its sibling `_stat_cat_db` it needs no base-measure MC integral at all.',
     ported:
       'rust/src/engine/submodels/site_classes.rs::the_codon_site_omega_gibbs_kernels_sample_the_class_pair_posterior',
+    fixture: 'adapted',
+    threshold: 'inherited',
+    provenanceWhy:
+      "Model parameters transcribed (grid [0.2,1.0,3.0], kappa=2, delta=1, uniform codon pi); tree and sequence data are the port's. The TV bound 0.02 is the reference's, on the reference's own closed-form class-pair statistic, which is fixture-independent (it compares two probability vectors). The added spread floors are DERIVED from measured values 1.86/2.58.",
   },
   {
     suite: '_stat_column_crp_gibbs_invariance.test.ts',
@@ -542,6 +643,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'nothing — same shape and same two adaptations as `_stat_bdsky_db` (β=0 1-column fixture because the TS suite scores an EMPTY history; a shared prior-draw + weighted-TV harness). The cost here is RUNTIME, not port effort: gate 2 is 1.6M iterations × an RK4 ODE solve, and it is already env-tunable (`BDMM_SKYLINE_DB_ITERS`/`BDMM_SKYD_DB_ITERS`/`..._IS_N`), so the Rust lane should keep an equivalent knob rather than hardcode the full budget.',
     ported:
       'rust/src/engine/timetree/densities.rs::the_bdmm_skyline_slides_sample_their_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The reference bounds a BINNED TOTAL VARIATION; the port bounds fractions of the reference sd via `assert_recovers`, so no number was copied and none could be \u2014 the two statistics are not comparable. The house constants are CHOSEN, not derived, and that is stated here rather than implied by the shared helper. Fixture adapted: topology and prior hyperparameters largely kept, node ages and some rates re-picked for the Rust fixture. KNOWN DEBT: these bounds should be re-derived against a measured perturbation, as the two Holmes-Rubin cells were.",
   },
   {
     suite: '_stat_db_branch_site_omega_moving.test.ts',
@@ -553,6 +658,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers: 'nothing — portable today. ⚠ Candidate UPGRADE (unmeasured): the TS suite uses a SYNTHETIC toggle only because of a TS-side codon realign crash ([[codon-alignment-rewind-bug]], AlignSubtreeRewindSplits/rewindIterDeg); the native `--branch-site-omega-moving` IS wired with the REAL alignBranch+alignNode (bin/evolmoves/commands/mcmc.rs:2243-2247), so the Rust successor may be able to drive the real kernel and be strictly stronger. Verify before relying on it.',
     ported: 'rust/src/engine/align/moves.rs::the_branch_site_repair_samples_the_w_marginalised_joint',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "Fixture authored, and the port is STRICTLY STRONGER than its reference: the reference uses a synthetic column toggle because of a TypeScript codon-realign crash, where the port drives the real alignBranch kernel. Bound DERIVED from the binomial sampling-noise floor rather than chosen: assert TV/TV_noise < 2, measured 0.0382 against a floor of 0.0349 (ratio 1.09), and a flat class prior gives ratio 4.89.",
   },
   {
     suite: '_stat_db_cat_informed_profile.test.ts',
@@ -565,6 +674,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'nothing — the move AND its reference are both already Rust-side.',
     ported:
       'rust/src/engine/submodels/cat.rs::the_informed_profile_move_samples_its_own_posterior',
+    fixture: 'authored',
+    threshold: 'chosen',
+    provenanceWhy:
+      "Fixture authored (10 A/G-skewed columns against the reference's 4), and the profile is seeded near the posterior because the move is MEASURED unable to find the mode from a cold start (debt row E-7). Tolerances 0.02 mean and 0.05 binned TV are the reference's, on a lattice quadrature of the same posterior. \u26d4 RECLASSIFIED 2026-12-06 from 'inherited' to 'chosen', because the register's own guard refused the combination and was RIGHT to: the number equals the reference's, but a total variation is NOT fixture-independent \u2014 how large a TV a correct sampler shows depends on how peaked the posterior is, which is a property of the fixture. On a fixture of my own it is therefore a NEW bound, and calling it inherited borrowed an authority it does not have. KNOWN DEBT: re-derive against a measured perturbation, or transcribe the reference's fixture.",
   },
   {
     suite: '_stat_db_cat_moving_align.test.ts',
@@ -576,6 +689,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers: 'nothing — the engine side and every IS primitive are already Rust; the work is the ~40-line estimator plus the state key (buildClusterContext colHash ⊕ class partition, whose core column_coords_key is already Rust at engine/coord_keys.rs:70).',
     ported: 'rust/src/engine/submodels/cat.rs::the_cat_repair_samples_the_profile_marginalised_joint,the_cat_realign_fold_consumes_both_repair_hastings_terms',
+    fixture: 'authored',
+    threshold: 'chosen',
+    provenanceWhy:
+      "Fixture authored (ragged leaves where the reference is rectangular). TV bound 0.05 is the reference's. \u26a0 The cell DECLARES four perturbations MEASURED not to separate at that bound (0.0185/0.0285/0.0241/0.0267 against a 0.0224 baseline), and closes the one that could be closed with a source guard instead of tightening the number. \u26d4 RECLASSIFIED 2026-12-06 from 'inherited' to 'chosen', because the register's own guard refused the combination and was RIGHT to: the number equals the reference's, but a total variation is NOT fixture-independent \u2014 how large a TV a correct sampler shows depends on how peaked the posterior is, which is a property of the fixture. On a fixture of my own it is therefore a NEW bound, and calling it inherited borrowed an authority it does not have. KNOWN DEBT: re-derive against a measured perturbation, or transcribe the reference's fixture.",
   },
   {
     suite: '_stat_db_cat_topology.test.ts',
@@ -622,6 +739,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'nothing — ★ this is the ONE suite in the batch portable TODAY with no prerequisite at all: no multiLeafMatchKey, no unported move, no TS-side reference computation. A good first cell for W5-5\'s flux family.',
     ported:
       'rust/src/engine/topology/moves.rs::the_electric_monk_topology_sampler_is_detailed_balanced',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_stat_db_engine_reattach.test.ts',
@@ -635,6 +756,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_engines_own_move_loop_is_detailed_balanced',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_stat_db_epiinf.test.ts',
@@ -647,6 +772,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'nothing — portable today; the reference\'s only non-trivial component is already Rust.',
     ported:
       'rust/src/engine/timetree/densities.rs::the_epiinf_slides_sample_their_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The reference bounds a BINNED TOTAL VARIATION; the port bounds fractions of the reference sd via `assert_recovers`, so no number was copied and none could be \u2014 the two statistics are not comparable. The house constants are CHOSEN, not derived, and that is stated here rather than implied by the shared helper. Fixture adapted: topology and prior hyperparameters largely kept, node ages and some rates re-picked for the Rust fixture. KNOWN DEBT: these bounds should be re-derived against a measured perturbation, as the two Holmes-Rubin cells were.",
   },
   {
     suite: '_stat_db_fbd_sa.test.ts',
@@ -671,6 +800,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_realigning_moves_are_detailed_balanced_under_a_finite_envelope',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_stat_db_isolation_no_brlen.test.ts',
@@ -684,6 +817,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_discrete_only_chain_is_detailed_balanced',
+    fixture: 'authored',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The REFERENCE ASSERTS NOTHING about its statistic here (its only `expect` is a non-vacuity floor on a collection size), so there was no bound to inherit and the port had to DECIDE one; the fixture is the shared Rust one. What was decided is recorded in WROTE_THE_MISSING_ASSERTION. \u26d4 Until 2026-12-06 two of these three shipped that decision with no declaration anywhere.",
   },
   {
     suite: '_stat_db_masco_skyline.test.ts',
@@ -742,6 +879,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_mixed_move_chain_is_detailed_balanced',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_stat_db_monophyly_constrained.test.ts',
@@ -755,6 +896,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_monophyly_constrained_dated_move_is_detailed_balanced',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_stat_db_mutsel.test.ts',
@@ -767,6 +912,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'Nothing on route (b). Route (a) needs the arm-63 propose seam. ⚠ Costing note I could not measure: under (b) each iteration rebuilds a 61×61 eigendecomposition (π depends on fitness), so 40k iterations may push this into an `#[ignore]`d lane — unverified, since I was not permitted to build.',
     ported:
       'rust/src/engine/submodels/site_classes.rs::the_mutsel_amino_acid_fitness_slide_samples_its_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference mean 0.15*sd+0.05 / spread 0.2*sd+0.05 vs the port's (0.15, 0.25) \u2014 the additive slack dropped and the spread loosened; the correlation tolerance 0.12 is chosen outright.",
   },
   {
     suite: '_stat_db_mutsel_codon.test.ts',
@@ -779,6 +928,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'Nothing on route (b) — `build_mutsel_rate_matrix_codon` (models/codon.rs:303) and `engine_log_sub` (rust/src/engine/likelihood.rs:73) both exist, and Rust\'s `parse_tree_and_msa` tokenises fixed-width codon rows (rust/src/io/mod.rs:321). Route (a) needs the arm-63 propose seam. Either way the tolerances (`0.15·sd + 0.05` etc.) must be re-derived under (b), since "exact at any grid resolution" stops holding.',
     ported:
       'rust/src/engine/submodels/site_classes.rs::the_mutsel_codon_fitness_slide_samples_its_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: as its amino-acid sibling: reference spread 0.2*sd+0.05 vs the port's 0.25.",
   },
   {
     suite: '_stat_db_mutsel_sites.test.ts',
@@ -790,6 +943,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'L',
     blockers: 'Nothing for Part 1. Part 2: as `_stat_db_mutsel` — route (b) needs nothing, route (a) needs the arm-77 propose seam. Sizing is L because the file is two gates with two DIFFERENT references, not one gate twice.',
     ported: 'rust/src/engine/submodels/site_classes.rs::the_class_and_weight_gibbs_reproduce_the_closed_form_class_pair_posterior,at_k_equals_one_the_sites_factor_is_bitwise_the_global_mutsel_factor',
+    fixture: 'adapted',
+    threshold: 'inherited',
+    provenanceWhy:
+      "K, delta and kappa transcribed; tree, columns and profiles are the port's. The TV bound 0.03 is the reference's own, on the closed-form class-pair statistic, which compares two probability vectors and so does not depend on the fixture.",
   },
   {
     suite: '_stat_db_nni.test.ts',
@@ -803,6 +960,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_nni_move_is_detailed_balanced',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_stat_db_partition_rate.test.ts',
@@ -815,6 +976,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'Nothing on route (b). Route (a) (keeping the piecewise-linear interpolant) needs the arm-82 propose seam.',
     ported:
       'rust/src/engine/submodels/partition.rs::the_partition_rate_slide_samples_its_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference mean 0.12*sd+0.01 / q50 0.15 / q25,q75 0.18 / sd 0.18 vs the port's (0.15, 0.25).",
   },
   {
     suite: '_stat_db_partition_unlinked.test.ts',
@@ -827,6 +992,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'Nothing. ⚠ Unmeasured: Part 2 runs 30k iterations each recomputing `partitionedUnlinkedLogSub` over 8 columns with per-category GTR rebuilds, so it may want an `#[ignore]`d lane — I could not benchmark.',
     ported:
       'rust/src/engine/submodels/partition.rs::the_unlinked_frequency_slide_samples_each_category_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference mean 0.12*sd+0.01 / q50 0.15 / q 0.18 / sd 0.20 vs the port's (0.15, 0.25).",
   },
   {
     suite: '_stat_db_pga_mtm_wz.test.ts',
@@ -852,6 +1021,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_prune_graft_move_is_detailed_balanced',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_stat_db_prunegraftalign.test.ts',
@@ -865,6 +1038,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_prune_graft_align_move_is_detailed_balanced',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_stat_db_realign_only_when_necessary.test.ts',
@@ -878,6 +1055,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_realign_only_when_necessary_downgrade_is_detailed_balanced',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_stat_db_reattach_mtm.test.ts',
@@ -891,6 +1072,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_reattach_mtm_move_is_detailed_balanced',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_stat_db_report.test.ts',
@@ -939,6 +1124,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_slide_node_moves_are_detailed_balanced',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_stat_db_timevalid_slide.test.ts',
@@ -953,6 +1142,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_dated_topology_moves_are_detailed_balanced',
+    fixture: 'adapted',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's tree SHAPE is kept; its binary sequences, model and node times are replaced by the shared Rust DNA dated fixture, so the data half is authored while the topology half is transcribed. The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_stat_db_timevalid_slide_mtm.test.ts',
@@ -966,6 +1159,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_dated_topology_moves_are_detailed_balanced',
+    fixture: 'adapted',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's tree SHAPE is kept; its binary sequences, model and node times are replaced by the shared Rust DNA dated fixture, so the data half is authored while the topology half is transcribed. The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_stat_db_tip_date.test.ts',
@@ -1078,6 +1275,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers: 'nothing — portable today. The only new code is the absolute-form `log_path_prob`; the engine side, the Forward, and the enumeration are all available.',
     ported: 'rust/src/engine/align/kernels.rs::align_nodes_samples_its_own_analytically_enumerated_density',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference reads six committed JSON oracle fixtures; the port enumerates three in-code pairs and CHECKS THE ENUMERATION COMPLETE against the Delannoy numbers, which the reference does not. Bound is a chi-squared at p=0.001 rather than the reference's per-cell Bonferroni Z \u2014 p=0.001 because this runs on every cargo test and a 5% false-alarm rate makes a gate flaky; a wrong sampler reads 114.5 against a critical 24.5.",
   },
   {
     suite: '_stat_ergodicity.test.ts',
@@ -1089,6 +1290,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing — the cheapest row in this batch, portable today with zero new reference code.',
     ported: 'rust/tests/stat_ergodicity.rs::every_move_cocktail_reaches_all_three_topologies_from_every_start,the_three_pinned_starts_have_three_distinct_topology_keys',
+    fixture: 'transcribed',
+    threshold: 'inherited',
+    provenanceWhy:
+      "The reference's three unrooted topologies, its flat all-leaves-AC fixture, its branch lengths and its un-normalised generator, with its own 'reached all three' bound. The port declares the leaf-id vs leaf-name keying difference and proves the key discriminates.",
   },
   {
     suite: '_stat_fbd_db.test.ts',
@@ -1100,6 +1305,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers: 'nothing — portable today. Not blocked on W5-1 or W5-2: no simulator, no state lumping.',
     ported: 'rust/src/engine/timetree/densities.rs::the_fbd_slides_sample_their_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The reference bounds a BINNED TOTAL VARIATION; the port bounds fractions of the reference sd via `assert_recovers`, so no number was copied and none could be \u2014 the two statistics are not comparable. The house constants are CHOSEN, not derived, and that is stated here rather than implied by the shared helper. Fixture adapted: topology and prior hyperparameters largely kept, node ages and some rates re-picked for the Rust fixture. KNOWN DEBT: these bounds should be re-derived against a measured perturbation, as the two Holmes-Rubin cells were.",
   },
   {
     suite: '_stat_fbd_sa_sbc.test.ts',
@@ -1123,6 +1332,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'nothing — but a MECHANICAL constraint: `run_move`, `branch_omega_log_sub_h` and `BranchOmegaResident::log_sub` are all `pub(crate)`, so the successor must be an in-lib `#[cfg(test)]` module; a `rust/tests/*.rs` integration test cannot reach them. The splice trick must also be re-expressed against `PeelSpec`/`build_felsenstein_params_spec` rather than a mutable `branchMatrixLogExponentials` map.',
     ported:
       'rust/src/engine/submodels/site_classes.rs::the_branch_omega_slides_sample_their_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference mean 0.12*sd+0.02 / spread 0.2*sd+0.02 vs the port's (0.18, 0.30), plus a chosen |dcorr| < 0.15.",
   },
   {
     suite: '_stat_goldman_yang_omega_db.test.ts',
@@ -1134,6 +1347,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing (same `pub(crate)` placement constraint as its branch-ω sibling).',
     ported: 'rust/src/models/codon.rs::the_omega_slide_samples_its_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference mean 0.10*sd+0.01 / q 0.12 / 0.15 / sd 0.15 vs the port's (0.15, 0.20).",
   },
   {
     suite: '_stat_growth_coalescent_db.test.ts',
@@ -1146,6 +1363,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'nothing. All three Rust density/interval fns are `pub(crate)` ⇒ in-lib `#[cfg(test)]` placement, not rust/tests/.',
     ported:
       'rust/src/engine/timetree/densities.rs::the_growth_exp_moves_sample_their_own_posterior,the_growth_logistic_moves_sample_their_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The reference bounds a BINNED TOTAL VARIATION; the port bounds fractions of the reference sd via `assert_recovers`, so no number was copied and none could be \u2014 the two statistics are not comparable. The house constants are CHOSEN, not derived, and that is stated here rather than implied by the shared helper. Fixture adapted: topology and prior hyperparameters largely kept, node ages and some rates re-picked for the Rust fixture. KNOWN DEBT: these bounds should be re-derived against a measured perturbation, as the two Holmes-Rubin cells were.",
   },
   {
     suite: '_stat_hr_blockgibbs_db.test.ts',
@@ -1157,6 +1378,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing. ⚠ One porting trap in the FIXTURE, not the reference: the 4-taxon DNA data are generated inline by a 60-step forward-EULER matrix exponential (`expmRow`, line 29), not by `exp(Qt)`. Reproducing it exactly means reproducing the Euler loop; using Rust\'s exact eigensolve instead changes the DATA and hence the posterior — harmless for a two-samplers-agree verdict, but it means the committed numbers will not reproduce.',
     ported: 'rust/src/kernels/block_gibbs.rs::the_exch_block_gibbs_and_a_blind_random_walk_agree',
+    fixture: 'adapted',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference SIMULATES 150 columns with a 60-step forward-Euler expm, so its committed numbers are not reproducible from an exact eigensolve; the port hand-writes 4x24 columns and keeps the reference's equilibrium exactly. Bound 0.015 DERIVED: three-seed baseline 0.0099/0.0096/0.0052 against a measured Hastings-dropped break at 0.0244. The reference's 0.02 would have passed a broken move.",
   },
   {
     suite: '_stat_hr_freqblock_db.test.ts',
@@ -1168,6 +1393,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing. Same inline forward-Euler fixture-generation trap as its sibling (`expmRow`, line 30).',
     ported: 'rust/src/kernels/block_gibbs.rs::the_freq_block_gibbs_and_a_blind_simplex_walk_agree',
+    fixture: 'adapted',
+    threshold: 'derived',
+    provenanceWhy:
+      "As its exchangeability sibling. Bound 0.006 DERIVED: baseline 0.0010/0.0035/0.0027 against a measured break at 0.0084. The reference's 0.02 would have passed a move with its Hastings deleted entirely.",
   },
   {
     suite: '_stat_indel_ordering_joint_db.test.ts',
@@ -1213,6 +1442,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers: 'nothing technical. ⚠ But this is the clearest row where W5-5\'s "reproduce the VERDICT, not the bytes" rule bites, and the suite says so itself: "the (scale, seed) pair is hand-picked to land a geweke-detectable transient that still settles within 400 iters; it was re-tuned (×6 s21 → ×10 s22, |z|≈13) when the canonical-sampler RNG order shifted the trace." A Rust chain is a different trace, so the transient fixture must be RE-TUNED, and the port must not silently relax the thresholds to make it pass.',
     ported: 'rust/src/analysis/trace_diag.rs::the_diagnostics_separate_converged_chains_from_pinned_divergent_ones,a_relaxing_chain_shows_a_geweke_transient_that_auto_burn_in_removes',
+    fixture: 'transcribed',
+    threshold: 'inherited',
+    provenanceWhy:
+      "Re-done 2026-12-06. The FIRST port of this cell authored its own fixture (different movers, indel rates, thinning and scale bound) and then paired it with the reference's inherited rHatVK > 1.5 threshold \u2014 the combination this register now refuses by name. Re-ported from the reference's fixture, config and SEEDS, and every one of its thresholds then passes UNCHANGED with no tuning: converged rHatVK 1.077 against < 1.3, separated 1.785 against > 1.5, transient |z| 33.50 -> 1.11. Because every mover here is inside the engine's bit-identical surface, the faithful port is also a composed-chain bit-identity probe: 6 of 7 chains reproduce the TypeScript trace to <= 5.1e-13 at every record (the 7th separates at an accept flip; debt row E-9).",
   },
   {
     suite: '_stat_makeTKFLogLikelihood_vs_boss.test.ts',
@@ -1247,6 +1480,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers:
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported: 'rust/src/engine/mixdom.rs::the_mixdom_chain_samples_the_subtracted_target_not_the_double_counted_one',
+    fixture: 'authored',
+    threshold: 'chosen',
+    provenanceWhy:
+      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference tvFull < 0.010 vs the port's tv_full < 0.05 \u2014 FIVE TIMES looser. The fixture is authored too (2-leaf DNA, 2 domains, where the reference is protein d3f1 with 3 domains).",
   },
   {
     suite: '_stat_mixdom_train_db.test.ts',
@@ -1258,6 +1495,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers: 'nothing — every ingredient (all six operator arms, ℓ, the E-step, the prior, the samplers) is already Rust-side. ⚠ the port must reproduce the TS driver\'s ROUND-ROBIN op schedule (`paramOps[it % paramOps.length]`, line 190) or use equal weights: the engine selects an arm by weight, and while DB is schedule-insensitive the calibrated maxZ≈0.57 is not.',
     ported: 'rust/src/engine/mixdom.rs::the_mixdom_training_operators_sample_their_own_posterior',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "Fixture authored, and the reason is measured: prior importance sampling refuses by name at ESS 2 of 120 000 on a structured fixture, while the unstructured fixture that gives a usable ESS CANNOT FAIL (deleting the frequency arm's Hastings improved the agreement to 0.058 from 0.220). Bound 0.35 reference-sd DERIVED from baseline 0.129 and a measured perturbation at 0.575.",
   },
   {
     suite: '_stat_mixdom_train_sbc.test.ts',
@@ -1291,6 +1532,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing — the density, the RK4 SIR trajectory, the substeps heuristic, the three slides and all three hyperpriors are already Rust-side.',
     ported: 'rust/src/engine/timetree/densities.rs::the_phydyn_slides_sample_their_own_posterior',
+    fixture: 'adapted',
+    threshold: 'derived',
+    provenanceWhy:
+      "Fixture adapted (contemporaneous where the reference is dated; N and substeps changed). The house 0.15/0.25 bound is validated by MEASUREMENT rather than assumed: baseline 0.041*sd over four seeds against a perturbed (Jacobian dropped) 0.197*sd, and the proposal was widened until the perturbation failed.",
   },
   {
     suite: '_stat_pinned_realign_db.test.ts',
@@ -1313,6 +1558,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing — `build_raser_compound_q`, the per-column peel (`column_log_prob`, rust/src/kernels/felsenstein.rs:168), `yang_gamma_rates` (rust/src/numerics/gamma.rs:145) and the Gamma prior (`raser_scalar_prior`, rust/src/engine/submodels/config.rs:498; `log_gamma_pdf`, rust/src/kernels/block_gibbs.rs:112) are all Rust-side. Only the grid + Riemann normaliser are new, and they are trivial.',
     ported: 'rust/src/models/raser.rs::the_nu_slide_samples_its_own_posterior',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "MEASURED LOOSER THAN THE REFERENCE, and undeclared until the 2026-12-06 audit. The reference's tolerances are tighter than the port's and the port states no derivation for its own. This row is a KNOWN DEBT: the bound must be re-derived by measuring a clean multi-seed baseline AND a perturbation that breaks the thing the cell exists to catch, and set between them. Specifically: reference mean 0.10*sd+0.02 / q 0.12 / 0.15 / sd 0.15 vs the port's (0.15, 0.20).",
   },
   {
     suite: '_stat_raser_persite_db.test.ts',
@@ -1325,6 +1574,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'nothing — the only engine ingredients are `build_raser_compound_q` + `column_log_prob`; E_w is a two-line formula. ⚠ the port must honour the arms\' documented rng order (`site_nu_reassign_sweep`\'s two-phase order) and the TS loop\'s WEIGHT-then-REASSIGN order per iteration, which the engine\'s one-arm-per-move dispatch requires expressing as a deterministic 2-arm alternation.',
     ported:
       'rust/src/engine/submodels/site_classes.rs::the_raser_persite_gibbs_kernels_sample_the_class_pair_posterior',
+    fixture: 'authored',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The fixture is the port's throughout (different grid, m, alpha and base Q) and the reason is MEASURED: on the reference-like fixture the per-cell likelihood spreads are 1.30/1.08, i.e. the posterior is essentially the prior, and a perturbation that makes the weight Gibbs ignore its occupancy counts PASSES. At alpha=0.1 with 4x branches the spreads are 5.16/1.80 and the same perturbation fails. The TV bound 0.02 is the reference's, on a fixture-independent class-pair comparison; the spread floors are derived from those measurements. \u26d4 RECLASSIFIED 2026-12-06 from 'inherited' to 'chosen', because the register's own guard refused the combination and was RIGHT to: the number equals the reference's, but a total variation is NOT fixture-independent \u2014 how large a TV a correct sampler shows depends on how peaked the posterior is, which is a property of the fixture. On a fixture of my own it is therefore a NEW bound, and calling it inherited borrowed an authority it does not have. KNOWN DEBT: re-derive against a measured perturbation, or transcribe the reference's fixture.",
   },
   {
     suite: '_stat_samplemidpoint_unbalanced.test.ts',
@@ -1336,6 +1589,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'XS',
     blockers: 'nothing mechanically. ⛔ But the suite is VACUOUS: after computing chi2, dof and maxRealDiff it logs them and then asserts `expect(true).toBe(true)` (line 143). Porting it faithfully reproduces a no-op, so the port needs a reviewer-approved threshold — the TS file never committed one.',
     ported: 'rust/src/engine/align/triad.rs::the_midpoint_sampler_draws_from_the_density_it_reports,sample_midpoint_returns_the_density_that_scores_its_own_split',
+    fixture: 'authored',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The REFERENCE ASSERTS NOTHING (it ends on expect(true).toBe(true)), so the bound is decided here and is recorded in WROTE_THE_MISSING_ASSERTION; the fixture is a hand-written path rather than the reference's SamplePaths draw.",
   },
   {
     suite: '_stat_sbc.test.ts',
@@ -1369,6 +1626,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'XS',
     blockers: 'nothing.',
     ported: 'rust/src/engine/align/triad.rs::sigma_invariance_holds_over_five_thousand_draws,the_split_recomposes_to_exactly_the_path_it_split',
+    fixture: 'authored',
+    threshold: 'n/a',
+    provenanceWhy:
+      "Fixture authored (hand-written path rather than a SamplePaths draw). The assertion is the reference's own structural one \u2014 zero mismatches, not a tolerance \u2014 and the port ADDS a distinctness floor so a degenerate draw cannot satisfy it vacuously. \u26d4 RECLASSIFIED 2026-12-06 to 'n/a': this cell has no tolerance at all. Its assertion is a STRUCTURAL identity \u2014 the recomposed path must equal the input path, zero mismatches \u2014 so there is no number to inherit or derive. That is the strongest outcome available, not an exemption.",
   },
   {
     suite: '_stat_simulator.test.ts',
@@ -1414,6 +1675,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing',
     ported: 'rust/tests/stat_timetree_priors.rs::the_up_down_jacobian_recovers_the_prior_under_both_clock_models',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The reference bounds a BINNED TOTAL VARIATION; the port bounds fractions of the reference sd via `assert_recovers`, so no number was copied and none could be \u2014 the two statistics are not comparable. The house constants are CHOSEN, not derived, and that is stated here rather than implied by the shared helper. Fixture adapted: topology and prior hyperparameters largely kept, node ages and some rates re-picked for the Rust fixture. KNOWN DEBT: these bounds should be re-derived against a measured perturbation, as the two Holmes-Rubin cells were.",
   },
   {
     suite: '_stat_timetree_clock_prior.test.ts',
@@ -1425,6 +1690,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing',
     ported: 'rust/tests/stat_timetree_priors.rs::the_up_down_jacobian_recovers_the_prior_under_both_clock_models',
+    fixture: 'adapted',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The reference bounds a BINNED TOTAL VARIATION; the port bounds fractions of the reference sd via `assert_recovers`, so no number was copied and none could be \u2014 the two statistics are not comparable. The house constants are CHOSEN, not derived, and that is stated here rather than implied by the shared helper. Fixture adapted: topology and prior hyperparameters largely kept, node ages and some rates re-picked for the Rust fixture. KNOWN DEBT: these bounds should be re-derived against a measured perturbation, as the two Holmes-Rubin cells were.",
   },
   {
     suite: '_stat_timetree_mode2_recovery.test.ts',
@@ -1436,6 +1705,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers: 'nothing — and this is a PLAN CORRECTION worth acting on: the natural assumption \'a suite that forward-simulates needs W5-1\' is FALSE here. simulate_history / simulate_history_capped are already pub Rust (analysis/simulator.rs:294/383, MT19937-seeded) and callable in-process, so W5-1 (`evolmoves simulate`) is only needed if the harness is driven by spawn. W5-1 remains useful for fixtures, but it is not a blocker for this row',
     ported: 'rust/src/engine/timetree/state.rs::the_composed_dated_target_recovers_its_analytic_prior_mean',
+    fixture: 'adapted',
+    threshold: 'derived',
+    provenanceWhy:
+      "Fixture adapted. Bound 0.08 DERIVED: three-seed baseline 1.40/1.09/0.95 % against a measured Ne-doubling perturbation at 20.8 %. The reference's inherited 25 % would have passed a coalescent whose population size was wrong by a factor of two.",
   },
   {
     suite: '_stat_timetree_node_age_prior.test.ts',
@@ -1447,6 +1720,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing',
     ported: 'rust/tests/stat_timetree_priors.rs::node_height_and_times_scaling_recover_the_kingman_prior',
+    fixture: 'transcribed',
+    threshold: 'chosen',
+    provenanceWhy:
+      "Fixture transcribed (the reference's 3-leaf tree, start ages, Ne and move set). The bound is a single 10 % relative tolerance where the reference uses absolute mean bands and variance intervals, so it is CHOSEN, not inherited. A measured 39 % perturbation is cited as evidence that 10 % catches comfortably, which is support but not a derivation.",
   },
   {
     suite: '_stat_timetree_root_height_prior.test.ts',
@@ -1458,6 +1735,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing',
     ported: 'rust/tests/stat_timetree_priors.rs::root_height_slide_recovers_the_kingman_prior',
+    fixture: 'transcribed',
+    threshold: 'chosen',
+    provenanceWhy:
+      "Fixture transcribed (the reference's 3-leaf tree, start ages, Ne and move set). The bound is a single 10 % relative tolerance where the reference uses absolute mean bands and variance intervals, so it is CHOSEN, not inherited. A measured 39 % perturbation is cited as evidence that 10 % catches comfortably, which is support but not a derivation.",
   },
   {
     suite: '_stat_tkfdp_sbc.test.ts',
@@ -1480,6 +1761,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'S',
     blockers: 'nothing substantive, one fixture detail: the 4-leaf fixture has EMPTY (length-0) leaf sequences — deliberately, so the likelihood is constant in branch lengths — which no parse_tree_and_msa path produces. The cargo test must construct the HistoryData/History struct directly (empty seqs, empty PairwiseAlignment per branch). The near-zero substitution rate (0.001) is a second, redundant safeguard and can be kept as-is',
     ported: 'rust/tests/stat_branch_length_prior.rs::tree_scale_alone_recovers_the_exponential_branch_length_prior,tree_scale_with_branch_slide_recovers_the_iid_exponential_marginal',
+    fixture: 'adapted',
+    threshold: 'derived',
+    provenanceWhy:
+      "Fixture adapted: the likelihood is switched from near-flat to fully off (beta_power = 0), declared and measured. The reference's |mean - 2| < 0.2 and KS < 0.1 are kept VERBATIM, and the port ADDS a derived KS-against-Gamma(6,3) < 0.025, from a measured minimum over neighbouring shapes (0.067/0.032/0.008/0.024/0.045 at k = 4..8).",
   },
   {
     suite: '_stat_yule_sbc.test.ts',
@@ -1526,6 +1811,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::the_banded_envelope_is_detailed_balanced_at_every_width',
+    fixture: 'authored',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's fixtures are binary-alphabet 3-leaf/6-leaf histories and a committed oracle JSON; the port runs one of two shared Rust DNA fixtures instead, so the fixture is AUTHORED. The 0.5 bound is the reference's number but is classified DERIVED rather than inherited, and the distinction is the statistic: `|ln(a/b)|` is STANDARDISED, with sampling sd about 2/sqrt(a+b), so its bound depends only on the per-pair COUNTS and not on the fixture \u2014 and the harness enforces a 30-count-per-state floor with top-16 selection, which is what makes 0.5 meaningful. MEASURED calibration: a correct chain assessed on 231 thin pairs reads 0.566, i.e. a breach produced by the pair count alone, which is the floor's whole purpose.",
   },
   {
     suite: '_ultrastat_db_mixed_labeled.test.ts',
@@ -1539,6 +1828,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::every_move_type_is_separately_detailed_balanced',
+    fixture: 'authored',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The REFERENCE ASSERTS NOTHING about its statistic here (its only `expect` is a non-vacuity floor on a collection size), so there was no bound to inherit and the port had to DECIDE one; the fixture is the shared Rust one. What was decided is recorded in WROTE_THE_MISSING_ASSERTION. \u26d4 Until 2026-12-06 two of these three shipped that decision with no declaration anywhere.",
   },
   {
     suite: '_ultrastat_db_multichain.test.ts',
@@ -1552,6 +1845,10 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
     ported:
       'rust/src/engine/topology/moves.rs::independent_chains_agree_on_the_state_frequencies',
+    fixture: 'authored',
+    threshold: 'chosen',
+    provenanceWhy:
+      "The REFERENCE ASSERTS NOTHING about its statistic here (its only `expect` is a non-vacuity floor on a collection size), so there was no bound to inherit and the port had to DECIDE one; the fixture is the shared Rust one. What was decided is recorded in WROTE_THE_MISSING_ASSERTION. \u26d4 Until 2026-12-06 two of these three shipped that decision with no declaration anywhere.",
   },
   {
     suite: '_ultrastat_per_state_db.test.ts',

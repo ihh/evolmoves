@@ -301,6 +301,32 @@ describe('the W5 burn-down cannot overstate itself', () => {
   });
 
   /**
+   * ⛔ The provenance SPLIT is a checked literal too, for the same reason every other count here is:
+   * a number computed from the rows at load always agrees with itself, so a row quietly reclassified
+   * from `authored` to `adapted` would move the estate's honesty with no diff and no failure.
+   */
+  test('the stated provenance split re-derives exactly from the rows', () => {
+    const ported = STAT_SUCCESSOR_REGISTER.filter(
+      (r) => r.ported !== 'no' && r.ported !== DROPPED_BY_DIRECTIVE,
+    );
+    const count = <T>(k: (r: StatSuccessorRow) => T, v: T) => ported.filter((r) => k(r) === v).length;
+    expect(count((r) => r.fixture, 'transcribed')).toBe(STAT_STATED_COUNTS.fixtureTranscribed);
+    expect(count((r) => r.fixture, 'adapted')).toBe(STAT_STATED_COUNTS.fixtureAdapted);
+    expect(count((r) => r.fixture, 'authored')).toBe(STAT_STATED_COUNTS.fixtureAuthored);
+    expect(count((r) => r.threshold, 'inherited')).toBe(STAT_STATED_COUNTS.thresholdInherited);
+    expect(count((r) => r.threshold, 'derived')).toBe(STAT_STATED_COUNTS.thresholdDerived);
+    expect(count((r) => r.threshold, 'chosen')).toBe(STAT_STATED_COUNTS.thresholdChosen);
+    expect(count((r) => r.threshold, 'n/a')).toBe(STAT_STATED_COUNTS.thresholdNotApplicable);
+    // …and the two splits must each account for every ported row, so a new enum member cannot hide.
+    const fx = STAT_STATED_COUNTS.fixtureTranscribed + STAT_STATED_COUNTS.fixtureAdapted +
+      STAT_STATED_COUNTS.fixtureAuthored;
+    const th = STAT_STATED_COUNTS.thresholdInherited + STAT_STATED_COUNTS.thresholdDerived +
+      STAT_STATED_COUNTS.thresholdChosen + STAT_STATED_COUNTS.thresholdNotApplicable;
+    expect(fx).toBe(ported.length);
+    expect(th).toBe(ported.length);
+  });
+
+  /**
    * ⛔ A suite that ASSERTS NOTHING cannot be "ported" — porting it faithfully would port a no-op.
    * Those in `ASSERT_NOTHING_TODAY` need a THRESHOLD decided first, which is new work, not
    * translation; claiming one as ported would record that decision as already made.
@@ -320,6 +346,68 @@ describe('the W5 burn-down cannot overstate itself', () => {
     for (const [suite, why] of Object.entries(WROTE_THE_MISSING_ASSERTION)) {
       expect(why.trim().length).toBeGreaterThan(80);
       expect(ASSERT_NOTHING_TODAY).toContain(suite);
+    }
+  });
+
+  /**
+   * ★★ **PROVENANCE — every ported row must say what it did with the reference's fixture and where
+   * its bound came from.**
+   *
+   * ⛔⛔ This exists because an audit (2026-12-06) measured the estate and found **4 fixtures
+   * transcribed, 26 adapted, 26 authored**, with **57 of 58 rows recording none of it**.  The
+   * practice was defensible more often than not — but it was INVISIBLE, and invisibility is what let
+   * `_stat_m1_fixture_validation` ship an INHERITED threshold on an AUTHORED fixture and be reported
+   * as a faithful port.
+   *
+   * ⛔ The load-bearing rule is the last one: **`inherited` + `authored` is REFUSED**.  A bound is
+   * only inherited if the fixture it was measured on came with it; applied to a fixture of one's own
+   * it is a new number with borrowed authority, and "widen the fixture until the inherited bar
+   * passes" is the same act as lowering the bar.
+   */
+  test('every ported row declares its fixture and threshold provenance', () => {
+    const ported = STAT_SUCCESSOR_REGISTER.filter(
+      (r) => r.ported !== 'no' && r.ported !== DROPPED_BY_DIRECTIVE,
+    );
+    expect(ported.length).toBeGreaterThan(40); // non-vacuity: the burn-down is well under way
+
+    const undeclared = ported.filter((r) => !r.fixture || !r.threshold).map((r) => r.suite);
+    if (undeclared.length) {
+      throw new Error(
+        `${undeclared.length} ported row(s) do not declare fixture/threshold provenance:\n  ` +
+          `${undeclared.join('\n  ')}\n` +
+          `A reader cannot tell a transcribed port from an invented one without opening both files. ` +
+          `Declare 'fixture' (transcribed | adapted | authored) and 'threshold' ` +
+          `(inherited | derived | chosen | n/a).`,
+      );
+    }
+
+    // ⛔ THE W5-39 COMBINATION. Refused by name so it cannot recur quietly.
+    const borrowed = ported
+      .filter((r) => r.threshold === 'inherited' && r.fixture === 'authored')
+      .map((r) => r.suite);
+    if (borrowed.length) {
+      throw new Error(
+        `${borrowed.length} row(s) claim an INHERITED threshold on an AUTHORED fixture:\n  ` +
+          `${borrowed.join('\n  ')}\n` +
+          `The reference's number was measured on the reference's fixture. On a fixture of your own ` +
+          `it is a NEW bound: either transcribe the fixture, or DERIVE the bound (measure a clean ` +
+          `baseline AND a perturbation) and record both numbers.`,
+      );
+    }
+
+    // A reason is mandatory wherever something was decided rather than copied, and must be real.
+    for (const r of ported) {
+      const needsWhy =
+        r.fixture !== 'transcribed' || r.threshold === 'derived' || r.threshold === 'chosen';
+      if (!needsWhy) continue;
+      const why = (r.provenanceWhy ?? '').trim();
+      if (why.length < 40 || /^(tbd|todo|\?+|n\/a|unknown|ported)$/i.test(why)) {
+        throw new Error(
+          `${r.suite}: fixture='${r.fixture}', threshold='${r.threshold}' — this row DECIDED ` +
+            `something rather than copying it, so 'provenanceWhy' must say what and why. ` +
+            `Got ${JSON.stringify(why)}.`,
+        );
+      }
     }
   });
 
