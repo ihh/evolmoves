@@ -297,7 +297,7 @@ export const STAT_STATED_COUNTS = {
    * would always agree with itself:
    *
    *   fixture   transcribed  5 · adapted 27 · authored 26
-   *   threshold inherited    5 · derived 22 · chosen   30 · n/a 1
+   *   threshold inherited    5 · derived 23 · chosen   29 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -309,8 +309,8 @@ export const STAT_STATED_COUNTS = {
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 5,
-  thresholdDerived: 22,
-  thresholdChosen: 30,
+  thresholdDerived: 23,
+  thresholdChosen: 29,
   thresholdNotApplicable: 1,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
@@ -504,9 +504,9 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     blockers: 'nothing — but it is the FIRST of its kind, so it must create the shared stat harness (prior-draw helpers: Box-Muller gauss, Exp inverse-CDF; a weighted-marginal-TV helper). Two adaptations: (a) the TS suite scores an EMPTY history (`emptyHistory()`, no seqs, no branchLength) which `EngineState` cannot hold ⇒ use a 1-column fixture with `beta_power = 0` (`temper(0, ll) == 0.0` exactly, rust/src/engine/adapt.rs:300) and every node-time/clock move weight 0 so the tree stays fixed and the constant indel/bl prior terms cancel in the accept ratio; (b) the root-age prior that the Rust arm adds and the TS IS reference omits is a CONSTANT under a fixed tree, so it cancels on both legs.',
     ported: 'rust/src/engine/timetree/densities.rs::the_bdsky_slides_sample_their_own_posterior',
     fixture: 'adapted',
-    threshold: 'chosen',
+    threshold: 'derived',
     provenanceWhy:
-      "The reference bounds a BINNED TOTAL VARIATION; the port bounds fractions of the reference sd via `assert_recovers`, so no number was copied and none could be \u2014 the two statistics are not comparable. The house constants are CHOSEN, not derived, and that is stated here rather than implied by the shared helper. Fixture adapted: topology and prior hyperparameters largely kept, node ages and some rates re-picked for the Rust fixture. KNOWN DEBT: these bounds should be re-derived against a measured perturbation, as the two Holmes-Rubin cells were.",
+      "Re-done 2026-12-06. The first port ran L = 1 where the reference runs L = 2 \u2014 a COVERAGE LOSS, not a simplification: at L = 1 the piecewise-constant R_e vector collapses to a scalar, so the one thing BDSKY adds over FBD went untested while the cell read as a BDSKY gate. Now L = 2 with the reference's prior hyperparameters (RE_LM 0, RE_LS 1, DELTA_RATE 1, conditioned), equidistant change times re-derived from the root age on both arms, and an assertion that BOTH intervals carry tree events so neither R_e is unidentified. Fixture still adapted (the node ages are the Rust fixture's). Threshold now DERIVED, not chosen: baseline 0.033*sd against a measured chain-only perturbation (the R_e slide's multiplicative Jacobian dropped) at 0.559*sd, so the 0.15 bound sits between them.",
   },
   {
     suite: '_stat_branch_site_omega_db.test.ts',

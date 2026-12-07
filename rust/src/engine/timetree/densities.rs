@@ -3994,34 +3994,89 @@ mod phylodynamic_db_tests {
     }
 
     /// ★★ **BDSKY** (`_stat_bdsky_db`): `R_e` (LogNormal prior, multiplicative slide), `δ`
-    /// (Exp prior, multiplicative) and `s` (Uniform(0,1), LOGIT slide).  L = 1, so `R_e` is a single
-    /// scalar and the three marginals are directly comparable.
+    /// (Exp prior, multiplicative) and `s` (Uniform(0,1), LOGIT slide).
+    ///
+    /// ⛔⛔ **L = 2, as the reference runs it — and the first port ran L = 1, which is a COVERAGE
+    /// LOSS, not a simplification.**  BDSKY's entire content is that `R_e` is PIECEWISE-CONSTANT in
+    /// time; at `L = 1` the vector collapses to a scalar, the per-interval slide never picks an
+    /// interval, and `interval_of` is never exercised on a boundary.  ⇒ the one thing the model adds
+    /// over FBD was untested, while the cell read as a BDSKY gate.  Found by the 2026-12-06 audit of
+    /// fixture/threshold provenance; the reference has said `const L = 2` with a comment that *"both
+    /// intervals carry tree events"* throughout.
+    ///
+    /// ⚠ The reference's prior hyperparameters are adopted with it (`RE_LM = 0`, `RE_LS = 1`,
+    /// `DELTA_RATE = 1`, `COND = true`), since at L = 2 the old `LN_2 / 0.5` pair was carrying no
+    /// authority anyway.
+    ///
+    /// ★★ **AND THE BOUND IS NOW DERIVED RATHER THAN CHOSEN, which is the other half of the audit's
+    /// finding.**  ✔ MEASURED on this fixture: the correct chain sits at **0.033·sd** of the
+    /// reference (`R_e[0]` 4.3074 against 4.2221, sd 2.6141), and dropping the `R_e` slide's
+    /// MULTIPLICATIVE JACOBIAN — a chain-only defect, leaving the reference untouched — moves it to
+    /// **0.559·sd**, failing the 0.15 bound by 3.7×.  ⇒ the bound sits cleanly between a measured
+    /// baseline and a measured break, which is what this estate requires of a tolerance and what the
+    /// inherited house constant never established.
+    /// ⚠ The obvious perturbation — collapsing `bdsky_interval_of` to always return 0 — is the WRONG
+    /// instrument here and is recorded so nobody re-runs it: the importance reference calls the same
+    /// `bdsky_log_density`, so that perturbation moves BOTH arms and separates them only incidentally.
+    /// A perturbation must break the thing under test and leave the oracle alone.  The change times are EQUIDISTANT and derived from the root age on both
+    /// tiers, so they must be re-derived here rather than frozen — a literal would silently stop
+    /// matching the chain the moment a node-age move ran.
     #[test]
     #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_bdsky_slides_sample_their_own_posterior() {
         const RHO: f64 = 0.0; // serial epidemic — every tip is a ψ-sample
-        const RE_LOG_MEAN: f64 = std::f64::consts::LN_2;
-        const RE_LOG_SD: f64 = 0.5;
+        const L: usize = 2; // the reference's interval count — see the note above
+        const RE_LOG_MEAN: f64 = 0.0;
+        const RE_LOG_SD: f64 = 1.0;
         const DELTA_RATE: f64 = 1.0;
         let (n_extant, serial, internal) = stats(RHO);
         assert_eq!(n_extant, 0, "the fixture must be fully SERIAL at ρ=0");
         assert_eq!(serial.len(), 6, "all six tips must be ψ-samples");
 
+        // The chain derives its change times from the CURRENT root age, so the reference must too.
+        let root_age = internal.iter().cloned().fold(f64::MIN, f64::max);
+        let change_times = equidistant_change_times(root_age, L);
+        assert_eq!(change_times.len(), L - 1, "an L-interval skyline needs L−1 change times");
+        // ⛔ NON-VACUITY of the SKYLINE itself: if every tree event fell in one interval the second
+        //    R_e would be informed by nothing and the cell would be an L = 1 cell wearing a vector.
+        let boundary = change_times[0];
+        let young = serial.iter().chain(internal.iter()).filter(|&&a| a < boundary).count();
+        let old = serial.iter().chain(internal.iter()).filter(|&&a| a >= boundary).count();
+        assert!(
+            young >= 2 && old >= 2,
+            "both intervals must carry tree events (young {young}, old {old} about {boundary:.3}) — \
+             otherwise one R_e is unidentified and this is not a skyline test"
+        );
+
         let mut rr = MersenneTwister::new(20261203);
         let r = importance_reference(
             300_000,
-            || vec![(RE_LOG_MEAN + RE_LOG_SD * gauss(&mut rr)).exp(),
-                    exp_draw(&mut rr, DELTA_RATE),
-                    rr.random()],
+            || {
+                let mut th: Vec<f64> = (0..L)
+                    .map(|_| (RE_LOG_MEAN + RE_LOG_SD * gauss(&mut rr)).exp())
+                    .collect();
+                th.push(exp_draw(&mut rr, DELTA_RATE));
+                th.push(rr.random());
+                th
+            },
             |th| {
-                let (lam, mu, psi) = lambda_mu_psi_from_re_delta_s(th[0], th[1], th[2]);
-                bdsky_log_density(&[], &[lam], &[mu], &[psi], RHO, &internal, &serial, n_extant, true)
+                let (d, s) = (th[L], th[L + 1]);
+                let (mut lam, mut mu, mut psi) = (vec![], vec![], vec![]);
+                for re in th.iter().take(L) {
+                    let (a, b, c) = lambda_mu_psi_from_re_delta_s(*re, d, s);
+                    lam.push(a);
+                    mu.push(b);
+                    psi.push(c);
+                }
+                bdsky_log_density(
+                    &change_times, &lam, &mu, &psi, RHO, &internal, &serial, n_extant, true,
+                )
             },
         );
         assert_importance_reference_is_usable("BDSKY", &r, 0.005);
 
         let m2 = format!(
-            r#"{},"bdsky_intervals":1,"bdsky_re":[1.0],"bdsky_delta":1.0,"bdsky_s":0.5,"sample_bdsky":true,
+            r#"{},"bdsky_intervals":{L},"bdsky_re":[1.0,1.0],"bdsky_delta":1.0,"bdsky_s":0.5,"sample_bdsky":true,
                "bdsky_re_log_mean":{RE_LOG_MEAN},"bdsky_re_log_sd":{RE_LOG_SD},
                "bdsky_delta_prior_rate":{DELTA_RATE},"bdsky_rho":{RHO},
                "bdsky_condition_on_sampling":true,"bdsky_root_age_prior_rate":1.0,
@@ -4030,12 +4085,22 @@ mod phylodynamic_db_tests {
             wire_head("bdsky")
         );
         let out = run(base_cfg(4517, 240_000, 24, m2));
-        let draws: Vec<Vec<f64>> = out.sampled_tree_prior_params.iter().map(|p| vec![p[0], p[1], p[2]]).collect();
+        let draws: Vec<Vec<f64>> = out
+            .sampled_tree_prior_params
+            .iter()
+            .map(|p| (0..L + 2).map(|k| p[k]).collect())
+            .collect();
         assert!(!draws.is_empty(), "no tree-prior params traced — the BDSKY wire did not take");
+        assert_eq!(draws[0].len(), L + 2, "the trace must carry one R_e per interval, then δ and s");
         let accepted = out.trace.iter().filter(|r| r.accepted).count();
-        let re_col: Vec<f64> = draws.iter().map(|x| x[0]).collect();
-        assert_sample_is_live("BDSKY R_e", &re_col, accepted, 5_000);
-        assert_recovers_importance("BDSKY", &["R_e", "δ", "s"], &draws, &r, 0.15, 0.25);
+        for k in 0..L {
+            let col: Vec<f64> = draws.iter().map(|x| x[k]).collect();
+            assert_sample_is_live(&format!("BDSKY R_e[{k}]"), &col, accepted, 5_000);
+        }
+        let names: Vec<String> =
+            (0..L).map(|k| format!("R_e[{k}]")).chain(["δ".into(), "s".into()]).collect();
+        let name_refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        assert_recovers_importance("BDSKY", &name_refs, &draws, &r, 0.15, 0.25);
     }
 
     /// ★★ **PhyDyn** (`_stat_phydyn_db`): the ODE-structured SIR COALESCENT — the coalescent analog
