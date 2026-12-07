@@ -447,3 +447,79 @@ reference's, which is its own increment — and the right instrument already exi
 per-iteration `--trace --thinning 1` cross-tier compare), so this row is a work item, not a mystery.
 ⇒ it should be closed BEFORE the TypeScript is attic'd (D-M), because the comparison needs both
 tiers present.
+
+## H. The 2026-12-06 port-faithfulness audit — fixtures, thresholds, and dropped coverage
+
+⛔ **The whole of section H exists because of ONE question from the owner**: *"Have you been
+inventing fixtures and thresholds throughout? That is decidedly NOT in the spirit of porting the
+tests."* The answer, measured across all 58 ported statistical cells and a 12-row sample of the
+unit ports, is **yes, substantially** — and the rows below are what remains owed after the first
+three remediation commits.
+
+### H-0 — what was measured
+
+| | count |
+|---|---|
+| Fixture transcribed from the reference | 5 |
+| Fixture adapted (some parameters kept) | 27 |
+| Fixture authored independently | 26 |
+| Threshold inherited | 5 |
+| Threshold derived (baseline + perturbation, or a noise floor) | 23 |
+| Threshold chosen | 29 |
+| Threshold not applicable (an exact identity) | 1 |
+
+These are now CHECKED LITERALS in `STAT_STATED_COUNTS`, re-derived by the census, and each ported
+row carries `fixture` / `threshold` / `provenanceWhy`. **`inherited` on an `authored` fixture is
+refused by name** — that combination is the defect, and filling the register caught six more
+instances of it on the first run.
+
+⚠ Read the table as a burn-down, not a scoreboard. `authored` is legitimate where the reference's
+fixture cannot exercise the Rust path (several are, and say so in their reason); `chosen` is
+legitimate where the reference asserts nothing. What the audit found is that the estate was doing
+both BY DEFAULT and recording neither.
+
+### H-1 — bounds measured LOOSER than the reference's, with no derivation (7 cells, OWED)
+
+Each must be re-derived the way `_stat_bdsky_db` and the two Holmes-Rubin cells now are: measure a
+clean multi-seed baseline AND a perturbation that breaks what the cell exists to catch, then set the
+bound between them.
+
+| cell | reference | port |
+|---|---|---|
+| `_stat_goldman_yang_omega_db` | mean 0.10·sd+0.01, q 0.12/0.15, sd 0.15 | (0.15, 0.20) |
+| `_stat_raser_nu_db` | mean 0.10·sd+0.02, q 0.12/0.15, sd 0.15 | (0.15, 0.20) |
+| `_stat_db_partition_rate` | mean 0.12·sd+0.01, q50 0.15, q 0.18, sd 0.18 | (0.15, 0.25) |
+| `_stat_db_partition_unlinked` | mean 0.12·sd+0.01, q50 0.15, q 0.18, sd 0.20 | (0.15, 0.25) |
+| `_stat_goldman_yang_branch_omega_db` | mean 0.12·sd+0.02, spread 0.2·sd+0.02 | (0.18, 0.30) + a chosen \|Δcorr\| < 0.15 |
+| `_stat_db_mutsel`, `_stat_db_mutsel_codon` | mean 0.15·sd+0.05, spread 0.2·sd+0.05 | (0.15, 0.25), additive slack dropped, corr tol 0.12 chosen |
+| `_stat_mixdom_joint_db` | tvFull < 0.010 | tv_full < 0.05 — **5× looser** |
+
+### H-2 — coverage dropped from a ported suite (3 OWED, 1 FIXED)
+
+- ✔ **FIXED** `_stat_bdsky_db` — ran L=1 where the reference runs L=2, so the per-interval `R_e`
+  vector was never exercised. Restored, with the bound re-derived.
+- ⬜ `_stat_db_partition_unlinked` **Part 2 is not ported**, and the stated reason is WRONG: it says
+  *"on a binary alphabet it is a no-op"*, which describes the PORT's fixture. ✔ VERIFIED — the
+  reference's Part 2 is explicitly DNA (`// Part 2 — DNA exchSlide + freqSlide recovery`), so the
+  exchangeability move is unexercised and the justification does not apply to the thing omitted.
+- ⬜ `_stat_growth_coalescent_db` runs **2 of the reference's 4 cases** (the reference crosses both
+  models with both tip regimes; the port runs exp on contemporaneous and logistic on dated only).
+- ⬜ **W12 `substmodels-cmixture-ops`** — the reference suite is about the three block-Gibbs
+  OPERATORS (default weights 1/1/0, per-class simplex preservation, slot-object identity for unowned
+  slots, the BlockyRateMatrix requirement throw). The Rust row asserts likelihood reductions and the
+  prior instead. `grep` finds the operators only in production code. Undeclared.
+
+### H-3 — assertions weakened in the unit ports (4 sites, OWED)
+
+- `mcmc.test.ts` midpoint blocks: the reference pins an absolute closed-form
+  `expectedSampleMidpointLogProb` to 5 digits and the exact sampled paths against a committed
+  fixture; the port replaced both with a self-consistency identity on an authored path, so **no
+  independent reference value survives**. Undeclared.
+- `carried-clv-external-hprime`: non-vacuity floor relaxed from the reference's `nFinite > 20` to
+  `n_finite > 10`.
+- Tolerance re-baselines, all undeclared as changes: `bdsir` I0=0 exact reduction `5e-9` against the
+  reference's ≈`5e-10`; the `felsenstein` mixture identity `1e-9` against ≈`5e-11`.
+
+⚠ The unit-port sample was otherwise healthy — 6 of 12 assertions STRENGTHENED, and three scope
+reductions were properly declared with a measurement showing the dropped code is dead or the
+condition unreachable. The problem is concentrated in the statistical tier.

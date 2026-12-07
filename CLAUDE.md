@@ -487,6 +487,51 @@ crate; the arrow now points the other way.
   no wasm rebuild, no backstop.
 
 
+### ⛔⛔ THE PORT-FAITHFULNESS AUDIT — fixtures and thresholds WERE being invented (2026-12-06)
+Ian asked, after the W5-39 correction below: *"Have you been inventing fixtures and thresholds
+throughout?  That is decidedly NOT in the spirit of porting the tests."*  ✔ **MEASURED across all 58
+ported statistical cells + a 12-row sample of the unit ports: YES, substantially.**  Full detail +
+the owed work: `doc/findings/port-debt-register.md` **§H**.
+- **THE NUMBERS, now CHECKED LITERALS in `STAT_STATED_COUNTS`:** fixture **transcribed 5 · adapted
+  27 · authored 26**; threshold **inherited 5 · derived 23 · chosen 29 · n/a 1**.  ⛔ And **57 of 58
+  rows recorded NONE of it** before the audit — so a reader could not tell a faithful port from an
+  invented one without opening both files.  That invisibility is the defect; the individual choices
+  were often defensible.
+- **★★ THE STRUCTURAL FIX: `fixture` / `threshold` / `provenanceWhy` are now REQUIRED, DECLARED
+  fields on every ported row**, and **`inherited` on an `authored` fixture is REFUSED BY NAME.**  A
+  bound is only inherited if the fixture it was measured on came with it; on a fixture of one's own
+  it is a new number with borrowed authority, and *"widen the fixture until the inherited bar
+  passes"* is the same act as lowering the bar.  ✔ The guard paid for itself immediately — filling
+  the 58 rows, it refused **SIX** rows I had just classified as inherited, five of them because I had
+  reasoned that a total variation is fixture-independent.  **It is not:** how large a TV a correct
+  sampler shows depends on how peaked the posterior is, which is a property of the fixture.
+- **★ THE FLUX FAMILY IS THE WORST CASE AND ALSO THE MOST DEFENSIBLE** — 15 of 16 cells authored
+  their fixture and 13 inherited the `maxDev < 0.5` bound.  ⚠ But that bound is on a STANDARDISED
+  statistic (`|ln(a/b)|`, sampling sd ≈ `2/√(a+b)`) with an ENFORCED 30-count floor, so it really is
+  fixture-portable — classified `derived`, with the calibration recorded.  ⇒ *the same surface act
+  can be a defect in one family and sound in another; the statistic decides, not the gesture.*
+- **⛔ FOUR COVERAGE LOSSES, one fixed:** ✔ `_stat_bdsky_db` ran **L=1** where the reference runs
+  **L=2** — the per-interval `R_e` vector, BDSKY's entire content, was never exercised (FIXED, bound
+  re-derived).  ⬜ `_stat_db_partition_unlinked` **Part 2 dropped** on a reason that is measurably
+  wrong (it says *"on a binary alphabet it is a no-op"*; the reference's Part 2 is explicitly **DNA**).
+  ⬜ the growth coalescent runs **2 of 4** reference cases.  ⬜ W12 `substmodels-cmixture-ops` ports
+  likelihood reductions instead of the suite's actual subject, the three block-Gibbs OPERATORS.
+- **⛔ SEVEN BOUNDS MEASURED LOOSER THAN THE REFERENCE'S** with no derivation (table in §H-1); the
+  worst is `_stat_mixdom_joint_db` at **5×**.  Each is OWED a re-derivation.
+- **★ `ASSERT_NOTHING_TODAY` understated its population by more than a third** (9 against 14): its
+  detector matched only `expect(true).toBe(true)`, and was blind to the commoner shape — a suite
+  whose ONLY `expect` is a non-vacuity FLOOR on a collection size while the statistic is
+  `console.log`ged.  Widened to classify by COMPARATOR (`expect(violations.length).toBe(0)` IS the
+  statistic; a floor is not).  Three of the five missing members were already ported, two having
+  shipped a bound with no declaration anywhere.
+- **⚠ The unit tier is HEALTHIER and that is said rather than glossed:** 6 of 12 sampled assertions
+  are STRENGTHENED over the reference, and three scope reductions are properly declared with a
+  measurement showing the dropped code is dead or the condition unreachable.  The problem is
+  concentrated in the statistical tier.
+- **★ THE REUSABLE RULE:** *porting a statistical cell means porting its FIXTURE, its CONFIG and its
+  SEEDS — then comparing the traces element-wise.*  Anything else leaves the reference's thresholds
+  without the ground they were measured on.  [[port-the-fixture-not-just-the-statistic]]
+
 ### W5 increments 3-8 + two PRODUCTION fixes the statistical gates flushed out (2026-12-03)
 **W5 is 13 of 114.**  The recovery family (`_stat_*_db`, `_stat_*_prior`) now has a shared harness,
 three new trace channels, and the measured finding that the gates keep catching PRODUCTION defects.
