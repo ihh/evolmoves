@@ -513,16 +513,28 @@ bound between them.
   slots, the BlockyRateMatrix requirement throw). The Rust row asserts likelihood reductions and the
   prior instead. `grep` finds the operators only in production code. Undeclared.
 
-### H-3 — assertions weakened in the unit ports (4 sites, OWED)
+### H-3 — assertions weakened in the unit ports — ✔ **ALL FOUR FIXED (2026-12-06)**
 
-- `mcmc.test.ts` midpoint blocks: the reference pins an absolute closed-form
-  `expectedSampleMidpointLogProb` to 5 digits and the exact sampled paths against a committed
-  fixture; the port replaced both with a self-consistency identity on an authored path, so **no
-  independent reference value survives**. Undeclared.
-- `carried-clv-external-hprime`: non-vacuity floor relaxed from the reference's `nFinite > 20` to
-  `n_finite > 10`.
-- Tolerance re-baselines, all undeclared as changes: `bdsir` I0=0 exact reduction `5e-9` against the
-  reference's ≈`5e-10`; the `felsenstein` mixture identity `1e-9` against ≈`5e-11`.
+- ✔ **`mcmc.test.ts` midpoint** — the reference pins an absolute closed-form
+  `expectedSampleMidpointLogProb`; the port had replaced it with a sampler-vs-scorer
+  self-consistency identity, leaving the midpoint family with **no external reference at all** (that
+  identity is the DB firewall and worth keeping, but two consistently wrong densities satisfy it
+  perfectly). RESTORED as `the_midpoint_density_matches_the_two_path_closed_form`, with the
+  reference's own `S M D M M E` path and its `mockTKF92Params` rates.
+  ⚠ **The rates are load-bearing and that is the audit's lesson twice over:** the closed form ignores
+  detours through the eliminated null state, so it is exact only when those are negligible.
+  ✔ MEASURED — at the port's own rates (λ 0.2, μ 0.22, r 0.4) the residual is **1.4e-3**, 280× the
+  reference's 5-digit bar; at the reference's (λ 0.01, μ 0.011, r 0.5) it is ~1e-9. Proven to bite:
+  a 0.05 % error in the production density fails it at 9.2e-6.
+- ✔ **`carried-clv-external-hprime`** — floor restored to the reference's `n_finite > 20`.
+- ✔ **The two tolerance re-baselines, and both were WEAKER THAN NECESSARY, not just weaker than the
+  reference.** ✔ MEASURED: the `bdsir` I0=0 reduction and the `felsenstein` mixture identity both
+  have residual **exactly 0.000e0**, so the loosened `5e-9` / `1e-9` were hiding nothing at all.
+  Both now assert **bitwise equality** — strictly stronger than the reference's `≈5e-10` / `≈5e-11`.
+  The bdsir case is exact BY CONSTRUCTION (`I ≡ 0` ⇒ `S ≡ N` bit-exactly ⇒ `S/N` is exactly 1.0 ⇒
+  λ is bit-identical to the constant arm), so a non-zero residual there is a real signal.
+  ⚠ Two IUPAC expansion assertions in the same file were tightened to bitwise alongside them (also
+  measured exactly 0); they were not audit items, and are recorded as a free strengthening.
 
 ⚠ The unit-port sample was otherwise healthy — 6 of 12 assertions STRENGTHENED, and three scope
 reductions were properly declared with a measurement showing the dropped code is dead or the

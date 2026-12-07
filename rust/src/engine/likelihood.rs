@@ -1548,7 +1548,7 @@ mod b3_obs_coherence_tests {
         let degen_n = lp(n_idx, 1);
         let marg_n = log_sum_exp(&[lp(0, 1), lp(1, 1), lp(2, 1), lp(3, 1)]);
         assert!(
-            (degen_n - marg_n).abs() < 1e-9,
+            degen_n.to_bits() == marg_n.to_bits(),
             "'N' peeled to {degen_n} but the marginal over A,C,G,T is {marg_n}"
         );
 
@@ -1558,7 +1558,7 @@ mod b3_obs_coherence_tests {
         let degen_r = lp(idx("R"), 2);
         let marg_r = log_sum_exp(&[lp(0, 2), lp(2, 2)]);
         assert!(
-            (degen_r - marg_r).abs() < 1e-9,
+            degen_r.to_bits() == marg_r.to_bits(),
             "'R' peeled to {degen_r} but the marginal over A,G is {marg_r}"
         );
         // …and R must NOT equal the pyrimidine marginal, or the assertion above is insensitive to the
@@ -2033,7 +2033,13 @@ mod mixture_decomposition_tests {
             })
             .sum();
         assert!(
-            (mixed - per_column).abs() < 1e-9,
+            // ⛔ EXACT, not the 1e-9 the first port used — the reference asserts `toBeCloseTo(.,10)`
+            //   (~5e-11) and the port had re-baselined it LOOSER with no reason given (2026-12-06
+            //   audit, H-3).  ✔ MEASURED residual **0.000e0**: both sides fold the same per-column
+            //   `logSumExp` over the same class peels in the same order, so the identity is exact in
+            //   f64 and the tolerance was hiding nothing.  A non-zero residual is a reordering to
+            //   diagnose, not a bound to widen.
+            mixed.to_bits() == per_column.to_bits(),
             "the mixture {mixed} != the per-column weighted sum {per_column} (Δ {:e})",
             mixed - per_column
         );

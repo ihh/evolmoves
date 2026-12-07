@@ -717,6 +717,90 @@ mod sample_midpoint_tests {
         vec![S, M, M, I, D, M, I, D, M, E]
     }
 
+    /// ★★ **THE CLOSED-FORM MIDPOINT DENSITY — the reference's one INDEPENDENT value, restored.**
+    ///
+    /// ⛔⛔ **The first port dropped it, and that left the midpoint family with NO external
+    /// reference at all** (2026-12-06 audit, H-3).  `mcmc.test.ts` pins
+    /// `expectedSampleMidpointLogProb` to 5 digits; the port replaced it with a sampler-vs-scorer
+    /// self-consistency identity on an authored path.  That identity is worth having — it is the DB
+    /// firewall — but it is a statement about two functions agreeing WITH EACH OTHER, so a pair of
+    /// consistently wrong densities satisfies it perfectly.  Nothing else in the family compared the
+    /// midpoint density against arithmetic computed outside it.
+    ///
+    /// ★ **The reference's construction, transcribed.**  For the input path `S M D M M E` the
+    /// midpoint attribution has exactly TWO competing triad paths (ignoring the low-probability
+    /// detours through the eliminated null state ID):
+    ///
+    /// ```text
+    ///   A:  SS → MM → Dm → MM → MM → EE
+    ///   B:  SS → MM → MD → MM → MM → EE
+    /// ```
+    ///
+    /// so the sampled path's posterior probability is `P(A)/(P(A)+P(B))`, i.e.
+    /// `−log(1 + T[MM][MD]·T[MD][MM] / (T[MM][Dm]·T[Dm][MM]))` on the ELIMINATED triad's transition
+    /// matrix.  That expression shares no code with `sample_midpoint_core`'s forward DP + traceback.
+    ///
+    /// ⚠ `S M D M M E` is the reference's path and it is load-bearing here: the sibling cell's
+    /// authored `S M M I D M I D M E` admits many attributions, so no two-term closed form exists
+    /// for it.  This is the case where porting the FIXTURE was the whole point.
+    #[test]
+    fn the_midpoint_density_matches_the_two_path_closed_form() {
+        // ⛔ THE REFERENCE'S OWN `mockTKF92Params()` rates — λ 0.01, μ = 1.1λ, r 0.5 — and its
+        //   0.99 / 0.01 split of a unit branch.  ⚠ These are LOAD-BEARING, not decoration: the
+        //   closed form deliberately IGNORES the low-probability detours through the eliminated
+        //   null state ID, so it is exact only when those detours are negligible.  ✔ MEASURED with
+        //   the port's own rates (λ 0.2, μ 0.22, r 0.4) the residual is **1.4e-3**, 280× the
+        //   reference's 5-digit bar; at the reference's rates it is ~1e-9.  The fixture IS the
+        //   test's validity here — the second time this audit has found that.
+        let (lambda, mu, r) = (0.01f64, 0.011f64, 0.5f64);
+        let (t_lm, t_mn) = (0.99f64, 0.01f64);
+        let t_ln = t_lm + t_mn;
+        let phi = vec![S, M, D, M, M, E];
+
+        // The closed form, on the ELIMINATED triad matrix — exactly the reference's expression.
+        let tr = crate::kernels::tkf92::tkf92_triad_log_transition(lambda, mu, r, t_lm, t_mn, 1.0);
+        let e = triad_elim(tr);
+        let p = |i: usize, j: usize| e[i][j].exp();
+        const MM: usize = 2;
+        const MD: usize = 4;
+        const DM: usize = 9; // `Dm`
+        let ratio = p(MM, MD) * p(MD, MM) / (p(MM, DM) * p(DM, MM));
+        let want = -(1.0 + ratio).ln();
+        assert!(want.is_finite(), "the closed form is not finite — the elimination produced no mass");
+
+        // ⛔ NON-VACUITY: if the two competing paths had wildly different weight the closed form
+        //    would collapse to 0 or −∞ and agreement would say nothing.  The reference's 0.99/0.01
+        //    split is chosen so both are live.
+        assert!(
+            ratio > 1e-3 && ratio < 1e3,
+            "the two triad paths are {ratio:.3e} apart — one dominates, so the closed form carries \
+             no information about the sampler's choice between them"
+        );
+
+        // The sampler must report that density.  Draw until it produces the attribution the closed
+        // form describes (the `Dm` branch, i.e. the D attributed to the l→m leg).
+        let mut rng = MersenneTwister::new(20261206);
+        let mut matched = 0usize;
+        let mut worst = 0.0f64;
+        for _ in 0..4000 {
+            let (phi_lm, phi_mn, _seq_m, got) =
+                sample_midpoint_core(lambda, mu, r, t_ln, t_lm, &phi, None, 1.0, &mut || rng.random());
+            // Path A: the D sits on the (l,m) leg, so phi_lm carries it and phi_mn is all-match.
+            if phi_lm.contains(&D) && !phi_mn.contains(&D) {
+                matched += 1;
+                worst = worst.max((got - want).abs());
+            }
+        }
+        assert!(matched > 100, "only {matched} draws took the Dm attribution — the cell is vacuous");
+        assert!(
+            // The reference asserts 5 digits (`toBeCloseTo(.,5)` ⇒ |Δ| < 5e-6); this holds to ~1e-9
+            // at its rates, so the bound is its own and is met with four orders of margin.
+            worst < 5e-6,
+            "the sampler reports a midpoint density up to {worst:.3e} from the two-path closed form \
+             {want:.9} over {matched} draws"
+        );
+    }
+
     /// ★★ **THE INVERSE-DENSITY IDENTITY: `sample_midpoint_core` returns the density
     /// `log_sampled_midpoint_path_prob` evaluates on its own output.**
     ///

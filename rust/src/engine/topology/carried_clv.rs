@@ -1229,7 +1229,10 @@ mod carried_clv_parity_tests {
 
         // The TS suite's own thresholds.
         assert!(
-            n_finite > 10,
+            // ⛔ The REFERENCE floors this at `nFinite > 20`; the first port relaxed it to 10 with
+            //   no reason given (2026-12-06 audit, H-3).  Restored — a non-vacuity floor is the one
+            //   assertion in a parity sweep that decides whether the comparison happened at all.
+            n_finite > 20,
             "only {n_finite} finite comparisons across four seeds — the sweep is not reaching the scorer"
         );
         assert!(

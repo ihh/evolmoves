@@ -1071,7 +1071,14 @@ fn bdsir_sir_rk4_reductions() {
     for &cond in &[false, true] {
         let a = bdsir_log_density(r0, delta, s, 1000.0, 0.0, &ct, &internal, &serial, 0, 0.0, cond, Some(500));
         let b = bdsky_log_density(&ct, &lam, &mu, &psi, 0.0, &internal, &serial, 0, cond);
-        assert!((a - b).abs() < 5e-9, "I0=0 ⇒ const skyline cond={cond}: a={a} b={b}");
+        // ⛔ EXACT, not a tolerance — and the reference's own `toBeCloseTo(.,9)` (~5e-10) was
+        //   RE-BASELINED to 5e-9 by the first port with no reason given (2026-12-06 audit, H-3).
+        //   ✔ MEASURED: the residual is **0.000e0** in both conditioning modes, and it is exact BY
+        //   CONSTRUCTION: at I0 = 0 the SIR system has `dS/dt = -βSI/N` with `I ≡ 0`, so `S ≡ N`
+        //   bit-exactly, `S/N` is exactly 1.0, and λ(t) = R0·δ·S/N is bit-identical to the constant
+        //   R0·δ the comparison arm uses.  ⇒ asserting equality is STRONGER than the reference, and
+        //   a non-zero residual here is a real signal to diagnose, never a tolerance to widen.
+        assert_eq!(a.to_bits(), b.to_bits(), "I0=0 ⇒ const skyline cond={cond}: a={a} b={b}");
     }
     // C3 — independent from-scratch RK4 (integrate straight to origin−alpha, 40000 steps, no grid)
     //      vs sir_susceptible_vector (Some(4000)); per-interval |S−ref|/N < 1e-5.
