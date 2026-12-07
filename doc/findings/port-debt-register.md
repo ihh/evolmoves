@@ -506,8 +506,11 @@ bound between them.
   MH loop, the port runs the production chain so a defect in the arm-83/84 dispatch is visible.
   MEASURED 0.6282 vs 0.2664 against a uniform 0.3333, inverting to 0.2462/0.6398 under a swapped
   category mapping. ⚠ Part 1's looser CHOSEN tolerance is unaffected and remains owed under H-1.
-- ⬜ `_stat_growth_coalescent_db` runs **2 of the reference's 4 cases** (the reference crosses both
-  models with both tip regimes; the port runs exp on contemporaneous and logistic on dated only).
+- ✔ **FIXED** `_stat_growth_coalescent_db` — ran **2 of the reference's 4 cases**, under a comment
+  claiming the opposite (*"the pair of growth cells covers both tip regimes, which is what the
+  TypeScript suite does"*; the reference crosses both models with both regimes). Both cells now loop
+  over both regimes, with a non-vacuity assertion that the `dated` flag really moves the tip ages.
+  All four pass: exp 14.4 % / 12.9 % importance ESS, logistic 18.0 % / 21.4 %.
 - ⬜ **W12 `substmodels-cmixture-ops`** — the reference suite is about the three block-Gibbs
   OPERATORS (default weights 1/1/0, per-class simplex preservation, slot-object identity for unowned
   slots, the BlockyRateMatrix requirement throw). The Rust row asserts likelihood reductions and the

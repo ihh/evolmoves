@@ -4354,8 +4354,8 @@ mod epiinf_growth_db_tests {
             _ => unreachable!(),
         }
     }
-    /// CONTEMPORANEOUS tips — the growth coalescent's own cell runs both, and this is the half the
-    /// serial fixture cannot express.
+    /// CONTEMPORANEOUS tips — both growth cells now run both regimes (the reference's four-case
+    /// grid), and this is the half the serial fixture cannot express.
     fn age_contemp(n: u32) -> f64 {
         match n { 6 => 0.30, 7 => 0.45, 8 => 0.62, 9 => 0.95, 10 => 1.40, _ => 0.0 }
     }
@@ -4523,13 +4523,24 @@ mod epiinf_growth_db_tests {
         const NE_RATE: f64 = 1.0;
         const G_SD: f64 = 1.0;
 
-        let d = fixture(false);
+        // ⛔⛔ **BOTH TIP REGIMES, as the reference runs them.**  The first port ran exp on
+        //    CONTEMPORANEOUS tips only and logistic on DATED only, with a comment claiming the pair
+        //    "covers both tip regimes, which is what the TypeScript suite does".  ✔ It does not: the
+        //    reference loops BOTH models over BOTH regimes — four cases, not two — so half the grid
+        //    was missing and the comment asserted the opposite (2026-12-06 audit, H-2).
+        for dated in [false, true] {
+        let d = fixture(dated);
         let h = crate::engine::History::from_data(&d);
-        let nt: FxHashMap<Node, f64> = (0..11u32).map(|n| (n, age_contemp(n))).collect();
+        let nt: FxHashMap<Node, f64> =
+            (0..11u32).map(|n| (n, if dated { age(n) } else { age_contemp(n) })).collect();
         let (n_leaves, internal, ivs) = coalescent_interval_list(&h.tree, &nt);
         assert_eq!(n_leaves, 6, "the growth fixture must have six leaves");
+        // ⛔ NON-VACUITY of the REGIME: the dated arm must really carry non-zero tip ages, or the
+        //    two iterations are the same case run twice.
+        let tip_span = (0..6u32).map(|n| nt[&n]).fold(0.0f64, f64::max);
+        assert_eq!(tip_span > 0.0, dated, "the `dated` flag does not change the tip ages");
 
-        let mut rr = MersenneTwister::new(20261205);
+        let mut rr = MersenneTwister::new(if dated { 20261205 } else { 20261215 });
         let r = importance_reference(
             400_000,
             || {
@@ -4547,20 +4558,27 @@ mod epiinf_growth_db_tests {
                "growth_ne_hyper_rate":{NE_RATE},"growth_rate_sd":{G_SD},
                "growth_slide_sigma":0.5,
                "w_growth_ne0_gibbs":1.0,"w_growth_rate_slide":1.0}}"#,
-            wire_head("growth_exp", false)
+            wire_head("growth_exp", dated)
         );
-        let out = run(base_cfg(7711, 240_000, 24, m2), false);
+        let out = run(base_cfg(if dated { 7712 } else { 7711 }, 240_000, 24, m2), dated);
         let draws: Vec<Vec<f64>> =
             out.sampled_tree_prior_params.iter().map(|p| vec![p[0], p[1]]).collect();
         assert!(!draws.is_empty(), "no tree-prior params traced — the growth-exp wire did not take");
         let accepted = out.trace.iter().filter(|r| r.accepted).count();
         let ne: Vec<f64> = draws.iter().map(|x| x[0]).collect();
-        assert_sample_is_live("growth-exp Ne0", &ne, accepted, 5_000);
-        assert_recovers_importance("growth-exp", &["Ne0", "g"], &draws, &r, 0.15, 0.25);
+        let tag = if dated { "growth-exp (dated)" } else { "growth-exp (contemporaneous)" };
+        assert_sample_is_live(tag, &ne, accepted, 5_000);
+        assert_recovers_importance(tag, &["Ne0", "g"], &draws, &r, 0.15, 0.25);
+        }
     }
 
-    /// The LOGISTIC growth coalescent, on the DATED fixture — so the pair of growth cells covers
-    /// both tip regimes, which is what the TypeScript suite does.
+    /// The LOGISTIC growth coalescent, over BOTH tip regimes.
+    ///
+    /// ⛔ This doc used to read *"on the DATED fixture — so the pair of growth cells covers both tip
+    /// regimes, which is what the TypeScript suite does"*.  ✔ MEASURED FALSE: the reference loops
+    /// BOTH models over BOTH regimes, which is four cases; running one regime each covers two and
+    /// leaves the exp-dated and logistic-contemporaneous corners untested.  A comment asserting
+    /// parity with the reference is exactly the kind of claim nobody re-measures.
     ///
     /// ⚠ `K − N0` may take EITHER sign (growth or decline toward the present), and the shipped
     /// density allows both; a reference that drew only `K > N0` would be testing half the support.
@@ -4571,11 +4589,17 @@ mod epiinf_growth_db_tests {
         const K_RATE: f64 = 1.0;
         const G_SD: f64 = 1.0;
 
-        let d = fixture(true);
+        // ⛔ BOTH TIP REGIMES — see the note on the exponential sibling: the reference loops both
+        //    models over both regimes, and the first port ran one each.
+        for dated in [false, true] {
+        let d = fixture(dated);
         let h = crate::engine::History::from_data(&d);
-        let nt: FxHashMap<Node, f64> = (0..11u32).map(|n| (n, age(n))).collect();
+        let nt: FxHashMap<Node, f64> =
+            (0..11u32).map(|n| (n, if dated { age(n) } else { age_contemp(n) })).collect();
         let (n_leaves, internal, ivs) = coalescent_interval_list(&h.tree, &nt);
         assert_eq!(n_leaves, 6, "the growth fixture must have six leaves");
+        let tip_span = (0..6u32).map(|n| nt[&n]).fold(0.0f64, f64::max);
+        assert_eq!(tip_span > 0.0, dated, "the `dated` flag does not change the tip ages");
 
         // ⛔⛔ **COMPARED ON THE INVERSE SIZES `1/N0`, `1/K` — and that is a correction forced by a
         //    MEASUREMENT, not a stylistic choice.**  On the natural scale the importance reference's
@@ -4587,7 +4611,7 @@ mod epiinf_growth_db_tests {
         //    `(0,∞)`, so the quantiles map exactly — this is a RE-EXPRESSION of the same marginal,
         //    not a weakened bound.  The TypeScript suite reaches the same place by a different road
         //    (binned TV plus a weighted MEDIAN, with mean/sd deliberately unused).
-        let mut rr = MersenneTwister::new(20261206);
+        let mut rr = MersenneTwister::new(if dated { 20261206 } else { 20261216 });
         let r = importance_reference(
             400_000,
             || {
@@ -4606,9 +4630,9 @@ mod epiinf_growth_db_tests {
                "growth_n0_hyper_rate":{N0_RATE},"growth_k_hyper_rate":{K_RATE},
                "growth_rate_sd":{G_SD},"growth_slide_sigma":0.5,
                "w_growth_n0_slide":1.0,"w_growth_k_slide":1.0,"w_growth_rate_slide":1.0}}"#,
-            wire_head("growth_logistic", true)
+            wire_head("growth_logistic", dated)
         );
-        let out = run(base_cfg(7719, 300_000, 30, m2), true);
+        let out = run(base_cfg(if dated { 7719 } else { 7720 }, 300_000, 30, m2), dated);
         let draws: Vec<Vec<f64>> = out
             .sampled_tree_prior_params
             .iter()
@@ -4617,8 +4641,10 @@ mod epiinf_growth_db_tests {
         assert!(!draws.is_empty(), "no tree-prior params traced — the growth-logistic wire did not take");
         let accepted = out.trace.iter().filter(|r| r.accepted).count();
         let n0: Vec<f64> = draws.iter().map(|x| x[0]).collect();
-        assert_sample_is_live("growth-logistic 1/N0", &n0, accepted, 5_000);
-        assert_recovers_importance("growth-logistic", &["1/N0", "1/K", "g"], &draws, &r, 0.18, 0.30);
+        let tag = if dated { "growth-logistic (dated)" } else { "growth-logistic (contemporaneous)" };
+        assert_sample_is_live(&format!("{tag} 1/N0"), &n0, accepted, 5_000);
+        assert_recovers_importance(tag, &["1/N0", "1/K", "g"], &draws, &r, 0.18, 0.30);
+        }
     }
 }
 
