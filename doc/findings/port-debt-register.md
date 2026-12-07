@@ -412,3 +412,38 @@ fixture, following the TypeScript suite's own framing, and could never run.  In-
 fixture HANGS rather than panicking — a single iteration did not complete in ~20 minutes — which is
 a second, separate manifestation that is NOT diagnosed here.  ⇒ a 3+-taxon port of that suite needs
 a 3-D reference rather than the 2-D helper, so the row stays unported with this note attached.
+
+### E-9 — a ~5e-13 cross-tier residual in the TRACE `logL` readout (2026-12-06, W5-39)
+
+**MEASURED by dumping both tiers' thinned `logL` traces for the same chain**, element by element —
+the `_stat_m1_fixture_validation` fixture, config and seeds transcribed exactly (4 taxa × 12 gapped
+DNA columns, `λ/μ/r = 0.0098/0.01/0.5`, `moveWeights {alignSubtree 4, pruneGraftAlign 1,
+pruneGraft 1, treeScale 2, branchSlide 2}`, `thinning 4`, 100 records/chain):
+
+| chain | max abs Δ over 100 records | first record differing by > 1e-9 |
+|---|---|---|
+| converged × seeds 1 / 2 / 3 | 4.97e-13 / 4.97e-13 / 4.90e-13 | none |
+| frozen 0.05× / 0.2× / 8× | 3.84e-13 / 4.26e-13 / 5.12e-13 | none |
+| transient ×10, seed 22 | 1.25e+01 | **record 5** (agrees to 4.7e-13 for records 0-4) |
+
+★ **Six of seven chains are the SAME chain** — 400 iterations, every mover in the set, no
+divergence at any record — so the trajectory is reproduced and the residual is in the reported
+`logL`, not in the sampler. The `engine-logsub-parity` backstop pins `logHR` for exactly these
+movers at `0.00e+0`, so whatever this is, it is downstream of the accept arithmetic the backstop
+covers.
+
+⚠ **The seventh separates by an accept flip**, after five records of 4.7e-13 agreement — the
+amplification this repo's own canary rule describes ([[machine-precision-residual-is-a-canary]]).
+
+⛔ **The obvious cause was REFUTED, by measurement rather than argument.** The ×10 start is the
+regime of the known TS length-cap defect ([[ts-length-cap-carried-likelihood-defect]]), but the cap
+does not bind: a Rust run with `max_internal_seq_len_ratio = 1e9` is **bitwise identical** to one at
+`2.0` on all seven chains. So this is not that defect, and it is not diagnosed.
+
+**Why it is not fixed here.** W5-39's subject is the trace DIAGNOSTICS, and its gate passes the
+reference's own thresholds unchanged. Localising a few-ULP difference between `trace.logLikelihood`
+(TS) and `log_likelihood_thinned` (Rust) means bisecting the readout's assembly order against the
+reference's, which is its own increment — and the right instrument already exists in the repo (a
+per-iteration `--trace --thinning 1` cross-tier compare), so this row is a work item, not a mystery.
+⇒ it should be closed BEFORE the TypeScript is attic'd (D-M), because the comparison needs both
+tiers present.

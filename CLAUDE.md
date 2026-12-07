@@ -1110,16 +1110,37 @@ quadrature, importance sampling, or a closed form), the PRODUCTION arm driven th
   classical one is blind to, while the classical one reacts to BETWEEN-chain separation a single
   chain's batch means cannot express.  A gate checking one would be satisfied by the other's blind
   spot.
-- **✔ The contrast is decisive:** converged `rHatVK 1.031 / R̂ 1.043 / essLugsail 46.0` against
-  pinned-divergent `1.650 / 5.481 / 1.7`, on a measured 71.6-nat logL spread.  The transient half
-  reads Geweke `|z| 11.06 → 1.13` after an auto burn-in of 300 of 1200.
-- **⛔⛔ THE SCALES WERE RE-TUNED AND THE THRESHOLD WAS NOT — the distinction matters.**  At the
-  reference's `0.05/0.2/8×` a Rust chain reads `rHatVK = 1.405` against the suite's `> 1.5`.  The
-  tempting move is to lower 1.5, and the row's own `blockers` warns against exactly that.  ✔ The
-  discrimination was ALREADY decisive there (`1.031 → 1.405`, `R̂ 1.043 → 4.141`, ESS `46.0 → 3.1`),
-  so what was wrong was the FIXTURE's separation: at `0.02/0.2/20×` the same statistic reads 1.650
-  and the reference's bar stands untouched.  ⇒ **widen the contrast before touching the number —
-  and say which you did.**
+- **⛔⛔ RETRACTED AND CORRECTED (2026-12-06, after Ian asked *"shouldn't rust and typescript be
+  bit identical?"* — they are, and that question found a real defect in THIS increment).**  The
+  first version of this cell did **not port the reference's fixture at all**: it invented one, with
+  movers the suite never uses (`alignBranch` + a K=4 `reattachMtm`), different indel rates, a
+  different `thinning` and a different `scale_bound`.  On that fixture the reference's `0.05/0.2/8×`
+  scales read `rHatVK = 1.405` against its `> 1.5`, and I widened the scales to `0.02/0.2/20×` and
+  reported it as *"the scales were RE-TUNED and the THRESHOLD was not"*.  ⇒ **that framing was
+  wrong twice over**: the 1.405 was never a Rust-vs-TypeScript measurement, and an inherited bound
+  carries no authority on a fixture its author never ran — so "widen the fixture until the
+  inherited bar passes" is the same move as lowering the bar, wearing a better name.
+- **★★ PORTED FAITHFULLY, THE REFERENCE'S OWN THRESHOLDS PASS UNCHANGED, with NO tuning:**
+  converged `rHatVK 1.077 / R̂ 1.063 / essLugsail 17.7` vs separated `1.785 / 4.387 / 1.4` on a
+  9.48-nat spread (the suite reports ~11); transient `|z| 33.50 → 1.11` after a 40-of-100 burn-in.
+  ⚠ The suite's `(×10, seed 22)` transient pair is HAND-PICKED and its header records re-tuning it
+  once — it was the one input that could legitimately have needed re-picking, and did not.
+- **★★ AND THE PORT DOUBLES AS A COMPOSED-CHAIN BIT-IDENTITY PROBE — the answer to the question.**
+  Every mover here is inside the bit-identical surface, so the tiers should run the SAME chain.
+  ✔ MEASURED by dumping both tiers' 100 thinned `logL` records per chain: **6 of 7 chains agree to
+  `≤ 5.1e-13` at EVERY record**.  ⚠ The 7th (the ×10 start) agrees to `4.7e-13` for five records
+  then separates by 4.47 nats at record 5 — an accept flip.  ⛔ The obvious culprit was REFUTED by
+  measurement: the internal-length cap does not bind (`max_internal_seq_len_ratio = 1e9` is BITWISE
+  identical to `2.0` on all seven), so this is NOT the known TS length-cap defect.  Recorded as
+  debt row **E-9** and owed BEFORE the TS is attic'd, since the comparison needs both tiers.
+- **★ THREE transcription traps, each silently producing a DIFFERENT chain, each found only by the
+  element-wise dump — a grep or a reading would have missed all three:** node ids follow the Newick
+  TOKEN STREAM (`((a,b)e,(c,d)f)g` is `a=0 b=1 e=2 c=3 d=4 f=5 g=6`, not letter order, and ids drive
+  the canonical enumeration every rng-indexed branch pick reads); `runMCMC`'s CONFIG default for
+  `reattachAttach` is **`'uniform'`**, not the CLI's `'likelihood'`; and `realignOnlyWhenNecessary`
+  is default-ON at the TS `moveDescriptors` boundary while `NativeRunConfig`'s derive-Default is
+  `false` (its `serde` default fires only on a DESERIALISE).  ⇒ **when porting a statistical cell,
+  compare the TRACES element-wise before trusting any statistic computed from them.**
 - **⚠ `logL` is NON-MONOTONE in divergence**, so scales clustered near 1-5× would put the chains at
   the SAME likelihood and a CORRECT diagnostic would report convergence — hence a measured
   non-vacuity floor on the logL spread, not just on the statistics.

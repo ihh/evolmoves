@@ -801,10 +801,45 @@ pub(crate) fn effective_sample_size(samples: &[f64]) -> f64 {
 /// SAME `logL` and a correct diagnostic would report convergence.  0.05× / 0.2× / 8× straddles the
 /// optimum on both sides.
 ///
-/// ⚠ **The transient fixture had to be RE-TUNED for Rust, exactly as the row warns.**  A Rust
-/// chain is a different trace, so the reference's hand-picked `(scale, seed)` carries no authority
-/// here; what is ported is the PROPERTY (a detectable, settling transient), with the numbers
-/// re-measured.  ⛔ The thresholds were NOT relaxed to make it pass.
+/// ⛔⛔ **THE FIRST VERSION OF THIS CELL INVENTED ITS OWN FIXTURE, AND THAT WAS THE DEFECT.**  It
+/// ran movers the reference never uses (`alignBranch` + a K=4 `reattachMtm`), different indel
+/// rates, a different `thinning` and a different `scale_bound`.  On THAT fixture the reference's
+/// `0.05 / 0.2 / 8×` scales gave `rHatVK = 1.304` against its `> 1.5`, so I widened the scales to
+/// `0.02 / 0.2 / 20×` and reported it as *"the fixture was re-tuned, the threshold was not"*.
+/// ⇒ **the honest name for that is tuning the fixture until an inherited threshold passes**, and
+/// an inherited threshold was never entitled to transfer to a fixture its author never ran
+/// ([[inherited-tolerance-cannot-fail]], applied in the direction I had missed).
+///
+/// ★★ **PORTED FAITHFULLY, THE REFERENCE'S OWN THRESHOLDS PASS UNCHANGED** — ✔ MEASURED:
+/// converged `rHatVK 1.077` (bound `< 1.3`), separated `rHatVK 1.785` (bound `> 1.5`), classical
+/// R̂ `1.063 → 4.387`, lugsail ESS `17.7 → 1.4`, mean-`logL` spread `9.48` nats against the
+/// reference's reported ~11; transient `|z| 33.50 → 1.11` after a 40-of-100 burn-in.  **No
+/// tuning of any kind was needed.**
+///
+/// ★★ **AND THE PORT IS A COMPOSED-CHAIN BIT-IDENTITY PROBE, which is why it was worth doing.**
+/// Every mover here (`alignSubtree`, `pruneGraftAlign`, `pruneGraft`, `treeScale`, `branchSlide`)
+/// is inside the engine's bit-identical surface, so the two tiers should run the SAME chain.
+/// ✔ MEASURED, dumping both tiers' 100 thinned `logL` records per chain: **6 of the 7 chains agree
+/// to `≤ 5.1e-13` at EVERY record** — i.e. the same trajectory, with a few-ULP residual in the
+/// trace readout.  ⚠ The 7th (the ×10 over-diverged transient start) agrees to `4.7e-13` for five
+/// records and then separates by 4.47 nats at record 5, an accept flip.
+/// ⛔ **The obvious culprit was REFUTED by measurement, not reasoned away:** the internal-sequence
+/// length cap does not bind — a Rust run with `max_internal_seq_len_ratio = 1e9` is BITWISE
+/// identical to one at `2.0` on all seven chains — so this is not
+/// [[ts-length-cap-carried-likelihood-defect]].  The residual is recorded as a port-debt row
+/// rather than chased here; it is a `logL` READOUT difference, and the `engine-logsub-parity`
+/// backstop pins `logHR` for these same movers at exactly `0.00e+0`.
+///
+/// ⚠ Three transcription traps, each of which silently produced a DIFFERENT chain and each found
+/// only by the element-wise dump:
+///   1. **Node ids follow the Newick token stream**, so `((a,b)e,(c,d)f)g` is
+///      `a=0 b=1 e=2 c=3 d=4 f=5 g=6` — not letter order.  Ids drive the canonical enumeration
+///      every rng-indexed branch pick reads.
+///   2. **`runMCMC`'s config default for `reattachAttach` is `'uniform'`**, not the CLI's
+///      `'likelihood'`; `β ≤ 0` is how the engine spells uniform.
+///   3. **`realignOnlyWhenNecessary` is default-ON at the TS `moveDescriptors` boundary** while
+///      `NativeRunConfig`'s derive-Default is `false` (its `serde` default fires only on a
+///      DESERIALISE), so it must be set explicitly.
 #[cfg(test)]
 mod estimator_contrast_tests {
     use super::*;
@@ -812,49 +847,96 @@ mod estimator_contrast_tests {
 
     const A: usize = 4;
 
-    /// 4 taxa × 12 DNA columns.
+    /// ★★ **The REFERENCE SUITE'S OWN fixture and config, TRANSCRIBED** — `_stat_m1_fixture_
+    /// validation`'s `makeH0()` / `dnaParamsK098()` / `baseConfig()`:
+    /// `((a:0.1,b:0.1)e:0.1,(c:0.1,d:0.1)f:0.1)g` over 12 gapped DNA columns
+    ///
+    /// ```text
+    ///   a ACGTACG-TACG      c A-GTACGT-ACG
+    ///   b ACGTAC-TTACG      d ACGT-CGTTACG      e/f/g ************
+    /// ```
+    ///
+    /// ⛔⛔ **My FIRST version of this cell INVENTED a fixture, and that was a real methodological
+    /// error — recorded here rather than quietly corrected.**  It ran different movers
+    /// (`alignBranch` + a K=4 `reattachMtm`, neither of which the reference uses), different indel
+    /// rates, a different `thinning` and a different `scale_bound`; then, when the reference's
+    /// `0.05 / 0.2 / 8×` scales did not clear the reference's `> 1.5` threshold on THAT fixture, I
+    /// widened the scales to `0.02 / 0.2 / 20×` and reported it as *"the fixture was re-tuned, the
+    /// threshold was not"*.  ⇒ **The honest description of that is fixture-tuning-to-pass**, and
+    /// the inherited number was never entitled to transfer to a fixture the reference never ran.
+    ///
+    /// ★ The port removes the question.  Every mover this suite uses — `alignSubtree`,
+    /// `pruneGraftAlign`, `pruneGraft`, `treeScale`, `branchSlide` — lies inside the engine's
+    /// BIT-IDENTICAL surface (`engine-logsub-parity` §I1 runs exactly this family at `0.00e+0`
+    /// with zero selection/accept mismatches), so with the reference's fixture, config and SEEDS
+    /// the Rust chain is the same chain, and its hand-picked thresholds apply as written.
+    /// ⇒ this cell is therefore also a composed-chain bit-identity probe, not only a
+    /// diagnostic-contrast one.
     fn data(scale: f64) -> HistoryData {
-        let rows: [[u32; 12]; 4] = [
-            [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3],
-            [0, 1, 2, 0, 0, 1, 2, 3, 1, 1, 2, 3],
-            [0, 3, 2, 3, 0, 1, 0, 3, 0, 2, 2, 3],
-            [1, 1, 2, 3, 0, 1, 2, 0, 0, 1, 3, 3],
+        // ⛔ NODE IDS follow `parse_newick`'s FIRST-APPEARANCE order — a leaf at its name token, an
+        //    internal at its CLOSING paren — so `((a,b)e,(c,d)f)g` numbers
+        //    **a=0, b=1, e=2, c=3, d=4, f=5, g=6**, NOT a,b,c,d,e,f,g in letter order.  My first
+        //    transcription assumed the letter order and the chains diverged from the first thinned
+        //    record, because node ids drive the CANONICAL enumeration every rng-indexed branch pick
+        //    reads ([[canonical-enumeration-ledger-reproducibility]]).
+        let seqs: [(u32, Vec<u32>); 4] = [
+            (0, vec![0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2]), // a
+            (1, vec![0, 1, 2, 3, 0, 1, 3, 3, 0, 1, 2]), // b
+            (3, vec![0, 2, 3, 0, 1, 2, 3, 0, 1, 2]),    // c
+            (4, vec![0, 1, 2, 3, 1, 2, 3, 3, 0, 1, 2]), // d
         ];
-        let m: Vec<[usize; 2]> = (0..12).map(|i| [i, i]).collect();
-        let bl = [(0u32, 4u32, 0.20), (1, 4, 0.25), (2, 5, 0.18), (3, 5, 0.30), (4, 6, 0.15), (5, 6, 0.22)];
+        let leaf_pairs: [Vec<[usize; 2]>; 4] = [
+            vec![[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 8], [8, 9], [9, 10], [10, 11]],
+            vec![[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 7], [7, 8], [8, 9], [9, 10], [10, 11]],
+            vec![[0, 0], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 9], [8, 10], [9, 11]],
+            vec![[0, 0], [1, 1], [2, 2], [3, 3], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [10, 11]],
+        ];
+        let ident: Vec<[usize; 2]> = (0..12).map(|i| [i, i]).collect();
+        // (leaf, parent): a,b → e(2);  c,d → f(5).
+        let kids: [(u32, u32); 4] = [(0, 2), (1, 2), (3, 5), (4, 5)];
         HistoryData {
-            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
-            branch_length: bl.iter().map(|(a, b, l)| (*a, *b, l * scale)).collect(),
-            seq_len: (0..7).map(|k| (k, 12)).collect(),
-            seqs: (0..4).map(|i| (i as u32, rows[i as usize].to_vec())).collect(),
-            pairwise: vec![
-                PairwiseData { lo: 0, hi: 4, pairs: m.clone() },
-                PairwiseData { lo: 1, hi: 4, pairs: m.clone() },
-                PairwiseData { lo: 2, hi: 5, pairs: m.clone() },
-                PairwiseData { lo: 3, hi: 5, pairs: m.clone() },
-                PairwiseData { lo: 4, hi: 6, pairs: m.clone() },
-                PairwiseData { lo: 5, hi: 6, pairs: m },
-            ],
+            edges: vec![[0, 2], [1, 2], [3, 5], [4, 5], [2, 6], [5, 6]],
+            // Every branch is 0.1 in the reference; `scale` is the divergence lever this cell adds.
+            branch_length: [(0u32, 2u32), (1, 2), (3, 5), (4, 5), (2, 6), (5, 6)]
+                .iter()
+                .map(|(a, b)| (*a, *b, 0.1 * scale))
+                .collect(),
+            seq_len: seqs
+                .iter()
+                .map(|(n, s)| (*n, s.len()))
+                .chain([(2u32, 12), (5, 12), (6, 12)])
+                .collect(),
+            seqs: seqs.to_vec(),
+            pairwise: (0..4)
+                .map(|i| PairwiseData { lo: kids[i].0, hi: kids[i].1, pairs: leaf_pairs[i].clone() })
+                .chain([
+                    PairwiseData { lo: 2, hi: 6, pairs: ident.clone() },
+                    PairwiseData { lo: 5, hi: 6, pairs: ident },
+                ])
+                .collect(),
         }
     }
 
-    /// One chain's `logL` trace.  `free_bl = false` FREEZES the branch lengths, which is what pins
-    /// a chain at its starting scale.
+    /// One chain's thinned `logL` trace under the reference's `baseConfig`.
+    ///
+    /// `free_bl = false` is the reference's FROZEN arm — `alignSubtree` only, every
+    /// branch-length-moving weight zeroed, which is what pins a chain at its starting scale.
     fn chain(scale: f64, seed: u32, n: usize, free_bl: bool) -> (Vec<f64>, Vec<HistSig>) {
+        // `dnaParamsK098`: a flat 0.1 off-diagonal with the negative diagonal, uniform π.
         let mut q = vec![0.0f64; A * A];
         for i in 0..A {
             for j in 0..A {
-                q[i * A + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+                q[i * A + j] = if i == j { -0.3 } else { 0.1 };
             }
         }
         let mut c = NativeRunConfig { ..Default::default() };
-        c.lambda = 0.05;
-        c.mu = 0.06;
-        c.r = 0.4;
+        c.lambda = 0.0098;
+        c.mu = 0.01;
+        c.r = 0.5;
         c.seed = seed;
         c.n = n;
-        c.thinning = 1;
-        c.scale_bound = 0.2;
+        c.thinning = 4;
+        c.scale_bound = 0.1;
         c.max_internal_seq_len_ratio = 2.0;
         c.band_width = f64::INFINITY;
         c.max_seq_length = f64::INFINITY;
@@ -865,13 +947,22 @@ mod estimator_contrast_tests {
         c.temperature_sub = 1.0;
         c.temperature_indel = 1.0;
         c.subtree_expansion_prob = 0.5;
-        c.reattach_attach_beta = 0.1;
-        c.w_align_branch = 1.0;
-        c.w_reattach_mtm = 1.0;
-        c.pendant_tries = 4;
+        // ⛔ `runMCMC`'s CONFIG default for `reattachAttach` is **'uniform'**, NOT the CLI's
+        //    'likelihood' — `mcmc-runner.ts` only builds a likelihood policy when the caller
+        //    says `reattachAttach: 'likelihood'`.  `β ≤ 0` is how the engine spells uniform.
+        c.reattach_attach_beta = 0.0;
+        // `realignOnlyWhenNecessary` is default-ON at the TS `moveDescriptors` boundary, while
+        // `NativeRunConfig`'s derive-Default is `false` (the serde default only fires on a
+        // DESERIALISE), so it has to be set here or SPRA takes a different branch.
+        c.realign_only_when_necessary = true;
+        // `moveWeights: { alignSubtree: 4, pruneGraftAlign: 1, pruneGraft: 1,
+        //                 treeScale: 2, branchSlide: 2 }` — the reference's, verbatim.
+        c.w_align_subtree = 4.0;
         if free_bl {
-            c.w_branch_slide = 1.0;
-            c.w_tree_scale = 1.0;
+            c.w_prune_graft_align = 1.0;
+            c.w_prune_graft = 1.0;
+            c.w_tree_scale = 2.0;
+            c.w_branch_slide = 2.0;
         }
         c.record_trace = true;
         let out = run_mcmc_native(&data(scale), &q, &vec![0.25; A], c);
@@ -893,22 +984,23 @@ mod estimator_contrast_tests {
         crate::engine::history_signature(&crate::engine::History::from_data(&d))
     }
 
+    /// `numIterations: 400`; with `thinning: 4` that is the reference's 100 thinned records.
     const N: usize = 400;
 
-    /// ⚠ NOT `#[ignore]`d — ✔ both cells together run in **1.54 s**, below the tier census's 3 s
-    /// fast-lane budget, so they run per-PR.  These are 400-sample chains on a 12-column fixture;
-    /// the expensive thing in this estate is a long chain, not a diagnostic.
+    /// ⚠ NOT `#[ignore]`d — ✔ both cells together run in **0.51 s**, below the tier census's 3 s
+    /// fast-lane budget, so they run per-PR.  These are 400-iteration chains on a 12-column
+    /// fixture; the expensive thing in this estate is a long chain, not a diagnostic.
     #[test]
     fn the_diagnostics_separate_converged_chains_from_pinned_divergent_ones() {
         // ── CONVERGED: three chains from ONE start, every mover live. ──
-        let cvg: Vec<Vec<f64>> = [11u32, 22, 33].iter().map(|&s| chain(1.0, s, N, true).0).collect();
+        let cvg: Vec<Vec<f64>> = [1u32, 2, 3].iter().map(|&s| chain(1.0, s, N, true).0).collect();
         let cvg_refs: Vec<&[f64]> = cvg.iter().map(|v| v.as_slice()).collect();
         let r_vk_cvg = vats_knudson_r_hat(&cvg_refs, None);
         let r_cl_cvg = r_hat(&cvg_refs);
         let ess_cvg = lugsail_ess(&cvg_refs, None);
 
         // ── SEPARATED: branch lengths FROZEN at three widely different scales. ──
-        let sep: Vec<Vec<f64>> = [(0.02f64, 44u32), (0.2, 55), (20.0, 66)]
+        let sep: Vec<Vec<f64>> = [(0.05f64, 11u32), (0.2, 12), (8.0, 13)]
             .iter()
             .map(|&(sc, s)| chain(sc, s, N, false).0)
             .collect();
@@ -936,6 +1028,10 @@ mod estimator_contrast_tests {
              them, so 'the diagnostics notice' is not a question this fixture asks"
         );
 
+        // ⛔ EVERY bound below is the REFERENCE SUITE'S, verbatim and unmoved.  That is only
+        //    legitimate because the fixture, the config and the SEEDS are the reference's too —
+        //    an inherited bound on an invented fixture is not an inherited bound, it is a new one
+        //    chosen to pass ([[inherited-tolerance-cannot-fail]]).
         assert!(r_vk_cvg < 1.3, "converged chains report rHatVK {r_vk_cvg:.3}");
         assert!(r_vk_sep > 1.5, "separated chains report rHatVK {r_vk_sep:.3}");
         assert!(
@@ -950,8 +1046,11 @@ mod estimator_contrast_tests {
 
     #[test]
     fn a_relaxing_chain_shows_a_geweke_transient_that_auto_burn_in_removes() {
-        // Start FAR from the optimum with branch-length moves ON, so the chain relaxes.
-        let (trace, sigs) = chain(10.0, 20_271_201, 1_200, true);
+        // The reference's own `(scale, seed) = (×10, 22)` with branch-length moves ON, so the
+        // chain relaxes.  ⚠ The reference's header records that this pair is HAND-PICKED and was
+        // re-tuned once when its RNG order shifted — so it is the one input here that could
+        // legitimately have needed re-picking.  ✔ It did NOT: `|z| 33.50` against its `> 2`.
+        let (trace, sigs) = chain(10.0, 22, N, true);
         let (z0, _) = geweke(&trace);
         let cut = auto_burn_in(&trace);
         let (z1, _) = geweke(&trace[cut..]);
