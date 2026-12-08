@@ -63,18 +63,71 @@ of power (52 replicates instead of 190), not a resolution.
   the reference's own `K = 4` over 21 ranks gives bin sizes 5 / 5 / 5 / 6, so its χ² is compared
   against a null that is not uniform over its own bins.
 
-## What has NOT been excluded — the two live hypotheses
+## ★★ UPDATE, same day: hypothesis 1 is EXCLUDED by direct measurement
 
-1. **The simulator and the target are not the same measure.** If `simulate_history`'s induced law on
-   (lengths, pairwise alignments) differs from `exp(engine_log_indel)` — for instance in the root
-   length law, or in how the per-node `−(deg−1)·rootLengthLogProb` correction corresponds to a
-   top-down draw — then `H⁰` is not a draw from the chain's posterior and the rank is biased with no
-   kernel defect at all. ★ Note that W5-45 validated the TARGET's assembly against Machine Boss
-   (`rust/src/engine/indel.rs::boss_log_z_tests`), so if the two disagree it is the SIMULATOR that is
-   wrong — which would matter well beyond this cell, since every generated fixture inherits it.
-2. **A genuine calibration defect in `align_subtree_move`.** Flux balance and the W5-33 occupancy
-   cell both pass, but neither compares the chain against the GENERATIVE model; SBC is the only
-   instrument here that does.
+The decisive experiment named below was run. **The simulator and the target are the SAME measure, in
+both halves**, so `H⁰` really is a draw from the chain's posterior and the SBC premise holds.
+
+The test needs no normaliser and no truncation: draw N histories with `simulate_history`, key them
+canonically, and compare the FREQUENCY RATIOS of the most-visited states to their DENSITY RATIOS.
+
+```text
+  N = 4 000 000 draws, ((A:0.25,B:0.55)P:0.12,C:0.80)R, λ 0.08 / μ 0.11 / r 0.37, binary alphabet
+
+  (a) key = (lengths, pairwise alignments);  density = engine_log_indel
+      576 549 distinct states; over the top 12, |log(freq ratio / density ratio)| ≤ 0.0068
+
+  (b) key = (lengths, pairwise alignments, LEAF RESIDUES);  density = engine_log_indel + engine_log_sub
+      1 559 835 distinct states; over the top 12, |log(freq ratio / density ratio)| ≤ 0.0088
+```
+
+Both are within Monte-Carlo error at these counts. ⇒ `simulate_history` draws exactly from
+`exp(engine_log_indel + engine_log_sub)`.
+
+**And the scalar is the chain's own target, bitwise.** Recomputing `engine_log_indel + engine_log_sub`
+from each recorded `HistoryRecord` and comparing to the chain's `log_likelihood_untempered_thinned`
+gives `diff = 0.000e0` on every sample. So the ranking is done under the measure the chain samples.
+
+## ★ UPDATE: the spike shrinks with chain length, but only slowly
+
+Re-run at MATCHED replicate count (190), 20× the chain and 20× the thinning:
+
+```text
+  n=1500  burn=500   thin=50     190 reps  [59,22,27,25,19,23,15]  exp 27.1  χ² 43.36
+  n=30000 burn=10000 thin=1000   190 reps  [52,28,22,29,23,22,14]  exp 27.1  χ² 31.86
+```
+
+Bin 0 falls 59 → 52 against an expectation of 27.1. Twenty times the chain removes about a fifth of
+the excess. ⚠ That is the shape of SLOW MIXING rather than a fixed bias — but a rank-0 SPIKE is not
+the signature autocorrelation usually produces (that is a U), and the rate is slow enough that a
+residual bias cannot be ruled out from this alone.
+
+## ⚠ The tension that has to be resolved, and it cuts the other way
+
+`analysis::trace_diag::visit_ratio_tests::align_subtree_occupancy_matches_the_target_ratios` (W5-33)
+drives the SAME move and compares its stationary OCCUPANCY to `π` directly — 19 rows over 318
+distinct states, worst `|logErr|` 0.2285, **zero violations**. If the stationary law were wrong, that
+cell is the one built to see it, and it passes. ⇒ the weight of evidence now favours SLOW MIXING over
+a wrong stationary law, and the open question is why the departure from uniformity takes the form of
+a one-sided spike.
+
+## The next experiment, revised
+
+Do not use rank statistics. Take the W5-45 fixture, whose normalised posterior is ENUMERABLE
+(`rust/src/engine/indel.rs::boss_log_z_tests` already enumerates 445 916 histories and the target
+integrates to the Machine-Boss `log_z`), and compare the chain's EMPIRICAL occupancy to the exact
+normalised posterior — once started AT a high-probability state and once started at a low-probability
+one. Agreement from both starts, with the convergence rate visible, separates "wrong stationary law"
+from "slow mixing" without any reliance on independence of the draws.
+
+## The hypotheses as they now stand
+
+1. ~~The simulator and the target are not the same measure.~~ ✔ **EXCLUDED** — see the update above.
+2. **Slow mixing of `align_subtree_move` from a truth start**, making 20 thinned draws far from
+   independent and violating SBC's own premise. ★ Now the favoured reading, because W5-33's
+   occupancy cell passes. What is unexplained is the ONE-SIDED shape.
+3. **A residual calibration bias too small for W5-33's fixture to resolve** (its worst `|logErr|` is
+   0.2285 against a simultaneous bound, so a bias well under that would pass). Not excluded.
 
 ## The decisive next experiment
 

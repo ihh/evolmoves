@@ -521,16 +521,26 @@ as a known defect, and do not re-derive the measurements: they are in the findin
   random tie-break restores the exact uniform null for any amount of tying.  ⚠ And its `K = 4` over
   21 possible ranks gives bin sizes **5 / 5 / 5 / 6**, so its χ² is compared against a null that is
   not uniform over its own bins.
-- **⇒ TWO LIVE HYPOTHESES, neither excluded.**  (1) `simulate_history`'s induced law on (lengths,
-  alignments) may not be `exp(engine_log_indel)` — ★ and W5-45 validated the TARGET against Machine
-  Boss, so a disagreement would be the **SIMULATOR's**, which matters well beyond this cell since
-  every generated fixture inherits it.  (2) `align_subtree_move` may be genuinely miscalibrated —
-  flux balance and W5-33's occupancy cell both pass, but neither compares the chain against the
-  GENERATIVE model.
-- **THE DECISIVE NEXT EXPERIMENT, named in the finding:** compare the two measures directly with NO
-  chain — draw N histories with `simulate_history` on a fixture whose history space W5-45's
-  enumeration already covers, and compare the empirical frequencies to the normalised
-  `exp(engine_log_indel + engine_log_sub)`.  A mismatch settles hypothesis 1 immediately.
+- **★★ THE SIMULATOR HYPOTHESIS IS EXCLUDED, measured the same day.**  The decisive experiment needs
+  no normaliser and no truncation — compare the FREQUENCY RATIOS of the most-drawn states to their
+  DENSITY RATIOS.  ✔ Over 4 000 000 draws: keyed on (lengths, alignments) against `engine_log_indel`,
+  **576 549** distinct states, top 12 agree to **≤ 0.0068** in log; keyed additionally on LEAF
+  RESIDUES against `engine_log_indel + engine_log_sub`, **1 559 835** states, top 12 to **≤ 0.0088**.
+  ⇒ `simulate_history` draws EXACTLY from the chain's target, both halves.  ✔ And the harness's
+  scalar IS the chain's own target, bitwise: recomputed from each `HistoryRecord` it matches
+  `log_likelihood_untempered_thinned` at `diff = 0.000e0`.
+- **⇒ THREE HYPOTHESES NOW, and the weight has shifted.**  (1) ~~the simulator~~ — EXCLUDED.
+  (2) **SLOW MIXING** from a truth start, violating SBC's independence premise — now the favoured
+  reading, because **W5-33's occupancy cell drives the SAME move against `π` and PASSES** (19 rows,
+  318 states, worst `|logErr|` 0.2285, zero violations).  ⚠ What it does not explain is the ONE-SIDED
+  shape: autocorrelation usually gives a U, not a rank-0 spike.  (3) a residual bias too small for
+  W5-33's fixture to resolve — not excluded.
+- **THE NEXT EXPERIMENT, REVISED — and it abandons rank statistics.**  Take the W5-45 fixture, whose
+  normalised posterior is ENUMERABLE (`boss_log_z_tests` already enumerates 445 916 histories and the
+  target integrates to the Machine-Boss `log_z`), and compare the chain's EMPIRICAL occupancy to the
+  exact normalised posterior — started once at a HIGH-probability state and once at a LOW one.
+  Agreement from both starts, with the convergence rate visible, separates "wrong stationary law"
+  from "slow mixing" with no reliance on the draws being independent.
 - ⚠ **This blocks the other three SBC rows too** (`_stat_bd_sbc`, `_stat_masco_sbc`,
   `_stat_fbd_sa_sbc`), which would share the harness.  `portableToday` 72 → 71, `portableAndOwed`
   7 → 6.
