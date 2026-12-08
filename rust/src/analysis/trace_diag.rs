@@ -699,6 +699,340 @@ mod visit_ratio_tests {
     /// `HistoryRecord` → `HistoryData`.  ⚠ They are the same content in two shapes — the record
     /// carries `pairwise` as a tuple, `HistoryData` as a named struct — so the conversion is
     /// written out rather than assumed.
+    /// ★★ **W5-40 — `_stat_alignsubtree_bias_quick_chain`: does AlignSubtree ESCAPE a low-density
+    /// basin and apportion mass correctly between a NAMED bimodal pair?**
+    ///
+    /// ⚠ **This is NOT a duplicate of its neighbour above, and the difference is the whole cell.**
+    /// Both run `alignSubtree` on the SAME oracle fixture, but:
+    ///
+    /// |                | `align_subtree_occupancy_matches_the_target_ratios` | this cell |
+    /// |---|---|---|
+    /// | states scored  | 20, chosen by a PILOT from what the chain happened to visit | 2, chosen BY HAND and named in advance |
+    /// | start          | the canonical (highest-π) alignment | **S1, the LOW-π member** |
+    /// | envelope       | banded (50) | **FULL** — the reference passes `Infinity` |
+    ///
+    /// ⇒ the neighbour cannot make this cell's claim: a pilot selects states the chain already
+    /// visits often, so a basin the sampler under-reaches is exactly the thing it would omit.
+    /// Starting INSIDE that basin and naming its two members in advance is what turns "the states
+    /// I saw are apportioned right" into "this particular hard pair is apportioned right".
+    ///
+    /// # ⛔ THE REFERENCE SUITE ASSERTS NOTHING — every number goes to `process.stderr`
+    ///
+    /// So this is a `WROTE_THE_MISSING_ASSERTION` port: there is no threshold to inherit and the
+    /// bound below is DERIVED here, from a measured baseline and a measured perturbation.
+    ///
+    /// # ⛔ `beta_power` IS NOT A PERTURBATION KNOB FOR THIS MOVE — measured
+    ///
+    /// The obvious way to mis-specify the target from the CONFIG is `NativeRunConfig::beta_power`,
+    /// and it does nothing here: ✔ `align_subtree_move` never destructures it (`state.rs` says so in
+    /// as many words — β scales `cur_ll` only on the term-op / `treeScale` / `branchSlide` path), so
+    /// a `beta_power = 1.08` run is **BIT-IDENTICAL** to the baseline, seed for seed.  A perturbation
+    /// of this cell has to be a SOURCE edit at the accept — `accept_draw < log_hr * τ` — which is how
+    /// the design below was falsified.  Recorded because "I set a tempering field and the cell stayed
+    /// green" is indistinguishable from "the cell is blind".
+    ///
+    /// # ⛔⛔ THE BOUND IS MEASURED PER RUN, NOT CHOSEN — and a one-seed cell could not work
+    ///
+    /// The reference asserts nothing, so there is no threshold to inherit and one had to be decided.
+    /// ✔ MEASURED first, which is what ruled the simple designs out.  `log π(S3) − log π(S1) = 7.3585`
+    /// ⇒ **π(S3)/π(S1) ≈ 1569**, so a correct chain spends ~1 visit in 1570 at S1 and `n₁` stays small
+    /// however long the run.  At 2 M iterations:
+    ///
+    /// ```text
+    ///   baseline, 5 seeds   err = −0.0145  0.2998  0.1826  −0.1947  0.0356     (sd 0.196)
+    ///   accept × 1.08       err =  0.2607  0.7391  0.7873                      (mean 0.596)
+    /// ```
+    ///
+    /// ⛔ Those two sets **OVERLAP** (baseline max 0.2998 vs perturbed min 0.2607), so NO single-seed
+    /// threshold separates them — precisely the condition W5-27 records for this estate ("a single
+    /// chain's error is the same order as the tolerance ⇒ pool seeds, and say so").  ⇒ three chains,
+    /// POOLED counts, and the interval is the **lugsail batch-means SE of the statistic's own
+    /// delta-method influence function**, estimated from the chains rather than hard-coded.
+    ///
+    /// ✔ That estimator is CALIBRATED, not assumed: it returns `se = 0.1152` against the 0.196/√3 =
+    /// 0.113 implied by the five-seed spread measured independently — two routes to the same number.
+    /// ⚠ It also shows the chain is ~6× less informative than its visit count suggests (the IID sd at
+    /// `n₁ ≈ 150` is 0.082), which is exactly the inflation a hard-coded bound would have had to
+    /// guess at.
+    ///
+    /// # ⚠ WHAT THIS CELL CAN AND CANNOT RESOLVE, stated so a green run is not misread
+    ///
+    /// Its purpose is the reference's named defect: a **5× over-visit** of the low-π member, i.e.
+    /// `|err| = ln 5 = 1.609`, which sits ~8 pooled σ away and is caught with enormous margin.
+    ///
+    /// ✔ The 1.08 tempering is far subtler, and the cell was RUN under it to see:
+    ///
+    /// ```text
+    ///   clean        n1 = 440   err = 0.1470   se = 0.1152   z*se = 0.3457   → PASS
+    ///   accept×1.08  n1 = 291   err = 0.5656   se = 0.1391   z*se = 0.4172   → FAIL
+    /// ```
+    ///
+    /// ⚠ Caught, with a margin of **1.36×** — comfortably, but not with room to spare.  ★ Note the SE
+    /// rose on its own (0.1152 → 0.1391) because the perturbation starves `n₁`: a FIXED bound would
+    /// have been tuned on the clean run and would not have widened here, which is the second reason
+    /// the interval is measured per run rather than written down.  Anything much gentler than 1.08 is
+    /// below this fixture's noise floor and this cell will NOT see it; closing that needs more chains,
+    /// not a smaller number.
+    /// The `z*se < ln(5)/2` assertion is what makes the first claim hold rather than be hoped for: a
+    /// run too short to resolve the named defect FAILS instead of passing for an unrelated reason.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn align_subtree_apportions_mass_between_a_named_bimodal_pair() {
+        let (lambda, mu, r_frag) = (0.08f64, 0.11f64, 0.37f64);
+        let mut q = vec![0.0f64; A * A];
+        for i in 0..A {
+            for j in 0..A {
+                q[i * A + j] = if i == j { -(1.0 / A as f64) } else { 1.0 / A as f64 };
+            }
+        }
+        let pi = vec![0.5f64; A];
+
+        let table = crate::engine::ObsTable::default();
+        let log_pi_of = |d: &HistoryData| -> f64 {
+            let h = crate::engine::History::from_data(d);
+            crate::engine::engine_likelihood(
+                &h,
+                &crate::engine::SubFactor::Folded {
+                    q: &q,
+                    pi: &pi,
+                    mix: crate::engine::MixtureCfg::trivial(),
+                },
+                &crate::engine::IndelFactor::Rates { lambda, mu, r: r_frag, temp_indel: 1.0 },
+                &table,
+                None,
+            )
+        };
+
+        let (s1, s3) = (bimodal_s1(), bimodal_s3());
+        let (lp1, lp3) = (log_pi_of(&s1), log_pi_of(&s3));
+        let log_ratio = lp3 - lp1;
+
+        // ★ THE TRANSCRIPTION PROOF, frozen while the reference still exists.  ✔ MEASURED against
+        //   `makeTKFLogLikelihood` on the reference's own `parseTreeAndMSA` of the two MSAs:
+        //   logπ(S3) = −15.604154376543747, logπ(S1) = −22.9626530634625.  Freezing the DIFFERENCE
+        //   rather than the two absolutes is deliberate — the difference is what the gate uses, and
+        //   it is the quantity a mis-transcribed pair list would move.
+        assert!(
+            (log_ratio - 7.358_498_686_918_754).abs() < 1e-9,
+            "the hand-built S1/S3 pair does not reproduce the reference's target ratio: got \
+             {log_ratio}, expected 7.358498686918754 — the pairwise transcription is wrong"
+        );
+
+        let key1 = history_key_of_data(&s1);
+        let key3 = history_key_of_data(&s3);
+        assert_ne!(key1, key3, "S1 and S3 must be distinct states");
+
+        // ★ THREE INDEPENDENT SEEDS, POOLED — and the reason is MEASURED, not inherited.
+        //   ✔ Single-chain baseline over five seeds: err = −0.0145 / 0.2998 / 0.1826 / −0.1947 /
+        //   0.0356 (sd 0.196).  ✔ The same chains with the accept TEMPERED at the source
+        //   (`accept_draw < log_hr * 1.08`): 0.2607 / 0.7391 / 0.7873.  Those two sets OVERLAP, so
+        //   no single-seed threshold separates them — exactly the condition W5-27 records
+        //   ("a single chain's error is the same order as the tolerance ⇒ pool").  Pooling three
+        //   chains divides the spread by √3 and separates them cleanly.
+        const SEEDS: [u32; 3] = [20_260_929, 7, 11]; // the reference's own seed, then two more
+        const N: usize = 2_000_000;
+        const BURN_IN: usize = 50_000;
+
+        let mut influences: Vec<Vec<f64>> = Vec::new();
+        let (mut tot1, mut tot3, mut tot_other, mut tot_acc, mut tot_prop) = (0usize, 0usize, 0usize, 0u32, 0u32);
+        for seed in SEEDS {
+            let mut c = NativeRunConfig { ..Default::default() };
+            c.lambda = lambda;
+            c.mu = mu;
+            c.r = r_frag;
+            c.seed = seed;
+            c.n = N;
+            c.thinning = 1;
+            // ⚠ A BURN-IN, which the reference does NOT have — and here it is not a nicety.  The run
+            //   starts AT S1, so without one the opening visits are counted into `n₁`; against a true
+            //   `n₁` of ~170 that is a large relative contribution, and it biases the ratio toward
+            //   "the chain over-visits S1", which is precisely the defect under test.
+            c.burn_in = BURN_IN;
+            c.scale_bound = 0.1;
+            c.max_internal_seq_len_ratio = 2.0;
+            // ⛔ FULL envelope: the reference passes `Infinity` to `AlignSubtree`.  (The neighbouring
+            //   cell runs banded on purpose; the two differ in this as well.)
+            c.band_width = f64::INFINITY;
+            c.max_seq_length = f64::INFINITY;
+            c.max_branch_length = f64::INFINITY;
+            c.slide_reach = f64::INFINITY;
+            c.bmtr_reach = f64::INFINITY;
+            c.beta_power = 1.0;
+            c.temperature_sub = 1.0;
+            c.temperature_indel = 1.0;
+            c.subtree_expansion_prob = 0.5;
+            c.reattach_attach_beta = 0.1;
+            c.w_align_subtree = 1.0;
+            c.record_trace = true;
+
+            let out = run_mcmc_native(&s1, &q, &pi, c);
+            assert!(!out.sampled_histories.is_empty(), "seed {seed}: the chain recorded no histories");
+
+            let (mut n1, mut n3, mut other) = (0usize, 0usize, 0usize);
+            let mut indic: Vec<f64> = Vec::with_capacity(out.sampled_histories.len());
+            for rec in &out.sampled_histories {
+                let k = history_key(rec);
+                if k == key1 {
+                    n1 += 1;
+                    indic.push(-1.0);
+                } else if k == key3 {
+                    n3 += 1;
+                    indic.push(1.0);
+                } else {
+                    other += 1;
+                    indic.push(0.0);
+                }
+            }
+            // ⚠ `per_iter_accepted` is populated only under `record_per_iter`, so reading it here
+            //   would have made the accept floor silently VACUOUS-AND-FAILING (✔ it reported 0 on a
+            //   chain that plainly moved through 1.68 M other states).  The SUMMARY is always built.
+            let [a, p] = out.acceptance.builtin.get("alignSubtree").copied().unwrap_or([0, 0]);
+            println!(
+                "  seed {seed}: n1={n1} n3={n3} other={other} alignSubtree={a}/{p} err={:.4}",
+                (n3 as f64 / n1.max(1) as f64).ln() - log_ratio
+            );
+            // The delta-method influence function for log(n₃/n₁), the same construction the
+            // neighbouring `visit_ratio_intervals` uses: `1[s=3]/p₃ − 1[s=1]/p₁`, which carries the
+            // covariance between the two counts rather than treating them as independent.
+            let (p1, p3) = (n1 as f64 / indic.len() as f64, n3 as f64 / indic.len() as f64);
+            assert!(p1 > 0.0 && p3 > 0.0, "seed {seed}: one member of the pair was never visited");
+            influences.push(
+                indic.iter().map(|&v| if v > 0.0 { 1.0 / p3 } else if v < 0.0 { -1.0 / p1 } else { 0.0 }).collect(),
+            );
+            tot1 += n1;
+            tot3 += n3;
+            tot_other += other;
+            tot_acc += a;
+            tot_prop += p;
+        }
+
+        let n_per = influences[0].len() as f64;
+        let refs: Vec<&[f64]> = influences.iter().map(|v| v.as_slice()).collect();
+        // ⛔ THE BOUND IS MEASURED, NOT CHOSEN.  The lugsail batch-means variance over the three
+        //    chains estimates this statistic's OWN autocorrelation from the data, so the cell adapts
+        //    to whatever mixing the run has instead of inheriting the 2.4× inflation factor I
+        //    happened to measure (✔ the IID sd at n₁≈150 is 0.082; the observed single-chain sd is
+        //    0.196, i.e. the chain is ~6× less informative than its visit count suggests).
+        let se = (lugsail_batch_means_variance(&refs, None) / (n_per * SEEDS.len() as f64)).sqrt();
+        let emp = (tot3 as f64 / tot1.max(1) as f64).ln();
+        let err = emp - log_ratio;
+        // A ~0.25 % two-sided level, this estate's convention for a gate that runs unattended: a 5 %
+        // false-alarm rate makes a statistical cell flaky, and the first response to a flaky gate is
+        // to weaken it.
+        const Z: f64 = 3.0;
+        println!(
+            "bimodal pair POOLED: n1={tot1} n3={tot3} other={tot_other} alignSubtree={tot_acc}/{tot_prop} \
+             log(emp)={emp:.4} log(target)={log_ratio:.4} err={err:.4} se={se:.4} z*se={:.4}",
+            Z * se
+        );
+
+        // ⛔ NON-VACUITY, three ways, each excluding a different way to be green and wrong.
+        assert!(
+            tot_acc > 0 && tot_prop > 0,
+            "alignSubtree proposed {tot_prop} and accepted {tot_acc} — there is no sampler here to test"
+        );
+        assert!(
+            tot_other > 0,
+            "the chain never left the named pair; this cell claims the ratio holds WITHIN a larger \
+             visited space, which is a different (and weaker) claim if the space is two states"
+        );
+        assert!(
+            tot1 >= 150 && tot3 >= 150,
+            "visits are too few to carry a ratio (n1={tot1}, n3={tot3}); with a target ratio of ~1569 \
+             the binding count is n1, so lengthen the run rather than loosening the bound"
+        );
+
+        // ★★ THE POWER REQUIREMENT, DERIVED FROM THE DEFECT THIS CELL GUARDS rather than chosen.
+        //    The reference suite exists for a measured **5× over-visit** of the low-π member, i.e.
+        //    |err| = ln 5 = 1.609.  A run whose own uncertainty is a sizeable fraction of that
+        //    cannot resolve it, and would pass for a reason that has nothing to do with the sampler.
+        //    ⇒ demand at least a factor-of-two margin, and FAIL (not skip) when the run is too short.
+        let defect = 5.0f64.ln();
+        assert!(
+            Z * se < defect / 2.0,
+            "this run cannot resolve the defect the cell guards: z*se = {:.4} is not comfortably \
+             below ln(5) = {defect:.4}. Lengthen the chains or add a seed — do NOT raise the bound, \
+             which is measured from the data and is the thing reporting the problem.",
+            Z * se
+        );
+
+        assert!(
+            err.abs() < Z * se,
+            "the sampled occupancy of the bimodal pair does not match the target: \
+             |log(n3/n1) − log(pi3/pi1)| = {:.4} exceeds its own measured {Z}-sigma interval {:.4} \
+             (n1={tot1}, n3={tot3}); a POSITIVE err over-visits S3, a NEGATIVE err over-visits S1 — \
+             the historical defect this cell guards was the latter",
+            err.abs(),
+            Z * se
+        );
+    }
+
+    /// `historyKey` over a `HistoryData` (the records carry the same content in a different shape).
+    fn history_key_of_data(d: &HistoryData) -> String {
+        let mut pw: Vec<String> = d
+            .pairwise
+            .iter()
+            .map(|p| {
+                let ps: Vec<String> = p.pairs.iter().map(|q| format!("{}-{}", q[0], q[1])).collect();
+                format!("{}_{}:{}", p.lo, p.hi, ps.join(";"))
+            })
+            .collect();
+        pw.sort();
+        let mut lens: Vec<(u32, usize)> = d.seq_len.clone();
+        lens.sort();
+        let lens: Vec<String> = lens.iter().map(|(n, l)| format!("{n}={l}")).collect();
+        format!("PW={}||LENS={}", pw.join("|"), lens.join(","))
+    }
+
+    // ── The two hand-written states, transcribed from the reference's MSAs.  Node ids follow the
+    //    reference's own Newick TOKEN STREAM for `((A,B)P,C)R` — A=0, B=1, P=2, C=3, R=4 — NOT
+    //    letter order, because the ids drive the canonical enumeration every rng-indexed branch
+    //    pick reads.  ⚠ Note this differs from the neighbouring cell's hand-built `data()`, which
+    //    numbers C=2/P=3; each is internally consistent, and mixing them silently re-roots.
+    //
+    //    S3 (the HIGH-π member):      A 0101   B --01   C 01--   P ****   R ****
+    //    S1 (the LOW-π member):       A 01--01 B ----01 C --01-- P ----** R --****
+    fn bimodal_frame(
+        len_p: usize,
+        a_p: Vec<[usize; 2]>,
+        b_p: Vec<[usize; 2]>,
+        c_r: Vec<[usize; 2]>,
+        p_r: Vec<[usize; 2]>,
+    ) -> HistoryData {
+        HistoryData {
+            edges: vec![[0, 2], [1, 2], [3, 4], [2, 4]],
+            branch_length: vec![(0, 2, 0.25), (1, 2, 0.55), (3, 4, 0.80), (2, 4, 0.12)],
+            seq_len: vec![(0, 4), (1, 2), (2, len_p), (3, 2), (4, 4)],
+            seqs: vec![(0, vec![0, 1, 0, 1]), (1, vec![0, 1]), (3, vec![0, 1])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: a_p },
+                PairwiseData { lo: 1, hi: 2, pairs: b_p },
+                PairwiseData { lo: 3, hi: 4, pairs: c_r },
+                PairwiseData { lo: 2, hi: 4, pairs: p_r },
+            ],
+        }
+    }
+
+    fn bimodal_s3() -> HistoryData {
+        bimodal_frame(
+            4,
+            vec![[0, 0], [1, 1], [2, 2], [3, 3]],
+            vec![[0, 2], [1, 3]],
+            vec![[0, 0], [1, 1]],
+            vec![[0, 0], [1, 1], [2, 2], [3, 3]],
+        )
+    }
+
+    fn bimodal_s1() -> HistoryData {
+        bimodal_frame(
+            2,
+            vec![[2, 0], [3, 1]],
+            vec![[0, 0], [1, 1]],
+            vec![[0, 0], [1, 1]],
+            vec![[0, 2], [1, 3]],
+        )
+    }
+
     fn rec_to_data(r: &crate::engine::HistoryRecord) -> HistoryData {
         HistoryData {
             edges: r.edges.clone(),

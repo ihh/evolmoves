@@ -76,7 +76,10 @@ const STAT_TIER_MODULES: [(&str, f64); 23] = [
     ("engine::submodels::partition::rate_slide_recovery_tests", 5.5),
     ("engine::timetree::densities::phylodynamic_db_tests", 5.3),
     ("engine::timetree::state::calibration_recovery_tests", 5.0),
-    ("analysis::trace_diag::visit_ratio_tests", 10.3),
+    // ⚠ 10.3 s was the single-cell figure; W5-40 added a THREE-CHAIN pooled cell at 2 M iterations
+    //   each (~273 s measured).  Pooling is not a convenience here — the baseline and perturbed
+    //   single-seed distributions OVERLAP, so one chain cannot carry the claim; see the cell.
+    ("analysis::trace_diag::visit_ratio_tests", 285.0),
     ("engine::submodels::site_classes::raser_persite_class_pair_tests", 3.2),
 ];
 

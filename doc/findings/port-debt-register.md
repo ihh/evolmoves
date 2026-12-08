@@ -631,3 +631,39 @@ prescribed an implementation that is either forbidden or measurably wrong.
 ⇒ **size a port row by opening the reference's actual producer**, not by matching names.
 
 ⬜ **OWED:** the four re-sized rows, each now carrying its own evidence in `rust-endgame.md` §W6.B.
+
+
+### H-6 — W5-40: when no FIXED bound can separate correct from broken (2026-12-07)
+
+`_stat_alignsubtree_bias_quick_chain` is the first ported cell whose bound is **estimated per run**
+rather than written down, and the reason is a measurement worth reusing.
+
+Its fixture has `π(S3)/π(S1) ≈ 1569`, so the low-π member is visited ~1 time in 1570 and `n₁` stays
+around 150 however long the chain runs. ✔ MEASURED at 2 M iterations:
+
+```text
+  baseline, 5 seeds   err = −0.0145  0.2998  0.1826  −0.1947  0.0356     (sd 0.196)
+  accept × 1.08       err =  0.2607  0.7391  0.7873                      (mean 0.596)
+```
+
+⛔ **The two sets overlap**, so there is no single-seed threshold that passes every correct chain and
+fails every tempered one. A `chosen` bound here would have had to sit near 0.65 to avoid flakiness —
+above the defect it was meant to catch — i.e. it would have been unfalsifiable for the subtler case
+while looking like a real number. That is the H-1 failure mode arriving from the other direction.
+
+⇒ the cell pools three chains and takes its interval from the **lugsail batch-means SE of the
+statistic's own delta-method influence function**. Two things only the measurement shows:
+
+- The estimator is **calibrated**: `se = 0.1152` against the `0.196/√3 = 0.113` implied by the
+  independently measured five-seed spread.
+- Under the perturbation the SE **rose on its own**, `0.1152 → 0.1391`, because the perturbation
+  starves `n₁`. A fixed bound tuned on the clean run would not have widened — it would have been
+  tighter than the data deserved on exactly the run where that mattered.
+
+★ **The reusable rule:** before writing a threshold, measure the baseline spread AND the broken value.
+If they overlap, the answer is not a different number — it is a different estimator (pool chains, or
+measure the uncertainty from the data). ⚠ And state the resulting power: this cell catches the 5×
+over-visit it exists for at ~8σ and the 1.08 temper at 1.36×, and will not see anything gentler.
+
+⬜ **OWED:** nothing from this row. Recorded because the next `ASSERT_NOTHING_TODAY` port will face the
+same question, and "pick a number that passes" is the cheap answer.

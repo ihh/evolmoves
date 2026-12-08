@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 58 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 49 owed, and 13 of those portable
+TypeScript never committed to.  **W5 is 59 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 48 owed, and 12 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -488,6 +488,61 @@ crate; the arrow now points the other way.
   regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
   no wasm rebuild, no backstop.
 
+
+### W5-40 — `_stat_alignsubtree_bias_quick_chain`: a bound that is MEASURED PER RUN, because no fixed one works (2026-12-07)
+**W5 is 59 of 114.**  An `ASSERT_NOTHING_TODAY` row — the reference prints a target ratio, an empirical
+ratio and a "bias" to stderr and ends with **no `expect` at all** — so there was no threshold to inherit
+and one had to be decided.  `rust/src/analysis/trace_diag.rs::align_subtree_apportions_mass_between_a_named_bimodal_pair`.
+- **★ THE TRANSCRIPTION IS PROVEN, not asserted.**  The two hand-written states S1/S3 are rebuilt as
+  `HistoryData` and the cell FREEZES `log π(S3) − log π(S1) = 7.358498686918754` — ✔ reproduced exactly
+  against the live `makeTKFLogLikelihood`, pair list for pair list.  Freezing the DIFFERENCE rather than
+  the two absolutes is deliberate: it is what the gate uses, and it is what a mis-transcribed pair list
+  would move.
+- **⛔⛔ NO FIXED BOUND CAN WORK HERE, and that is MEASURED rather than argued.**  `π(S3)/π(S1) ≈ 1569`,
+  so a correct chain spends ~1 visit in 1570 at S1 and `n₁` stays ~150 however long the run.  At 2 M
+  iterations the baseline over five seeds is `−0.0145 / 0.2998 / 0.1826 / −0.1947 / 0.0356` (sd 0.196)
+  while the accept tempered at the SOURCE (`accept_draw < log_hr * 1.08`) gives `0.2607 / 0.7391 /
+  0.7873`.  **Those two sets OVERLAP** (baseline max 0.2998 vs perturbed min 0.2607) ⇒ no single-seed
+  threshold separates them — exactly the condition **W5-27** recorded ("a single chain's error is the
+  same order as the tolerance ⇒ pool seeds, and say so").
+- **★★ ⇒ THREE POOLED CHAINS + AN INTERVAL ESTIMATED FROM THE DATA**: the lugsail batch-means SE of the
+  statistic's own delta-method influence function (the same construction `visit_ratio_intervals` uses),
+  so the cell carries NO chosen number at all.  ✔ **The estimator is CALIBRATED by two independent
+  routes**: it returns `se = 0.1152` against the `0.196/√3 = 0.113` implied by the five-seed spread.
+  ⚠ It also shows the chain is **~6× less informative than its visit count suggests** (the IID sd at
+  `n₁ ≈ 150` is 0.082) — the inflation a hard-coded bound would have had to guess.
+- **✔ PROVEN TO BITE, and the SE MOVED ON ITS OWN, which is the second argument for measuring it:**
+  ```text
+    clean        n1 = 440   err = 0.1470   se = 0.1152   z*se = 0.3457   → PASS
+    accept×1.08  n1 = 291   err = 0.5656   se = 0.1391   z*se = 0.4172   → FAIL (1.36×)
+  ```
+  The perturbation STARVES `n₁`, so the interval widened by itself.  A fixed bound tuned on the clean
+  run would not have widened — it would have been tighter than the data deserved on exactly the run
+  where it mattered.
+- **★ THE POWER REQUIREMENT IS DERIVED FROM THE DEFECT, not from taste:** `z·se` must sit below half of
+  `ln 5` — the **5× over-visit** the reference suite exists for — so a run too short to resolve it FAILS
+  rather than passing for an unrelated reason, and the message says explicitly not to raise the bound,
+  since the bound is the thing reporting the problem.  ⚠ **Declared limit:** a tempering much gentler
+  than 1.08 is below this fixture's noise floor and this cell will not see it.
+- **⛔ IT IS NOT A DUPLICATE OF ITS NEIGHBOUR, and the reason is structural.**  W5-33's
+  `visit_ratio_intervals` PILOT-SELECTS states with ≥30 visits in the first tenth; ✔ S1 would score ~17
+  and is **structurally excluded**.  A pilot selects states the chain already visits often, so a basin
+  the sampler under-reaches is exactly what it drops — which is why this cell names its two states in
+  advance and STARTS INSIDE the low-π one.  (The two also differ in envelope: full here, banded there.)
+- **⚠ THREE MEASURED NON-KNOBS, recorded so nobody repeats them.**  (1) **`beta_power` never reaches
+  `align_subtree_move`** — a `beta_power = 1.08` run is **BIT-IDENTICAL** to baseline, seed for seed, so
+  a config-level temper is not a perturbation of this move and "I set the field and it stayed green"
+  would be indistinguishable from "the cell is blind".  (2) `per_iter_accepted` is populated only under
+  `record_per_iter`, so an accept floor reading it was VACUOUS-AND-FAILING — it reported 0 on a chain
+  that plainly moved through 1.68 M other states.  (3) A 50 000-iteration **burn-in is load-bearing**,
+  unlike the reference which has none: the run STARTS at S1, so the opening visits inflate `n₁` in
+  the direction of the defect under test.
+- **GATES:** cargo FAST **832 passed / 0 failed** · cargo STAT **48 passed / 0 failed** (+2: the new
+  cell, 273 s, declared in `test_tiers` — that module's budget moves 10.3 → 285.0 s) ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1 **370/370 suites, 3271/3271
+  tests** · the three censuses **30/30** after `ported 58→59`, `fixtureTranscribed 5→6`,
+  `thresholdDerived 31→32`, `portableAndOwed 13→12` · all three clippy seam-gates 0 · typecheck 0.  ⛔ The perturbed source was restored
+  **byte-exact** (empty diff) before any gate was run.
 
 ### W6.B's "7 S rows": THREE ported, FOUR re-sized — and every re-size was a sizing that named the wrong component (2026-12-07)
 Owner directive: *"Fix and re-baseline the --max-branch-length issue, then do the 7 S rows."*  The second

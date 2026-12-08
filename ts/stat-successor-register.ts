@@ -197,6 +197,21 @@ export const ASSERT_NOTHING_TODAY: readonly string[] = [
  * it costs a line someone has to write.
  */
 export const WROTE_THE_MISSING_ASSERTION: Readonly<Record<string, string>> = {
+  '_stat_alignsubtree_bias_quick_chain.test.ts':
+    'The reference prints a target ratio, an empirical ratio and a "bias" to stderr and ends with NO ' +
+    '`expect` at all.  The port DECIDES: the pooled log visit-ratio of the two NAMED states must lie ' +
+    'inside its own MEASURED 3-sigma interval — the lugsail batch-means SE of the statistic\'s ' +
+    'delta-method influence function, estimated from the chains, so no number is chosen.  ' +
+    'Why pooled over three seeds: MEASURED, a single chain cannot do it.  Baseline err over five ' +
+    'seeds is -0.0145 / 0.2998 / 0.1826 / -0.1947 / 0.0356 (sd 0.196) while the accept tempered at ' +
+    'the SOURCE (`accept_draw < log_hr * 1.08`) gives 0.2607 / 0.7391 / 0.7873 — the two sets OVERLAP, ' +
+    'so no single-seed threshold separates them (the W5-27 condition).  Pooling divides the spread by ' +
+    'sqrt(3); the estimator is calibrated (se = 0.1152 against the 0.196/sqrt(3) = 0.113 implied by ' +
+    'the independent five-seed spread).  A SECOND assertion fixes the power from the DEFECT rather ' +
+    'than from taste: `z*se` must sit below half of ln(5), the 5x over-visit the reference suite ' +
+    'exists for, so a run too short to resolve it FAILS instead of passing for an unrelated reason.  ' +
+    'Declared limit: a tempering gentler than ~1.08 is below this fixture\'s noise floor (the target ' +
+    'ratio is 1569, so n1 stays ~150 however long the run) and this cell will not see it.',
   '_stat_alignnodes_unbalanced.test.ts':
     'The reference buckets 30 000 draws, computes a chi-squared and a max |returned - recomputed|, ' +
     'console.logs both, and ends on `expect(true).toBe(true)`.  The port DECIDES the same bar as its ' +
@@ -286,7 +301,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 58,
+  ported: 59,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -296,8 +311,8 @@ export const STAT_STATED_COUNTS = {
    * exactly by the census, precisely because the answer is uncomfortable and a derived constant
    * would always agree with itself:
    *
-   *   fixture   transcribed  5 · adapted 27 · authored 26
-   *   threshold inherited    5 · derived 31 · chosen   21 · n/a 1
+   *   fixture   transcribed  6 · adapted 27 · authored 26
+   *   threshold inherited    5 · derived 32 · chosen   21 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -305,11 +320,11 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 5,
+  fixtureTranscribed: 6,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 5,
-  thresholdDerived: 31,
+  thresholdDerived: 32,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
@@ -335,7 +350,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 13,
+  portableAndOwed: 12,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -374,8 +389,20 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An `#[ignore]`d `rust/tests/stat_alignsubtree.rs`. `align_subtree_move` already does its own accept, which is what this suite wants; the two states come from `parse_tree_and_msa` (`rust/src/io/mod.rs:283`) and the ratio from `engine_likelihood` (`rust/src/engine/target.rs:349`) + `engine_log_indel` (`rust/src/engine/indel.rs:117`). Its per-state key is the FINE local `historyKey` (per-branch pairwise pair list + per-node seqLen), NOT the boss lumping, so it is independent of W5-2. Port must add the bias assertion.',
     size: 'S',
     blockers: 'nothing',
-    ported: 'no',
-  },
+    ported: 'rust/src/analysis/trace_diag.rs::align_subtree_apportions_mass_between_a_named_bimodal_pair',
+    fixture: 'transcribed',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's OWN fixture, parameters, seed and two hand-written MSAs, transcribed verbatim " +
+      "and PROVEN so: the hand-built S1/S3 HistoryData reproduce makeTKFLogLikelihood's " +
+      "log pi(S3) - log pi(S1) = 7.358498686918754 exactly, and that difference is frozen in the cell as " +
+      "the transcription pin.  The THRESHOLD is derived rather than chosen or inherited (there was " +
+      "nothing to inherit — see WROTE_THE_MISSING_ASSERTION): the interval is the lugsail batch-means SE " +
+      "measured from the chains themselves, and the power requirement is ln(5), the defect the reference " +
+      "suite names.  Two deviations from the reference, each deliberate and stated in the cell: a 50 000 " +
+      "burn-in (the run STARTS at S1, so without one the opening visits bias n1 in the direction of the " +
+      "defect under test) and three pooled seeds instead of one (MEASURED necessary — the baseline and " +
+      "perturbed single-seed distributions overlap).",  },
   {
     suite: '_stat_alignsubtree_db_visit_ratio.test.ts',
     subject: '`AlignSubtree` DB-correctness at `bandWidth = 50` on the bimodal `marginal_3leaf_..._0101v01v01` fixture, 200 000 iterations after 2000 burn-in (`ts/mcmc.ts:2292`); the suite header names it as the guard for commit 7a6db4d (AS split-align passing peel-time phi_ln). Rust twin `align_subtree_move` `rust/src/engine/align/moves.rs:1227`.',
