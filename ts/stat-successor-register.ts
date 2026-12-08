@@ -197,6 +197,27 @@ export const ASSERT_NOTHING_TODAY: readonly string[] = [
  * it costs a line someone has to write.
  */
 export const WROTE_THE_MISSING_ASSERTION: Readonly<Record<string, string>> = {
+  '_stat_makeTKFLogLikelihood_vs_boss.test.ts':
+    'The reference hardcodes BOTH oracle values and asserts neither — its only `expect` is ' +
+    '`expect(true).toBe(true)` (line 235) and the deltas are printed.  The port DECIDES: the engine\'s ' +
+    'own enumerated log-partition function must reproduce the committed Machine-Boss exact value ' +
+    '-9.619516084976244 (`log_z_exact_oracle: "boss-codegen-rust"`).  ' +
+    'THREE assertions, and the first two carry NO tolerance at all because a truncated sum of ' +
+    'positive terms is a strict lower bound on Z: (1) no partial sum may EXCEED the oracle; (2) each ' +
+    'larger column budget must yield strictly more unique histories AND strictly more mass; (3) the ' +
+    'truncation gap must decay GEOMETRICALLY (measured 9.74x / 5.54x / 5.36x; floor 3x).  The headline ' +
+    'is Aitken delta-squared on the last three partial sums, which recovers the LIMIT of a ' +
+    'geometrically-convergent sequence and so carries no truncation error: measured residual 7.055e-7 ' +
+    'against a raw un-extrapolated gap of 1.497e-5.  ' +
+    'Proven to bite TWICE, on two different assertions: writing `deg` for `(deg - 1)` in the per-node ' +
+    'root-length correction puts the partial sum 4.50 nats ABOVE the exact value (the no-tolerance ' +
+    'upper bound fires); scaling that same correction by 0.999 — a 0.1 % model perturbation the upper ' +
+    'bound does NOT catch — makes the sequence converge to a different limit, so the gap stops ' +
+    'shrinking (1.54x) and the geometric-decay assertion fires.  ' +
+    'NOT carried: the nu-singlet variant (`tkf92RegularizedSingletLogProb`) and its ' +
+    '`log_z_proposal_oracle = -10.006333`.  That root-length law is the PROPOSAL preset, not the ' +
+    'target; the engine assembles the target, and asserting the proposal variant here would pin a ' +
+    'quantity no production path computes.',
   '_stat_kernel_q_density.test.ts':
     'All five `expect`s are `expect(true).toBe(true)` and the header says so: "this is a diagnostic. ' +
     'It prints stats and never fails."  The port DECIDES, for M2a: the empirical frequencies of ' +
@@ -329,7 +350,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 64,
+  ported: 65,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -339,8 +360,8 @@ export const STAT_STATED_COUNTS = {
    * exactly by the census, precisely because the answer is uncomfortable and a derived constant
    * would always agree with itself:
    *
-   *   fixture   transcribed 11 · adapted 27 · authored 26
-   *   threshold inherited    7 · derived 35 · chosen   21 · n/a 1
+   *   fixture   transcribed 12 · adapted 27 · authored 26
+   *   threshold inherited    7 · derived 36 · chosen   21 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -348,17 +369,17 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 11,
+  fixtureTranscribed: 12,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 7,
-  thresholdDerived: 35,
+  thresholdDerived: 36,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
-   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 64 − 7 = **43**).
+   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 65 − 7 = **42**).
    * Before this field existed the seven sat as `ported: 'no'` and inflated the owed count by 11 %.
    */
   droppedByDirective: 7,
@@ -378,7 +399,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 8,
+  portableAndOwed: 7,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1564,7 +1585,12 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '★ A W3 golden `kernel`-family CELL is the natural home: "does the engine\'s enumerated log_z equal an independently-computed exact value" is exactly the `cli/golden_probes.rs` + `Derivation` + `Bound{Exact|Derived}` shape, and the oracle is ALREADY provenanced Rust — experiments/oracle/fixtures/cases/marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json carries `log_z_exact = -9.619516084976244` with `log_z_exact_oracle: "boss-codegen-rust"`, generated by experiments/oracle/rust-oracle/{forward_template.rs, regenerate-rust-oracle.sh}. (The hardcoded −9.619516 matches that fixture to 6 dp.) Alternative: an in-lib `#[cfg(test)]` enumeration test. Either way the port must ADD the assertion the TS never made.',
     size: 'M',
     blockers: 'nothing. The enumeration + dedup hash are self-contained, and the oracle is already a committed Rust-generated value rather than a TS computation. ⚠ One scoping note: the `..._01v10v1.json` and `..._01v10v1_target.json` fixtures are identical except `name` and `oracle_version` (same log_z, same 101 `per_alignment` entries), so only one needs to become a cell.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/indel.rs::the_enumerated_log_partition_function_converges_to_the_machine_boss_value',
+    fixture: 'transcribed',
+    threshold: 'derived',
+    provenanceWhy:
+      'Fixture TRANSCRIBED: the committed oracle case itself — tree `((A:0.25,B:0.55)P:0.12,C:0.80)R`, A=\'01\' B=\'10\' C=\'1\', lambda 0.08 / mu 0.11 / r 0.37, the off-diagonal 1/k generator and uniform pi, and the exact value -9.619516084976244 read off `log_z_exact`. Threshold DERIVED throughout: two of the three assertions have NO tolerance (a truncated sum of positive terms cannot exceed the total, and must grow), the third is a geometric-decay ratio set between the MEASURED decay (9.74x / 5.54x / 5.36x) and a floor of 3x, and the headline Aitken extrapolation\'s ceiling of 5e-6 sits between the MEASURED clean residual (7.055e-7) and the raw un-extrapolated gap it must beat (1.497e-5). PARTIAL by declaration: the nu-singlet PROPOSAL variant is not carried — see WROTE_THE_MISSING_ASSERTION for why asserting it would pin a quantity no production path computes.',
   },
   {
     suite: '_stat_masco_sbc.test.ts',

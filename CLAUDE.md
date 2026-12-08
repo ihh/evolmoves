@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 64 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 43 owed, and 8 of those portable
+TypeScript never committed to.  **W5 is 65 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 42 owed, and 7 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -488,6 +488,55 @@ crate; the arrow now points the other way.
   regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
   no wasm rebuild, no backstop.
 
+
+### ★★★ W5-45 — `_stat_makeTKFLogLikelihood_vs_boss`: the target assembly against an EXACT, INDEPENDENT log-partition function (2026-12-08)
+**W5 is 65 of 114.**  `rust/src/engine/indel.rs::boss_log_z_tests` — the engine's own
+`engine_log_indel + engine_log_sub`, summed over the enumerated history space, against **Machine
+Boss**.
+- **★★ THIS IS THE ABSOLUTE-ORACLE SHAPE, applied to the TARGET ASSEMBLY rather than to a kernel.**
+  Every differential gate here compares two tiers that share the engine, and a golden cell freezes
+  whatever the engine said.  The right answer comes from a SEPARATE PROGRAM: the committed fixture
+  `experiments/oracle/fixtures/cases/marginal_3leaf_…_01v10v1.json` carries
+  `log_z_exact = -9.619516084976244` with `log_z_exact_oracle: "boss-codegen-rust"`.  ⇒ a defect
+  SHARED by TypeScript and Rust — the class a differential gate is blind to BY CONSTRUCTION — is
+  visible here.  ⚠⚠ **The reference computes the comparison and never makes it**: both oracle values
+  are hardcoded, the Δs are printed, and its only `expect` is `expect(true).toBe(true)`.
+- **✔ MEASURED, and the convergence is the result:**
+  ```text
+    max_cols   unique histories   log_z          gap to Boss
+    3                      766   -9.623850950     4.335e-3
+    4                    8 924   -9.619960954     4.449e-4   (÷9.74)
+    5                   70 498   -9.619596393     8.031e-5   (÷5.54)
+    6                  445 916   -9.619531057     1.497e-5   (÷5.36)
+    Aitken Δ²                    -9.619516790     7.055e-7
+  ```
+- **⛔⛔ THE SUM IS NECESSARILY TRUNCATED, and that SETS the assertion's shape rather than weakening
+  it.**  An internal node's sequence length is unbounded (an internal-only MSA column lengthens `P` or
+  `R` without touching a leaf), so the history space is INFINITE.  ⇒ two of the three assertions carry
+  **NO tolerance at all** — a partial sum of positive terms cannot exceed the total, and must grow —
+  the third is the geometric-decay ratio, and the HEADLINE is **Aitken's Δ²**, which recovers the
+  LIMIT of a geometrically-convergent sequence and therefore carries no truncation error.
+- **⛔ The deduplication is the subtle part.**  A `History` does not record indel ORDER, so every MSA
+  differing only in where an internal-only column sits is the SAME history; counting them separately
+  over-counts `Z`.  Each column assignment is reduced to a canonical key (per-node lengths + sorted
+  per-branch pair lists) and contributes once.
+- **✔ PROVEN TO BITE TWICE, on two DIFFERENT assertions — which is why both exist.**  Writing `deg`
+  for `(deg − 1)` in the per-node root-length correction puts the partial sum **4.50 nats ABOVE** the
+  exact value and the no-tolerance upper bound fires first, naming the MEASURE.  Scaling that same
+  correction by **0.999** — a 0.1 % model perturbation — is **NOT** caught by the upper bound: the
+  sequence converges to a DIFFERENT limit, the gap stops shrinking (**1.54×** instead of 9.74×), and
+  the geometric-decay assertion fires, localising it as *"the limit is wrong"* rather than *"the
+  budget is too small"*.
+- **⬜ NOT carried, declared:** the ν-singlet variant and its `log_z_proposal_oracle = −10.006333`.
+  That root-length law is the PROPOSAL preset, not the target; the engine assembles the target, so
+  asserting it here would pin a quantity no production path computes.
+- **GATES:** cargo FAST **835/0** unchanged (the cell is `#[ignore]`d) · cargo STAT **54 passed / 0
+  failed** (+1, 14.5 s) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1
+  **370/370 suites, 3271/3271 tests** · all three clippy seam-gates 0 · typecheck 0 ·
+  `stat-successor-register` 12/12 after `ported 64→65`, `fixtureTranscribed 11→12`,
+  `thresholdDerived 35→36`, `portableAndOwed 8→7` · the tier census 4/4 after declaring the module.
+  ⛔ **TEST-ONLY** — one additive `#[cfg(test)]` module, 0 deletions in engine source ⇒ no wasm
+  rebuild and no backstop owed; both perturbed sources restored **byte-exact** before any gate ran.
 
 ### W5-44 — `_stat_kernel_q_density` ×2: the suite whose fixture CANNOT exercise its own measurement (2026-12-08)
 **W5 is 64 of 114.**  Both suites are `ASSERT_NOTHING_TODAY` — five `expect(true).toBe(true)` and a

@@ -600,3 +600,275 @@ mod sampled_ancestor_likelihood_tests {
         );
     }
 }
+
+/// ★★★ **W5-45 — `_stat_makeTKFLogLikelihood_vs_boss`: the target assembly against an EXACT,
+/// INDEPENDENTLY GENERATED log-partition function.**
+///
+/// ⚠⚠ **The reference computes the comparison and never makes it.**  Its only `expect` is
+/// `expect(true).toBe(true)` (line 235); both oracle values are hardcoded and the Δs are printed.
+/// So this is not a translation — the assertion is DECIDED here.
+///
+/// # ★★ Why this is the strongest instrument in the W5 estate
+///
+/// Every differential gate in this repo compares two tiers that share the engine, and a golden cell
+/// freezes whatever the engine said.  Here the right answer comes from **Machine Boss**, a separate
+/// program: `experiments/oracle/fixtures/cases/marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json`
+/// carries `log_z_exact = -9.619516084976244` with `log_z_exact_oracle: "boss-codegen-rust"`.  The
+/// engine's own `engine_log_indel + engine_log_sub`, summed over the enumerated history space, must
+/// reproduce it.  ⇒ a defect SHARED by the TypeScript and the Rust tiers — the class every
+/// differential gate is blind to BY CONSTRUCTION — is visible here.
+///
+/// # ⛔ The sum is over HISTORIES, not MSAs, and the deduplication is the subtle part
+///
+/// EvolMoves' `History` does not record indel ORDER, so every MSA that differs only in where an
+/// internal-only column sits maps to the SAME history.  Counting those separately over-counts `Z`.
+/// ⇒ each enumerated column assignment is reduced to its canonical key — per-node sequence lengths
+/// plus the sorted per-branch pair lists — and each distinct key contributes exactly once.
+///
+/// # ⛔⛔ THE SUM IS NECESSARILY TRUNCATED, and that is what sets the assertion's shape
+///
+/// An internal node's sequence length is unbounded (an internal-only MSA column lengthens `P` or `R`
+/// without touching a leaf), so the history space is INFINITE and any enumeration is a partial sum.
+/// A partial sum of positive terms is a strict LOWER BOUND on `Z`, so the right assertions are
+/// derivation-free: the enumeration must never EXCEED the oracle, and the gap must SHRINK as the
+/// column budget grows.  ⇒ no truncation tolerance is chosen; the headline is Aitken's Δ², which
+/// recovers the LIMIT of a geometrically-convergent sequence and so carries no truncation error at
+/// all.  ✔ MEASURED:
+///
+/// ```text
+///   max_cols   unique histories   log_z          gap to Boss
+///   3                      766   -9.623850950     4.335e-3
+///   4                    8 924   -9.619960954     4.449e-4   (/9.74)
+///   5                   70 498   -9.619596393     8.031e-5   (/5.54)
+///   6                  445 916   -9.619531057     1.497e-5   (/5.36)
+///   Aitken D^2                   -9.619516790     7.055e-7
+/// ```
+///
+/// # ✔ PROVEN TO BITE TWICE, on two DIFFERENT assertions — which is the point of having both
+///
+/// - `(deg - 1)` written as `deg` in the per-node root-length correction ⇒ the partial sum lands
+///   **4.50 nats ABOVE** the exact `log_z`, and the no-tolerance upper bound fires first, naming the
+///   measure rather than the convergence.
+/// - the same correction scaled by **0.999** — a 0.1 % model perturbation ⇒ the sequence converges to
+///   a DIFFERENT limit, so the apparent gap stops shrinking (1.54x instead of 9.74x) and the
+///   geometric-decay assertion fires.  ⛔ The upper bound does NOT catch this one, and the
+///   extrapolation alone would have had to tell 6.8e-3 from 7.1e-7; the decay check is what localises
+///   it as "the limit is wrong", not "the budget is too small".
+#[cfg(test)]
+mod boss_log_z_tests {
+    use super::*;
+    use crate::engine::{HistoryData, PairwiseData};
+
+    // The fixture's own parameters, transcribed.
+    const LAMBDA: f64 = 0.08;
+    const MU: f64 = 0.11;
+    const R_FRAG: f64 = 0.37;
+    /// `log_z_exact` from the committed Machine-Boss oracle, to every digit it carries.
+    const LOG_Z_BOSS: f64 = -9.619516084976244;
+
+    // `((A:0.25,B:0.55)P:0.12,C:0.80)R` — A = 0, B = 1, C = 2, P = 3, R = 4.
+    const EDGES: [[u32; 2]; 4] = [[0, 3], [1, 3], [2, 4], [3, 4]];
+    const BL: [(u32, u32, f64); 4] = [(0, 3, 0.25), (1, 3, 0.55), (2, 4, 0.80), (3, 4, 0.12)];
+
+    /// `A = '01'`, `B = '10'`, `C = '1'` on a binary alphabet.
+    fn leaf_seq(node: u32) -> Vec<u32> {
+        match node {
+            0 => vec![0, 1],
+            1 => vec![1, 0],
+            _ => vec![1],
+        }
+    }
+
+    /// Build the history implied by one column assignment: `occ[n]` is the ascending list of MSA
+    /// columns at which node `n` carries a residue.  Sequence lengths are the occupancy counts and a
+    /// branch's pair list is the columns the two endpoints share, in each one's own coordinates —
+    /// which is exactly what `parseTreeAndMSA` derives from an MSA.
+    fn history_of(occ: &[Vec<usize>; 5]) -> HistoryData {
+        let rank = |n: usize, col: usize| -> usize { occ[n].iter().position(|&c| c == col).unwrap() };
+        HistoryData {
+            edges: EDGES.to_vec(),
+            branch_length: BL.to_vec(),
+            seq_len: (0..5).map(|n| (n as u32, occ[n].len())).collect(),
+            seqs: (0..3).map(|n| (n as u32, leaf_seq(n as u32))).collect(),
+            pairwise: EDGES
+                .iter()
+                .map(|&[a, b]| {
+                    let (lo, hi) = (a.min(b) as usize, a.max(b) as usize);
+                    let pairs: Vec<[usize; 2]> = occ[lo]
+                        .iter()
+                        .filter(|c| occ[hi].contains(c))
+                        .map(|&c| [rank(lo, c), rank(hi, c)])
+                        .collect();
+                    PairwiseData { lo: lo as u32, hi: hi as u32, pairs }
+                })
+                .collect(),
+        }
+    }
+
+    /// The canonical history key — per-node lengths + sorted per-branch pair lists.  ⛔ This is the
+    /// deduplication: two column assignments differing only in WHERE an internal-only column sits
+    /// produce the same key and must contribute once.
+    fn canon_key(d: &HistoryData) -> String {
+        let lens: Vec<String> = d.seq_len.iter().map(|(n, l)| format!("{n}={l}")).collect();
+        let mut pw: Vec<String> = d
+            .pairwise
+            .iter()
+            .map(|p| {
+                let mut ps: Vec<String> = p.pairs.iter().map(|q| format!("{}-{}", q[0], q[1])).collect();
+                ps.sort();
+                format!("{}_{}:{}", p.lo, p.hi, ps.join(","))
+            })
+            .collect();
+        pw.sort();
+        format!("L[{}]|P[{}]", lens.join(","), pw.join(";"))
+    }
+
+    /// Every `k`-subset of `0..n`, ascending.
+    fn k_subsets(n: usize, k: usize) -> Vec<Vec<usize>> {
+        let mut out = Vec::new();
+        if k > n { return out; }
+        let mut idx: Vec<usize> = (0..k).collect();
+        loop {
+            out.push(idx.clone());
+            let mut i = k;
+            loop {
+                if i == 0 { return out; }
+                i -= 1;
+                if idx[i] != i + n - k { break; }
+                if i == 0 { return out; }
+            }
+            idx[i] += 1;
+            for j in i + 1..k { idx[j] = idx[j - 1] + 1; }
+        }
+    }
+
+    /// `(log_z, n_unique)` over every history reachable with at most `max_cols` MSA columns.
+    fn enumerate_log_z(max_cols: usize, q: &[f64], pi: &[f64]) -> (f64, usize) {
+        let table = ObsTable::default();
+        let mut seen: std::collections::HashMap<String, f64> = Default::default();
+        for total in 2..=max_cols {
+            for a_cols in k_subsets(total, 2) {
+                for b_cols in k_subsets(total, 2) {
+                    for c_cols in k_subsets(total, 1) {
+                        for p_pat in 0u32..(1 << total) {
+                            for r_pat in 0u32..(1 << total) {
+                                let bits = |pat: u32| -> Vec<usize> {
+                                    (0..total).filter(|k| pat & (1 << k) != 0).collect()
+                                };
+                                let occ: [Vec<usize>; 5] =
+                                    [a_cols.clone(), b_cols.clone(), c_cols.clone(), bits(p_pat), bits(r_pat)];
+                                // Every column must carry at least one residue, or it is not a column.
+                                if (0..total).any(|k| occ.iter().all(|o| !o.contains(&k))) {
+                                    continue;
+                                }
+                                let d = history_of(&occ);
+                                let key = canon_key(&d);
+                                if seen.contains_key(&key) { continue; }
+                                let lp = engine_log_indel(&d, LAMBDA, MU, R_FRAG)
+                                    + crate::engine::engine_log_sub(&d, q, pi, &table);
+                                if lp.is_finite() { seen.insert(key, lp); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let vals: Vec<f64> = seen.values().copied().collect();
+        let mx = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let sum: f64 = vals.iter().map(|v| (v - mx).exp()).sum();
+        (mx + sum.ln(), seen.len())
+    }
+
+    /// ★★ **THE ASSERTION THE REFERENCE PRINTS AND NEVER MAKES.**
+    ///
+    /// ⚠ Every bound here is DERIVED, not chosen: a truncated sum of positive terms is a strict
+    /// lower bound on `Z`, so "never exceeds the oracle" and "the gap shrinks monotonically" need no
+    /// tolerance at all, and the only number is the measured residual at the largest budget.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_enumerated_log_partition_function_converges_to_the_machine_boss_value() {
+        // Off-diagonal `1/k` with a zero row sum — the fixture's own generator, and uniform π.
+        let k = 2usize;
+        let mut q = vec![0.0f64; k * k];
+        for i in 0..k {
+            for j in 0..k {
+                q[i * k + j] = if i == j { -(1.0 / k as f64) } else { 1.0 / k as f64 };
+            }
+        }
+        let pi = vec![1.0 / k as f64; k];
+
+        let mut rows: Vec<(usize, f64, usize)> = Vec::new();
+        for max_cols in [3usize, 4, 5, 6] {
+            let (lz, n) = enumerate_log_z(max_cols, &q, &pi);
+            println!(
+                "max_cols={max_cols}: log_z = {lz:.9} ({n} unique histories), gap to Boss = {:.3e}",
+                LOG_Z_BOSS - lz
+            );
+            rows.push((max_cols, lz, n));
+        }
+
+        // ⛔ A PARTIAL SUM OF POSITIVE TERMS CANNOT EXCEED THE TOTAL.  This is the assertion with no
+        //    tolerance at all, and it is the one that would catch an engine whose target is too large.
+        for &(mc, lz, _) in &rows {
+            assert!(
+                lz <= LOG_Z_BOSS + 1e-12,
+                "max_cols={mc}: the truncated sum {lz:.9} EXCEEDS the exact log_z {LOG_Z_BOSS:.9} — \
+                 the engine's target is larger than the true measure"
+            );
+        }
+        // ⛔ …and it must CONVERGE: strictly more histories, strictly more mass, every step.
+        for w in rows.windows(2) {
+            let (m0, lz0, n0) = w[0];
+            let (m1, lz1, n1) = w[1];
+            assert!(n1 > n0, "max_cols {m0}→{m1}: the history count did not grow ({n0} → {n1})");
+            assert!(
+                lz1 > lz0,
+                "max_cols {m0}→{m1}: log_z did not increase ({lz0:.9} → {lz1:.9}) — a partial sum of \
+                 positive terms must"
+            );
+        }
+        // ⛔ NON-VACUITY: the smallest budget must be visibly INCOMPLETE, or "converges" is a claim
+        //    about a sequence that was already at its limit.
+        let (_, lz_small, _) = rows[0];
+        assert!(
+            LOG_Z_BOSS - lz_small > 1e-3,
+            "the smallest budget is already within {:.3e} of the oracle — the convergence assertions \
+             are measuring nothing",
+            LOG_Z_BOSS - lz_small
+        );
+        // ⛔ The decay must be GEOMETRIC, which is what makes the extrapolation below legitimate.
+        //    ✔ MEASURED ratios 9.74 / 5.54 / 5.36; the floor of 3 leaves headroom without being the
+        //    measurement.  A truncation that stopped shrinking would mean the missing mass is not in
+        //    the longer histories at all — i.e. the enumeration is wrong, not merely incomplete.
+        for w in rows.windows(2) {
+            let (g0, g1) = (LOG_Z_BOSS - w[0].1, LOG_Z_BOSS - w[1].1);
+            assert!(
+                g0 / g1 > 3.0,
+                "max_cols {}→{}: the truncation gap shrank only {:.2}× ({:.3e} → {:.3e}) — the \
+                 residual is not geometric in the column budget",
+                w[0].0, w[1].0, g0 / g1, g0, g1
+            );
+        }
+        // ★★ THE HEADLINE, and it carries NO truncation tolerance: Aitken's Δ² on the last three
+        //    partial sums recovers the limit of a geometrically-convergent sequence EXACTLY, so the
+        //    engine's enumeration — extrapolated — must land on the Machine-Boss value itself.
+        let (l0, l1, l2) = (rows[rows.len() - 3].1, rows[rows.len() - 2].1, rows[rows.len() - 1].1);
+        let (d1, d2) = (l1 - l0, l2 - l1);
+        let aitken = l2 - d2 * d2 / (d2 - d1);
+        let resid = (aitken - LOG_Z_BOSS).abs();
+        println!(
+            "Aitken Δ² limit = {aitken:.9} vs Machine-Boss {LOG_Z_BOSS:.9}  (residual {resid:.3e}, \
+             against a raw truncation gap of {:.3e})",
+            LOG_Z_BOSS - l2
+        );
+        // ⚠ DERIVED, not chosen: the ceiling sits between the MEASURED clean residual (7.07e-7) and
+        //   the raw un-extrapolated gap it has to beat (1.50e-5), i.e. with ~7× headroom on one side
+        //   and ~3× discrimination on the other.
+        assert!(
+            resid < 5e-6,
+            "the extrapolated log_z {aitken:.9} differs from the Machine-Boss exact \
+             {LOG_Z_BOSS:.9} by {resid:.3e} — the engine's target assembly does not integrate to the \
+             right measure"
+        );
+    }
+}
