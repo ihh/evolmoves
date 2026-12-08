@@ -1,13 +1,14 @@
-# An unexplained rank-0 spike in `alignSubtree` SBC — OPEN, measured, not isolated (2026-12-08)
+# A rank-0 spike in `alignSubtree` SBC — ✔ **RESOLVED: NOT a kernel defect** (2026-12-08)
 
-**Status: OPEN CANDIDATE.** Measured while attempting the W5 port of `_stat_sbc.test.ts`. The port
-was **reverted rather than shipped**, because the only configuration in which it passed was one whose
-replicate count was low enough to have lost the power to fail — which is precisely the defect the
-2026-12-06 port-faithfulness audit (`port-debt-register.md` §H) exists to stop.
+**Status: CLOSED.** ✔ `align_subtree_move`'s stationary law is MEASURED CORRECT on this very
+fixture; the rank-0 spike is an **autocorrelation artifact of taking all S posterior draws from one
+chain started at the truth**. ⛔ **Do not re-open it as a kernel defect**, and do not re-derive the
+measurements — they are below.
 
-⚠ **This is a CANDIDATE, not a finding about the kernel.** It is equally consistent with a subtlety in
-the harness built here. It is recorded so the next attempt starts from the measurements rather than
-re-deriving them. ⛔ Do not quote it as a known kernel defect.
+The W5 port of `_stat_sbc.test.ts` was **reverted rather than shipped**, and that disposition stands:
+the only configuration in which the cell passed was one whose replicate count had dropped low enough
+to lose the power to fail, which is the defect the 2026-12-06 port-faithfulness audit
+(`port-debt-register.md` §H) exists to stop. See "What this means for the row" at the end.
 
 ## The construction
 
@@ -120,7 +121,47 @@ normalised posterior — once started AT a high-probability state and once start
 one. Agreement from both starts, with the convergence rate visible, separates "wrong stationary law"
 from "slow mixing" without any reliance on independence of the draws.
 
-## The hypotheses as they now stand
+## ★★★ THE RESOLUTION — occupancy on the SBC's OWN fixture
+
+The revised experiment was run. One `alignSubtree`-only chain, **2 000 000 iterations**, full
+envelope, on a simulated truth from the SBC fixture itself (4-leaf DNA, ×8 branch lengths), counting
+visits per canonical history key and comparing VISIT RATIOS to DENSITY RATIOS — which needs no
+normaliser, no enumeration and no truncation.
+
+```text
+  1 980 000 samples, 2 631 distinct states; top 15, |log(visit ratio / density ratio)|:
+    0.0000  0.0017  0.0068  0.0077  0.0164  0.0157  0.0052  0.0154
+    0.0043  0.0001  0.0290  0.0075  0.0074  0.0249  0.0165        ⇒ worst 0.029
+```
+
+★ **The chain samples the right measure.** That is the property SBC was being used to test, measured
+directly and without rank statistics — and it agrees with W5-33's occupancy cell on a different
+fixture.
+
+⇒ **the spike is an artifact of the DRAWS, not of the kernel.** SBC's uniformity needs
+`(H⁰, H_1, …, H_S)` to be EXCHANGEABLE. Taking all S draws from a single chain started at `H⁰` gives
+a stationary *Markov* sequence, which is reversible but not exchangeable; the samples remain coupled
+to the start. ✔ Consistent with everything measured: the spike SHRINKS as the chain lengthens
+(59 → 52 at 20×, χ² 43.36 → 31.86) because longer runs approach independence, and it is ONE-SIDED
+rather than U-shaped because this posterior has a broad near-modal plateau (the top 12 states lie
+within a factor of 2 of each other) with a long tail — a truth drawn from the tail is quickly left
+behind and the S samples all sit on the plateau.
+
+## What this means for the row
+
+`_stat_sbc` is **not economically portable as a single-chain rank test**, and neither is its own
+reference: R = 20 replicates × 1500 iterations cannot give draws independent enough for the rank null
+to hold. Making it valid needs either draws spaced well beyond the autocorrelation time (measured:
+20× the chain removed only a fifth of the excess, so the required factor is large) or a construction
+that restores exchangeability. ⇒ the row stays unported with this finding as its blocker, and the
+same applies to the three sibling SBC rows that would share the harness.
+
+⚠ **What IS worth keeping from the attempt**, and is recorded here rather than in code: the two
+fixture facts below (gapless simulations, midrank collapse), the unequal-bin flaw in the reference's
+`K = 4`, and the ratio-comparison technique — which settled two separate questions in this
+investigation without needing a normaliser.
+
+## The hypotheses as they stood before the resolution
 
 1. ~~The simulator and the target are not the same measure.~~ ✔ **EXCLUDED** — see the update above.
 2. **Slow mixing of `align_subtree_move` from a truth start**, making 20 thinned draws far from

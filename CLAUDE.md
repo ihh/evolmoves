@@ -489,10 +489,9 @@ crate; the arrow now points the other way.
   no wasm rebuild, no backstop.
 
 
-### ⛔ An UNEXPLAINED rank-0 spike in `alignSubtree` SBC — the W5 port BUILT and then REVERTED (2026-12-08)
-`doc/findings/sbc-alignsubtree-rank-zero-spike-2026-12-08.md`.  ⚠ **An OPEN CANDIDATE, not a finding
-about the kernel** — equally consistent with a subtlety in the harness built here.  ⛔ Do not quote it
-as a known defect, and do not re-derive the measurements: they are in the finding.
+### ✔ A rank-0 spike in `alignSubtree` SBC — RESOLVED as NOT a kernel defect; the W5 port BUILT and REVERTED (2026-12-08)
+`doc/findings/sbc-alignsubtree-rank-zero-spike-2026-12-08.md`.  ⛔ **CLOSED — do NOT re-open it as a
+kernel defect, and do not re-derive the measurements: they are in the finding.**
 - **WHY IT WAS REVERTED rather than shipped:** the only configuration in which the cell PASSED was one
   whose replicate count had dropped low enough to lose the power to fail.  That is exactly the defect
   the 2026-12-06 port-faithfulness audit (§H) exists to stop, so shipping it would have been a cell
@@ -529,7 +528,26 @@ as a known defect, and do not re-derive the measurements: they are in the findin
   ⇒ `simulate_history` draws EXACTLY from the chain's target, both halves.  ✔ And the harness's
   scalar IS the chain's own target, bitwise: recomputed from each `HistoryRecord` it matches
   `log_likelihood_untempered_thinned` at `diff = 0.000e0`.
-- **⇒ THREE HYPOTHESES NOW, and the weight has shifted.**  (1) ~~the simulator~~ — EXCLUDED.
+- **★★★ THE RESOLUTION — occupancy on the SBC's OWN fixture.**  One `alignSubtree`-only chain,
+  **2 000 000 iterations**, full envelope, on a simulated truth from that very fixture, comparing
+  VISIT RATIOS to DENSITY RATIOS — no normaliser, no enumeration, no truncation.  ✔ **1 980 000
+  samples over 2 631 distinct states; worst `|log(visit ratio / density ratio)|` over the top 15 =
+  0.029.**  ⇒ **the chain samples the right measure** — the property SBC was being used to test,
+  measured directly and without rank statistics, agreeing with W5-33's occupancy cell on a different
+  fixture.
+- **⇒ THE SPIKE IS AN ARTIFACT OF THE DRAWS, not of the kernel.**  SBC's uniformity needs
+  `(H⁰, H_1, …, H_S)` to be EXCHANGEABLE; taking all S draws from ONE chain started at `H⁰` gives a
+  stationary MARKOV sequence, which is reversible but not exchangeable — the samples stay coupled to
+  the start.  ✔ Consistent with everything measured: the spike SHRINKS as the chain lengthens
+  (59 → 52 at 20×) because longer runs approach independence, and it is ONE-SIDED rather than
+  U-shaped because this posterior has a broad near-modal plateau (the top 12 states within a factor
+  of 2) with a long tail — a truth from the tail is left behind and the S samples sit on the plateau.
+- **⇒ THE ROW'S DISPOSITION:** `_stat_sbc` is **not economically portable as a single-chain rank
+  test**, and neither is its own reference (R = 20 × 1500 iterations cannot give draws independent
+  enough for the null to hold).  ⚠ 20× the chain removed only a fifth of the excess, so the required
+  factor is large.  It stays unported with this finding as its blocker, as do the three sibling SBC
+  rows that would share the harness.
+- **THE SUPERSEDED HYPOTHESES, kept because the eliminations are the useful part.**  (1) ~~the simulator~~ — EXCLUDED.
   (2) **SLOW MIXING** from a truth start, violating SBC's independence premise — now the favoured
   reading, because **W5-33's occupancy cell drives the SAME move against `π` and PASSES** (19 rows,
   318 states, worst `|logErr|` 0.2285, zero violations).  ⚠ What it does not explain is the ONE-SIDED
@@ -540,7 +558,8 @@ as a known defect, and do not re-derive the measurements: they are in the findin
   target integrates to the Machine-Boss `log_z`), and compare the chain's EMPIRICAL occupancy to the
   exact normalised posterior — started once at a HIGH-probability state and once at a LOW one.
   Agreement from both starts, with the convergence rate visible, separates "wrong stationary law"
-  from "slow mixing" with no reliance on the draws being independent.
+  from "slow mixing" with no reliance on the draws being independent.  ✔ **RUN — see the resolution
+  above.**
 - ⚠ **This blocks the other three SBC rows too** (`_stat_bd_sbc`, `_stat_masco_sbc`,
   `_stat_fbd_sa_sbc`), which would share the harness.  `portableToday` 72 → 71, `portableAndOwed`
   7 → 6.
