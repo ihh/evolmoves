@@ -667,3 +667,40 @@ over-visit it exists for at ~8σ and the 1.08 temper at 1.36×, and will not see
 
 ⬜ **OWED:** nothing from this row. Recorded because the next `ASSERT_NOTHING_TODAY` port will face the
 same question, and "pick a number that passes" is the cheap answer.
+
+
+### H-7 — W5-41: flux balance is invariant to the `w_z` path-lift terms, BY CONSTRUCTION (2026-12-07)
+
+A second instance of the W5-33 lemma, found by perturbing rather than reading — and this time the
+non-bite is the CORRECT answer rather than a blind spot to close.
+
+`_stat_db_pga_mtm_wz`'s register row said its FLUX half was "already DISCHARGED … STRICTLY STRONGER"
+by two production flux cells. ✔ MEASURED, that is true for BALANCE and false for the LIFT. Two source
+perturbations of the path-lift terms, each run against both fixtures:
+
+```text
+  dest_lift_sum dropped   adjacent-ins/del maxDev 0.0870   flux fixture 0.1212   (bound 0.5)
+  dest/src lift SWAPPED   adjacent-ins/del maxDev 0.0910   flux fixture 0.1119
+```
+
+Neither cell notices, on either fixture — including the one built specifically to stress these terms.
+
+★ **The reason is the reference suite's own thesis.** `Σ_φ P(φ_b|a_b) = 1` per branch, so
+`π_aug = π·∏_b P(φ_b|a_b)` has the same H-marginal as `π`. Moving the lift terms swaps one valid
+augmentation for another, and the lumped-H flux is invariant to that. The suite was written to answer
+exactly this ("two different valid augmentations legitimately give different acceptance ratios; `≠ PGA`
+is not `violates DB`"); the perturbation re-derives it operationally.
+
+⇒ **no flux cell can discharge the lift terms.** The instrument that would see a mis-specified
+augmentation is the OCCUPANCY kind (`visit_ratio_tests`), which compares visit frequencies to `π`.
+
+⬜ **OWED (small, and named):** an occupancy cell over the adjacent-ins/del fixture would close the
+remaining question — whether `w_z`'s augmentation is implemented with the right sign/pairing, as
+opposed to merely being *an* augmentation. Not built here: the two shipped cells establish that the
+term is exercised (7.112 % ambiguity vs the flux fixture's 0.638 %) and that the reference's adjacency
+counter means what its comment says (0 disagreements over 400 000 pairs), which is what the row owed.
+
+★ **The reusable rule, restated:** when a perturbation does not bite, the first question is not "is my
+gate too loose" but "is the quantity I perturbed even visible to this statistic". A term that enters
+the acceptance ratio as a state-function difference, or as an augmentation that marginalises away, is
+invisible to local balance no matter how tight the bound.

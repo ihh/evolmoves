@@ -301,7 +301,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 59,
+  ported: 60,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -311,8 +311,8 @@ export const STAT_STATED_COUNTS = {
    * exactly by the census, precisely because the answer is uncomfortable and a derived constant
    * would always agree with itself:
    *
-   *   fixture   transcribed  6 · adapted 27 · authored 26
-   *   threshold inherited    5 · derived 32 · chosen   21 · n/a 1
+   *   fixture   transcribed  7 · adapted 27 · authored 26
+   *   threshold inherited    5 · derived 33 · chosen   21 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -320,11 +320,11 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 6,
+  fixtureTranscribed: 7,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 5,
-  thresholdDerived: 32,
+  thresholdDerived: 33,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
@@ -350,7 +350,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 12,
+  portableAndOwed: 11,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1033,9 +1033,30 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '`#[ignore]`d heavy lane, IN-LIB (`rust/src/engine/topology/` `#[cfg(test)]` — the fns are `pub(crate)`), driving `prune_graft_align_forward` + `reattach_weight`. ★ Every w_z quantity the TS test hand-reconstructed is ALREADY a named field of Rust\'s `PgaBreakdown` (regraft.rs:91-109: `log_prob_align_fwd/rev`, `src_lift_sum`, `dest_lift_sum`, `log_prob_mid_fwd/rev`, `len_ln`, `len_ik`, `log_lh_prime/history`), and `pub fn engine_prune_graft_align_forward` (:711) + `pga_breakdown_json` (:619) expose them as JSON for an out-of-crate driver ⇒ no hand-copy of the forward is needed on the Rust side',
     size: 'M',
     blockers:
-      'nothing technical — but ✔ MEASURED 2026-12-05, and the SCOPE IS SMALLER THAN THIS ROW IMPLIES. The FLUX half is already DISCHARGED by two existing cells that drive the PRODUCTION accept rather than a hand-copied forward, which is STRICTLY STRONGER than the reference: `the_reattach_mtm_move_is_detailed_balanced` (rust/src/engine/topology/moves.rs — w_reattach_mtm=1, pendant_tries=4, 240k iters, maxDev<0.5) exercises the w_z weight in production, and `the_prune_graft_align_move_is_detailed_balanced` is the PGA control arm. ⇒ what is actually OWED is only the suite\'s NON-VACUITY condition (`adjacentLnMoves > 400`): that the path-lifts P(phi|a) < 1 often enough that w_z and the PG form do not COINCIDE on the fixture — without it "both arms agree" can be vacuous. ⚠ That is NOT a flux cell and must not be budgeted as one: `PgaBreakdown` carries every field needed (`src_lift_sum` vs `log_prob_sampled_paths`, `log_prob_align_fwd`), but `prune_graft_align_forward` takes the full reattach parameter list, so reaching it means reproducing the (i,j,x,l,n) + `spaces` setup that `reattach_mtm_move` already does.',
-    ported: 'no',
-  },
+      "nothing — PORTED 2026-12-07.  \u26d4\u26d4 AND THIS ROW'S OWN 2026-12-05 NOTE IS CORRECTED BY " +
+      "MEASUREMENT: it said the FLUX half is 'already DISCHARGED ... STRICTLY STRONGER' by the two " +
+      "production flux cells.  True for BALANCE, false for the LIFT. \u2714 Dropping dest_lift_sum " +
+      "entirely, and separately SWAPPING dest/src, leaves BOTH flux cells green on BOTH fixtures " +
+      "(maxDev 0.0870 / 0.1212 and 0.0910 / 0.1119 against a 0.5 bound).  \u2605 That is CORRECT rather " +
+      "than a gap, and it re-derives the suite's own thesis operationally: Sum_phi P(phi|a) = 1 per " +
+      "branch, so pi_aug = pi * prod_b P(phi_b|a_b) has the SAME H-marginal as pi and the lumped-H flux " +
+      "is invariant to the lift terms BY CONSTRUCTION.  \u21d2 the instrument that would see a " +
+      "mis-specified augmentation is the OCCUPANCY kind (visit_ratio_tests), not a flux cell — the " +
+      "W5-33 lemma in a new place.  What the ported cells supply is the reference's NON-DEGENERACY " +
+      "condition (the term is exercised) plus the proof that its adjacency counter means what its " +
+      "comment says.",
+    ported: 'rust/src/engine/topology/moves.rs::the_pga_path_lifts_are_non_trivial_on_the_adjacent_insdel_fixture,the_prune_graft_align_move_is_detailed_balanced_with_adjacent_insdel',
+    fixture: 'transcribed',
+    threshold: 'derived',
+    provenanceWhy:
+      "The reference's OWN adjacent-ins/del fixture, transcribed: ((A:0.4,B:0.4)P:0.3,C:0.6)R on the " +
+      "binary alphabet with 01010/10101/00110 at lambda 0.25 / mu 0.30 / r 0.5.  Porting the FIXTURE was " +
+      "the point: MEASURED, the Rust flux fixture data() at lambda 0.05 / mu 0.06 has only 0.638 % of " +
+      "(state,branch) pairs carrying an ambiguous gap region against this one's 7.112 %, an 11x gap, so " +
+      "the path-lift terms are ~1 almost everywhere there and the reference's non-degeneracy condition " +
+      "could not be met on it.  Thresholds derived: the equivalence is EXACT (0 disagreements over " +
+      "400 000 pairs, no tolerance at all) and the ambiguity rate is expressed as a RATE (> 2 %) rather " +
+      "than the reference's bare count, which depends on its own iteration count.",  },
   {
     suite: '_stat_db_prunegraft.test.ts',
     subject: '`PruneGraft` (alignment-free SPR) — imported from ts/mcmc.ts at :27 — under the same hand-replicated geometry pick + manual length correction, with the LaTeX `\\prunegraft` i/l conventions its header documents. Rust: `prune_graft_forward` (regraft.rs:139) / `prune_graft_move` (engine/topology/moves.rs:17), CLI `--weight-spr`',

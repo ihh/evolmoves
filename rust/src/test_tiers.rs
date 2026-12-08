@@ -57,7 +57,10 @@ const TIERS: [&str; 2] = ["stat-tier", "perf-probe"];
 const STAT_TIER_MODULES: [(&str, f64); 23] = [
     ("engine::submodels::site_classes::mutsel_fitness_recovery_tests", 363.7),
     ("engine::submodels::site_classes::mutsel_sites_db_tests", 253.0),
-    ("engine::topology::moves::flux_balance_tests", 219.6),
+    // ⚠ 219.6 s was the figure before W5-41 added TWO cells on the reference's adjacent-ins/del
+    //   fixture (~15 s + ~27 s): the path-lift non-vacuity measurement and a PGA flux cell on the
+    //   fixture where that term is actually exercised (7.1 % vs 0.638 % ambiguity).
+    ("engine::topology::moves::flux_balance_tests", 262.0),
     ("engine::align::moves::branch_site_moving_db_tests", 457.0),
     ("engine::timetree::densities::bdmm_db_tests", 441.4),
     ("engine::submodels::site_classes::codon_site_omega_class_pair_tests", 155.4),

@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 59 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 48 owed, and 12 of those portable
+TypeScript never committed to.  **W5 is 60 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 47 owed, and 11 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -488,6 +488,51 @@ crate; the arrow now points the other way.
   regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
   no wasm rebuild, no backstop.
 
+
+### W5-41 — `_stat_db_pga_mtm_wz`: the FIXTURE was the condition, and a perturbation that CANNOT bite (2026-12-07)
+**W5 is 60 of 114.**  The row's own 2026-12-05 note said its FLUX half was already discharged "STRICTLY
+STRONGER" by two production cells and that only the suite's NON-DEGENERACY condition was owed.  ✔ The
+first half of that is CORRECTED here by measurement; the second is ported.
+- **★★ THE REFERENCE'S CONDITION IS A STATEMENT ABOUT THE FIXTURE, so porting it meant porting the
+  FIXTURE** ([[port-the-fixture-not-just-the-statistic]]).  `w_z` promotes the per-branch path-lifts
+  `P(φ_b|a_b)` into the target, so on a fixture where every lift is 1 the whole distinction is vacuous.
+  ✔ MEASURED on Rust's flux fixture `data()` (λ = 0.05 / μ = 0.06): only **0.638 %** of (state, branch)
+  pairs carry an ambiguous gap region.  The reference uses a DIFFERENT fixture built for this —
+  `((A:0.4,B:0.4)P:0.3,C:0.6)R` with `01010`/`10101`/`00110` at **λ = 0.25 / μ = 0.30 / r = 0.5** — where
+  it is **7.112 %**, an **11×** richer fixture.  Both numbers, and the gap between them, are now pinned.
+- **★★ AND THE PREDICATE IS PROVEN TO BE THE RIGHT ONE, which the reference never checks.**  The suite
+  counts moves whose `(l,n)` branch shows an adjacent ins/del and calls that "the lifts are < 1".  ★ A
+  pairwise alignment's state path is forced EXCEPT for how unmatched ancestor and descendant positions
+  interleave inside one gap region, so the exact statement is `P(φ|a) < 1 ⟺ some inter-match gap region
+  holds BOTH kinds` — the same ambiguity `log_gap_prob`'s ₂F₁ sums over.  ⇒ the cell asserts the
+  **equivalence**, measuring the predicate against `sample_paths`' own returned lift on every pair:
+  ✔ **0 disagreements over 400 000 (state, branch) pairs**, exactly, with no tolerance.
+- **⛔⛔ THE PERTURBATION DOES NOT BITE — AND THAT IS CORRECT, NOT A GAP.**  ✔ MEASURED, two source
+  perturbations of the lift terms, each against BOTH fixtures:
+  ```text
+    dest_lift_sum dropped   adjacent-ins/del maxDev 0.0870   flux fixture 0.1212   (bound 0.5)
+    dest/src lift SWAPPED   adjacent-ins/del maxDev 0.0910   flux fixture 0.1119
+  ```
+  Neither cell notices, on either fixture.  ★ The reason is the reference suite's OWN thesis, reached
+  from the other direction: `Σ_φ P(φ_b|a_b) = 1` per branch, so `π_aug = π·∏_b P(φ_b|a_b)` has the SAME
+  H-marginal as `π`, and moving the lift terms swaps one valid augmentation for another — the lumped-H
+  flux is invariant to them **by construction**.  That is the question the suite was written to settle
+  (*"two different valid augmentations legitimately give different acceptance ratios; ≠ PGA is not
+  violates DB"*), now demonstrated operationally.
+- **⛔ SO THE ROW'S "STRICTLY STRONGER" CLAIM IS CORRECTED:** the two production flux cells discharge
+  BALANCE, not the LIFT, and nothing in the flux family can discharge the latter.  The instrument that
+  WOULD see a mis-specified augmentation is the OCCUPANCY kind (`visit_ratio_tests`) — the **W5-33
+  lemma**, re-encountered in a new place.  ⚠ The new flux cell is kept and shipped with that as a
+  DECLARED NON-ASSERTION in its own doc: what it adds over its sibling is that the term is EXERCISED
+  (7.1 % vs 0.638 %), not that a wrong one would be caught.  *Do not "fix" it by tightening the bound;
+  the bound is not what is blind.*
+- **GATES:** cargo FAST **832 passed / 0 failed** · cargo STAT **50 passed / 0 failed** (+2) ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1 **370/370 suites, 3271/3271
+  tests** · the new PGA flux cell `maxDev 0.1092` over 4108 states / 54 301 transitions · all three
+  clippy seam-gates 0 · typecheck 0 · `stat-successor-register` 12/12 after `ported 59→60`,
+  `fixtureTranscribed 6→7`, `thresholdDerived 32→33`, `portableAndOwed 12→11`.  ⛔ Both perturbed
+  sources restored **byte-exact** (empty diffs) BEFORE any gate ran, and the post-restore numbers are
+  bit-identical to the pre-perturbation ones.
 
 ### W5-40 — `_stat_alignsubtree_bias_quick_chain`: a bound that is MEASURED PER RUN, because no fixed one works (2026-12-07)
 **W5 is 59 of 114.**  An `ASSERT_NOTHING_TODAY` row — the reference prints a target ratio, an empirical

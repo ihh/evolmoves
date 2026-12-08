@@ -2113,6 +2113,200 @@ mod flux_balance_tests {
     }
 
 
+    /// ⛔ **THE REFERENCE'S OWN ADJACENT-INS/DEL FIXTURE** — `((A:0.4,B:0.4)P:0.3,C:0.6)R` on the
+    /// binary alphabet with the divergent length-5 leaves `01010` / `10101` / `00110`, at
+    /// **λ = 0.25, μ = 0.30, r = 0.5**.
+    ///
+    /// ⚠ It exists because the flux fixture `data()` CANNOT carry this family's question: ✔ MEASURED,
+    /// at `data()`'s λ = 0.05 / μ = 0.06 only **0.638 %** of (state, branch) pairs have an ambiguous
+    /// gap region, so the path-lifts are ~1 almost everywhere and the `w_z` distinction is vacuous
+    /// there.  The reference's comment says so in as many words — *"high indel rates + divergent
+    /// length-5 sequences make the resampled alignments frequently carry adjacent ins/del … this
+    /// stresses the two-term Hastings fix far harder than the 01v10v1 fixture"*.
+    /// ⇒ porting the condition meant porting the FIXTURE, not only the counter.
+    fn data_adjacent_insdel() -> HistoryData {
+        let ident: Vec<[usize; 2]> = (0..5).map(|i| [i, i]).collect();
+        HistoryData {
+            // Node ids follow the Newick TOKEN STREAM: A=0, B=1, P=2, C=3, R=4.
+            edges: vec![[0, 2], [1, 2], [3, 4], [2, 4]],
+            branch_length: vec![(0, 2, 0.4), (1, 2, 0.4), (3, 4, 0.6), (2, 4, 0.3)],
+            seq_len: vec![(0, 5), (1, 5), (2, 5), (3, 5), (4, 5)],
+            seqs: vec![
+                (0, vec![0, 1, 0, 1, 0]),
+                (1, vec![1, 0, 1, 0, 1]),
+                (3, vec![0, 0, 1, 1, 0]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: ident.clone() },
+                PairwiseData { lo: 1, hi: 2, pairs: ident.clone() },
+                PairwiseData { lo: 3, hi: 4, pairs: ident.clone() },
+                PairwiseData { lo: 2, hi: 4, pairs: ident },
+            ],
+        }
+    }
+
+    /// `base()` at the adjacent-ins/del fixture's HIGH indel rates.  ⛔ The rates are the fixture:
+    /// re-using `base()`'s 0.05/0.06 here would reproduce the 0.638 % vacuity it exists to escape.
+    fn base_adjacent_insdel(seed: u32, n: usize) -> NativeRunConfig {
+        let mut c = base(seed, n);
+        c.lambda = 0.25;
+        c.mu = 0.30;
+        c.r = 0.5;
+        c
+    }
+
+    /// ★★ **W5-41 — `_stat_db_pga_mtm_wz`'s NON-VACUITY half: are the path-lifts `P(φ_b|a_b) < 1`
+    /// often enough that the `w_z` weight is not the `(★)` weight in disguise?**
+    ///
+    /// ⛔ **This is DELIBERATELY NOT a flux cell, and budgeting it as one would be double-counting.**
+    /// ✔ MEASURED 2026-12-05 and recorded in the register: the reference suite's FLUX half is already
+    /// discharged, and by something STRICTLY STRONGER — the reference drives a hand-copied forward
+    /// (`pgaForwardInstrumented`, declared "a faithful copy of `pruneGraftAlignForward`"), whereas
+    /// `the_reattach_mtm_move_is_detailed_balanced` and `the_prune_graft_align_move_is_detailed_balanced`
+    /// above drive the PRODUCTION accept.  What those two do NOT assert is the reference's own
+    /// non-degeneracy condition, and without it they can be green on a fixture where the question
+    /// never arises.
+    ///
+    /// # The condition, and why it is the right one
+    ///
+    /// `w_z` promotes the per-branch path-lifts `P(φ_b|a_b)` into the TARGET.  Where an alignment
+    /// admits exactly ONE state path, that factor is 1 and `w_z` collapses to the ordinary weight —
+    /// so a fixture on which every lift is 1 makes the whole distinction vacuous.  The reference
+    /// counts moves whose `(l,n)` branch shows an **adjacent ins/del** in the MSA
+    /// (`hasAdjacentInsDelLN`) and requires > 400 of them.
+    ///
+    /// ★ A pairwise alignment's state path is determined EXCEPT for the order in which unmatched
+    /// ancestor and unmatched descendant positions interleave inside one gap region.  So the
+    /// reference's MSA-adjacency test is a proxy for the exact statement
+    ///
+    /// ```text
+    ///   P(φ|a) < 1   ⟺   some inter-match gap region has BOTH an unmatched ancestor position
+    ///                     AND an unmatched descendant position
+    /// ```
+    ///
+    /// — which is the same ambiguity `log_gap_prob`'s ₂F₁ sums over.  This cell therefore asserts the
+    /// **equivalence** over every (state, branch) pair it sees, not just the count: the predicate is
+    /// ported AND shown to be a correct proxy for the quantity it stands in for.  ⚠ That is the half
+    /// a transcription would have missed — the reference never checks that its own counter means what
+    /// its comment says it means.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_pga_path_lifts_are_non_trivial_on_the_adjacent_insdel_fixture() {
+        let (q, pi) = jc69();
+        // ⚠ BOTH fixtures, because the CONTRAST is the finding.  The flux fixture is measured here
+        //   so the claim "the two flux cells above are near-vacuous w.r.t. the lift" is a number in
+        //   this file rather than a remark, and so it fails if that ever stops being true.
+        let (amb_flux, br_flux, dis_flux) = lift_ambiguity_rate(base(20_261_221, 40_000), &data(), &q, &pi);
+        let (amb_adj, br_adj, dis_adj) =
+            lift_ambiguity_rate(base_adjacent_insdel(20_261_222, 40_000), &data_adjacent_insdel(), &q, &pi);
+        let (rate_flux, rate_adj) = (amb_flux as f64 / br_flux as f64, amb_adj as f64 / br_adj as f64);
+        println!(
+            "pga path-lifts: flux fixture {amb_flux}/{br_flux} = {:.3} % ambiguous (disagreements \
+             {dis_flux}); adjacent-ins/del fixture {amb_adj}/{br_adj} = {:.3} % (disagreements {dis_adj})",
+            100.0 * rate_flux, 100.0 * rate_adj
+        );
+        // ⛔ NON-VACUITY of this cell itself, before its claims: a chain that never realigned would
+        //    present the starting fixture over and over and the sample would be one state's branches.
+        assert!(br_flux > 5_000 && br_adj > 5_000, "the chains barely moved");
+
+        // ★ THE EQUIVALENCE, on BOTH fixtures.  Exact, not statistical: the reference's adjacency
+        //   predicate and the actual path-lift must agree on EVERY pair, because a pairwise
+        //   alignment's state path is forced unless some gap region mixes unmatched ancestor and
+        //   descendant positions.  ⚠ The reference never checks that its own counter means what its
+        //   comment says it means; this is the half a transcription would have missed.
+        assert_eq!(
+            (dis_flux, dis_adj), (0, 0),
+            "the adjacency predicate and the measured path-lift disagree ({dis_flux} of {br_flux}, \
+             {dis_adj} of {br_adj}) — one of the two is wrong, and the reference suite's non-vacuity \
+             counter rests on them being the same question"
+        );
+
+        // ★ THE REFERENCE'S OWN CONDITION, on the fixture it names.  Re-expressed as a RATE so it
+        //   does not depend on this cell's iteration count the way the reference's bare `> 400`
+        //   depends on its own (> 400 of ~20 000 moves ≈ 2 %).
+        assert!(
+            rate_adj > 0.02,
+            "only {:.3} % of (state,branch) pairs on the ADJACENT-INS/DEL fixture carry an ambiguous \
+             gap region ({amb_adj} of {br_adj}); below ~2 % the path-lifts are ~1 almost everywhere, \
+             w_z coincides with the ordinary weight, and a flux cell on this fixture would be green \
+             for a reason that has nothing to do with the lift",
+            100.0 * rate_adj
+        );
+
+        // ⛔⛔ AND THE MEASURED GAP, pinned so it cannot quietly close or quietly widen.  The flux
+        //    fixture is an ORDER OF MAGNITUDE poorer in ambiguity than the one the reference built
+        //    for this question — which is precisely why the port needed the fixture and not just the
+        //    counter.  If this ever fails because `rate_flux` ROSE, the two flux cells above became
+        //    stronger and this assertion should be retired deliberately, not loosened.
+        assert!(
+            rate_adj > 5.0 * rate_flux,
+            "the adjacent-ins/del fixture ({:.3} %) is no longer substantially richer in path-lift \
+             ambiguity than the flux fixture ({:.3} %) — one of the two fixtures has changed",
+            100.0 * rate_adj, 100.0 * rate_flux
+        );
+    }
+
+    /// Over a chain's visited states, how many (state, branch) pairs have an ambiguous gap region,
+    /// how many have a MEASURED path-lift `P(φ|a) < 1`, and on how many the two disagree.
+    fn lift_ambiguity_rate(
+        c: NativeRunConfig, d: &HistoryData, q: &[f64], pi: &[f64],
+    ) -> (usize, usize, usize) {
+        let (lam, mu_, rf) = (c.lambda, c.mu, c.r);
+        let mut c = c;
+        c.w_prune_graft_align = 1.0;
+        c.record_trace = true;
+        let out = run_mcmc_native(d, q, pi, c);
+        assert!(!out.sampled_histories.is_empty(), "the chain recorded no histories");
+        // A private stream: this helper only READS the chain's states, so its own sampling must not
+        // be confused with the chain's.  `sample_paths` consumes rng, hence a generator of our own.
+        let mut rng = crate::numerics::rng::MersenneTwister::new(777);
+        let (mut branches, mut ambiguous, mut disagree) = (0usize, 0usize, 0usize);
+        for rec in &out.sampled_histories {
+            let h = crate::engine::History::from_data(&rec.to_history_data());
+            let root = crate::engine::canonical_root(&h.tree);
+            let mut bks: Vec<crate::tree::BranchKey> = h.tree.iter().copied().collect();
+            bks.sort_unstable(); // canonical: never read a hash order into an rng-indexed enumeration
+            for bk in bks {
+                branches += 1;
+                let amb = gap_region_is_ambiguous(&h, bk);
+                // `sample_paths` over the ONE-branch subtree returns Σ_b log P(φ_b | a_b); with a
+                // single branch that IS the lift, and it is < 0 exactly when the path is not forced.
+                let (_paths, log_lift) =
+                    sample_paths(&mut || rng.random(), &[bk], root, &h, lam, mu_, rf, 1.0);
+                if amb { ambiguous += 1; }
+                if amb != (log_lift < -1e-12) { disagree += 1; }
+            }
+        }
+        (ambiguous, branches, disagree)
+    }
+
+    /// Does this branch's pairwise alignment admit MORE THAN ONE state path?
+    ///
+    /// Equivalently (and this is the whole content): does some inter-match gap region contain BOTH an
+    /// unmatched ancestor position and an unmatched descendant position?  If so their interleaving is
+    /// free and `P(φ|a) < 1`; if not, the path is forced and the lift is exactly 1.
+    ///
+    /// ⚠ Read off the PAIRWISE directly rather than from `build_msa` as the reference does.  For one
+    /// branch the induced MSA columns ARE the pairwise, so the two agree — and the pairwise form needs
+    /// no MSA build per branch, which is what makes checking every (state, branch) pair affordable.
+    fn gap_region_is_ambiguous(h: &crate::engine::History, bk: crate::tree::BranchKey) -> bool {
+        let (lo, hi) = crate::tree::parse_branch(bk);
+        let pairs = match h.pairwise.get(&bk) { Some(p) => p, None => return false };
+        let (len_lo, len_hi) = (h.seq_len[&lo], h.seq_len[&hi]);
+        // Pairs are (lo-index, hi-index) and ascend in both coordinates; walk the gap regions
+        // between consecutive matches, plus the leading and trailing ones.
+        let (mut prev_lo, mut prev_hi) = (-1i64, -1i64);
+        for p in pairs.iter().chain(std::iter::once(&[len_lo, len_hi])) {
+            let (a, b) = (p[0] as i64, p[1] as i64);
+            if a - prev_lo - 1 > 0 && b - prev_hi - 1 > 0 {
+                return true;
+            }
+            prev_lo = a;
+            prev_hi = b;
+        }
+        false
+    }
+
     /// `_stat_db_nni` — the non-realigning nearest-neighbour interchange.
     #[test]
     #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
@@ -2141,6 +2335,53 @@ mod flux_balance_tests {
         let mut c = base(20261215, 240_000);
         c.w_prune_graft_align = 1.0;
         assert_flux_balanced("pruneGraftAlign", &keys(c), 30, 2, 16, 0.5);
+    }
+
+    /// `_stat_db_prunegraftalign`'s ADJACENT-INS/DEL describe — SPR with realignment on the fixture
+    /// the reference built so that the restored path-lift terms are `< 1` most of the time.
+    ///
+    /// ⛔⛔ **Its sibling above is NOT this cell, and the difference is MEASURED.**
+    /// `the_prune_graft_align_move_is_detailed_balanced` runs on `data()` at λ = 0.05 / μ = 0.06,
+    /// where ✔ only **0.638 %** of (state, branch) pairs have an ambiguous gap region, so the two
+    /// restored path-lift terms are ~1 almost everywhere and the move never has to carry them.  Here
+    /// the rate is **7.112 %**, an 11× richer fixture
+    /// (`the_pga_path_lifts_are_non_trivial_on_the_adjacent_insdel_fixture` pins both numbers and the
+    /// gap between them).  The reference says the same in its own words: *"this stresses the two-term
+    /// Hastings fix far harder than the 01v10v1 fixture"*.
+    ///
+    /// # ⚠⚠ A DECLARED NON-ASSERTION, and it CONFIRMS the reference suite's thesis rather than
+    /// # exposing a weakness
+    ///
+    /// ✔ MEASURED — two perturbations of the path-lift terms, each run against BOTH fixtures:
+    ///
+    /// ```text
+    ///   dest_lift_sum dropped   adjacent-ins/del maxDev 0.0870   flux fixture 0.1212   (bound 0.5)
+    ///   dest/src lift SWAPPED   adjacent-ins/del maxDev 0.0910   flux fixture 0.1119
+    /// ```
+    ///
+    /// **Neither cell notices, on either fixture** — and that is CORRECT, not a gap.  The lifts
+    /// satisfy `Σ_φ P(φ_b|a_b) = 1` per branch, so the `w_z` augmentation `π_aug = π·∏_b P(φ_b|a_b)`
+    /// has the SAME H-marginal as plain `π`; moving the lift terms around swaps one valid
+    /// augmentation for another and leaves the lumped-H flux invariant **by construction**.  That is
+    /// precisely the question the reference suite was written to settle — *"two different valid
+    /// augmentations legitimately give different acceptance ratios; `≠ PGA` is not `violates DB`"* —
+    /// and this is the same answer reached from the other direction, operationally.
+    ///
+    /// ⇒ **what this cell adds over its sibling is that the term is EXERCISED, not that a wrong one
+    /// would be caught here.**  An instrument that WOULD see a mis-specified augmentation is the
+    /// OCCUPANCY kind (`analysis::trace_diag::visit_ratio_tests`), which compares visit frequencies
+    /// to `π` — the same lemma W5-33 measured, re-encountered here in a new place.  ⚠ Do not "fix"
+    /// this cell by tightening its bound; the bound is not what is blind.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_prune_graft_align_move_is_detailed_balanced_with_adjacent_insdel() {
+        let mut c = base_adjacent_insdel(20_261_223, 240_000);
+        c.w_prune_graft_align = 1.0;
+        assert_flux_balanced(
+            "pruneGraftAlign adjacent-ins/del",
+            &keys_for(&data_adjacent_insdel(), c),
+            30, 2, 16, 0.5,
+        );
     }
 
     /// `_stat_db_slidenode` — the distance-weighted attach policy's own move, in BOTH its
