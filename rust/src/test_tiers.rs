@@ -54,7 +54,7 @@ const TIERS: [&str; 2] = ["stat-tier", "perf-probe"];
 /// ⚠ Hand-written ON PURPOSE, and compared to the source as a SET in both directions below.  A list
 /// derived from the source would always agree with itself: the point is that moving a cell between
 /// tiers has to be a visible edit here, next to the number that justifies it.
-const STAT_TIER_MODULES: [(&str, f64); 23] = [
+const STAT_TIER_MODULES: [(&str, f64); 24] = [
     ("engine::submodels::site_classes::mutsel_fitness_recovery_tests", 363.7),
     ("engine::submodels::site_classes::mutsel_sites_db_tests", 253.0),
     // ⚠ 219.6 s was the figure before W5-41 added TWO cells on the reference's adjacent-ins/del
@@ -83,6 +83,9 @@ const STAT_TIER_MODULES: [(&str, f64); 23] = [
     //   each (~273 s measured).  Pooling is not a convenience here — the baseline and perturbed
     //   single-seed distributions OVERLAP, so one chain cannot carry the claim; see the cell.
     ("analysis::trace_diag::visit_ratio_tests", 285.0),
+    // W5-42 — the two TKF-DP auxiliary movers: alpha_z vs an exact 1-D grid (~6 s) and the Potts
+    //   slide vs an independent joint RW (~73 s, two 300k chains).
+    ("engine::submodels::tkfdp::cluster_moves_stat_tests", 80.0),
     ("engine::submodels::site_classes::raser_persite_class_pair_tests", 3.2),
 ];
 

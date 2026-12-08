@@ -1408,6 +1408,23 @@ pub(crate) fn engine_move_chain_inner_with_stop(
                         if let Some(m2) = s.mode2.as_ref() {
                             push("tree.ne", m2.ne, &mut row);
                         }
+                        // W5-42 — the TKF-DP owner's two SAMPLED scalars: the CRP concentration α_z
+                        // (slice-sampled by op 111) and the Potts slot entries (component-wise RW,
+                        // op 110).  ⚠ Without these the only way to gate those two movers is to
+                        // HAND-COPY their target into the test, which is the weakness this estate
+                        // has just been correcting elsewhere; with them the gate reads the
+                        // PRODUCTION chain.  Additive, gated on the existing `record_sampled` path,
+                        // consuming no rng ⇒ byte-neutral for every chain that does not record.
+                        // ⚠ The slot is VARIABLE-LENGTH (k(k+1)/2 for a k-state alphabet), so the
+                        //   names are indexed; every consumer looks names up rather than using
+                        //   positions, which is what makes a variable-width group safe here.
+                        if let Some(td) = s.tkfdp.as_ref() {
+                            push("tkfdp.alphaZ", td.alpha_z, &mut row);
+                            for (i, v) in td.potts_slot.iter().enumerate() {
+                                let nm = format!("tkfdp.potts{i}");
+                                push(&nm, *v, &mut row);
+                            }
+                        }
                         // W5-11 — the SUBSTITUTION-OWNER params, flattened with INDEXED names so a
                         // vector-valued owner (the partition rate simplex, its per-category GTR) is
                         // addressable by a recovery gate.  ⚠ Arity is fixed for a chain's lifetime

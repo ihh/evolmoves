@@ -301,7 +301,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 60,
+  ported: 61,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -311,8 +311,8 @@ export const STAT_STATED_COUNTS = {
    * exactly by the census, precisely because the answer is uncomfortable and a derived constant
    * would always agree with itself:
    *
-   *   fixture   transcribed  7 · adapted 27 · authored 26
-   *   threshold inherited    5 · derived 33 · chosen   21 · n/a 1
+   *   fixture   transcribed  8 · adapted 27 · authored 26
+   *   threshold inherited    6 · derived 33 · chosen   21 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -320,10 +320,10 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 7,
+  fixtureTranscribed: 8,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
-  thresholdInherited: 5,
+  thresholdInherited: 6,
   thresholdDerived: 33,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
@@ -350,7 +350,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 11,
+  portableAndOwed: 10,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -597,8 +597,25 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d lane; the shell-out disappears entirely (no `npx tsx` child, which is a net simplification). `crp_log_density` rust/src/engine/submodels/cat.rs:39, `log_gamma_pdf` in rust/src/kernels/block_gibbs.rs, `tkfdp_block_sizes` tkfdp.rs:741, the cluster-aware substitution LL is `tkfdp_sub_logl` tkfdp.rs:364 (plus the `pub` whole-value entry `tkfdp_sub_logl_from_data` :626), `tkfdp_log_prior` :440 carries the Potts N(0,σ) prior, `potts_to_slot`/`tkfdp_slot_to_potts` :332/:342, `tkfdp_potts_sigma` :714; the two moves are term-op codes 110 (pottsSlide) / 111 (alphaZSlice, slice sampler at rust/src/engine/state.rs:5314 using `slice_sample` cat.rs:289).',
     size: 'M',
     blockers: 'nothing blocking, but the Potts gate\'s REFERENCE chain (the 3-entry Gaussian RW) must be hand-written over `tkfdp_sub_logl` + the Potts prior — trivial arithmetic, no TS port. ★ QUOTE ITS HEADER, it saves a wrong decision: a brute-force grid is the UNRELIABLE reference here — "the cap-2 likelihood depends on H only through DIFFERENCES of entries … the per-entry posterior has a flat, prior-controlled ridge along (1,1,1). A uniform 3-D Riemann grid mis-integrates that ridge: its per-entry mean is resolution-unstable (−0.33 at G=31 vs ~0 at G=41) while two independent MCMC samplers agree to ~0.01." Do not \'improve\' this gate into a grid.',
-    ported: 'no',
-  },
+    ported: 'rust/src/engine/submodels/tkfdp.rs::the_alpha_z_slice_samples_its_exact_conditional,the_potts_slide_agrees_with_an_independent_joint_sampler',
+    fixture: 'transcribed',
+    threshold: 'inherited',
+    provenanceWhy:
+      "Both of the reference's fixtures, transcribed: the DNA 4-leaf 5-column history on " +
+      "((A,B)X,(C,D)Y)Z for the alpha_z arm and the binary 4-column one for the Potts arm, with its " +
+      "generators, its pair (columns 0,2 and 0,1), its seeds, its chain lengths (120k / 300k), its " +
+      "bin grid and BOTH proposals.  The thresholds are INHERITED and that is legitimate here " +
+      "because the ground they were measured on is transcribed with them: alpha_z's 0.02 bounds a " +
+      "chain against a DETERMINISTIC quadrature of an exact conditional (no reference sampling error " +
+      "at all), and the Potts 0.025/0.03/0.03 bound two samplers whose fixtures, lengths and " +
+      "proposals are the reference's.  Both are PROVEN to bite rather than assumed: dropping the " +
+      "log-alpha Jacobian from op 111 gives maxDev 0.0351 against 0.02 (clean 0.0012), and dropping " +
+      "the prior delta from op 110's accept gives binDev 0.1347 against 0.025 (clean 0.0048) with " +
+      "the entries random-walking to mean 659 / sd 309.  One DEVIATION from the reference, and it is " +
+      "a strengthening: both arms drive the PRODUCTION chain through run_mcmc_native and read the " +
+      "sampled-scalar channel, where the reference calls operator.propose directly — which needed " +
+      "tkfdp.alphaZ / tkfdp.potts{i} added to that channel (additive, rng-free), the alternative " +
+      "being to hand-copy op 111's slice density into the test.",  },
   {
     suite: '_stat_cmixture_db.test.ts',
     subject: 'the three C-mixture block-Gibbs moves of `cMixtureBlockGibbsPrior` (ts/substmodels/cmixture.ts:298): `mixWeightGibbs`, `mixProfileGibbs`, `mixExchGibbs`',

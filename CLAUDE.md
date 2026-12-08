@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 60 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 47 owed, and 11 of those portable
+TypeScript never committed to.  **W5 is 61 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 46 owed, and 10 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -488,6 +488,57 @@ crate; the arrow now points the other way.
   regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
   no wasm rebuild, no backstop.
 
+
+### W5-42 — `_stat_cluster_moves`: TWO movers, TWO kinds of reference, and a channel added so neither is hand-copied (2026-12-07)
+**W5 is 61 of 114.**  TKF-DP's two auxiliary movers — `cluster.alphaZSlice` (op 111) and
+`cluster.pottsSlide` (op 110) — in `rust/src/engine/submodels/tkfdp.rs::cluster_moves_stat_tests`.
+- **★ TWO DIFFERENT REFERENCES, DELIBERATELY, and the reference suite is emphatic that the obvious
+  choice is wrong for the second.**  α_z is ONE scalar with no ridge ⇒ an EXACT 1-D grid over `ln α`
+  (70 points) is a deterministic quadrature of its conditional, with no Monte Carlo on the reference
+  side at all.  ⛔ For Potts a grid is the UNRELIABLE side, and the suite's own words are kept verbatim
+  in the cell: *"the cap-2 likelihood depends on H only through DIFFERENCES of entries … a uniform 3-D
+  Riemann grid mis-integrates that ridge: its per-entry mean is resolution-unstable (−0.33 at G=31 vs
+  ~0 at G=41) while two independent MCMC samplers agree to ~0.01."*  ⇒ the Potts reference is a SECOND
+  MH sampler whose proposal differs in kind — production is COMPONENT-WISE (one entry per move), the
+  reference perturbs ALL THREE jointly.  **Do not "improve" it into a grid.**
+- **✔ MEASURED:** α_z `maxDev 0.0012` against the reference's 0.02 (114 000 samples, 114 000 distinct);
+  Potts `binDev 0.0048` / `meanDev 0.0149` / `sdDev 0.0030` against 0.025 / 0.03 / 0.03, reference
+  accept 0.603.
+- **★★ BOTH ARMS DRIVE THE PRODUCTION CHAIN, which the reference cannot — and that is why an ENGINE
+  CHANNEL was added rather than a target copied.**  The reference reaches into the term object and
+  calls `operator.propose`; here both movers run inside `run_mcmc_native` and the values are read off
+  `sampled_scalar_params` via NEW `tkfdp.alphaZ` / `tkfdp.potts{i}` entries (additive, gated on the
+  existing `record_sampled` path, consuming no rng).  ⛔ Without them the only route was to RE-SPELL op
+  111's slice density inside the test — the hand-copied-forward weakness W5-41 had just finished
+  criticising one increment earlier.
+- **✔ BOTH PROVEN TO BITE, by SOURCE perturbation.**  Dropping the log-α Jacobian (`+ t`) from op 111's
+  slice density — the term that makes it target the density in `ln α` rather than in α — gives
+  **0.0351** against the 0.02 bound.  Dropping the PRIOR delta from op 110's accept leaves the Potts
+  entries with nothing pulling them back, so the chain random-walks away: **mean 659.0 / −52.2 / −51.5**
+  against 0.28 / −0.58 / 0.30 and **sd 309 / 158 / 158** against ~0.9, `binDev 0.1347` (5.4× the bound).
+  ⚠ The RUNTIME is the other tell — **708 s perturbed against 73 s clean**, because a wandering H makes
+  every cap-2 peel expensive.
+- **⚠ THE BOUNDS ARE INHERITED, and here that is legitimate** — the ground they were measured on is
+  transcribed WITH them: both fixtures, both generators, the pair columns, the seeds, the chain lengths
+  (120 k / 300 k), the bin grid and BOTH proposals.  α_z's 0.02 additionally bounds a chain against a
+  DETERMINISTIC quadrature, so it carries no reference sampling error to re-derive.
+- **⚠ TWO OF MY OWN ERRORS, each caught by a guard rather than by reading.**  (1) The TKF-DP move
+  weights live in the **WIRE**, not `NativeRunConfig` — a mis-built wire runs a chain in which NEITHER
+  mover is ever selected, and the gate would then be measuring the initial value; the non-vacuity floors
+  are what catch it.  (2) My first perturbation script asserted on its SECOND pattern and aborted
+  **before writing**, so the α_z perturbation never reached disk — and the bit-identical result was the
+  tell I nearly misread, since my own `grep -c` returning 2 looked like confirmation.  ★ That line
+  occurs **5 times** in `state.rs`; the `count == 1` assert is what forced the line-anchored edit.
+  [[never-edit-by-string-index]], [[perturbation-must-be-verified-and-bounds-carry-statistics]].
+- **GATES:** cargo FAST **832 passed / 0 failed** · cargo STAT **52 passed / 0 failed** (+2) ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1 **370/370 suites, 3271/3271
+  tests** · all three clippy seam-gates 0 · typecheck 0 · `stat-successor-register` 12/12 after
+  `ported 60→61`, `fixtureTranscribed 7→8`, `thresholdInherited 5→6`, `portableAndOwed 11→10` ·
+  the tier census 4/4 after declaring the new module (80 s).  ⛔ **ENGINE SOURCE MOVED**, so unlike the
+  two increments before it this one owes — and carries — a **wasm rebuild + `WASM-PROVENANCE.json`
+  regenerated in the SAME commit**, with `npm run test:wasm-tier` **4 of 4 digest-bearing cells**
+  verified against the frozen values: the strongest available proof the channel moved no bit.
+  `state.rs` restored **byte-exact** after both perturbations (empty diff).
 
 ### W5-41 — `_stat_db_pga_mtm_wz`: the FIXTURE was the condition, and a perturbation that CANNOT bite (2026-12-07)
 **W5 is 60 of 114.**  The row's own 2026-12-05 note said its FLUX half was already discharged "STRICTLY

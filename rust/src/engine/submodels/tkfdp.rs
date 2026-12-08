@@ -1468,3 +1468,367 @@ mod cluster_codec_tests {
         }
     }
 }
+
+/// ★★ **W5-42 — `_stat_cluster_moves`: TKF-DP's two auxiliary movers, `cluster.alphaZSlice`
+/// (op 111) and `cluster.pottsSlide` (op 110), each against its OWN kind of reference.**
+///
+/// ⛔ **TWO DIFFERENT REFERENCES, DELIBERATELY — and the reference suite's header is emphatic that
+/// the obvious choice is wrong for the second one.**  Quoted, because it saves a wrong decision:
+/// *"the cap-2 likelihood depends on H only through DIFFERENCES of entries … the per-entry posterior
+/// has a flat, prior-controlled ridge along (1,1,1).  A uniform 3-D Riemann grid mis-integrates that
+/// ridge: its per-entry mean is resolution-unstable (−0.33 at G=31 vs ~0 at G=41) while two
+/// independent MCMC samplers agree to ~0.01."*  ⇒ **do not "improve" the Potts gate into a grid.**
+///
+/// - **α_z** is one scalar with no ridge, so an EXACT 1-D grid over `ln α` is the right reference.
+/// - **Potts** is checked by INDEPENDENT-SAMPLER AGREEMENT: the production component-wise slide and
+///   a hand-written all-3-entry Gaussian random walk are two MH samplers of the SAME target, so
+///   their binned marginals and moments must agree iff the move is unbiased.
+///
+/// # ★ Both arms drive the PRODUCTION chain, which the reference cannot
+///
+/// The reference reaches into the term object and calls `operator.propose` directly.  Here both
+/// movers run inside `run_mcmc_native` and the sampled values are read off the `sampled_scalar_params`
+/// channel (`tkfdp.alphaZ`, `tkfdp.potts{i}` — added for this cell, additive and rng-free).  That
+/// matters: a hand-copied target is the weakness this estate has been correcting elsewhere, and here
+/// it would have meant re-spelling op 111's slice density in the test.
+#[cfg(test)]
+mod cluster_moves_stat_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+
+    /// The reference's α_z fixture: 4 DNA leaves on `((A,B)X,(C,D)Y)Z`, 5 ungapped columns.
+    /// Node ids follow the Newick TOKEN STREAM: A=0, B=1, X=2, C=3, D=4, Y=5, Z=6.
+    fn alphaz_fixture() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..5).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 2], [1, 2], [3, 5], [4, 5], [2, 6], [5, 6]],
+            branch_length: vec![(0, 2, 0.2), (1, 2, 0.3), (3, 5, 0.25), (4, 5, 0.35), (2, 6, 0.15), (5, 6, 0.2)],
+            seq_len: vec![(0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5), (6, 5)],
+            // A ACGTA  B ACGAA  C ACGTT  D AGGTA   (0=A 1=C 2=G 3=T)
+            seqs: vec![
+                (0, vec![0, 1, 2, 3, 0]),
+                (1, vec![0, 1, 2, 0, 0]),
+                (3, vec![0, 1, 2, 3, 3]),
+                (4, vec![0, 2, 2, 3, 0]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 2, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        }
+    }
+
+    /// The reference's Potts fixture: the same tree on a BINARY alphabet, 4 columns.
+    fn potts_fixture() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 2], [1, 2], [3, 5], [4, 5], [2, 6], [5, 6]],
+            branch_length: vec![(0, 2, 0.2), (1, 2, 0.3), (3, 5, 0.25), (4, 5, 0.35), (2, 6, 0.15), (5, 6, 0.2)],
+            seq_len: vec![(0, 4), (1, 4), (2, 4), (3, 4), (4, 4), (5, 4), (6, 4)],
+            // A 0101  B 0100  C 0110  D 1101
+            seqs: vec![
+                (0, vec![0, 1, 0, 1]),
+                (1, vec![0, 1, 0, 0]),
+                (3, vec![0, 1, 1, 0]),
+                (4, vec![1, 1, 0, 1]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 2, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        }
+    }
+
+    /// A ONE-CLASS C-mixture over the given generator — the reference's `BlockyRateMatrix([Q],[1])`.
+    /// ⚠ `a` is the ALPHABET size, not the class count (the class count is `weights.len()`); getting
+    /// that backwards silently sizes the Potts slot wrong, since the slot is `a(a+1)/2`.
+    fn one_class_cmix(a: usize, q: Vec<f64>, pi: Vec<f64>) -> String {
+        let w = CMixtureWire {
+            weights: vec![1.0], frequencies: vec![pi], exchangeabilities: vec![],
+            normalize: true, a, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
+            w_weight: 0.0, w_profile: 0.0, w_exch: 0.0, profile_k: 4, profile_s: 80.0, exch_k: 8,
+            class_q: vec![q],
+        };
+        serde_json::to_string(&w).expect("serialize the one-class cmixture wire")
+    }
+
+    /// JC69 on a 4-letter alphabet, the reference's α_z generator.
+    fn jc69_dna() -> (Vec<f64>, Vec<f64>) {
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 {
+            for j in 0..4 {
+                q[i * 4 + j] = if i == j { -0.75 } else { 0.25 };
+            }
+        }
+        (q, vec![0.25; 4])
+    }
+
+    /// ★ **The α_z arm: the production slice sampler against an EXACT 1-D grid.**
+    ///
+    /// α_z is PRIOR-ONLY (it does not enter the cap-2 substitution likelihood), so on a FIXED
+    /// partition its conditional is exactly `Ewens(C|α_z)·Gamma(α_z;1,1)` and a 70-point grid over
+    /// `ln α ∈ [−5,4]` integrates it to machine accuracy — no Monte Carlo on the reference side at all.
+    /// ⚠ That is why a grid is right HERE and wrong for the Potts arm below: one scalar, no ridge.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_alpha_z_slice_samples_its_exact_conditional() {
+        let d = alphaz_fixture();
+        let (q, pi) = jc69_dna();
+        // The reference pairs columns 0 and 2.
+        let trace = tkfdp_scalar_trace(&d, 4, q, pi, (0, 2), &[0.0; 10], 70_701, 120_000, 0.0, 1.0, "tkfdp.alphaZ");
+
+        // The EXACT reference, over the SAME density op 111 slice-samples: the Ewens crp term, the
+        // Gamma(1,1) prior and the log-α Jacobian.  ⚠ `crp_log_density` is the function the op reads
+        // (not `crp_cap2_log_density`), so the two differ by `S·logΓ(1)` = `S·(−2⁻⁵⁰)` per singleton —
+        // negligible here, and named so the next reader does not "fix" it into a disagreement.
+        let keys = crate::engine::coord_keys::column_coords_keys_from_data(&d, None);
+        let cid = pair_cluster_id(&keys[0], &keys[2]);
+        let partition: FxHashMap<String, String> =
+            [(keys[0].clone(), cid.clone()), (keys[2].clone(), cid)].into_iter().collect();
+        let block_sizes = tkfdp_block_sizes(&History::from_data(&d), &partition, None);
+        const G: usize = 70;
+        let (lo, hi) = (-5.0f64, 4.0f64);
+        let dt = (hi - lo) / (G as f64 - 1.0);
+        let log_t: Vec<f64> = (0..G)
+            .map(|g| {
+                let t = lo + g as f64 * dt;
+                crp_log_density(&block_sizes, t.exp()) - t.exp() + t
+            })
+            .collect();
+        let z = crate::numerics::math::log_sum_exp(&log_t);
+        let exact: Vec<f64> = log_t.iter().map(|l| (l - z).exp()).collect();
+
+        let mut emp = vec![0.0f64; G];
+        for v in &trace {
+            let g = ((v.ln() - lo) / dt).round();
+            if g >= 0.0 && (g as usize) < G {
+                emp[g as usize] += 1.0;
+            }
+        }
+        let n = trace.len() as f64;
+        for e in emp.iter_mut() { *e /= n; }
+        let dev = emp.iter().zip(&exact).map(|(a, b)| (a - b).abs()).fold(0.0f64, f64::max);
+        let distinct = {
+            let mut v: Vec<u64> = trace.iter().map(|x| x.to_bits()).collect();
+            v.sort_unstable();
+            v.dedup();
+            v.len()
+        };
+        println!("alphaZ: {} samples, {distinct} distinct, maxDev {dev:.4}", trace.len());
+
+        // ⛔ NON-VACUITY: the weights live in the WIRE, so a mis-built wire runs a chain in which the
+        //    slice never fires and `trace` is one value repeated — which would give maxDev ≈ the
+        //    exact density's own peak and could pass a loose bound for entirely the wrong reason.
+        assert!(trace.len() > 100_000, "only {} samples", trace.len());
+        assert!(distinct > 10_000, "only {distinct} distinct α_z values — the slice did not move");
+        // The reference's own bound, and it is INHERITED legitimately: the reference side here is a
+        // deterministic quadrature of an exact conditional, so the bound is a statement about the
+        // CHAIN's Monte-Carlo error alone and carries over with the fixture, which is transcribed.
+        // ✔ PROVEN TO BITE: dropping the log-α Jacobian (`+ t`) from op 111's slice density — the one
+        //   term that makes the sampler target the density in `ln α` rather than in α — gives
+        //   maxDev **0.0351** against this 0.02 bound, with the clean run at 0.0012.
+        assert!(dev < 0.02, "α_z binned marginal deviates from its exact conditional by {dev:.4}");
+    }
+
+    /// ★★ **The Potts arm: INDEPENDENT-SAMPLER AGREEMENT, not a grid — and the reference suite is
+    /// emphatic about why.**
+    ///
+    /// ⛔ Quoted, because it would otherwise be "improved" into a grid: *"the cap-2 likelihood depends
+    /// on H only through DIFFERENCES of entries … the per-entry posterior has a flat,
+    /// prior-controlled ridge along (1,1,1).  A uniform 3-D Riemann grid mis-integrates that ridge:
+    /// its per-entry mean is resolution-unstable (−0.33 at G=31 vs ~0 at G=41) while two independent
+    /// MCMC samplers agree to ~0.01."*  ⇒ **the GRID is the unreliable reference here, not the chain.**
+    ///
+    /// So the reference is a second MH sampler with a DIFFERENT proposal: the production mover is
+    /// COMPONENT-WISE (one entry per move, op 110), the reference perturbs ALL THREE jointly.  Two
+    /// samplers of the same target must share a stationary law, so their per-entry binned marginals
+    /// and moments agree iff the move is unbiased.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_potts_slide_agrees_with_an_independent_joint_sampler() {
+        let d = potts_fixture();
+        // The reference's binary generator: π = (0.4, 0.6), rate 2.0.
+        let (pi, rate) = (vec![0.4f64, 0.6], 2.0f64);
+        let q = vec![-(rate * pi[1]), rate * pi[1], rate * pi[0], -(rate * pi[0])];
+        const K: usize = 2;
+        const SLOT: usize = K * (K + 1) / 2; // 3 free entries
+        const SIGMA_H: f64 = 1.0;
+        const N: usize = 300_000;
+
+        // (a) the PRODUCTION chain, read off the scalar channel.
+        let mut prod: Vec<Vec<f64>> = Vec::with_capacity(SLOT);
+        for e in 0..SLOT {
+            prod.push(tkfdp_scalar_trace(
+                &d, K, q.clone(), pi.clone(), (0, 1), &[0.0; SLOT], 31_337, N, 1.0, 0.0,
+                &format!("tkfdp.potts{e}"),
+            ));
+        }
+
+        // (b) the INDEPENDENT reference: an all-3-entry joint Gaussian RW over the SAME target.
+        let keys = crate::engine::coord_keys::column_coords_keys_from_data(&d, None);
+        let cid = pair_cluster_id(&keys[0], &keys[1]);
+        let partition: FxHashMap<String, String> =
+            [(keys[0].clone(), cid.clone()), (keys[1].clone(), cid)].into_iter().collect();
+        let h = History::from_data(&d);
+        let cmix = parse_cmixture_json(&one_class_cmix(K, q.clone(), pi.clone()))
+            .expect("the one-class cmixture wire must parse");
+        let log_normal = |x: f64| -0.5 * (2.0 * std::f64::consts::PI).ln() - SIGMA_H.ln() - 0.5 * (x / SIGMA_H).powi(2);
+        let score = |slot: &[f64]| -> f64 {
+            tkfdp_sub_logl(&h, &cmix, &partition, slot, None)
+                + slot.iter().map(|&x| log_normal(x)).sum::<f64>()
+        };
+        let mut rng = crate::numerics::rng::MersenneTwister::new(424_242);
+        let mut cur = vec![0.0f64; SLOT];
+        let mut cur_s = score(&cur);
+        let mut refs: Vec<Vec<f64>> = vec![Vec::with_capacity(N); SLOT];
+        let mut accepted = 0usize;
+        for _ in 0..N {
+            let prop: Vec<f64> = {
+                let mut draw = || rng.random();
+                cur.iter().map(|&x| x + 0.6 * standard_normal(&mut draw)).collect()
+            };
+            let ns = score(&prop);
+            if rng.random().ln() < ns - cur_s {
+                cur = prop;
+                cur_s = ns;
+                accepted += 1;
+            }
+            for e in 0..SLOT { refs[e].push(cur[e]); }
+        }
+
+        // Compare: binned marginals over [−3.5, 3.5] in 24 bins, plus means and sds.
+        const B: usize = 24;
+        let (blo, bhi) = (-3.5f64, 3.5f64);
+        let dx = (bhi - blo) / B as f64;
+        let hist = |v: &[f64]| -> Vec<f64> {
+            let mut hb = vec![0.0f64; B];
+            for &x in v {
+                let b = ((x - blo) / dx).floor();
+                if b >= 0.0 && (b as usize) < B { hb[b as usize] += 1.0; }
+            }
+            for c in hb.iter_mut() { *c /= v.len() as f64; }
+            hb
+        };
+        let moments = |v: &[f64]| -> (f64, f64) {
+            let n = v.len() as f64;
+            let m = v.iter().sum::<f64>() / n;
+            (m, (v.iter().map(|x| x * x).sum::<f64>() / n - m * m).max(0.0).sqrt())
+        };
+        let (mut worst_bin, mut worst_mean, mut worst_sd) = (0.0f64, 0.0f64, 0.0f64);
+        for e in 0..SLOT {
+            let (ha, hr) = (hist(&prod[e]), hist(&refs[e]));
+            let bd = ha.iter().zip(&hr).map(|(a, b)| (a - b).abs()).fold(0.0f64, f64::max);
+            let ((ma, sa), (mr, sr)) = (moments(&prod[e]), moments(&refs[e]));
+            println!(
+                "  potts{e}: binDev {bd:.4}  mean {ma:.4} vs {mr:.4}  sd {sa:.4} vs {sr:.4}"
+            );
+            worst_bin = worst_bin.max(bd);
+            worst_mean = worst_mean.max((ma - mr).abs());
+            worst_sd = worst_sd.max((sa - sr).abs());
+        }
+        println!(
+            "potts: worst binDev {worst_bin:.4}, meanDev {worst_mean:.4}, sdDev {worst_sd:.4}; \
+             reference accept {:.3}",
+            accepted as f64 / N as f64
+        );
+
+        // ⛔ NON-VACUITY, three ways.  ★ The sd floor is the load-bearing one: if either sampler
+        //    FROZE, its marginal would be a spike at 0 and the two could still "agree" on a mean of
+        //    ~0 while agreeing about nothing.
+        assert!(accepted > N / 100, "the reference RW accepted {accepted} of {N} — it is frozen");
+        for e in 0..SLOT {
+            let ((_, sa), (_, sr)) = (moments(&prod[e]), moments(&refs[e]));
+            assert!(sa > 0.2 && sr > 0.2, "entry {e}: a marginal is degenerate (sd {sa:.4} / {sr:.4})");
+        }
+
+        // The reference's own bounds (0.025 / 0.03 / 0.03), inherited legitimately: the fixture, the
+        // chain lengths, the bin grid and both proposals are transcribed, so the numbers are measured
+        // on the same ground they were derived on.
+        // ✔ PROVEN TO BITE, and the failure mode is worth recording because it is not a small shift:
+        //   dropping the PRIOR delta from op 110's accept (`0.0 * (new_prior − cur_prior)`) leaves the
+        //   Potts entries with nothing pulling them back, so the chain random-walks away —
+        //   mean **659.0 / −52.2 / −51.5** against the reference's 0.28 / −0.58 / 0.30 and sd
+        //   **309 / 158 / 158** against ~0.9.  binDev 0.1347 (5.4× the bound); the clean run is 0.0048.
+        //   ⚠ The RUNTIME is the other tell — 708 s perturbed against 73 s clean, because a wandering
+        //   H makes every cap-2 peel expensive.
+        assert!(worst_bin < 0.025, "binned marginals disagree by {worst_bin:.4}");
+        assert!(worst_mean < 0.03, "means disagree by {worst_mean:.4}");
+        assert!(worst_sd < 0.03, "sds disagree by {worst_sd:.4}");
+    }
+
+    /// A cap-2 PAIR cluster id over two column coord-keys.  ⚠ `tkfdp_block_members` splits on `:`,
+    /// so the id IS the two keys joined — and they are sorted, because the id is a set and a chain
+    /// that produced them in the other order must land in the same block.
+    fn pair_cluster_id(a: &str, b: &str) -> String {
+        if a <= b { format!("{a}:{b}") } else { format!("{b}:{a}") }
+    }
+
+    /// Build + run a TKF-DP chain, returning the per-sample values of one scalar channel.
+    ///
+    /// ⚠ The two move weights live in the TKF-DP WIRE, not in `NativeRunConfig` — getting that wrong
+    /// silently runs a chain in which neither mover is ever selected, and the gate would then be
+    /// measuring the initial value.  The non-vacuity floors below are what catch that.
+    #[allow(clippy::too_many_arguments)]
+    fn tkfdp_scalar_trace(
+        d: &HistoryData, a: usize, q: Vec<f64>, pi: Vec<f64>, pair_cols: (usize, usize),
+        potts_slot: &[f64], seed: u32, n: usize, w_potts: f64, w_alphaz: f64, want: &str,
+    ) -> Vec<f64> {
+        let keys = crate::engine::coord_keys::column_coords_keys_from_data(d, None);
+        let cid = pair_cluster_id(&keys[pair_cols.0], &keys[pair_cols.1]);
+        let partition = serde_json::json!([[&keys[pair_cols.0], &cid], [&keys[pair_cols.1], &cid]]);
+        let cmix = one_class_cmix(a, q.clone(), pi.clone());
+        let tkfdp = serde_json::json!({
+            "cmixture_json": cmix,
+            "partition": partition,
+            "potts_slot": potts_slot,
+            "alpha_z": 1.0,
+            "sigma_h": 1.0,
+            "alphaz_weight": 1.0,
+            "alphaz_shape": 1.0,
+            "alphaz_rate": 1.0,
+            "w_reassign": 0.0,
+            "w_potts": w_potts,
+            "w_alphaz": w_alphaz,
+            "potts_sigma": 1.2,
+            "alphaz_slice_width": 1.0,
+        })
+        .to_string();
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.3;
+        c.seed = seed;
+        c.n = n;
+        c.thinning = 1;
+        c.burn_in = n / 20;
+        c.scale_bound = 0.3;
+        c.max_internal_seq_len_ratio = 2.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.tkfdp_json = Some(tkfdp);
+        c.record_trace = true;
+        let out = run_mcmc_native(d, &q, &pi, c);
+        let idx = out
+            .scalar_param_names
+            .iter()
+            .position(|s| s == want)
+            .unwrap_or_else(|| panic!(
+                "no `{want}` in the scalar channel; it carries {:?}", out.scalar_param_names
+            ));
+        out.sampled_scalar_params.iter().map(|row| row[idx]).collect()
+    }
+}
