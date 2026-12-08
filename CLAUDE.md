@@ -144,7 +144,7 @@ mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
 TypeScript never committed to.  **W5 is 65 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 42 owed, and 7 of those portable
+family, omitted from the port by standing owner directive) ⇒ 42 owed, and 6 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -488,6 +488,52 @@ crate; the arrow now points the other way.
   regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
   no wasm rebuild, no backstop.
 
+
+### ⛔ An UNEXPLAINED rank-0 spike in `alignSubtree` SBC — the W5 port BUILT and then REVERTED (2026-12-08)
+`doc/findings/sbc-alignsubtree-rank-zero-spike-2026-12-08.md`.  ⚠ **An OPEN CANDIDATE, not a finding
+about the kernel** — equally consistent with a subtlety in the harness built here.  ⛔ Do not quote it
+as a known defect, and do not re-derive the measurements: they are in the finding.
+- **WHY IT WAS REVERTED rather than shipped:** the only configuration in which the cell PASSED was one
+  whose replicate count had dropped low enough to lose the power to fail.  That is exactly the defect
+  the 2026-12-06 port-faithfulness audit (§H) exists to stop, so shipping it would have been a cell
+  tuned to pass.
+- **✔ MEASURED** (truth from `simulate_history`, chain = `run_mcmc_native` with `w_align_subtree = 1`
+  started AT the truth, scalar = `engine_log_indel + engine_log_sub`, ranks in 7 equal bins of 3):
+  ```text
+    n=1500  burn=500   thin=50,   band 12   190 reps  [59,22,27,25,19,23,15] exp 27.1  χ² 47.04 / 22.68
+    n=1500  burn=500   thin=50,   FULL      190 reps  [57,23,27,28,17,23,15] exp 27.1  χ² 43.36 / 22.68
+    n=30000 burn=10000 thin=1000, FULL       52 reps  [17, 8, 5, 9, 6, 3, 4] exp  7.4  χ² 18.00 / 22.68
+  ```
+  ★ The shape is a **SPIKE IN BIN 0** with a mild slope — NOT the U-shape correlated draws produce.
+  A rank-0 spike means the truth's joint log-likelihood is systematically LOWER than the samples', i.e.
+  the chain climbs away from the state it was started in.  ⚠ 20× the chain and 20× the thinning drops
+  χ² to 18.00 but **the spike remains** (17 of 52 in bin 0 against 7.4) — a loss of power, not a
+  resolution.
+- **✔ EXCLUDED by measurement:** the banded envelope (band 12 vs full moves χ² only 47.04 → 43.36 —
+  it WAS a real suspicion, since at the ×8 branch lengths the sequences diverge enough for band 12 to
+  bind); a degenerate fixture (93 % of replicates visit more than one history); tie-handling; unequal
+  bins.
+- **★ TWO FIXTURE/HARNESS FACTS worth keeping even though the cell did not ship.**  (1) At the
+  reference's OWN branch lengths **~74 % of simulated histories are GAPLESS**, so the alignment
+  posterior is a POINT MASS and every sample ties with the truth — its own header anticipates this
+  (*"Use `richScalars` instead on a larger fixture"*).  (2) The reference's **MIDRANK** convention
+  (`#{<} + 0.5·#{ties}`, `sbc.ts:404`) collapses a heavily-tied histogram into ONE bin; a uniform
+  random tie-break restores the exact uniform null for any amount of tying.  ⚠ And its `K = 4` over
+  21 possible ranks gives bin sizes **5 / 5 / 5 / 6**, so its χ² is compared against a null that is
+  not uniform over its own bins.
+- **⇒ TWO LIVE HYPOTHESES, neither excluded.**  (1) `simulate_history`'s induced law on (lengths,
+  alignments) may not be `exp(engine_log_indel)` — ★ and W5-45 validated the TARGET against Machine
+  Boss, so a disagreement would be the **SIMULATOR's**, which matters well beyond this cell since
+  every generated fixture inherits it.  (2) `align_subtree_move` may be genuinely miscalibrated —
+  flux balance and W5-33's occupancy cell both pass, but neither compares the chain against the
+  GENERATIVE model.
+- **THE DECISIVE NEXT EXPERIMENT, named in the finding:** compare the two measures directly with NO
+  chain — draw N histories with `simulate_history` on a fixture whose history space W5-45's
+  enumeration already covers, and compare the empirical frequencies to the normalised
+  `exp(engine_log_indel + engine_log_sub)`.  A mismatch settles hypothesis 1 immediately.
+- ⚠ **This blocks the other three SBC rows too** (`_stat_bd_sbc`, `_stat_masco_sbc`,
+  `_stat_fbd_sa_sbc`), which would share the harness.  `portableToday` 72 → 71, `portableAndOwed`
+  7 → 6.
 
 ### ★★★ W5-45 — `_stat_makeTKFLogLikelihood_vs_boss`: the target assembly against an EXACT, INDEPENDENT log-partition function (2026-12-08)
 **W5 is 65 of 114.**  `rust/src/engine/indel.rs::boss_log_z_tests` — the engine's own

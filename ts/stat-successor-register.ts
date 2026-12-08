@@ -389,7 +389,7 @@ export const STAT_STATED_COUNTS = {
   /// their only blocker.  A blocker nobody re-measures is how available work stays invisible: the
   /// "portable today" figure had been understating the ready queue by a third since that increment
   /// landed.  ⇒ re-derive this from the rows after ANY workstream completes, never inherit it.
-  portableToday: 72,
+  portableToday: 71,
   /**
    * …and the figure that actually describes the QUEUE: rows that are portable today AND still
    * owed (not ported, not dropped).
@@ -399,7 +399,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 7,
+  portableAndOwed: 6,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1736,7 +1736,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'Rank uniformity of the truth\'s JOINT log-likelihood among the post-burn-in posterior samples — the ONLY default scalar (`defaultScalars`, ts/experiments/sbc.ts:97, returns `{logLikelihood}` computed by `makeTKFLogLikelihoodComponents`\'s logIndel+logSub at T=1; the header explains that discrete/ratio scalars tie-collapse on this fixture). Data from `SimulateHistory`. R=20 replicates × 1500 iters (burn 500, thin 50 ⇒ ~20 samples), K=4 bins, χ²(3) < 11.34 for every scalar in the rank map.',
     successor: 'an `#[ignore]`d `rust/tests/stat_sbc_align_subtree.rs` built on `engine_move_chain`. ⛔ Do NOT port `collectSBC` wholesale: it is 823 lines carrying replica exchange, GPU policy, wall-clock stop, resume-skip bookkeeping and a rich/full scalar menu that THIS suite never touches — port only the narrow slice (simulate → alignSubtree-only chain → rank one scalar → χ²).',
     size: 'L',
-    blockers: 'nothing functionally — the simulator, `engine_log_sub`/`engine_log_indel`, `align_subtree_move` and the BANDED envelope the suite actually uses (`make_alignment_banded_envelope`, rust/src/kernels/envelope.rs:258 — note bandWidth 12, NOT full) are all Rust-side. It is the largest harness-shaped port in the batch. ⚠ two stale facts to FIX rather than copy: the console line prints "R=30" while R=20, and the header\'s "only log-likelihood is calibrated here" holds only because `defaultScalars` returns one scalar, while the assertion loop iterates whatever `ranksByScalar` yields.',
+    blockers:
+      '⛔ BLOCKED on an OPEN measurement, 2026-12-08: the port was BUILT and then REVERTED rather than shipped.  Driving the real `align_subtree_move` from a `simulate_history` truth gives a rank histogram with a persistent SPIKE IN BIN 0 — [59,22,27,25,19,23,15] against an expected 27.1 over 190 replicates, chi2 47.04 on 6 dof against a p=0.001 critical value of 22.68.  ✔ EXCLUDED by measurement: the banded envelope (band 12 vs full moves chi2 only 47.04 -> 43.36), a degenerate fixture (93 % of replicates have a posterior visiting more than one history, after scaling the reference\'s branch lengths by 8 — at its own lengths ~74 % of simulated histories are GAPLESS and the posterior is a point mass), tie-handling (ties broken uniformly at random, so the null is exactly uniform; the reference\'s MIDRANK convention collapses a heavily-tied histogram into one bin), and unequal bins (7 bins of 3 over 21 ranks; the reference\'s K=4 over 21 ranks gives 5/5/5/6).  A 20x longer chain with 20x heavier thinning drops chi2 to 18.00 but the spike REMAINS (17 of 52 in bin 0 vs 7.4 expected) — it passes only by losing power, which is the defect the §H audit exists to stop.  ⇒ TWO live hypotheses, neither excluded: the simulator and the target may not be the same measure (W5-45 validated the TARGET against Machine Boss, so a disagreement would be the SIMULATOR\'s, which matters well beyond this cell), or `align_subtree_move` is genuinely miscalibrated.  The decisive next experiment and all the numbers are in doc/findings/sbc-alignsubtree-rank-zero-spike-2026-12-08.md.  ⚠ This also blocks the other three SBC rows (_stat_bd_sbc, _stat_masco_sbc, _stat_fbd_sa_sbc), which would share the harness.',
     ported: 'no',
   },
   {
