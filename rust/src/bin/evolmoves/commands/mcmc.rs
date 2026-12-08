@@ -101,6 +101,81 @@ pub(crate) fn run(cmd: Cmd) {
         || matches!(indel_sel.as_str(), "off" | "none" | "electric-monk" | "electricmonk" | "beast");
     let mixfrag = if mixfrag.is_some() { mixfrag } else if indel_sel == "mixfrag" { Some(String::new()) } else { None };
     let sample_mixfrag = if sample_mixfrag.is_some() { sample_mixfrag } else if indel_sel == "sample-mixfrag" { Some(String::new()) } else { None };
+    // S1 (W6.B) — `--subst-model <name>`, the SUBSTITUTION half of the same front door, ported as the
+    // exact sibling of `--indel-model` above (TS `model-selectors.ts resolveSubstModelSelector`).
+    //
+    // TWO BRANCHES, and only one of them is a flag resolver:
+    //   (a) a STRUCTURE FAMILY (gtr, cat, cat-gtr, cmixture, mutsel, m0/gy-omega/kaks, raser/covarion,
+    //       fubar/site-omega) expands to concrete plugin flags.  An EXPLICIT flag always wins — the
+    //       reference sets each target only where it is not already truthy — so these are `||`.
+    //   (b) a FIXED built-in MATRIX name, which the reference feeds to
+    //       `buildModellessParams(alphabetSpec, substModel)`.  ⛔ REFUSED here — see the branch below
+    //       for the measurement that rules out the obvious `-m` shadowing.
+    //
+    // ⚠ BRANCH (a) IS PORTED AND BYTE-IDENTICAL; BRANCH (b) IS A DECLARED PARTIAL.  (`gtr` is
+    // unaffected by (b): it is ALSO a family key, and the family branch is checked first.)
+    let subst_sel = subst_model.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+    let (gtr, sample_cat, cat_gtr, sample_cmixture, sample_mutsel, sample_gy_omega, sample_raser, sample_site_omega, model) =
+        if subst_sel.is_empty() {
+            (gtr, sample_cat, cat_gtr, sample_cmixture, sample_mutsel, sample_gy_omega, sample_raser, sample_site_omega, model)
+        } else {
+            // (a) the structure families, in the reference's own table order.
+            let fam_gtr = subst_sel == "gtr";
+            let fam_cat = matches!(subst_sel.as_str(), "cat" | "cat-gtr" | "catgtr");
+            let fam_catgtr = matches!(subst_sel.as_str(), "cat-gtr" | "catgtr");
+            let fam_cmix = matches!(subst_sel.as_str(), "cmixture" | "c-mixture");
+            let fam_mutsel = matches!(subst_sel.as_str(), "mutsel" | "fmutsel");
+            let fam_gy = matches!(subst_sel.as_str(), "m0" | "gy-omega" | "kaks");
+            let fam_raser = matches!(subst_sel.as_str(), "raser" | "covarion");
+            let fam_site = matches!(subst_sel.as_str(), "fubar" | "site-omega");
+            let is_family = fam_gtr || fam_cat || fam_cmix || fam_mutsel || fam_gy || fam_raser || fam_site;
+            if is_family {
+                (gtr || fam_gtr, sample_cat || fam_cat, cat_gtr || fam_catgtr, sample_cmixture || fam_cmix,
+                 sample_mutsel || fam_mutsel, sample_gy_omega || fam_gy, sample_raser || fam_raser,
+                 sample_site_omega || fam_site, model)
+            } else {
+                // ⛔⛔ (b) A FIXED BUILT-IN MATRIX NAME IS **REFUSED**, and the first version of this port
+                // got it wrong in a way only a cross-tier byte compare could show.  The obvious route is
+                // to shadow `-m` with the name and let `model_spec` resolve it; ✔ MEASURED, that
+                // DIVERGES — `--subst-model {wag,jc69,jtt}` on `test.stk` gives native ≠ TS on all three,
+                // because the reference does NOT take the `-m` path at all: it prints "Building model
+                // from alphabet + built-in substitution model" and calls
+                // `buildModellessParams(alphabetSpec, substModel)`, which keeps the MODELLESS indel
+                // defaults and the USER's alphabet while swapping only the generator, whereas `-m <name>`
+                // resolves a built-in carrier with its own rates.
+                //
+                // ⇒ the real gap is in `model.rs build_modelless_params`, which auto-picks the generator
+                // by ALPHABET KIND and takes no by-name selector — the same gap the k80/hky85/f81 names
+                // have, where it is larger still (those need an EMPIRICAL pi from the input composition).
+                // Refused by name rather than routed through a path measured to disagree.
+                // ⚠ A name that is neither a family NOR a matrix the reference knows is a TYPO, and it
+                // deserves a different sentence: the fixed-matrix refusal tells the reader to use `-m`,
+                // which is useless advice for a misspelling.  The list is the reference's own vocabulary
+                // (`ts/model-selectors.ts`), so it stays accurate advice after the fixed branch lands.
+                const FIXED: &[&str] = &["jc69", "jc", "k80", "k2p", "hky85", "hky", "f81",
+                                         "lg", "lg08", "wag", "jtt", "dayhoff", "mtrev", "hivb",
+                                         "gy94", "gy"];
+                if !FIXED.contains(&subst_sel.as_str()) {
+                    die(format!(
+                        "--subst-model '{}' is not a known model. Structure families: cat, cat-gtr, \
+                         cmixture, fubar, gtr, kaks, m0, mutsel, raser (+ aliases catgtr, c-mixture, \
+                         covarion, fmutsel, gy-omega, site-omega). Fixed built-in matrices: jc69, k80, \
+                         hky85, f81, lg, wag, jtt, dayhoff, mtrev, hivb, gy94 (+ aliases jc, k2p, hky, \
+                         lg08, gy) — those are refused for now; see the next message.",
+                        subst_model.as_deref().unwrap_or("")));
+                }
+                die(format!(
+                    "--subst-model '{}' names a FIXED built-in matrix, which is not ported \
+                     yet — deferred-by-name: the \
+                     reference builds it through the MODELLESS path (alphabet + named matrix, modelless \
+                     indel defaults), and the native `build_modelless_params` auto-picks the generator by \
+                     alphabet kind with no by-name selector — routing it through `-m` instead is MEASURED \
+                     to give a different chain. Use `-m <model.json|lg|wag|jtt|dayhoff|jc69>` to choose a \
+                     fixed model. The STRUCTURE families are ported and available: gtr, cat, cat-gtr, \
+                     cmixture, mutsel, m0 (gy-omega, kaks), raser (covarion), fubar (site-omega).",
+                    subst_model.as_deref().unwrap_or("")));
+            }
+        };
     // ── Cluster E/I sibling: the TS `mcmc` flags the native binary now PARSES so that a copied TS command
     // line gets a NAMED refusal (exit 1) instead of a clap abort ("error: unexpected argument", exit 2),
     // which told the user nothing about why.  `-q/--quiet` and the TS BOOLEAN `--gpu` spelling are
@@ -125,9 +200,6 @@ pub(crate) fn run(cmd: Cmd) {
     if asdsf.is_some() {
         die("--asdsf sets the threshold for the --auto multi-chain ASDSF stop, which the native binary does not support — deferred-by-name. Use --target-ess for the single-chain ESS stop.".to_string());
     }
-    if subst_model.is_some() {
-        die("--subst-model (the high-level substitution-model front door) is not ported — its name→flags resolver (ts/model-selectors.ts resolveSubstModelSelector) is deferred-by-name. Pass the concrete flags instead (e.g. --gtr, --sample-cat, --sample-mutsel, --sample-gy-omega) and/or `-m <matrix>`.".to_string());
-    }
     if nn_log_trajectories.is_some() {
         die("--nn-log-trajectories (the per-move attachment-selection JSONL sink) is not ported — deferred-by-name. It is a pure sink in TS, so a native run without it samples the identical chain; use the TypeScript CLI to collect the trajectories.".to_string());
     }
@@ -135,17 +207,44 @@ pub(crate) fn run(cmd: Cmd) {
     // died with clap's `unexpected argument` (exit 2, and `--max-seconds` helpfully suggested
     // `--masco`) instead of NAMING the gap.  Same class the CO closeout already fixed by name for the
     // eight flags above; CLAUDE.md's "the mcmc FLAG SURFACE now covers every TS flag" was stale.
-    if max_seconds.is_some() {
-        die("--max-seconds (wall-clock budget stop) is not ported — deferred-by-name. The native binary stops on -n iterations, --target-ess, or --auto-burn-in.".to_string());
-    }
-    if ledger_tier.is_some() {
-        die("--ledger-tier (the declared reproducibility tier recorded for the ledger) is not ported — deferred-by-name. The native binary selects its tier with --reproducible (the bit-identical audit tier) vs the fast default.".to_string());
-    }
     if manifest.is_some() {
         die("--manifest (write the run manifest JSON) is not ported for `mcmc` — deferred-by-name (the TS-exact manifestDigest is a named deferral). Use the TypeScript CLI, or `evolmoves import` for a manifest you can `launch`.".to_string());
     }
     if diagnostics_json.is_some() {
-        die("--diagnostics-json (write the convergence-diagnostics JSON) is not ported — deferred-by-name. The native binary prints no diagnostics block; use --trace and `evolmoves trace-diag`.".to_string());
+        // ⛔⛔ RE-SIZED S → M, engine-touching, and the row's own sizing was WRONG about what this
+        // artifact contains.  ✔ MEASURED against the reference (`ts/cli/evolmoves.ts:2030`): the JSON is
+        // `{samples, iterations, finalLogLikelihood, stopReason, moves[]}`, and `moves[]` is a per-move
+        // PROFILE whose eleven fields are
+        //   type · proposed · accepted · acceptRate · totalMs · acceptsPerSec
+        //   · sumEsjd · esjdPerSec · topoChanges · sumRfJump · rfJumpPerSec.
+        // Four of the five top-level fields and four of the eleven per-move fields are available here
+        // TODAY (`summarize_acceptance`, `log_likelihood_thinned`, `log_likelihoods`, `stopped_reason`).
+        // The other seven are not, in two distinct ways:
+        //   (a) totalMs / acceptsPerSec need a PER-MOVE-TYPE wall-clock accumulator.  ⚠ The engine
+        //       measures NO wall clock at all: `MoveChainOut.wall_clock_ms` is a vector of ZEROS
+        //       (`run.rs:1694`, reproducing the reference's own `logLikelihoodThinned.map(()=>0)`), so
+        //       there is nothing to subdivide.  ⚠ This is NOT forbidden by the kernel-clock firewall —
+        //       the firewall bans a clock that INFLUENCES the chain, and a readout accumulator influences
+        //       nothing — but it is a new `MoveChainOut` channel.
+        //   (b) topoChanges / sumRfJump / rfJumpPerSec need the Robinson-Foulds distance between the
+        //       pre- and post-move trees for every ACCEPTED topology move.  `robinson_foulds` exists
+        //       (`engine/state.rs`), but nothing records it per move, and the native engine keeps only
+        //       THINNED histories, so it cannot be recovered after the fact.
+        //   (c) sumEsjd / esjdPerSec is `Σ (Δ(logL+logPrior))²` per move type, which IS derivable here
+        //       from `log_likelihoods` + `log_priors` + `per_iter_move_type` — except for iteration 0,
+        //       whose predecessor target the engine does not report.
+        // ⇒ emitting the deterministic subset would put a DIFFERENT artifact behind the same flag name:
+        // a consumer reading `esjdPerSec` would get `undefined` with no error anywhere.  Refused by name
+        // until the two channels in (a) and (b) exist; that is the whole of the remaining work.
+        // ⚠ Also measured, and load-bearing for whoever ports it: in the reference the JSON write sits
+        // INSIDE the acceptance-report block, so `--diagnostics-json -q` writes NO FILE AT ALL.
+        die(format!("--diagnostics-json is not ported yet — deferred-by-name: its `moves[]` profile \
+             carries per-move WALL-CLOCK \
+             (totalMs, acceptsPerSec) and per-move TOPOLOGY-JUMP (topoChanges, sumRfJump, rfJumpPerSec) \
+             fields that the native engine does not record, and the thinned-history trace cannot \
+             reconstruct them after the run. Emitting only the fields that are available would write a \
+             file with the same name and a different schema. The acceptance half is available now via \
+             --move-stats."));
     }
     if trace_dashboard.is_some() {
         die("--trace-dashboard (write the standalone HTML trace dashboard) is not ported — deferred-by-name. Use --trace and render the dashboard with the TypeScript CLI.".to_string());
@@ -209,9 +308,31 @@ pub(crate) fn run(cmd: Cmd) {
     {
         die("the cap>2 TKF-DP dynamic latent field (--sample-dynfield and its --dynfield-* / --weight-dynfield-* companions) is deliberately NOT part of the native port — it is an intentional omission, not a missing feature. Use the TypeScript CLI for dynfield; --sample-tkfdp (the cap-2 Potts column clustering) IS ported.".to_string());
     }
-    if trait_kind != "phylogeography.deme" {
-        die(format!("--trait-kind {trait_kind}: the native binary reads the trait under the DEFAULT leaf-annotation kind 'phylogeography.deme' only; a custom kind is deferred-by-name (refused rather than silently ignored)."));
+    // S4 (W6.B) — `--ledger-tier <tier>`, ported.  ⚠ MEASURED: in the reference this option has
+    // EXACTLY ONE consumer (`ts/cli/evolmoves.ts:823`) — it is a DECLARATION recorded for the ledger,
+    // not a second way to pick the exec mode, so the whole of its behaviour is: accept the two-member
+    // enum, and warn when `--gpu` makes the declared tier unachievable.  (The native counterpart that
+    // SELECTS a tier is `--reproducible`; the refusal this replaces had the relationship right and
+    // concluded the wrong thing from it.)
+    if let Some(tier) = &ledger_tier {
+        if !matches!(tier.as_str(), "wasm-f64" | "gpu-f32") {
+            die(format!("--ledger-tier '{tier}' is not a known tier (expected wasm-f64 or gpu-f32)."));
+        }
+        if evolmoves::numerics::exec_mode::gpu_policy() != evolmoves::numerics::exec_mode::GpuPolicy::Neither
+            && tier == "wasm-f64"
+        {
+            // Wording taken VERBATIM from the reference so a cross-tier gate can pin one sentence.
+            eprint!("Note: --gpu output is not bit-exact; its ledger tier is gpu-f32 regardless of --ledger-tier.\n");
+        }
     }
+    // S7 (W6.B) — `--trait-kind <key>` is now ACCEPTED.  ⚠ MEASURED INERT natively, which is why the
+    // refusal could be lifted by deletion: the reference stores the trait under a leaf-annotation
+    // REGISTRY kind (`run-analysis.ts` registers the key, loads the TSV under it and merges it into
+    // `history.leafAnnotations`), whereas this binary reads `--trait-data` STRAIGHT into the
+    // `(node, state-index)` wire — there is no annotation registry on the native path for a key to
+    // select.  The ONE place the kind is semantically load-bearing is the MASCO collision rule, and
+    // that was already keyed on `trait_kind` below (MASCO owns 'phylogeography.deme').  ⚠ The kind is
+    // also not observable in `-o`: the mcmc history writer emits no `#=GS` annotations on either tier.
     // S40 --weights: load calibrated cross-class shares from a `calibrate-weights --emit-weights` JSON
     // ({"classWeights":{topology,alignment,branchLength,param}}), then resolve each class share as
     // EXPLICIT flag > file > default (TS cli/evolmoves.ts:640-657 — file fills only shares you did NOT
@@ -2952,7 +3073,25 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             .unwrap_or_else(|e| die(format!("--dump-engine-config write {dump_path}: {e}")));
     }
     let resume_start_iter = cfg.resume_iter;
-    let out = run_mcmc_native(&parsed.history, &q, &pi, cfg);
+    // S3 (W6.B) — `--max-seconds`, wired HERE and deliberately nowhere deeper.
+    //
+    // ⛔ THE ROW'S SIZING PRESCRIBED "one clock read per iteration in the runner loop"; that is exactly
+    // what the KERNEL-CLOCK FIREWALL forbids.  `ts/run-controls.ts` states the rule and
+    // `ts/__tests__/kernel-firewall-guard.test.ts` enforces it: a clock inside the chain is a hidden
+    // host-dependent input, so a wall-clock-limited run would stop at a different iteration on a
+    // different machine and the trajectory would stop being reproducible from (manifest, checkpoint).
+    // The reference obeys it by converting the budget into a `shouldStop` predicate at the BOUNDARY
+    // (`run-analysis.ts:1783` `wallClockShouldStop`), and the engine only ever asks "should I stop?".
+    // This is the same shape: the `Instant` lives in the `[[bin]]`, the engine takes a predicate.
+    //
+    // ⚠ Consequently the iteration count is DATA-dependent, not reproducible — which is a property of
+    // the flag, identical on both tiers, not of this port.
+    let deadline = max_seconds.map(|secs| (std::time::Instant::now(), secs));
+    let stop_fn = deadline.map(|(t0, secs)| move || t0.elapsed().as_secs_f64() >= secs);
+    let out = match &stop_fn {
+        Some(f) => evolmoves::engine::run_mcmc_native_with_stop(&parsed.history, &q, &pi, cfg, Some(f)),
+        None => run_mcmc_native(&parsed.history, &q, &pi, cfg),
+    };
     // INC-O0b cross-engine trajectory-hash gate: fold the per-move trace + final MT state into a
     // deterministic FNV-1a digest (the SAME shared helper the wasm engine_run_mcmc_native_trajectory_hash
     // export uses), so the gate can prove native == wasm per-move.  Default-off ⇒ byte-neutral.

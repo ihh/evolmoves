@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-12-02)
+## Current state (last updated 2026-12-07)
 
 ★ **NEXT STEP — EXECUTE `doc/plans/rust-endgame.md`.** It **SUPERSEDES
 `doc/plans/rust-port-ts-retirement.md`**; ⛔ **do not follow the old one** — it is retained only for its
@@ -200,7 +200,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **448 suites / ~5076 tests** (the SUM of the three tiers below; ⚠ the TEST total inherits the native-cli tier's arithmetic figure — see tier (3) — so treat it as ±a few until that tier is re-measured), measured as three
+The MCMC kernel is validated and all three test tiers are green — **449 suites / 5107 tests** (the SUM of the three tiers below — ✔ every one of the three FULLY MEASURED, so this total is exact rather than the ±a-few it carried while the native-cli tier's figure was inherited arithmetic), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -242,11 +242,13 @@ the post-W6.A-9 engine, **every `maxHRΔ` exactly `0.00e+0`** — the certifying
 POSITION) and **§A5f** (6, trait × the K=1 topology movers — the reattach WEIGHT prior).
 ⛔ Never run it concurrently with other jest.  +7 on 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe,
 see the +I zero-generator landmark below);
-**(3)** `npx jest native-cli- --runInBand` — **77 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
-seconds; 73 → 75 over the W8 flip batch, 75 → 76 on 2026-12-02 with `native-cli-clock-validation` and 76 → **77** on 2026-12-03 with `native-cli-rate-guards`, the
-`--clock-sd 0` and prior-rate cross-tier refusal pins) **/ ~784 tests, 39.4 min**  ⚠ the TEST count is INHERITED-ARITHMETIC
-from the last full re-measurement (770 + 5 + 9) — re-measure before quoting it; the SUITE count is `ls`-verifiable — ✔ **FULLY RE-MEASURED 2026-11-27** (73/73 suites, 759/759 tests, 2362 s) as part of
-W6.A-2.  ★ This retires a long-standing caveat: the figure carried here for weeks was *"≈745,
+**(3)** `npx jest native-cli- --runInBand` — **78 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
+seconds; 73 → 75 over the W8 flip batch, 75 → 76 on 2026-12-02 with `native-cli-clock-validation`, 76 → 77 on 2026-12-03 with `native-cli-rate-guards` (the
+`--clock-sd 0` and prior-rate cross-tier refusal pins), and 77 → **78** on 2026-12-07 with `native-cli-front-door-flags` (21 tests, the W6.B S-row batch)) **/ 805 tests, 39.7 min** — ✔ **FULLY RE-MEASURED 2026-12-07** (78/78 suites, 805/805 tests, 2383 s) at the
+end of the W6.B S-row batch, which RETIRES the long-standing *"the TEST count is INHERITED-ARITHMETIC … re-measure
+before quoting it"* caveat this line carried: measured, it was **805** against an inherited 784, so every headline SUM
+quoting that figure was **21 low**.  (Previously fully re-measured 2026-11-27 at 73/73 suites, 759/759 tests, 2362 s as
+part of W6.A-2.)  ★ This retires a long-standing caveat: the figure carried here for weeks was *"≈745,
 INHERITED-UNVERIFIED … the one tier figure nobody has re-measured"*, and the SUM in the headline above
 inherited that caveat with it.  Measured, it was **759** — the inherited number was 14 low, so every
 headline SUM quoting it was understated (re-measured 2026-11-19: +1 suite / +9 tests = `native-cli-zero-move-weight` (9), the task-#188 gate; before that 2026-11-01: +1 suite / +54 tests =
@@ -486,6 +488,89 @@ crate; the arrow now points the other way.
   regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
   no wasm rebuild, no backstop.
 
+
+### W6.B's "7 S rows": THREE ported, FOUR re-sized — and every re-size was a sizing that named the wrong component (2026-12-07)
+Owner directive: *"Fix and re-baseline the --max-branch-length issue, then do the 7 S rows."*  The second
+half.  Gate `ts/__tests__/native-cli-front-door-flags.test.ts` (**21 cells**, native→TS-CLI, both spawned).
+- **★ THE HEADLINE IS THE RE-SIZING, not the three ports.  THREE of the four re-sized rows named a native
+  component as "already there", and in all three the REFERENCE does not use the component the sizing
+  assumed.**  ⇒ **size a port row by opening the reference's actual PRODUCER, not by matching names.**
+- **⛔⛔ `--max-seconds`: THE ROW'S SIZING PRESCRIBED THE ONE IMPLEMENTATION THAT IS FORBIDDEN** — *"one
+  clock read per iteration in the runner loop"*.  That is exactly what the KERNEL-CLOCK FIREWALL bans
+  (`ts/run-controls.ts` states it; `kernel-firewall-guard.test.ts` enforces it): a clock inside the chain
+  is a hidden host-dependent input, so the same seed stops at a different iteration on a different
+  machine.  ⇒ wired at the **BOUNDARY** — the `[[bin]]` owns the `Instant`,
+  `run_mcmc_native_with_stop(…, Some(&pred))` takes a predicate — exactly as `run-analysis.ts:1783`
+  converts the budget into `shouldStop` via `wallClockShouldStop`.  ⚠ `max_wall_clock_seconds` on
+  `NativeRunConfig` is the shape that must NOT be taken: the config crosses the wasm boundary, so a clock
+  read behind it would run in the BROWSER tier too.  ✔ MEASURED: generous budget ⇒ byte-identical to the
+  no-flag run on both tiers; 3 s against `-n 2000000` ⇒ 229 native / 22 TS trace rows (the stopped
+  iteration count is wall-clock-dependent **on both tiers by design**, so the gate asserts the
+  well-defined thing — far fewer than `-n` ran, exit 0, output usable).
+- **⚠ `--ledger-tier` HAS EXACTLY ONE CONSUMER in the reference** (`ts/cli/evolmoves.ts:823`, a stderr note
+  under `--gpu`) — it DECLARES a tier, it does not select one.  So the whole of the port is: accept the
+  two-member enum, warn where the reference warns, verbatim.  The byte-identity cell is what proves it
+  does not leak into the chain.
+- **★ `--trait-kind`'s REFUSAL CLAIMED A MEASURED GAP; RE-MEASURED, THE FLAG IS INERT ON BOTH TIERS.**
+  The register row said reference 0 / native 1 for `--trait-ctmc x,y --trait-data t.tsv --trait-kind
+  trait.host`.  ✔ Measured 2026-12-07: both tiers exit 0, byte-identical to each other **with and without**
+  the flag, and the flag changes neither tier's output.  Mechanism: the reference stores the trait under a
+  leaf-annotation REGISTRY kind, while this binary reads `--trait-data` straight into the `(node, state)`
+  wire — there is no registry on the native path for a key to select.  Its ONE load-bearing use, the MASCO
+  collision rule, was ALREADY keyed on `trait_kind`.  ⇒ a narrowing with no measured content, deleted.
+- **★★ `--subst-model` SPLITS, and the half that looks easiest is the one measured WRONG.**  Branch (a),
+  the eight STRUCTURE FAMILIES, **is ported**: each resolves to EXACTLY its explicit flags natively (asserted
+  even where the expansion lands on a pre-existing owner refusal — then the stderr must match VERBATIM, which
+  is what proves the selector resolved rather than failing for a reason of its own), and `gtr`/`cat`/`cat-gtr`
+  are byte-identical to the TS CLI and non-vacuous.  ⛔ Branch (b), a FIXED matrix name, is **refused**: the
+  reference does NOT take the `-m` path — it calls `buildModellessParams(alphabetSpec, substModel)`, keeping
+  the MODELLESS indel defaults and the user's alphabet — and ✔ shadowing `-m` with the name (the obvious
+  implementation, and what this port first shipped) gives native ≠ TS on **wag, jc69 AND jtt**.  The gap is a
+  by-name selector in `model.rs build_modelless_params`, which auto-picks by ALPHABET KIND — i.e. in the MODEL
+  BUILDER, not the resolver.  ★ The refusal says so, and the gate asserts it does NOT say "resolver": a reader
+  sent to the resolver would "fix" it by shadowing `-m`.
+- **⛔⛔ `--diagnostics-json`: THE S SIZING RESTED ON A FALSE PREMISE.**  It said `trace_diag.rs` already
+  carries every estimator the reference reports after W5-39.  ✔ MEASURED (`ts/cli/evolmoves.ts:2030`): the
+  JSON contains **NONE** of them.  It is `{samples, iterations, finalLogLikelihood, stopReason, moves[]}`,
+  and `moves[]` is a per-move **PROFILE** of eleven fields.  Four of five top-level and four of eleven
+  per-move fields exist today; the rest need two new `MoveChainOut` channels — **(a)** a per-move-type
+  wall-clock accumulator (⚠ and the engine measures NO wall clock at all today: `wall_clock_ms` is a vector
+  of ZEROS, reproducing the reference's own `.map(()=>0)`, so there is nothing to subdivide.  ⚠ NOT
+  firewall-barred either: the firewall bans a clock that *influences* the chain, and a readout accumulator
+  influences nothing) and **(b)** the RF jump per ACCEPTED topology move, which
+  **cannot be recovered post hoc** because only THINNED histories are kept.  `sumEsjd` IS derivable from
+  `log_likelihoods` + `log_priors` + `per_iter_move_type`, except at iteration 0.  ⇒ emitting the
+  deterministic subset would put a DIFFERENT SCHEMA behind the same flag name — a consumer reading
+  `esjdPerSec` gets `undefined` with no error anywhere — so it stays refused with that reason.  ⚠ Also
+  measured: the write sits INSIDE the acceptance-report block, so `--diagnostics-json -q` writes **no file
+  at all** on the reference.
+- **⛔ `--manifest` and `--nn-log-trajectories`, re-sized the same way.**  `--manifest`: the sizing said
+  `manifest_builder.rs` "already emits a 310-key manifest … this wires the SAME builder"; ✔ `mcmc --manifest`
+  never calls `buildRunManifest` — it is `writeManifest` (`:356`) over the RAW coerced opts bag, whose keys
+  are the camelCase option-spec keys while `Cmd`'s are clap field names, so the port needs the
+  `options_spec_table.rs` mapping plus the W1-5 `--no-provenance` discipline for `timestamp`/`gitSha`.
+  `--nn-log-trajectories`: *"a pure sink"* — for data the engine does not produce; each row is a regraft's
+  attachment-selection trajectory (`MoveOutcome.reattachTrace`), so it needs an observability channel out of
+  `engine/topology/`.
+- **★★ AND `native-cli-flag-surface` WENT RED, which is the designed signal.**  Four of its `REFUSED`
+  pins named flags this batch ported or reworded.  ⇒ RE-BASELINED, not loosened: the two ported rows are
+  DELETED (the complete-surface probe still covers them — it asserts every TS `mcmc` flag is DEFINED, the
+  property that must not regress), `--diagnostics-json`'s needle follows its new message, and
+  **`--subst-model`'s probe moved from `gtr` to `wag`** — ⛔ load-bearing, because a probe left on `gtr`
+  would go GREEN again the day someone "completes" the flag by routing the fixed names through `-m`, i.e.
+  by reintroducing the measured divergence.  ⚠ The two reworded refusals also gained the repo's
+  `deferred-by-name` idiom, so the suite's blanket declared-ness assertion stays strong rather than being
+  made per-row.
+- **★ The refusal register fired on its own, twice, exactly as built:** the new `--ledger-tier` enum
+  validation arrived UNDISPOSITIONED, and my first `--subst-model` edit deleted the unknown-name refusal,
+  which the register reported as a STALE row.  `STATED_COUNTS` moved in a deliberate, visible edit — sites
+  245→244, rows 221→220, `argument-validation` 56→58, **`port` 41→38** (the three closed rows).
+- **GATES:** cargo **832 passed / 0 failed** · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** ·
+  tier-1 **370/370 suites, 3271/3271 tests** (the new suite is in the `native-cli` tier) · the FULL
+  `native-cli` tier **78/78 suites, 805/805 tests** (re-run after the flag-surface re-baseline; this is
+  also the full re-measurement that retires that tier's inherited test count) · `refusal-register` 5/5 ·
+  all three clippy seam-gates 0 · typecheck 0.  ⛔ `engine/run.rs` gained ONE nullable predicate test at the top of the loop, so a run
+  without `--max-seconds` is byte-identical BY CONSTRUCTION; no wasm export changed.
 
 ### ★★ THE `--max-branch-length` REFERENCE DEFECT — FIXED AT THE SOURCE + re-baselined (2026-12-07)
 Owner decision: *"Fix and re-baseline the --max-branch-length issue."*  The W6.B sizing pass had left

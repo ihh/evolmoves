@@ -40,17 +40,25 @@ const REFUSED: Array<{ argv: string[]; needle: string }> = [
   { argv: ['--auto'], needle: '--auto (hands-free mode' },
   { argv: ['--chains', '4'], needle: '--chains sets the number of independent chains' },
   { argv: ['--asdsf', '0.01'], needle: '--asdsf sets the threshold' },
-  { argv: ['--subst-model', 'gtr'], needle: '--subst-model (the high-level substitution-model front door)' },
+  // ⚠ RE-POINTED 2026-12-07: `--subst-model <family>` is now PORTED (the eight structure families
+  // resolve to their explicit flags, byte-identical cross-tier — gate `native-cli-front-door-flags`).
+  // What is still refused is a FIXED MATRIX NAME, and the distinction is the whole point of that port:
+  // ✔ MEASURED, shadowing `-m` with the name — the obvious implementation — gives native ≠ TS on wag,
+  // jc69 AND jtt.  A probe that kept `gtr` here would go GREEN again the day someone "completes" the
+  // flag by routing the fixed names through `-m`, i.e. by reintroducing the measured divergence.
+  { argv: ['--subst-model', 'wag'], needle: 'names a FIXED built-in matrix' },
   { argv: ['--nn-log-trajectories', 'traj.jsonl'], needle: '--nn-log-trajectories' },
   // ★ 2026-10-28 owner-composition sweep — FIVE more TS `mcmc` flags were still UNDEFINED here, so a copied
   // TS command line died with clap's `unexpected argument` (exit 2; `--max-seconds` helpfully suggested
   // `--masco`).  Exactly the class the eight above already fixed; CLAUDE.md's "the mcmc FLAG SURFACE now
   // covers every TS flag" was stale by six (these five plus `--strict-input`, which is IMPLEMENTED — see the
   // acceptance test below, and `-m` which became OPTIONAL like TS's).
-  { argv: ['--max-seconds', '10'], needle: '--max-seconds (wall-clock budget stop)' },
-  { argv: ['--ledger-tier', 'wasm-f64'], needle: '--ledger-tier (the declared reproducibility tier' },
+  // ⚠ `--max-seconds`, `--ledger-tier` and `--trait-kind` were REMOVED from this table on 2026-12-07:
+  // they are PORTED (gate `native-cli-front-door-flags.test.ts`).  The COMPLETE-SURFACE probe below
+  // still covers them — it asserts every TS `mcmc` flag is DEFINED, which is the property that must not
+  // regress; what changed is only that they no longer refuse.
   { argv: ['--manifest', 'm.json'], needle: '--manifest (write the run manifest JSON)' },
-  { argv: ['--diagnostics-json', 'd.json'], needle: '--diagnostics-json (write the convergence-diagnostics JSON)' },
+  { argv: ['--diagnostics-json', 'd.json'], needle: '--diagnostics-json is not ported yet' },
   { argv: ['--trace-dashboard', 'd.html'], needle: '--trace-dashboard (write the standalone HTML trace dashboard)' },
 ];
 

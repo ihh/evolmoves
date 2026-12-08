@@ -590,3 +590,44 @@ none`); 400/400 and 316/400 trace rows re-baselined where it does; native == TS 
 made to fire).
 
 ⇒ **port rows 42 → 41; UNSIZED 2 → 1.**
+
+
+### H-5 — the W6.B "7 S rows" batch: THREE ported, FOUR re-sized (2026-12-07)
+
+The S-sized front-door rows were taken as a batch.  **Three are PORTED**; **four were measured not to
+be S**, and the four re-sizings are the useful part of this entry — in every case the row's own sizing
+prescribed an implementation that is either forbidden or measurably wrong.
+
+**PORTED** (gate `ts/__tests__/native-cli-front-door-flags.test.ts`, 21 cells):
+
+- **`--max-seconds`.** ⛔ The row said "one clock read per iteration in the runner loop".  That is
+  precisely what the KERNEL-CLOCK FIREWALL forbids (`ts/run-controls.ts`,
+  `kernel-firewall-guard.test.ts`): a clock inside the chain is a hidden host-dependent input, so a
+  budget-limited run would stop at a different iteration on a different machine.  Wired at the
+  BOUNDARY instead — the `[[bin]]` owns the `Instant`, `run_mcmc_native_with_stop` takes a predicate —
+  which is exactly how `run-analysis.ts` converts the budget into `shouldStop`.  ⚠ A
+  `max_wall_clock_seconds` field on `NativeRunConfig` would have been the obvious port and is the one
+  shape that must not be taken: the config crosses the wasm boundary, so a clock read behind it would
+  run in the browser tier too.
+- **`--ledger-tier`.** ✔ MEASURED: EXACTLY ONE consumer in the reference — a stderr note under
+  `--gpu`.  So the whole of the port is "accept the two-member enum, warn where the reference warns".
+- **`--trait-kind`.** ★ Its refusal claimed a MEASURED gap (reference 0 / native 1).  **Re-measured, the
+  flag is INERT ON BOTH TIERS** for the configuration the row names, and the two tiers are
+  byte-identical with it and without it.  The one place the kind is semantically load-bearing — the
+  MASCO collision rule — was already keyed on it natively.  ⇒ a narrowing with no measured content.
+
+**RE-SIZED, with the measurement that moved each:**
+
+| Row | S → | What the sizing got wrong |
+|---|---|---|
+| `--subst-model` (fixed-matrix branch) | **M** | The family branch IS S and is shipped.  The FIXED branch is not `-m` with the name: the reference calls `buildModellessParams(alphabetSpec, substModel)`, keeping modelless indel defaults, and ✔ shadowing `-m` gives native ≠ TS on **wag, jc69 AND jtt**.  The gap is a by-name selector in `model.rs build_modelless_params` (+ empirical π for k80/hky85/f81) |
+| `--diagnostics-json` | **M**, engine | The sizing said `trace_diag.rs` already has every estimator.  ✔ The JSON contains NONE of them — it is a per-move **profile** whose eleven fields include per-move WALL-CLOCK and per-move RF JUMP.  Needs two new `MoveChainOut` channels — ⚠ the engine measures **no wall clock at all** today (`wall_clock_ms` is a vector of ZEROS, reproducing the reference's own `.map(()=>0)`), and the RF half cannot be recovered post hoc because only thinned histories are kept |
+| `--manifest` | **M** | The sizing said `manifest_builder.rs` already emits this.  ✔ `mcmc --manifest` does not call `buildRunManifest` at all — it is `writeManifest` over the raw coerced opts bag, whose keys are the camelCase option-spec keys where `Cmd`'s are clap field names |
+| `--nn-log-trajectories` | **M**, engine | "A pure sink" — for data the engine does not produce.  Each row is a regraft's attachment-selection trajectory (`MoveOutcome.reattachTrace`), so it needs an observability channel out of `engine/topology/` |
+
+⚠ **The reusable point, which is the same one H-1/H-2 made about thresholds:** a size written from a
+*reading* of the reference is a guess.  Three of these four sizings named a native component that was
+"already there", and in all three cases the reference does not use the component the sizing assumed.
+⇒ **size a port row by opening the reference's actual producer**, not by matching names.
+
+⬜ **OWED:** the four re-sized rows, each now carrying its own evidence in `rust-endgame.md` §W6.B.

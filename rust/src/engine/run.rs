@@ -585,6 +585,41 @@ pub fn trajectory_fnv1a(out: &MoveChainOut) -> String {
 /// Bit-identical to a REAL `runMCMC` (no resumeExtra) for the carried families.
 #[allow(clippy::too_many_arguments)]
 pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: NativeRunConfig) -> MoveChainOut {
+    run_mcmc_native_with_stop(d, q_row_major, pi, cfg, None)
+}
+
+/// The chain, with the ONE caller-driven early stop — the Rust twin of TS `MCMCConfig.shouldStop`.
+///
+/// ⛔⛔ **THE KERNEL OWNS NO WALL CLOCK, AND THAT IS WHY THIS IS A CALLBACK AND NOT A CONFIG FIELD.**
+/// `ts/run-controls.ts` states the contract for the reference and it binds this engine identically: a
+/// `Date.now()` / `Instant::now()` inside the chain is a hidden, machine- and host-dependent input that
+/// breaks the WASM-everywhere bit-exact reproducibility the audit tier rests on, and makes the same
+/// seed take a different path on the CLI than in the browser.  TS enforces it with
+/// `kernel-firewall-guard.test.ts`; on this side the equivalent fact is that `rust/src/engine/`
+/// contains no `Instant::now` outside `#[cfg(test)]`.
+///
+/// ⇒ `--max-seconds` is therefore a BOUNDARY concern: the native `[[bin]]` reads the clock and hands in
+/// a predicate, exactly as `run-analysis.ts` converts `--max-seconds` into `shouldStop` via
+/// `wallClockShouldStop`.  ⚠ Putting `max_wall_clock_seconds` on `NativeRunConfig` would have been the
+/// obvious implementation and is precisely what the firewall forbids — the config crosses the wasm
+/// boundary, so a clock read behind it would run in the browser tier too.
+///
+/// ⚠ It is a PARAMETER, consumed immediately, not a stored closure: the no-closures HARD RULE targets
+/// buried configuration, and this captures no run parameter that anyone needs to read back, serialize
+/// or marshal.  `None` ⇒ byte-identical to a run without it (the check is a nullable test per iteration
+/// and nothing else moves), which is why every existing caller keeps the old signature.
+///
+/// Semantics are TS's, position for position (`mcmc-runner.ts:4552`): the predicate is checked at the
+/// TOP of the loop body, BEFORE the iteration is committed, and a true answer sets
+/// `stopped_reason = "cancelled"` and breaks — so the stopped iteration is NOT counted and runs no
+/// move.  `iterations` is derived as `trace.len()`, so that falls out rather than being bookkept.
+pub fn run_mcmc_native_with_stop(
+    d: &HistoryData,
+    q_row_major: &[f64],
+    pi: &[f64],
+    cfg: NativeRunConfig,
+    should_stop: Option<&dyn Fn() -> bool>,
+) -> MoveChainOut {
     // ── A RESUME must not RE-DRAW an owner's latent state.  `EngineState::new` draws the summed-out
     // ancestral overlay at CONSTRUCTION (`state.rs`, mirroring TS `withAncestralSeqs.sampleInitial`), and
     // unlike the +Γ/+I draws below there is no `resume_summed_out` to skip it on: a resumed summed-out chain
@@ -994,7 +1029,7 @@ pub fn run_mcmc_native(d: &HistoryData, q_row_major: &[f64], pi: &[f64], cfg: Na
         derive_branch_lengths_into(&nt, &cr, &s.history.tree, root, &mut s.history.branch_length);
         s.recompute_cur_ll();
     }
-    engine_move_chain_inner(s, cfg.n)
+    engine_move_chain_inner_with_stop(s, cfg.n, should_stop)
 }
 
 /// §N7 native-CLI `--gamma K`: a base-TKF92 Mode-1 chain with a discretised-Γ rate mixture whose shape α is
@@ -1172,7 +1207,17 @@ fn lumped_state_key(h: &crate::engine::History) -> String {
     crate::analysis::state_lumping::state_key(h, &set, &order)
 }
 
-pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChainOut {
+pub(crate) fn engine_move_chain_inner(s: EngineState, n: usize) -> MoveChainOut {
+    engine_move_chain_inner_with_stop(s, n, None)
+}
+
+/// The chain loop, with the ONE caller-driven early stop.  See `run_mcmc_native_with_stop` for why the
+/// clock lives at the boundary and this takes a predicate rather than a config field.
+pub(crate) fn engine_move_chain_inner_with_stop(
+    mut s: EngineState,
+    n: usize,
+    should_stop: Option<&dyn Fn() -> bool>,
+) -> MoveChainOut {
     let mut trace = Vec::with_capacity(n);
     let mut log_likelihoods = Vec::with_capacity(n);
     let mut log_priors = Vec::with_capacity(n);
@@ -1218,7 +1263,11 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     // §I1 R5a-2/R5b/R7 — hands-free --target-ess stop + the per-cadence ESS snapshot series (full snapshot:
     // samples, essLL, rHatLL, essAlignment, essTopology, burnIn, postBurnIn).  R7: `stopped_reason` defaults
     // to "iterations" (TS `result.stoppedReason` init, mcmc-runner.ts:4023 — the chain ran its full N), set
-    // to "targetESS" iff the ESS stop fires.  ('cancelled'/'asdsf' are DEFER-BY-NAME — not single-chain.)
+    // to "targetESS" iff the ESS stop fires, or "cancelled" iff the caller-supplied stop predicate does
+    // (TS `stoppedReason: 'cancelled'`, which is ALSO how a boundary wall-clock cap surfaces — the kernel
+    // owns no clock; see `run_mcmc_native_with_stop`).  ⚠ An earlier version of this comment said
+    // 'cancelled' was DEFER-BY-NAME and "not single-chain"; that was WRONG on both counts — `shouldStop`
+    // is the single-chain mechanism, and it is what `--max-seconds` rides on.  ('asdsf' IS multi-chain.)
     let mut stopped_reason: Option<String> = Some("iterations".to_string());
     let mut ess_checks: Vec<(usize, f64, f64, f64, f64, usize, usize)> = Vec::new();
     // §I1 R5b — the per-thinned-sample structure signatures (parallel to log_likelihood_thinned), accumulated
@@ -1231,6 +1280,15 @@ pub(crate) fn engine_move_chain_inner(mut s: EngineState, n: usize) -> MoveChain
     let cfg_record_state_keys = s.record_state_keys; // W5-18
     LENGTH_CAP_REJ.with(|c| c.set(0));
     for iter in 0..n {
+        // ★ The ONLY caller-driven early stop (TS `config.shouldStop`, mcmc-runner.ts:4552).  Checked
+        //   BEFORE the iteration is committed, so a stop neither counts the iteration nor runs a move.
+        //   `None` ⇒ this is a nullable test and nothing else ⇒ byte-identical.
+        if let Some(stop) = should_stop {
+            if stop() {
+                stopped_reason = Some("cancelled".to_string());
+                break;
+            }
+        }
         if cfg_record_state_keys && iter == 0 {
             state_key_trace.push(lumped_state_key(&s.history));
         }

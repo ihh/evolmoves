@@ -55,7 +55,11 @@
  * refusal's own wording (fixture `ts/__tests__/__data__/test.stk`, `-n 3`).  NINE **RUN** on the TS CLI
  * (exit 0, output written) ⇒ real gaps: `--max-seconds`, `--ledger-tier`, `--manifest`,
  * `--diagnostics-json`, `--leaf-annotations`, `--tabulate-time-grid`, `--trait-kind`,
- * `--reattach-attach nn`, and finite `--max-branch-length`.  `--allow-ts-fallback` also runs, but names a
+ * `--reattach-attach nn`, and finite `--max-branch-length`.  ★ **FOUR of those nine are now CLOSED** —
+ * `--max-seconds`, `--ledger-tier` and `--trait-kind` are PORTED (2026-12-07, gate
+ * `native-cli-front-door-flags.test.ts`) and finite `--max-branch-length` was closed by fixing the
+ * reference defect it was pinning (2026-12-07).  Their rows are GONE, which is why the PORT class count
+ * below moved 41 → 38.  `--allow-ts-fallback` also runs, but names a
  * tier that will not exist after retirement ⇒ a legitimate DROPPED-BECAUSE.  And `--weight-fbd-sa`
  * **REFUSES** — the correction below.  ⚠ The other 15 absent rows are classified from the refusal's own
  * wording plus CLAUDE.md's recorded measurements, NOT re-measured today; each such `why` says which.
@@ -233,18 +237,18 @@ export const DECLARED_DROPS: readonly string[] = [
  */
 export const STATED_COUNTS = {
   /** `die()` call sites in the native binary. */
-  sites: 245,
+  sites: 244,
   /** Distinct `file + message` keys — the register's row count. */
-  rows: 221,
+  rows: 220,
   byClass: {
-    'argument-validation': 56,
+    'argument-validation': 58,
     'composition-guard': 7,
     'dropped-because': 3,
     'error-propagation': 45,
     'internal-invariant': 2,
     'mirrored-refusal': 17,
     'native-only-tooling': 20,
-    port: 41,
+    port: 38,
     precondition: 30,
   },
   /** PORT rows whose `w6b` records that W6.B's sized table has no row for them. */
@@ -598,41 +602,37 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
   },
   {
     file: 'commands/mcmc.rs',
-    lines: [129],
-    message: '--subst-model (the high-level substitution-model front door) is not ported — its name→flags resolver (ts/model-selectors.ts resolveSubstModelSelector) is deferred-by-name. Pass the concrete flags instead (e.g. --gtr, --sample-cat, --sample-mutsel, --sample-gy-omega) and/or `-m <matrix>`.',
+    lines: [0],
+    message: "--subst-model '{}' names a FIXED built-in matrix, which is not ported yet \u2014 deferred-by-name: the reference builds it through the MODELLESS path (alphabet + named matrix, modelless indel defaults), and the native `build_modelless_params` auto-picks the generator by alphabet kind with no by-name selector — routing it through `-m` instead is MEASURED to give a different chain. Use `-m <model.json|lg|wag|jtt|dayhoff|jc69>` to choose a fixed model. The STRUCTURE families are ported and available: gtr, cat, cat-gtr, cmixture, mutsel, m0 (gy-omega, kaks), raser (covarion), fubar (site-omega).",
     cls: 'port',
-    w6b: 'W6.B table row — `--subst-model`, `--nn-log-trajectories`',
-    size: 'S',
-    why: 'COVERED: the refusal is one of the sites W6.B\'s sized table already names, so its disposition is that row. Listed here so the register is COMPLETE over the binary rather than over the subset someone remembered.',
+    w6b:
+      "W6.B RE-SIZED S \u2192 S+M (2026-12-07): --subst-model has TWO branches and only one was S. Branch (a), the STRUCTURE FAMILIES, is PORTED and byte-identical cross-tier (gate native-cli-front-door-flags). Branch (b), a FIXED matrix name, is this refusal: the reference routes it through buildModellessParams(alphabetSpec, substModel), NOT through -m, and \u2714 MEASURED, shadowing -m gives native \u2260 TS on wag, jc69 AND jtt. The remaining work is a by-name selector in model.rs build_modelless_params (plus empirical-pi for k80/hky85/f81) \u2014 i.e. in the MODEL BUILDER, not in this resolver.",
+    size: 'M',
+    why: '\u2714 MEASURED 2026-12-07 (fixture: 4-taxon protein, -m lg.json, -n 20, -s 42): `--subst-model {wag,jc69,jtt}` runs on the reference and the obvious native implementation (shadow `-m` with the name) produces a DIFFERENT chain on all three. Refused rather than routed through a path measured to disagree. The eight structure families are ported and are byte-identical to their explicit flags.',
+  },
+  {
+    file: 'commands/mcmc.rs',
+    lines: [0],
+    message: "--ledger-tier '{tier}' is not a known tier (expected wasm-f64 or gpu-f32).",
+    cls: 'argument-validation',
+    why: 'a value outside the option\'s own two-member vocabulary, refused with the vocabulary listed. The class disposes of it.',
+  },
+  {
+    file: 'commands/mcmc.rs',
+    lines: [0],
+    message: "--subst-model '{}' is not a known model. Structure families: cat, cat-gtr, cmixture, fubar, gtr, kaks, m0, mutsel, raser (+ aliases catgtr, c-mixture, covarion, fmutsel, gy-omega, site-omega). Fixed built-in matrices: jc69, k80, hky85, f81, lg, wag, jtt, dayhoff, mtrev, hivb, gy94 (+ aliases jc, k2p, hky, lg08, gy) \u2014 those are refused for now; see the next message.",
+    cls: 'argument-validation',
+    why: 'an unknown selector name. The class disposes of it: a value outside the option\'s own vocabulary, refused with the vocabulary listed.',
   },
   {
     file: 'commands/mcmc.rs',
     lines: [132],
     message: '--nn-log-trajectories (the per-move attachment-selection JSONL sink) is not ported — deferred-by-name. It is a pure sink in TS, so a native run without it samples the identical chain; use the TypeScript CLI to collect the trajectories.',
     cls: 'port',
-    w6b: 'W6.B table row — `--subst-model`, `--nn-log-trajectories`',
-    size: 'S',
-    why: 'COVERED: the refusal is one of the sites W6.B\'s sized table already names, so its disposition is that row. Listed here so the register is COMPLETE over the binary rather than over the subset someone remembered.',
-  },
-  {
-    file: 'commands/mcmc.rs',
-    lines: [139],
-    message: '--max-seconds (wall-clock budget stop) is not ported — deferred-by-name. The native binary stops on -n iterations, --target-ess, or --auto-burn-in.',
-    cls: 'port',
     w6b:
-      "W6.B SIZED S (2026-12-06 measurement pass) \u2014 a wall-clock budget checked in the runner loop; run_mcmc_native already carries the loop and a stop reason, so this is one clock read per iteration plus a reason variant. MEASURED gap: reference 0, native 1.",
-    size: 'S',
-    why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--max-seconds 60` (exit 0, output written) ⇒ a real capability gap. A wall-clock budget stop is independent of the chain, so porting it cannot move a trajectory.',
-  },
-  {
-    file: 'commands/mcmc.rs',
-    lines: [142],
-    message: '--ledger-tier (the declared reproducibility tier recorded for the ledger) is not ported — deferred-by-name. The native binary selects its tier with --reproducible (the bit-identical audit tier) vs the fast default.',
-    cls: 'port',
-    w6b:
-      "W6.B SIZED S (2026-12-06 measurement pass) \u2014 a DECLARED field recorded for the ledger, not a behaviour change: exec_mode already distinguishes Audit from Throughput, so this is plumbing a string into the manifest/trace header. MEASURED gap.",
-    size: 'S',
-    why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--ledger-tier wasm-f64` ⇒ a real gap. ⚠ Its native counterpart is `--reproducible`, which SELECTS a tier rather than DECLARING one, so the port is a declaration recorded in the output, not a second way to pick the exec mode.',
+      "W6.B RE-SIZED S \u2192 M, engine-touching (2026-12-07). \u26d4 The S sizing read it as 'a pure sink'. It is a sink for data the native engine DOES NOT PRODUCE: each JSONL row is one regraft move's forward attachment-selection trajectory (candidate edges, selection logits, chosen index) \u2014 ts/nn-trajectory-logger.ts's TrajectoryRow, fed by MoveOutcome.reattachTrace from INSIDE the reattach kernels. Porting it needs a new per-move observability channel out of engine/topology/, not a writer.",
+    size: 'M',
+    why: '\u2714 MEASURED 2026-12-07. \u26a0 Still true that it cannot move a trajectory (a native run without it samples the identical chain), so it stays unschedulable-urgent \u2014 but it is not an S writer.',
   },
   {
     file: 'commands/mcmc.rs',
@@ -640,19 +640,19 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     message: '--manifest (write the run manifest JSON) is not ported for `mcmc` — deferred-by-name (the TS-exact manifestDigest is a named deferral). Use the TypeScript CLI, or `evolmoves import` for a manifest you can `launch`.',
     cls: 'port',
     w6b:
-      "W6.B SIZED S (2026-12-06 measurement pass) \u2014 cli/manifest_builder.rs is already native and already emits a 310-key manifest for import and __build-manifest; this wires the SAME builder to the mcmc path. MEASURED gap.",
-    size: 'S',
+      "W6.B RE-SIZED S \u2192 M (2026-12-07). \u26d4 The S sizing said cli/manifest_builder.rs 'already emits a 310-key manifest \u2026 this wires the SAME builder to the mcmc path'. \u2714 MEASURED: `mcmc --manifest` does NOT call buildRunManifest at all \u2014 it is `writeManifest` (ts/cli/evolmoves.ts:356) over the RAW coerced opts bag, emitting {manifestVersion, evolmovesVersion, gitSha, timestamp, command, options, inputs, outputs}. `Cmd` is already Serialize (the resume fingerprint uses it) but its keys are clap field names where the reference's are the camelCase option-spec keys, so the port needs the options_spec_table.rs mapping; timestamp/gitSha additionally need the W1-5 --no-provenance discipline or the file is non-deterministic.",
+    size: 'M',
     why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--manifest <file>` ⇒ a real gap. ⚠ DISTINCT from the table\'s "TS-exact manifestDigest" row: that is about the digest VALUE matching cross-tier, this is about `mcmc` being able to WRITE a manifest at all. Porting the flag without the digest gives a manifest `launch` can replay natively but whose digest a TS reader would reject.',
   },
   {
     file: 'commands/mcmc.rs',
-    lines: [148],
-    message: '--diagnostics-json (write the convergence-diagnostics JSON) is not ported — deferred-by-name. The native binary prints no diagnostics block; use --trace and `evolmoves trace-diag`.',
+    lines: [0],
+    message: '--diagnostics-json is not ported yet \u2014 deferred-by-name: its `moves[]` profile carries per-move WALL-CLOCK (totalMs, acceptsPerSec) and per-move TOPOLOGY-JUMP (topoChanges, sumRfJump, rfJumpPerSec) fields that the native engine does not record, and the thinned-history trace cannot reconstruct them after the run. Emitting only the fields that are available would write a file with the same name and a different schema. The acceptance half is available now via --move-stats.',
     cls: 'port',
     w6b:
-      "W6.B SIZED S (2026-12-06 measurement pass) \u2014 analysis/trace_diag.rs now carries every estimator the reference reports (both R-hats, lugsail and Geyer ESS, Geweke, auto burn-in, the structure ESSs) after W5-39, so this is a serialiser over values that already exist. MEASURED gap.",
-    size: 'S',
-    why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--diagnostics-json <file>` ⇒ a real gap. The native prints no diagnostics block; `evolmoves trace-diag` computes the same quantities from a `--trace`, so the port is a SINK over existing values rather than new numerics.',
+      "W6.B RE-SIZED S \u2192 M, engine-touching (2026-12-07). \u26d4 The S sizing rested on a FALSE premise \u2014 it said trace_diag.rs already carries every estimator the reference reports. \u2714 MEASURED (ts/cli/evolmoves.ts:2030): the JSON contains NONE of them. It is {samples, iterations, finalLogLikelihood, stopReason, moves[]}, and moves[] is a per-move PROFILE of eleven fields. Four of five top-level fields and four of eleven per-move fields are available today; the rest need TWO new MoveChainOut channels \u2014 (a) a per-move-type wall-clock accumulator \u2014 and the engine measures NO wall clock at all today, MoveChainOut.wall_clock_ms being a vector of ZEROS reproducing the reference's own .map(()=>0), so there is nothing to subdivide (NOT firewall-barred either: the firewall bans a clock that INFLUENCES the chain, and a readout accumulator influences nothing), and (b) the Robinson-Foulds jump per ACCEPTED topology move, which cannot be recovered post hoc because only THINNED histories are kept. sumEsjd IS derivable from log_likelihoods + log_priors + per_iter_move_type, except at iteration 0.",
+    size: 'M',
+    why: '\u2714 MEASURED 2026-12-07: the reference JSON is a per-move PROFILE, not a convergence-diagnostics block, so emitting the deterministic subset would put a different schema behind the same flag name \u2014 a consumer reading `esjdPerSec` would get `undefined` with no error anywhere. \u26a0 Also measured, and load-bearing for whoever ports it: the write sits INSIDE the acceptance-report block, so `--diagnostics-json -q` writes NO FILE AT ALL on the reference.',
   },
   {
     file: 'commands/mcmc.rs',
@@ -733,16 +733,6 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     cls: 'dropped-because',
     w6b: '⛔ the ONE standing owner exception',
     why: 'the cap>2 TKF-DP dynamic latent field (`--sample-dynfield` + its 26-flag `--dynfield-*`/`--weight-dynfield-*` family). ★ A PRE-EXISTING owner directive (§0 "Stays"), not a loss incurred by this programme — which is why D-C\'s otherwise-empty DROPPED-BECAUSE column admits exactly this one family. It is also the drop a keyword filter MISSED, which is why this register\'s population is derived from the source rather than filtered.',
-  },
-  {
-    file: 'commands/mcmc.rs',
-    lines: [213],
-    message: '--trait-kind {trait_kind}: the native binary reads the trait under the DEFAULT leaf-annotation kind \'phylogeography.deme\' only; a custom kind is deferred-by-name (refused rather than silently ignored).',
-    cls: 'port',
-    w6b:
-      "W6.B SIZED S (2026-12-06 measurement pass) \u2014 MEASURED gap: --trait-ctmc X,Y --trait-data t.tsv --trait-kind trait.host exits 0 on the reference and 1 natively. A key selector threaded into the same reader \u2014 it shares the --leaf-annotations increment and should land with it.",
-    size: 'S',
-    why: '✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS CLI RUNS `--trait-ctmc us,uk --trait-data <tsv> --trait-kind trait.host` (exit 0) ⇒ a real gap. The native reads the DEFAULT `phylogeography.deme` kind only. ★ It is refused rather than ignored precisely because ignoring it would silently read a DIFFERENT annotation than the user named.',
   },
   {
     file: 'commands/mcmc.rs',
