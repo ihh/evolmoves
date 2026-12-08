@@ -1885,3 +1885,206 @@ mod empirical_hr_tests {
         run_case("4x4", &[0, 1, 2, 3], &[3, 2, 1, 0], 0.5, 60_000, 20_270_503);
     }
 }
+
+/// ★★ **W5-44 — `_stat_kernel_q_density` + `_stat_kernel_q_density_bimodal`: `SamplePaths` draws from
+/// the density it reports.**
+///
+/// ⚠⚠ **BOTH suites are in `ASSERT_NOTHING_TODAY`** — all five of their `expect`s are
+/// `expect(true).toBe(true)` and their shared header says so in terms: *"this is a diagnostic. It
+/// prints stats and never fails."*  ⇒ this is not a translation; the threshold is DECIDED here,
+/// because the reference never committed to one.
+///
+/// # ⛔⛔ PLAN CORRECTION — the two suites differ in M1's fixture ONLY, so M2a is ONE cell, not two
+///
+/// The register routes the pair as "one parameterised Rust test exercising both the 101-alignment and
+/// the 2741-alignment case".  ✔ MEASURED, that is right about the FILES (`diff` reports exactly one
+/// differing line, 147 — the fixture name) and WRONG about which measurement it reaches: line 147 is
+/// M1's oracle-fixture load.  **M2a builds its own SYNTHETIC two-leaf history inline**, identically in
+/// both files, because the oracle cases cannot exercise it at all — their starting alignment is the
+/// padded MSA, every branch of which is fully matched or gapped on ONE side only, so every path draw
+/// is forced.  ✔ Measured directly: `sample_paths` over the whole `01v10v1` tree yields **1 distinct
+/// tuple in 60 000 draws**.  ⇒ with M1 owed (below), the two rows collapse to this one cell, and the
+/// "27× larger case" distinction belongs entirely to M1.
+///
+/// ★ Ordering freedom needs unmatched residues on **BOTH** sides of a gap region ([[W5-41]]), which is
+/// exactly what the reference's synthetic alignment is built for and what its own comment says it is
+/// for.  Transcribed here: `(a:1.0,b:1.0)r;` with λ 0.3, μ 0.4, r 0.5 and the three rows verbatim.
+///
+/// # ★★ What this asserts that the existing `sample_paths` cell CANNOT
+///
+/// `engine::tests::sample_paths_returns_exactly_the_density_that_scores_it` pins the POINTWISE
+/// identity (`q_sampler(φ) == q_scorer(φ)`, bitwise) and the exact normalisation of a 10-point
+/// support.  Neither says anything about HOW OFTEN each path is drawn, so a sampler that **draws**
+/// with the wrong probability while **reporting** the right density satisfies both — and that is a
+/// different sampler, the one a realign Hastings ratio would be wrong about.
+///
+/// ⚠⚠ **MEASURED, and it CORRECTS the obvious version of that claim.**  Skewing `gap_traceback`'s
+/// categorical to `p^k` (renormalised) while leaving the independently-computed density true:
+///
+/// ```text
+///   k      old cell (400 draws, 10-point support)     this cell (60 000 draws)
+///   2.0    RED — reached 5 of 10                      χ² 26799.46  vs crit 77.50   (346×)
+///   1.3    RED — reached 8 of 10                      χ²  6358.97  vs crit 133.57   (48×)
+///   1.05   GREEN — 10 of 10, visited mass 1.000000    χ²   311.86  vs crit 133.57  (2.3×)
+/// ```
+///
+/// ⇒ the old cell is NOT blind to a gross skew — but it catches one by COVERAGE STARVATION on a
+/// 10-point support, not by comparing counts to `exp(logProb)`, and at `k = 1.05` it is green with
+/// its identity and its normalisation both intact while the frequencies are plainly wrong.  **The two
+/// cells overlap in power on a large defect and differ in what they ASSERT.**  (The same gap W5-1
+/// measured for the midpoint traceback, where a squared-probability perturbation read χ² = 2355
+/// against a critical value of 75 while every pointwise cell stayed green.)
+///
+/// # ⬜ The two reference measurements this cell does NOT carry, and why
+///
+/// - **M2b (`SampleMidpoint` goodness-of-fit) is ALREADY DISCHARGED**, by
+///   `engine::align::triad::sampler_distribution_tests::the_midpoint_sampler_draws_from_the_density_it_reports`
+///   (W5-1) — the same statistic, on a balanced and an unbalanced split, with its own measured
+///   perturbation.  Duplicating it here would add a second copy of a shipped assertion, not coverage.
+/// - **M1 (the empirical forward/reverse Q-ratio of `alignSubtree`) is OWED and NAMED.**  ✔ MEASURED:
+///   it needs a PROPOSAL-level readout the engine does not have.  `state_key_trace` records the
+///   ACCEPTED trajectory (`run.rs` pushes only `if accepted`), so a rejected proposal leaves no record
+///   of what was proposed; and `EngineState::step` returns `(move_type, log_hr, accepted)` without the
+///   proposed history, so the proposed state's key and likelihood are both unavailable.  Calling
+///   `align_subtree_move` directly is not a way round it — it takes a `MoveCtx` whose 18 fields
+///   (`PeelSpaces`, `SubModel`, `GtrPriorArgs`, `IndelFactor`, …) are assembled in `run_move`, so a
+///   hand-built one would be a second copy of that assembly.  ⇒ debt row **H-9**.
+///   ⚠ What M1 is FOR is partly covered already, and that is said rather than implied: W5-33's
+///   occupancy cell drives `align_subtree_move` against `π`, and the flux family covers local
+///   balance.  M1's unique content is the PROPOSAL-level symmetry, which neither sees.
+#[cfg(test)]
+mod kernel_q_density_tests {
+    use super::*;
+    use crate::engine::{HistoryData, PairwiseData};
+    use crate::numerics::rng::MersenneTwister;
+    use crate::stat_harness::chi2_critical_p001;
+
+    // The reference's M2a parameters, transcribed (`dnaParams(0.3, 0.4, 0.5, …)`).
+    const LAMBDA: f64 = 0.3;
+    const MU: f64 = 0.4;
+    const R_FRAG: f64 = 0.5;
+    const ROOT: Node = 2; // `(a:1.0,b:1.0)r;` — token-stream ids: a = 0, b = 1, r = 2.
+
+    /// The reference's synthetic two-leaf history, transcribed from its MSA rows:
+    ///
+    /// ```text
+    ///   r: AA---CCC-----AA      residues at cols 0 1 5 6 7 13 14   (7)
+    ///   a: AAGGG---GGGGGA-      residues at cols 0 1 2 3 4 8 9 10 11 12 13  (11)
+    ///   b: AA-A-CCC-----AA      residues at cols 0 1 3 5 6 7 13 14  (8)
+    /// ```
+    ///
+    /// ⚠ The row `r` is an INTERNAL node whose sequence the MSA supplies — that is what makes the
+    /// `(r, a)` pairwise alignment a fixed datum rather than something the peel has to infer.
+    ///
+    /// ★ The `(r, a)` branch is the one with genuine ordering freedom: its matched columns are
+    /// `0, 1, 13`, so between the second and third match `r` carries **3** unmatched positions and `a`
+    /// carries **8** — unmatched on BOTH sides, the condition a sampling decision needs.  The trailing
+    /// region (`r` position 6 alone) and every `(r, b)` gap are one-sided and therefore forced.
+    fn synthetic() -> HistoryData {
+        // A = 0, C = 1, G = 2, T = 3.
+        let seq_r: Vec<u32> = vec![0, 0, 1, 1, 1, 0, 0];
+        let seq_a: Vec<u32> = vec![0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 0];
+        let seq_b: Vec<u32> = vec![0, 0, 0, 1, 1, 1, 0, 0];
+        HistoryData {
+            edges: vec![[0, 2], [1, 2]],
+            branch_length: vec![(0, 2, 1.0), (1, 2, 1.0)],
+            seq_len: vec![(0, seq_a.len()), (1, seq_b.len()), (2, seq_r.len())],
+            seqs: vec![(0, seq_a), (1, seq_b), (2, seq_r)],
+            pairwise: vec![
+                // (a, r): matched MSA columns 0, 1, 13 ⇒ (a_pos, r_pos).
+                PairwiseData { lo: 0, hi: 2, pairs: vec![[0, 0], [1, 1], [10, 5]] },
+                // (b, r): matched MSA columns 0, 1, 5, 6, 7, 13, 14 ⇒ (b_pos, r_pos).
+                PairwiseData {
+                    lo: 1, hi: 2,
+                    pairs: vec![[0, 0], [1, 1], [3, 2], [4, 3], [5, 4], [6, 5], [7, 6]],
+                },
+            ],
+        }
+    }
+
+    /// A canonical key for one `sample_paths` draw (the whole per-branch tuple, in call order).
+    fn key(paths: &[(BranchKey, Vec<u8>)]) -> String {
+        paths.iter().map(|(b, p)| format!("{b}:{p:?}")).collect::<Vec<_>>().join("|")
+    }
+
+    /// `(chi2, dof, cells, worst_pointwise_diff, visited_mass)` over `n` draws on `subtree`.
+    fn gof(subtree: &[BranchKey], seed: u32, n: usize) -> (f64, usize, usize, f64, f64) {
+        let h = History::from_data(&synthetic());
+        let mut rng = MersenneTwister::new(seed);
+        let mut counts: std::collections::BTreeMap<String, (usize, f64)> = Default::default();
+        let mut worst = 0.0f64;
+        for _ in 0..n {
+            let (paths, got) =
+                sample_paths(&mut || rng.random(), subtree, ROOT, &h, LAMBDA, MU, R_FRAG, 1.0);
+            // ★ The scorer is re-run on the finished path rather than reusing the sampler's own
+            //   accumulated value — otherwise the χ² would compare the empirical frequencies against
+            //   the sampler's claim about itself.
+            let want = log_sampled_paths_prob(subtree, ROOT, &h, &paths, LAMBDA, MU, R_FRAG, 1.0);
+            worst = worst.max((got - want).abs());
+            let e = counts.entry(key(&paths)).or_insert((0, want));
+            e.0 += 1;
+        }
+        let (mut chi2, mut dof, mut total) = (0.0f64, 0usize, 0.0f64);
+        for (_, &(c, lp)) in counts.iter() {
+            let p = lp.exp();
+            total += p;
+            let expected = p * n as f64;
+            if expected < 5.0 {
+                continue; // the standard χ² cell-occupancy floor
+            }
+            let diff = c as f64 - expected;
+            chi2 += diff * diff / expected;
+            dof += 1;
+        }
+        (chi2, dof.saturating_sub(1), counts.len(), worst, total)
+    }
+
+    fn branch_ra() -> Vec<BranchKey> { vec![make_branch_key(ROOT, 0)] }
+
+    /// ★★ **THE ASSERTION THE REFERENCE COMPUTES AND NEVER MAKES.**
+    ///
+    /// ⚠ The threshold is **p = 0.001**, not 0.05, and the reason is the test estate rather than the
+    /// statistics: this runs on every `cargo test`, so a 5 % false-alarm rate would make it flaky and
+    /// the first response to a flaky gate is to weaken it.  A WRONG sampler overshoots by orders of
+    /// magnitude (W5-1 measured 31–216× on the sibling traceback), so the power that matters is
+    /// untouched.
+    #[test]
+    fn the_path_sampler_draws_from_the_density_it_reports() {
+        let subtree = branch_ra();
+        let (chi2, dof, cells, worst, total) = gof(&subtree, 4517, 60_000);
+        // ⛔ NON-VACUITY: a near-deterministic draw would satisfy the χ² perfectly and prove nothing.
+        assert!(cells >= 8, "only {cells} distinct paths — the χ² has no power");
+        assert!(dof >= 4, "{dof} degrees of freedom after the expected≥5 cut");
+        assert!(
+            total > 0.95,
+            "the visited paths carry only {total:.4} of the density's mass — the sampler is not \
+             reaching its own support"
+        );
+        // The pointwise identity must hold too, or the χ² is measured against the wrong curve.
+        assert!(worst < 1e-9, "sampler-vs-scorer worst |Δ| = {worst:.3e}");
+        let crit = chi2_critical_p001(dof);
+        assert!(
+            chi2 < crit,
+            "χ² = {chi2:.2} on {dof} dof exceeds the p=0.001 critical value {crit:.2} — SamplePaths \
+             does not draw from the density it reports ({cells} paths, mass {total:.4})"
+        );
+        println!("SamplePaths GoF: χ²={chi2:.2} dof={dof} crit={crit:.2} cells={cells} mass={total:.4}");
+    }
+
+    /// ⛔ **The FIXTURE's discriminating property, pinned so the cell cannot quietly go vacuous.**
+    ///
+    /// The reference's whole reason for building a synthetic alignment is that a gap region needs
+    /// unmatched residues on BOTH sides before the traceback has anything to decide.  Pin it two ways:
+    /// the `(r, a)` branch must be RICH, and the `(r, b)` branch — one-sided everywhere — must be
+    /// FORCED.  ✔ A single forced path on `(r, b)` is what the oracle fixtures look like everywhere,
+    /// which is why they cannot serve this measurement at all.
+    #[test]
+    fn only_a_two_sided_gap_region_gives_the_traceback_a_decision() {
+        let (_, _, rich, _, mass_rich) = gof(&branch_ra(), 99, 4_000);
+        let (_, _, forced, _, mass_forced) = gof(&[make_branch_key(ROOT, 1)], 99, 4_000);
+        assert_eq!(forced, 1, "the (r, b) branch is one-sided ⇒ exactly one path, saw {forced}");
+        assert!((mass_forced - 1.0).abs() < 1e-9, "a forced path must carry mass 1, not {mass_forced}");
+        assert!(rich >= 8, "the (r, a) branch must be rich, saw {rich} paths");
+        println!("support: (r,a) {rich} paths mass {mass_rich:.4}; (r,b) {forced} path");
+    }
+}

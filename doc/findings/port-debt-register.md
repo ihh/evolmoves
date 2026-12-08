@@ -733,3 +733,34 @@ rng-stream divergence from the reference for zero reachable benefit.
 **What W5-43 did instead:** the ported cells run `w_node_height: 0` and let the toggle's own `sa→leaf`
 `t_p ~ U(t_f, t_g)` draw mix the free coordinate — which is exactly the reference's resample, so no
 mixing is lost. Recorded in the cell's module doc so the next reader does not re-measure it.
+
+---
+
+### H-9 — W5-44: the empirical forward/reverse Q-ratio needs a PROPOSAL-level readout (2026-12-08)
+
+`_stat_kernel_q_density`'s **Measurement 1** — the reference's own headline measurement — compares the
+kernel's claimed `log Q(h|h') − log Q(h'|h)` for `alignSubtree` against the EMPIRICAL ratio, obtained by
+bucketing N proposals off a fixed `h` and then N off the modal `h'`. ✔ MEASURED: the Rust engine cannot
+express it today, for two independent reasons.
+
+1. **The chain records only the ACCEPTED trajectory.** `run.rs` pushes `state_key_trace` under
+   `if accepted`, and `EngineState::step` returns `(move_type, log_hr, accepted)` — not the proposed
+   history. So a rejected proposal leaves no record of WHAT was proposed, and the empirical `Q` (a
+   property of the proposal, not of the accepted transition) cannot be formed.
+2. **Calling `align_subtree_move` directly is not a way round it.** It takes a `MoveCtx` whose 18
+   fields (`PeelSpaces`, `SubModel`, `GtrPriorArgs`, `IndelFactor`, `CapCfg`, …) are assembled inside
+   `run_move`; a hand-built one in a test would be a second copy of that assembly, i.e. exactly the
+   drift class this repo keeps finding.
+
+⬜ **OWED, and sized.** Two ADDITIVE opt-in channels on `MoveChainOut`, filled per iteration regardless
+of acceptance: the proposed state's lumped key, and the proposed state's log-likelihood (the latter is
+what turns `log_hr` into the Q-ratio, since `logQratio = log_hr − (ll' − ll)` when no prior is active).
+Both would have to be written where the proposed history still exists — inside the mover — so the
+honest shape is a declared recorder with a census over the arms that fill it, not a silent one-site
+hook. ⚠ That makes it an ENGINE-source change owing a wasm rebuild and a provenance regeneration, which
+is why it is not a rider on a test-only increment.
+
+**What IS already covered, said rather than implied:** W5-33's occupancy cell drives
+`align_subtree_move` against `π`, and the flux-balance family covers local balance. M1's unique content
+is the PROPOSAL-level symmetry — neither of those sees it, and neither does the M2a goodness-of-fit
+shipped in W5-44.

@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 62 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 45 owed, and 9 of those portable
+TypeScript never committed to.  **W5 is 64 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 43 owed, and 8 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -488,6 +488,61 @@ crate; the arrow now points the other way.
   regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
   no wasm rebuild, no backstop.
 
+
+### W5-44 — `_stat_kernel_q_density` ×2: the suite whose fixture CANNOT exercise its own measurement (2026-12-08)
+**W5 is 64 of 114.**  Both suites are `ASSERT_NOTHING_TODAY` — five `expect(true).toBe(true)` and a
+header saying *"this is a diagnostic … never fails"* — so the port DECIDES the assertion.
+`rust/src/engine/align/kernels.rs::kernel_q_density_tests`.
+- **⛔⛔ PLAN CORRECTION — the two files differ by ONE line, and that line feeds the measurement NOT
+  ported.**  ✔ `diff` reports exactly line 147, the oracle fixture name, and it is **M1's** load.
+  **M2a builds its own SYNTHETIC two-leaf history inline, identically in both files**, because the
+  oracle cases cannot exercise it AT ALL: their starting alignment is the padded MSA, every branch of
+  which is fully matched or gapped on ONE side only, so every path draw is forced.  ✔ MEASURED:
+  `sample_paths` over the whole `01v10v1` tree yields **1 distinct tuple in 60 000 draws**.  ⇒ the
+  "27× larger case" distinction belongs ENTIRELY to M1, and with M1 owed the two rows collapse to one
+  cell.  ★ *A register row that names a fixture as the thing distinguishing two suites is naming the
+  FILES, not necessarily the measurement you are porting.*
+- **★★ WHAT IT ADDS, and the measurement CORRECTS the obvious claim.**  The pre-existing
+  `sample_paths_returns_exactly_the_density_that_scores_it` pins the pointwise identity (bitwise) and
+  the exact normalisation of a 10-point support; the new cell adds the GOODNESS-OF-FIT.  My first
+  write-up said the old cell is blind to a sampler that draws wrong and reports right.  ✔ MEASURED,
+  skewing `gap_traceback`'s categorical to `p^k` while leaving the independently-computed density
+  true:
+  ```text
+    k      old cell (400 draws, 10-point support)     new cell (60 000 draws)
+    2.0    RED — reached 5 of 10                      χ² 26799.46 vs crit  77.50  (346×)
+    1.3    RED — reached 8 of 10                      χ²  6358.97 vs crit 133.57   (48×)
+    1.05   GREEN — 10 of 10, visited mass 1.000000    χ²   311.86 vs crit 133.57  (2.3×)
+  ```
+  ⇒ the old cell is **not** blind to a gross skew — it catches one by COVERAGE STARVATION, not by
+  comparing counts to `exp(logProb)` — and at `k = 1.05` it is green with its identity and its
+  normalisation intact while the frequencies are plainly wrong.  **The two overlap in POWER on a large
+  defect and differ in what they ASSERT**, which is the honest form of the claim.
+- **✔ CLEAN: χ² 91.47 on 87 dof** against a critical value of 133.57 — i.e. about its own mean — over
+  137 distinct paths carrying 0.9998 of the density's mass.
+- **★ The FIXTURE's discriminating property is PINNED, not assumed:** ordering freedom needs unmatched
+  residues on **BOTH** sides of a gap region, so the cell requires the `(r,a)` branch to be RICH (≥ 8
+  paths) and the one-sided `(r,b)` branch to be FORCED (exactly 1 path, mass 1).  Without that the χ²
+  would be green and vacuous — which is precisely what the oracle fixtures would have made it.
+- **⬜ M2b is ALREADY DISCHARGED and M1 is OWED, both measured rather than asserted.**  M2b
+  (`SampleMidpoint` goodness-of-fit) is W5-1's `triad.rs::sampler_distribution_tests`, so a copy here
+  would add a second instance of a shipped assertion, not coverage.  **M1** (the empirical
+  forward/reverse Q-ratio) needs a PROPOSAL-level readout the engine does not have: `run.rs` pushes
+  `state_key_trace` only `if accepted`, and `EngineState::step` returns `(move_type, log_hr, accepted)`
+  without the proposed history — so a REJECTED proposal leaves no record of what was proposed, and
+  `Q` is a property of the proposal.  ⛔ Calling `align_subtree_move` directly is not a way round it
+  (its `MoveCtx` has 18 fields assembled in `run_move`; a hand-built one is a second copy of that
+  assembly).  ⇒ debt row **H-9**, sized: two additive opt-in channels, which makes it an
+  ENGINE-source change and so not a rider on a test-only increment.  ⚠ What M1 is FOR is partly
+  covered — W5-33's occupancy cell and the flux family — and its unique content is the proposal-level
+  symmetry, which neither sees.
+- **GATES:** cargo FAST **835 passed / 0 failed** (+2) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved** · tier-1 **370/370 suites, 3271/3271 tests** · all three clippy seam-gates 0 ·
+  typecheck 0 · `stat-successor-register` 12/12 after `ported 62→64`, `fixtureTranscribed 9→11`,
+  `thresholdDerived 33→35`, `portableAndOwed 9→8`.  ⛔ **TEST-ONLY** — 189 insertions, 0 deletions, one
+  additive `#[cfg(test)]` module ⇒ no wasm rebuild and no backstop owed; the perturbed source was
+  restored **byte-exact** before any gate ran.  ⚠ Both cells are in the FAST lane (0.6 s), so no
+  `test_tiers` declaration is owed.
 
 ### W5-43 — `_stat_db_fbd_sa`: the cell the CLI refuses, and the one reference cell a chain CANNOT drive (2026-12-08)
 **W5 is 62 of 114.**  The FBD sampled-ancestor reversible-jump toggle (op 56) against a CLOSED-FORM

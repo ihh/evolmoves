@@ -197,6 +197,34 @@ export const ASSERT_NOTHING_TODAY: readonly string[] = [
  * it costs a line someone has to write.
  */
 export const WROTE_THE_MISSING_ASSERTION: Readonly<Record<string, string>> = {
+  '_stat_kernel_q_density.test.ts':
+    'All five `expect`s are `expect(true).toBe(true)` and the header says so: "this is a diagnostic. ' +
+    'It prints stats and never fails."  The port DECIDES, for M2a: the empirical frequencies of ' +
+    '`sample_paths` draws must match `exp(log_sampled_paths_prob)` by a chi-squared at p = 0.001 ' +
+    '(not 0.05 — this runs on every `cargo test`, and the first response to a flaky gate is to weaken ' +
+    'it; a wrong sampler overshoots by orders of magnitude, so the power that matters is untouched).  ' +
+    'MEASURED clean: chi2 91.47 on 87 dof against a critical value of 133.57, 137 distinct paths, ' +
+    'visited mass 0.9998 over 60 000 draws.  Proven to bite by skewing `gap_traceback`\'s categorical ' +
+    'to p^k while leaving the independently-computed density true: k = 2.0 gives chi2 26799 (346x), ' +
+    'k = 1.3 gives 6359 (48x), k = 1.05 gives 311.86 (2.3x).  ' +
+    'A SECOND assertion pins the fixture\'s discriminating property — the (r,a) branch must be RICH ' +
+    '(>= 8 paths) and the one-sided (r,b) branch must be FORCED (exactly 1 path, mass 1) — because ' +
+    'ordering freedom needs unmatched residues on BOTH sides of a gap region, and without that the ' +
+    'chi-squared would be green and vacuous.  ' +
+    'NOT carried, each measured and named: M2b is ALREADY DISCHARGED by W5-1 ' +
+    '(`triad.rs::sampler_distribution_tests`), so duplicating it would add a second copy of a shipped ' +
+    'assertion rather than coverage; M1 is OWED (debt row H-9) because the empirical forward/reverse ' +
+    'Q-ratio needs a PROPOSAL-level readout the engine does not have — `state_key_trace` records only ' +
+    'the ACCEPTED trajectory and `EngineState::step` returns no proposed history.',
+  '_stat_kernel_q_density_bimodal.test.ts':
+    'PLAN CORRECTION, measured: this file and its twin differ by exactly ONE line (147, the oracle ' +
+    'fixture name) and that line feeds M1 ONLY.  M2a builds its own SYNTHETIC two-leaf history inline, ' +
+    'identically in both files, because the oracle cases cannot exercise it at all — their starting ' +
+    'alignment is the padded MSA, every branch of which is fully matched or gapped on ONE side only, ' +
+    'so every path draw is forced (measured: `sample_paths` over the whole 01v10v1 tree yields 1 ' +
+    'distinct tuple in 60 000 draws).  So the "27x larger case" distinction belongs entirely to M1, ' +
+    'which is OWED (debt row H-9), and with M1 owed the two rows collapse to the single M2a cell the ' +
+    'twin\'s entry describes.  The threshold DECIDED is the same one, stated there.',
   '_stat_alignsubtree_bias_quick_chain.test.ts':
     'The reference prints a target ratio, an empirical ratio and a "bias" to stderr and ends with NO ' +
     '`expect` at all.  The port DECIDES: the pooled log visit-ratio of the two NAMED states must lie ' +
@@ -301,7 +329,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 62,
+  ported: 64,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -311,8 +339,8 @@ export const STAT_STATED_COUNTS = {
    * exactly by the census, precisely because the answer is uncomfortable and a derived constant
    * would always agree with itself:
    *
-   *   fixture   transcribed  9 · adapted 27 · authored 26
-   *   threshold inherited    7 · derived 33 · chosen   21 · n/a 1
+   *   fixture   transcribed 11 · adapted 27 · authored 26
+   *   threshold inherited    7 · derived 35 · chosen   21 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -320,17 +348,17 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 9,
+  fixtureTranscribed: 11,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 7,
-  thresholdDerived: 33,
+  thresholdDerived: 35,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
-   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 62 − 7 = **45**).
+   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 64 − 7 = **43**).
    * Before this field existed the seven sat as `ported: 'no'` and inflated the owed count by 11 %.
    */
   droppedByDirective: 7,
@@ -350,7 +378,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 9,
+  portableAndOwed: 8,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1488,7 +1516,12 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Not a transcription — a RE-POINTING, because the port must ADD the assertions the TS never made. M2a/M2b are straightforwardly assertable in Rust and their analytic references already exist there: `log_path_trans_prob` align/kernels.rs:703, `log_pair_align_gap_prob` engine/indel.rs:87, `log_sampled_paths_prob` align/kernels.rs:945, `log_sampled_midpoint_path_prob` align/triad.rs:370 ⇒ an in-lib `#[cfg(test)]` module in rust/src/engine/align/ asserting empirical-vs-analytic (TV or χ²) for both samplers. M1 additionally needs the state lumping (W5-2). `#[ignore]`d heavy lane (2 × 20k proposals + a 10k materialisation search).',
     size: 'M',
     blockers: 'W5-2 for M1\'s bucket key (`multiLeafMatchKey`, and note it lives in top-level experiments/oracle/boss-dp.ts, NOT under ts/ — the plan\'s D1/D2 attic lists do not name `experiments/`). M2a/M2b: nothing. ⚠ ALSO an owner/scope question, not a technical blocker: a suite whose every assertion is `expect(true).toBe(true)` has no verdict to reproduce, so "the Rust successor reproduces the TS gate\'s VERDICT" (W5-5\'s acceptance condition) is unsatisfiable as written. This is NOT a DROPPED-BECAUSE candidate under D-A — it is a row that needs assertions invented.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/align/kernels.rs::the_path_sampler_draws_from_the_density_it_reports,only_a_two_sided_gap_region_gives_the_traceback_a_decision',
+    fixture: 'transcribed',
+    threshold: 'derived',
+    provenanceWhy:
+      'Fixture TRANSCRIBED: the reference\'s M2a does NOT use the oracle case — it builds a SYNTHETIC two-leaf history inline (`(a:1.0,b:1.0)r;`, lambda 0.3 / mu 0.4 / r 0.5, three MSA rows verbatim), and that is what is transcribed, rows, tree, branch lengths and parameters. Threshold DERIVED: the chi-squared critical value at p = 0.001 is a function of the degrees of freedom the fixture produces, so no number is chosen; it sits between a MEASURED clean baseline (chi2 91.47 on 87 dof, i.e. about its mean) and MEASURED perturbations (26799 / 6359 / 311.86 at p^2.0 / p^1.3 / p^1.05). The p = 0.001 level rather than 0.05 is a test-estate decision and is stated: this runs on every `cargo test`. PARTIAL by declaration, both halves measured: M2b is already discharged by W5-1\'s `sampler_distribution_tests`, and M1 is owed as debt row H-9 (it needs a proposal-level readout the engine does not have). See WROTE_THE_MISSING_ASSERTION for what the port decided.',
   },
   {
     suite: '_stat_kernel_q_density_bimodal.test.ts',
@@ -1500,7 +1533,12 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'XS',
     blockers:
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/align/kernels.rs::the_path_sampler_draws_from_the_density_it_reports,only_a_two_sided_gap_region_gives_the_traceback_a_decision',
+    fixture: 'transcribed',
+    threshold: 'derived',
+    provenanceWhy:
+      'Same cell as its twin, and that is MEASURED rather than assumed: the two files differ by exactly one line (147, the oracle fixture name), which feeds M1 only. Fixture TRANSCRIBED (the twin\'s synthetic M2a history); threshold DERIVED (same chi-squared at p = 0.001). The 2741-alignment case this suite exists for belongs to M1, which is owed as debt row H-9; measured, `sample_paths` over the whole 01v10v1 oracle tree yields ONE distinct tuple in 60 000 draws, so no oracle case can exercise M2a at all.',
   },
   {
     suite: '_stat_m1_fixture_validation.test.ts',
