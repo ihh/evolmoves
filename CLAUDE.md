@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 61 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 46 owed, and 10 of those portable
+TypeScript never committed to.  **W5 is 62 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 45 owed, and 9 of those portable
 today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -488,6 +488,60 @@ crate; the arrow now points the other way.
   regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
   no wasm rebuild, no backstop.
 
+
+### W5-43 — `_stat_db_fbd_sa`: the cell the CLI refuses, and the one reference cell a chain CANNOT drive (2026-12-08)
+**W5 is 62 of 114.**  The FBD sampled-ancestor reversible-jump toggle (op 56) against a CLOSED-FORM
+two-mode integral, in `rust/src/engine/timetree/densities.rs::fbd_sa_fixture_tests`.
+- **⛔ THE ONLY INSTRUMENT FOR THIS PATH, because the CLI refuses it.**  `--weight-fbd-sa > 0` is
+  refused by name (`commands/mcmc.rs:283`, mirroring `fbdSampledAncestorUnsupportedReason`), so there
+  is no CLI-spawn successor and no `native-cli-*` cell can reach op 56.  ⚠ That refusal is CORRECT and
+  nothing here relaxes it — a real clocked, multi-residue run has no RJ proposal density for the clock
+  rate and its alignment carry is not an involution.  On THIS fixture (rates pinned at 1, length-1
+  sequences, one forced column) the toggle IS a deterministic Jacobian-1 involution.
+- **⛔⛔ PLAN CORRECTION — the reference's FIRST cell cannot be driven by the production chain, and that
+  is MEASURED.**  Cell 1 scores the tree-prior density ALONE; every `run_mcmc_native` chain scores
+  `engine_likelihood`.  On cell 1's EMPTY-sequence fixture the substitution half is 0 but the **INDEL
+  half is NOT constant** — TKF92 still scores the empty→empty alignment per branch, which depends on
+  the branch length ⇒ on `t_p` and on which mode the chain is in.  ✔ A chain run against cell 1's
+  reference reports **P(SA) 0.7043 against the density's own 0.6431** — a 0.061 gap that IS the omitted
+  indel factor, not a sampler defect.
+- **★ ⇒ THE ROW IS SPLIT, and both halves are stronger for it.**  Cell 1's DENSITY half is transcribed
+  and pinned EXACTLY — a **0.07 s FAST-lane** cell asserting the quadrature reproduces the reference's
+  own recorded **0.6431 / 0.5586 to 5e-4**, so a mis-transcribed `fbd_log_density_sa` call (three
+  `&[f64]` age vectors in a row, every wrong ROLE still finite) is a RED test rather than a silently
+  different oracle.  Cell 1's SAMPLER half is discharged by cell 2, which drives the same op 56 against
+  a target that includes the tree prior **and** exercises the degree-2 observed-internal peel.
+- **★★ THE TRANSCRIPTION IS PROVEN, DIGIT FOR DIGIT.**  An INDEPENDENT Rust quadrature over the Rust
+  engine's own likelihood lands on the reference suite's recorded cell-2 numbers exactly — **P(SA)
+  0.4338, E[t_p] 0.6258** — against a chain reading **0.4298 / 0.6248**.
+- **✔ PROVEN TO BITE TWICE, IN TWO DIFFERENT PLACES, and neither assertion subsumes the other:**
+  dropping the RJ proposal factor `∓ln(t_g−t_f)` ⇒ P(SA) **0.3460** (1.8× the bound) with `t_p`
+  UNMOVED at 0.6264 — a pure mode-BALANCE defect; truncating the `sa→leaf` draw to
+  `U(t_f, t_f+0.8w)` ⇒ `t_p` **0.5722** with P(SA) at 0.4182, **INSIDE the bound** — a proposal-SUPPORT
+  defect the occupancy assertion cannot see.  ⇒ the two failures want different fixes, so they are
+  reported apart.
+- **⚠ A SHARED reference property, measured and RECORDED rather than fixed:** `non_root_internal_nodes`
+  and its twin `nonRootInternalNodes` (`ts/timetree/moves.ts:55`) filter on `degree > 1` and do **NOT**
+  exclude sampled ancestors — so in SA mode `nodeHeightSlide` would slide the SA's **fixed
+  sampling-date age**.  Identical on both tiers ⇒ a faithful port of a shared property, not a
+  divergence, and unreachable from either CLI.  ⇒ the cell runs `w_node_height: 0` and lets the
+  toggle's own `sa→leaf` `U(t_f, t_g)` draw mix `t_p` — which IS the reference's resample.
+- **⚠ `ucln: false` is load-bearing, not a default:** the STRICT clock term is ONE lognormal on the
+  shared rate ⇒ the same constant in both modes ⇒ it cancels; the UCLN term is a SUM over branches and
+  **leaf mode has one branch more than SA mode**, which would put a mode-dependent term in the chain's
+  target that the reference does not carry.
+- **⚠ The parent's node id is NOT stable**, and my first readout keyed on it and reported `P(SA) = 1.0`
+  on a chain that was plainly flipping: the `sa→leaf` arm mints `p = max_node + 1`, so the id climbs
+  over the run.  ⇒ SA status is read from the TOPOLOGY (3 edges vs 4) and `t_p` as the age of the one
+  node outside the fixed four, with both cross-checked against each other.
+- **GATES:** cargo FAST **833 passed / 0 failed** (+1) · cargo STAT **53 passed / 0 failed** (+1) ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1 **370/370 suites, 3271/3271
+  tests** · all three clippy seam-gates 0 · typecheck 0 · `stat-successor-register` 12/12 after
+  `ported 61→62`, `fixtureTranscribed 8→9`, `thresholdInherited 6→7`, `portableAndOwed 10→9` · the
+  tier census 4/4 after declaring the INNER module (6.0 s) so its 0.07 s sibling stays in the FAST
+  lane.  ⛔ **TEST-ONLY** — the diff is one additive `#[cfg(test)]` module (340 insertions, 0
+  deletions) plus the census literals, so no wasm rebuild and no backstop are owed; both perturbed
+  sources were restored **byte-exact** before any gate ran.
 
 ### W5-42 — `_stat_cluster_moves`: TWO movers, TWO kinds of reference, and a channel added so neither is hand-copied (2026-12-07)
 **W5 is 61 of 114.**  TKF-DP's two auxiliary movers — `cluster.alphaZSlice` (op 111) and

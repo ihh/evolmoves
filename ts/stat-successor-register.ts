@@ -301,7 +301,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 61,
+  ported: 62,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -311,8 +311,8 @@ export const STAT_STATED_COUNTS = {
    * exactly by the census, precisely because the answer is uncomfortable and a derived constant
    * would always agree with itself:
    *
-   *   fixture   transcribed  8 · adapted 27 · authored 26
-   *   threshold inherited    6 · derived 33 · chosen   21 · n/a 1
+   *   fixture   transcribed  9 · adapted 27 · authored 26
+   *   threshold inherited    7 · derived 33 · chosen   21 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -320,17 +320,17 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 8,
+  fixtureTranscribed: 9,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
-  thresholdInherited: 6,
+  thresholdInherited: 7,
   thresholdDerived: 33,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
-   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 46 − 7 = **61**).
+   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 62 − 7 = **45**).
    * Before this field existed the seven sat as `ported: 'no'` and inflated the owed count by 11 %.
    */
   droppedByDirective: 7,
@@ -350,7 +350,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 10,
+  portableAndOwed: 9,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -830,7 +830,12 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'cargo #[ignore]d heavy lane in rust/src/engine/timetree/densities.rs tests. ⛔ MUST be driven IN-PROCESS: the native CLI REFUSES `--weight-fbd-sa > 0` under `--fbd` (bin/evolmoves/commands/mcmc.rs:283, mirroring TS fbdSampledAncestorUnsupportedReason), so no CLI-spawn successor exists. The backend pin translates to pinning ExecMode::Audit via ExecModeGuard so both modes share one peel.',
     size: 'M',
     blockers: 'nothing — both the toggle and the SA density are already Rust. Two cells plus a quadrature; cell 2 additionally needs the degree-2 observed-internal likelihood path exercised, which the engine supports.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/timetree/densities.rs::the_prior_only_two_mode_quadrature_reproduces_the_reference_values,the_fbd_sa_toggle_reproduces_the_closed_form_two_mode_posterior',
+    fixture: 'transcribed',
+    threshold: 'inherited',
+    provenanceWhy:
+      '⛔⛔ PLAN CORRECTION — cell 1 CANNOT be driven by the production chain, and that is MEASURED not argued: every run_mcmc_native chain scores engine_likelihood, and with the reference\'s EMPTY-sequence cell-1 fixture the substitution half is 0 but the INDEL half is NOT constant (TKF92 still scores the empty→empty alignment per branch, which depends on the branch length ⇒ on t_p and on the mode).  A chain run against cell 1\'s tree-prior-only reference reports P(SA) = 0.7043 against the density\'s own 0.6431 — a 0.061 gap that IS the omitted indel factor.  ⇒ cell 1 is split: its DENSITY half is transcribed and pinned exactly (a 0.07 s FAST-lane cell asserting the quadrature reproduces the reference\'s recorded 0.6431 / 0.5586 to 5e-4), and its SAMPLER half is discharged by cell 2, which drives the same op 56 against a target that includes the tree prior AND exercises the degree-2 observed-internal peel.  ★ The cell-2 reference reproduces the reference suite\'s own recorded numbers DIGIT FOR DIGIT — P(SA) 0.4338, E[t_p] 0.6258 — from an independent Rust quadrature over the Rust engine\'s own likelihood, which is the transcription proof; chain emp 0.4298 / 0.6248.  THRESHOLD inherited (the reference\'s 0.05, on its own fixture, parameters, chain length and thinning) and MEASURED to bite, twice, in two DIFFERENT places: dropping the RJ proposal factor ∓ln(t_g−t_f) gives P(SA) 0.3460 (1.8× the bound) with t_p UNMOVED at 0.6264, while truncating the sa→leaf draw to U(t_f, t_f+0.8w) gives t_p 0.5722 with P(SA) at 0.4182 — INSIDE the bound.  Neither assertion subsumes the other.  ⚠ The reference\'s setBackend(\'ts\') pin has no Rust analogue (one ColumnLogProb implementation, no TS-vs-WASM split).  ⚠ A SHARED reference property recorded rather than fixed: non_root_internal_nodes / nonRootInternalNodes filter on degree>1 and do NOT exclude sampled ancestors, so nodeHeightSlide would slide an SA\'s fixed sampling age on BOTH tiers — unreachable from either CLI, and the cell therefore runs w_node_height 0 and lets the toggle\'s own sa→leaf U(t_f,t_g) draw mix t_p, which is the reference\'s resample.',
   },
   {
     suite: '_stat_db_finiteK_permove.test.ts',

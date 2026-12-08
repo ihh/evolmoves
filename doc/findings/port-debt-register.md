@@ -704,3 +704,32 @@ counter means what its comment says (0 disagreements over 400 000 pairs), which 
 gate too loose" but "is the quantity I perturbed even visible to this statistic". A term that enters
 the acceptance ratio as a state-function difference, or as an augmentation that marginalises away, is
 invisible to local balance no matter how tight the bound.
+
+---
+
+### H-8 — W5-43: `nodeHeightSlide` would slide a sampled ancestor's FIXED sampling age (2026-12-08)
+
+A SHARED reference property, measured while porting `_stat_db_fbd_sa` and recorded rather than fixed.
+
+`non_root_internal_nodes` (`rust/src/engine/timetree/densities.rs:2055`) builds the `nodeHeightSlide`
+candidate set as *every non-root node of degree > 1*. A **sampled ancestor** is, by construction, a
+degree-2 observed-internal node — so in SA mode it IS a candidate, and sliding it moves an age that is
+fixed sampling-date DATA.
+
+✔ Its reference twin `nonRootInternalNodes` (`ts/timetree/moves.ts:55`) is **identical**, filtering on
+`degree > 1` with no SA exclusion. ⇒ this is a FAITHFUL port of a shared reference property, not a
+native divergence, and `D-C` is not engaged.
+
+**Why it is not live:** the SA toggle is refused on both tiers (`--weight-fbd-sa > 0` → the native
+`commands/mcmc.rs:283`; the reference's `fbdSampledAncestorUnsupportedReason`), so no CLI run can
+produce a sampled ancestor for `nodeHeightSlide` to reach. The reference suite's own cells sidestep it
+by hand-rolling a `resampleTp` that no-ops in SA mode.
+
+⬜ **OWED, and it belongs WITH the refusal, not before it:** whoever lifts the FBD-SA refusal must
+exclude `m2.sampled_ancestors` from the `nodeHeightSlide` candidate set — in BOTH tiers, in one change,
+or the two will disagree on which node a given rng draw picks. ⛔ Doing it NOW would be a unilateral
+rng-stream divergence from the reference for zero reachable benefit.
+
+**What W5-43 did instead:** the ported cells run `w_node_height: 0` and let the toggle's own `sa→leaf`
+`t_p ~ U(t_f, t_g)` draw mix the free coordinate — which is exactly the reference's resample, so no
+mixing is lost. Recorded in the cell's module doc so the next reader does not re-measure it.

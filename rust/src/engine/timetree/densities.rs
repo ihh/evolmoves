@@ -4915,3 +4915,351 @@ mod bdmm_db_tests {
         assert_recovers_importance("BDMM skyline", &nref, &draws, &r, 0.20, 0.32);
     }
 }
+
+
+/// ★★ **W5-43 — `_stat_db_fbd_sa`: the FBD sampled-ancestor reversible-jump toggle against a
+/// CLOSED-FORM two-mode integral.**
+///
+/// On a minimal dated fixture the state space is a two-mode mixture that can be integrated EXACTLY,
+/// which is what makes this proof-grade rather than a sampler-vs-sampler agreement:
+///
+/// - **SA MODE** — the fossil (node 1, age `t_f`) is a degree-2 SAMPLED ANCESTOR on the edge
+///   grandparent → child.  A single POINT: every age is fixed data or the fixed root, so there is no
+///   free continuous coordinate.
+/// - **LEAF MODE** — the fossil is a degree-1 terminal tip whose parent `p` sits at a FREE age
+///   `t_p ∈ (t_f, t_g)`.  A 1-D continuum.
+///
+/// ⇒ `P(SA)` and `E[t_p]` both come from ONE Riemann quadrature over `t_p`, with no Monte Carlo on
+/// the reference side at all.
+///
+/// # ⛔ THIS IS THE ONLY INSTRUMENT FOR THIS PATH, because the CLI refuses it
+///
+/// `--weight-fbd-sa > 0` is refused by name in `commands/mcmc.rs` (mirroring the reference's own
+/// `fbdSampledAncestorUnsupportedReason`), so there is no CLI-spawn successor and no `native-cli-*`
+/// cell can reach op 56.  ⚠ That refusal is CORRECT and nothing here relaxes it: a real clocked,
+/// multi-residue run has no RJ proposal density for the clock rate and its alignment carry is not an
+/// involution.  On THIS fixture — rates pinned at 1, length-1 sequences, a single forced column —
+/// the toggle IS a deterministic Jacobian-1 involution, which is the regime the reference suite
+/// validates and the regime these cells reproduce.
+///
+/// # ⛔⛔ PLAN CORRECTION — the reference suite's FIRST cell cannot be driven by the production chain
+///
+/// The reference has two cells: cell 1 scores the tree-prior density ALONE (`term.logProb`), cell 2
+/// the end-to-end target (`term.logProb + computeLogSub + computeLogIndel`).  ✔ MEASURED: every
+/// `run_mcmc_native` chain scores `engine_likelihood`, and with EMPTY sequences the substitution half
+/// is 0 but the INDEL half is **not constant** — TKF92 still scores the empty→empty alignment on each
+/// branch and that depends on the branch length, i.e. on `t_p` and on which mode the chain is in.
+/// A chain driven against cell 1's reference therefore reports `P(SA) = 0.7043` against the density's
+/// own `0.6431`: a 0.061 gap that is the omitted indel factor, not a sampler defect.
+/// ⇒ cell 1's **density** half is transcribed and pinned EXACTLY (its two recorded numbers, no chain),
+/// and cell 1's **sampler** half is DISCHARGED by cell 2, which is strictly stronger: it drives the
+/// same op 56 against a target that includes the tree prior *and* exercises the degree-2
+/// observed-internal peel, the thing the SA mode exists for.
+///
+/// # ⚠ A SHARED reference property, measured here and recorded rather than fixed
+///
+/// `non_root_internal_nodes` (and its reference twin `nonRootInternalNodes`, `ts/timetree/moves.ts:55`)
+/// filters on `degree > 1` and does NOT exclude sampled ancestors — so in SA mode `nodeHeightSlide`
+/// would slide the SA's age, which is fixed sampling-date DATA.  Both tiers do this identically, so it
+/// is a faithful port of a shared property, not a divergence; it is unreachable from either CLI
+/// (the SA toggle is refused on both).  ⇒ these cells run `w_node_height: 0` and let the toggle alone
+/// mix `t_p` — its `sa→leaf` arm draws `t_p ~ U(t_f, t_g)`, which IS the reference's own resample.
+#[cfg(test)]
+mod fbd_sa_fixture_tests {
+    use super::*;
+    use crate::engine::{HistoryData, PairwiseData};
+    use crate::engine::likelihood::ObsTable;
+
+    // The reference's own parameters.  λ = 1.5, μ = 0.4, ψ = 0.8, ρ = 1, r = 0.5, no conditioning.
+    const LAMBDA: f64 = 1.5;
+    const MU: f64 = 0.4;
+    const PSI: f64 = 0.8;
+    const RHO: f64 = 1.0;
+    const R_REMOVAL: f64 = 0.5;
+    const T_F: f64 = 0.3;
+    const T_G: f64 = 1.0;
+    // ⚠ The engine parameterises FBD as (d = λ−μ, ε = μ/λ, ψ) — the identifiable reparameterisation
+    //   crBD uses — so the wire needs the conversion.  Doing it here keeps the reference's own
+    //   numbers visible above.
+    const DIVERSIFICATION: f64 = LAMBDA - MU;
+    const TURNOVER: f64 = MU / LAMBDA;
+    // The reference's TKF92 indel rates (`e2eParams`).
+    const IND_LAMBDA: f64 = 0.05;
+    const IND_MU: f64 = 0.055;
+    const IND_R: f64 = 0.4;
+    // The reference's recorded cell-1 answers, frozen so a mis-transcribed density is a RED test and
+    // not a silently different quadrature.
+    const REF_P_SA_PRIOR_ONLY: f64 = 0.6431;
+    const REF_TP_PRIOR_ONLY: f64 = 0.5586;
+
+    /// The reference's substitution matrix, transcribed: `Q_ij = 0.07 + 0.01·((i+j) mod 3)` off the
+    /// diagonal, rows summing to zero.  ⚠ It is SYMMETRIC (`Q_ij == Q_ji` for all six pairs), so its
+    /// equilibrium is exactly uniform — which is why `pi` is a literal here rather than an eigensolve.
+    /// ⛔ NOT unit-rate normalised: the reference does not normalise it either, and normalising would
+    /// rescale every branch and move the answer.
+    fn q_pi() -> (Vec<f64>, Vec<f64>) {
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4usize {
+            let mut row = 0.0f64;
+            for j in 0..4usize {
+                if i == j { continue; }
+                let v = 0.07 + 0.01 * (((i + j) % 3) as f64);
+                q[i * 4 + j] = v;
+                row += v;
+            }
+            q[i * 4 + i] = -row;
+        }
+        (q, vec![0.25f64; 4])
+    }
+
+    /// Observed length-1 residues at the three sampled nodes (the reference's `E2E_RES`): node 0 = A,
+    /// node 1 (the fossil) = C, node 4 = G.  The parent `p` and the root are unobserved.
+    const E2E_RES: [(Node, u32); 3] = [(0, 0), (1, 1), (4, 2)];
+
+    /// Build a `HistoryData` from an edge list + the node ages: length-1 sequences everywhere, a single
+    /// forced match column on every branch, branch lengths `b = ρ·(t_parent − t_child)` at ρ = 1.
+    fn populate(edges: &[[Node; 2]], ages: &[(Node, f64)], root: Node) -> HistoryData {
+        let age = |n: Node| ages.iter().find(|(m, _)| *m == n).map(|(_, t)| *t)
+            .unwrap_or_else(|| panic!("no age for node {n}"));
+        // Parent = the endpoint nearer the root; on this fixture the parent is simply the OLDER node,
+        // and the root is the oldest, so an age comparison is the orientation.  Asserted, not assumed.
+        let mut nodes: Vec<Node> = edges.iter().flat_map(|e| e.iter().copied()).collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        assert!(nodes.iter().all(|&n| n == root || age(n) < age(root)), "the root must be the oldest node");
+        HistoryData {
+            branch_length: edges.iter().map(|&[a, b]| {
+                let (lo_t, hi_t) = (age(a), age(b));
+                (a, b, (hi_t - lo_t).abs())
+            }).collect(),
+            seq_len: nodes.iter().map(|&n| (n, 1usize)).collect(),
+            seqs: E2E_RES.iter().filter(|(n, _)| nodes.contains(n)).map(|&(n, s)| (n, vec![s])).collect(),
+            pairwise: edges.iter().map(|&[a, b]| PairwiseData {
+                lo: a.min(b), hi: a.max(b), pairs: vec![[0usize, 0usize]],
+            }).collect(),
+            edges: edges.to_vec(),
+        }
+    }
+
+    /// LEAF mode `((0,1)2,4)3`: the fossil 1 is a terminal tip under a free-age parent 2.
+    fn leaf_fixture(tp: f64) -> (HistoryData, Vec<(Node, f64)>) {
+        let edges = [[0u32, 2], [1, 2], [2, 3], [4, 3]];
+        let ages = vec![(0, 0.0), (1, T_F), (2, tp), (3, T_G), (4, 0.0)];
+        (populate(&edges, &ages, 3), ages)
+    }
+
+    /// SA mode `(0 under 1) under 3, 4 under 3`: the fossil 1 is a degree-2 sampled ancestor.
+    fn sa_fixture() -> (HistoryData, Vec<(Node, f64)>) {
+        let edges = [[0u32, 1], [1, 3], [4, 3]];
+        let ages = vec![(0, 0.0), (1, T_F), (3, T_G), (4, 0.0)];
+        (populate(&edges, &ages, 3), ages)
+    }
+
+    /// The Mode-2 wire for a fixed-parameter FBD chain with ONLY the SA toggle live.
+    ///
+    /// ⚠ Every tree-prior PARAMETER slide is off and `sample_fbd` is false: the reference holds
+    /// (λ, μ, ψ) fixed, and a sampled ψ would make the reference a 2-D integral instead of the 1-D one
+    /// the closed form rests on.  ⚠ `ucln` is FALSE (strict clock) and that is load-bearing: the
+    /// strict clock term is ONE lognormal on the shared rate, so it is the same constant in both
+    /// modes and cancels, whereas the UCLN term is a SUM over branches and leaf mode has one branch
+    /// more than SA mode — which would put a mode-dependent term in the chain's target that the
+    /// reference does not carry.
+    fn wire(node_times: &[(Node, f64)], edges: &[[Node; 2]], sa: &[Node]) -> String {
+        let nt = node_times.iter().map(|(n, t)| format!("[{n},{t}]")).collect::<Vec<_>>().join(",");
+        let cr = edges.iter().map(|&[a, b]| format!("[{a},{b},1.0]")).collect::<Vec<_>>().join(",");
+        let sas = sa.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(",");
+        format!(
+            r#"{{"root":3,"tree_prior_kind":"fbd","ucln":false,
+               "node_times":[{nt}],"clock_rates":[{cr}],
+               "ne":1.0,"sample_ne":false,"ne_hyper_rate":1.0,
+               "clock_log_mean":0.0,"clock_log_sd":0.5,
+               "w_node_height":0.0,"w_times_scaling":0.0,"w_root_height":0.0,
+               "w_up_down":0.0,"w_ne_gibbs":0.0,
+               "time_log_scale_bound":0.3,"ud_log_scale_bound":0.3,
+               "bd_diversification":{DIVERSIFICATION},"bd_turnover":{TURNOVER},
+               "bd_rho":{RHO},"bd_root_age_prior_rate":1.0,
+               "fbd_serial_rate":{PSI},"sample_fbd":false,
+               "fbd_condition_on_sampling":false,
+               "fbd_removal_prob":{R_REMOVAL},
+               "w_fbd_sa_toggle":1.0,
+               "fbd_sampled_ancestors":[{sas}],
+               "w_bd_diversification_slide":0.0,"w_bd_turnover_slide":0.0,
+               "w_fbd_serial_rate_slide":0.0}}"#
+        )
+    }
+
+    /// The FBD density alone, in each mode.  ⛔ The three age vectors are three `&[f64]` in a row and
+    /// a wrong ROLE still returns a finite number, so they are named at every call site.
+    fn density_sa() -> f64 {
+        // internal = [t_g] (the root alone); NO serial tips; ONE sampled ancestor at t_f; 2 extant.
+        fbd_log_density_sa(&[T_G], &[], &[T_F], 2, LAMBDA, MU, PSI, RHO, R_REMOVAL, false)
+    }
+    fn density_leaf(tp: f64) -> f64 {
+        // internal = [t_p, t_g] ASCENDING; ONE serial tip at t_f; no sampled ancestors; 2 extant.
+        fbd_log_density_sa(&[tp, T_G], &[T_F], &[], 2, LAMBDA, MU, PSI, RHO, R_REMOVAL, false)
+    }
+
+    /// The END-TO-END target the production chain scores, up to a mode-independent constant.
+    ///
+    /// ★ The chain's prior is `tree_prior + clock`; the clock is one lognormal on the shared rate
+    /// (strict) and the FBD root-age prior is a function of the FIXED `t_g` — both identical in the
+    /// two modes, so both cancel out of `P(SA)` and `E[t_p]` and neither is reproduced here.
+    fn e2e_sa(q: &[f64], pi: &[f64]) -> f64 {
+        let (d, _) = sa_fixture();
+        density_sa()
+            + crate::engine::engine_log_sub(&d, q, pi, &ObsTable::default())
+            + crate::engine::engine_log_indel(&d, IND_LAMBDA, IND_MU, IND_R)
+    }
+    fn e2e_leaf(tp: f64, q: &[f64], pi: &[f64]) -> f64 {
+        let (d, _) = leaf_fixture(tp);
+        density_leaf(tp)
+            + crate::engine::engine_log_sub(&d, q, pi, &ObsTable::default())
+            + crate::engine::engine_log_indel(&d, IND_LAMBDA, IND_MU, IND_R)
+    }
+
+    /// `(P(SA), E[t_p])` from ONE Riemann quadrature over the leaf-mode `t_p` continuum.
+    fn quadrature(grid: usize, lp_sa: f64, lp_leaf: &dyn Fn(f64) -> f64) -> (f64, f64) {
+        let dt = (T_G - T_F) / grid as f64;
+        let (mut z_leaf, mut num) = (0.0f64, 0.0f64);
+        for i in 1..grid {
+            let tp = T_F + i as f64 * dt;
+            let w = lp_leaf(tp).exp() * dt;
+            z_leaf += w;
+            num += w * tp;
+        }
+        let z_sa = lp_sa.exp();
+        (z_sa / (z_sa + z_leaf), num / z_leaf)
+    }
+
+    /// ★ CELL 1's transcribable half: the tree-prior-only two-mode quadrature must reproduce the
+    /// reference suite's own recorded answers.  Fast (no chain), and it is what makes a
+    /// mis-transcribed `fbd_log_density_sa` call a RED test rather than a silently different oracle.
+    #[test]
+    fn the_prior_only_two_mode_quadrature_reproduces_the_reference_values() {
+        let (p_sa, tp) = quadrature(200_000, density_sa(), &density_leaf);
+        assert!(
+            (p_sa - REF_P_SA_PRIOR_ONLY).abs() < 5e-4,
+            "prior-only P(SA) = {p_sa:.6}, reference recorded {REF_P_SA_PRIOR_ONLY}"
+        );
+        assert!(
+            (tp - REF_TP_PRIOR_ONLY).abs() < 5e-4,
+            "prior-only E[t_p] = {tp:.6}, reference recorded {REF_TP_PRIOR_ONLY}"
+        );
+        // ⛔ The SA mode must not be the only mass, or `P(SA)` would be 1 for a trivial reason.
+        assert!(p_sa > 0.1 && p_sa < 0.9, "the fixture must put real mass in BOTH modes (p_sa={p_sa:.4})");
+    }
+
+    /// The chain-driven half, in its OWN module so the tier census can declare it `stat-tier` without
+    /// dragging the 0.07 s transcription pin above into the nightly lane.
+    mod fbd_sa_db_tests {
+        use super::*;
+        use crate::engine::{run_mcmc_native, NativeRunConfig};
+
+        /// ★★ The chain: op 56 against the END-TO-END closed form, with the degree-2 observed-internal
+        /// peel live (the SA node carries an observed residue on BOTH incident edges).
+        #[test]
+        #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+        fn the_fbd_sa_toggle_reproduces_the_closed_form_two_mode_posterior() {
+            let (q, pi) = q_pi();
+            // ⚠ 4000 points, the reference's own grid for this cell: each evaluation is a full peel, so a
+            //   200 000-point mesh would cost more than the chain.  ✔ Checked against 8000 below.
+            let lp_leaf = |tp: f64| e2e_leaf(tp, &q, &pi);
+            let (p_sa_ref, tp_ref) = quadrature(4_000, e2e_sa(&q, &pi), &lp_leaf);
+            let (p_sa_fine, tp_fine) = quadrature(8_000, e2e_sa(&q, &pi), &lp_leaf);
+            assert!(
+                (p_sa_ref - p_sa_fine).abs() < 2e-3 && (tp_ref - tp_fine).abs() < 2e-3,
+                "the quadrature has not converged: 4k {p_sa_ref:.5}/{tp_ref:.5} vs 8k {p_sa_fine:.5}/{tp_fine:.5}"
+            );
+
+            let (d, nt0) = leaf_fixture(0.6);
+            let leaf_edges = [[0u32, 2], [1, 2], [2, 3], [4, 3]];
+            let mut c = NativeRunConfig { ..Default::default() };
+            c.lambda = IND_LAMBDA;
+            c.mu = IND_MU;
+            c.r = IND_R;
+            c.seed = 20_260_710;
+            c.n = 400_000;
+            c.thinning = 4;
+            c.burn_in = 20_000;
+            c.scale_bound = 0.3;
+            c.max_internal_seq_len_ratio = 1e9;
+            c.band_width = f64::INFINITY;
+            c.max_seq_length = f64::INFINITY;
+            c.max_branch_length = f64::INFINITY;
+            c.slide_reach = f64::INFINITY;
+            c.bmtr_reach = f64::INFINITY;
+            c.beta_power = 1.0;
+            c.temperature_sub = 1.0;
+            c.temperature_indel = 1.0;
+            c.mode2_json = wire(&nt0, &leaf_edges, &[]);
+            c.record_trace = true;
+            let out = run_mcmc_native(&d, &q, &pi, c);
+            assert!(!out.sampled_histories.is_empty(), "the chain recorded no histories");
+            assert_eq!(
+                out.sampled_histories.len(), out.sampled_node_times.len(),
+                "the node-time channel must be index-parallel to the history channel"
+            );
+
+            // SA status is read from the TOPOLOGY, not from a flag: in SA mode the fossil's parent is
+            // deleted, so the tree carries 3 edges instead of 4.  ⚠ The parent's node id is NOT stable —
+            // the `sa→leaf` arm mints `p = max_node + 1`, so it climbs over the run — which is why `t_p` is
+            // found as the age of the one node that is not part of the fixed four.
+            const FIXED: [Node; 4] = [0, 1, 3, 4];
+            let (mut n_sa, mut tp_sum, mut tp_n) = (0usize, 0.0f64, 0usize);
+            for (rec, nts) in out.sampled_histories.iter().zip(&out.sampled_node_times) {
+                match rec.edges.len() {
+                    3 => {
+                        assert!(
+                            nts.iter().all(|(n, _)| FIXED.contains(n)),
+                            "SA mode must carry no extra node age"
+                        );
+                        n_sa += 1;
+                    }
+                    4 => {
+                        let mut extra = nts.iter().filter(|(n, _)| !FIXED.contains(n));
+                        let (_, tp) = *extra.next().expect("leaf mode must carry an age for the fossil's parent");
+                        assert!(extra.next().is_none(), "leaf mode must carry exactly ONE free age");
+                        assert!(tp > T_F && tp < T_G, "t_p = {tp} is outside (t_f, t_g)");
+                        tp_sum += tp;
+                        tp_n += 1;
+                    }
+                    k => panic!("a {k}-edge tree is neither mode"),
+                }
+            }
+            let n_rec = out.sampled_histories.len();
+            let p_sa_emp = n_sa as f64 / n_rec as f64;
+            let tp_emp = tp_sum / tp_n as f64;
+            // ⚠ MT 56 is a TERM-OP, not a builtin — the engine pushes it to `term_axes`, so it is LUMPED
+            //   under `termOperator` and `builtin.get(..)` would silently report 0/0.
+            let [acc, prop] = out.acceptance.term_operator;
+            println!(
+                "FBD-SA E2E: P(SA) ref={p_sa_ref:.4} emp={p_sa_emp:.4}; t_p mean ref={tp_ref:.4} \
+                 emp={tp_emp:.4}; records={n_rec} toggle={acc}/{prop}"
+            );
+
+            // ⛔ NON-VACUITY: the cell is about MODE OCCUPANCY, so a chain that never flipped would report
+            //    P(SA) = 0 and could still match `tp_ref` perfectly.
+            assert!(n_sa > 0 && tp_n > 0, "the chain visited only one mode (n_sa={n_sa}, n_leaf={tp_n})");
+            assert!(prop > 0 && acc > 0, "the SA toggle proposed {prop} and accepted {acc}");
+
+            // The reference's own bounds (`toBeCloseTo(_, 1)` ⇒ within 0.05), inherited WITH its fixture,
+            // its parameters, its chain length and its thinning.
+            //
+            // ✔ BOTH are proven to bite, by source perturbation, and NEITHER subsumes the other —
+            // the two defects want different fixes, so they are reported apart:
+            //   dropping the RJ proposal factor `∓ln(t_g−t_f)` ⇒ P(SA) 0.4338 → **0.3460** (1.8× the
+            //     bound) while `t_p` is UNMOVED at 0.6264 — a pure mode-balance defect;
+            //   truncating the `sa→leaf` draw to `U(t_f, t_f+0.8·w)` ⇒ `t_p` 0.6258 → **0.5722** while
+            //     P(SA) reads 0.4182, INSIDE the bound — a proposal-support defect the occupancy
+            //     assertion cannot see.
+            assert!(
+                (p_sa_emp - p_sa_ref).abs() < 0.05,
+                "mode occupancy {p_sa_emp:.4} differs from the closed form {p_sa_ref:.4}"
+            );
+            assert!(
+                (tp_emp - tp_ref).abs() < 0.05,
+                "leaf-mode t_p mean {tp_emp:.4} differs from the closed form {tp_ref:.4}"
+            );
+        }
+    }
+}
