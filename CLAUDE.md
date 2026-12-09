@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 67 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 40 owed, and 4 of those portable
+TypeScript never committed to.  **W5 is 68 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 39 owed, and 3 of those portable
 today.**  ⚠ Read `portableToday` (71) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -216,6 +216,11 @@ over the 3261 recorded 2026-11-29 and the suite count is unchanged; the three ca
 work earlier in that burn-down, not from this batch, which is Rust-only.  ⚠ The SUITE count is unchanged by coincidence, not by inaction: **+1** (`webgpu-runner-census`, 7 tests, W2-8) and **−1** (`options-spec-dump-parity`, 1 test, retired when the option spec's authorship moved to Rust — it asserted the direction that no longer holds), netting 370 suites and 3255 + 7 − 1 = 3261 tests.  Earlier figure 2026-11-26 (+5 suites / +39 tests over the 2026-11-21 figure of 364/3204 = `test-tier-partition`, W10-3's tier-partition guard, 4; `golden-cell-argv`, W1-5's cross-tier renderer drift guard, 6; `golden-rebaseline-guard`, W1-7's re-baseline guardrail, 21; `stat-successor-register`, W5-6's register census, 5; `unit-census`, W12-0's unit census, 10; and `refusal-register`, W10-5's refusal census, 5).  ⚠ **EXPECT UP TO ONE RED on a first run, and it is probably not
 you:** the same tier re-measured at 272.5 s hit ONE failure, the TIMING-FLAKY `smide-forward-shim` RSS-delta assertion
 documented at the end of this paragraph.  Re-run **that suite alone** before treating a single red as a regression.
+⚠ **A SECOND flaky member, measured 2026-12-09: `ledger-antispam`** (its hashcash PoW has a time
+budget).  ⛔ And the usual CAUSE is self-inflicted: running tier-1 CONCURRENTLY with a cargo STAT
+sweep saturates the box and turns both suites red at once — `npx jest smide-forward-shim
+ledger-antispam` alone then reports **23/23**.  ⇒ either serialise the two tiers, or re-run the
+named suites alone before reading a red as a regression.
 ★ The SKIP COUNT HAD NEVER BEEN ENUMERATED: the headline
 carried "7 skipped" for weeks with only the 2 skipped SUITES documented and the 7 skipped TESTS never listed.
 Measured, it was **6** in `ledger-dynamodb-store` (needs DynamoDB Local) + **1** in
@@ -488,6 +493,45 @@ crate; the arrow now points the other way.
   regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
   no wasm rebuild, no backstop.
 
+
+### W5-48 — `_stat_masco_sbc`: the MASCO slides, and a row that was L only for a harness that now exists (2026-12-09)
+**W5 is 68 of 114.**  `mascot.NeSlide` (axis 57) and `mascot.migSlide` (axis 58) ranked against the
+term's own joint.  `rust/src/engine/timetree/densities.rs::masco_sbc_tests`.
+- **★ SIZE CORRECTION, and it is the third increment in a row to be paid for by W5-46's extraction.**
+  The row reads *"the size is L ONLY because of the shared-harness port; the MASCO-specific half is
+  S"* — that harness landed two increments ago and is reused UNCHANGED
+  (`draw_tree_prior_truth_snis` · `caterpillar_tree` · `snis_resample` · `normalised_rank` ·
+  `histogram_ranks` · `chi_squared_uniformity`), so this shipped as **S**.
+- **★ THE TREE IS THE DATA, which is what makes it the cheapest SBC in the family.**  The truth
+  `(θ⁰, tree⁰)` is drawn from `T(θ, tree) ∝ exp(mascotTerm.logProb)` by SNIS; the chain then FIXES
+  `tree⁰` and the deme labelling and moves only `(Ne, migration)`.  So the ranks test `θ⁰ | tree⁰`
+  against draws from `p(θ | tree⁰)` — valid because both come from the same `T`.  ⇒ **NO forward
+  simulator is in the loop**, so W5-1 is not a prerequisite, which the row flags as true of this row
+  alone among the `_stat_*_sbc` family.
+- **⚠ The harness's `root_age_prior_rate` is passed `0.0`, NOT a rate.**  MASCO is a COALESCENT, so
+  its tree density is proper with no root-age prior — `mascotTerm.logProb` is
+  `neLogPrior + migLogPrior + density` and nothing else.  The harness uses the value only as an
+  additive term on the ENVELOPE rate, so `0.0` is the correct spelling of "there is no such prior"
+  rather than a degenerate one.
+- **⚠ A fixed tree also makes this cell immune to W5-47's finding**, which is why it needed none of
+  that increment's care: with no structural move there is no second mode, so the engine's per-node
+  root-length constant is identical in every state and cancels.  ⇒ **no tilt, and that is consistent
+  rather than lucky.**
+- **✔ CLEAN:** χ² = 3.67 (Ne[0]) / 3.47 (Ne[1]) / 2.60 (mig[0]) / 6.73 (mig[1]) against 16.27; chain
+  ESS median 565 of 800 thinned draws; IS median ESS 343 of 2000 (17 %, against the reference's 2 %
+  floor).
+- **✔ PROVEN TO BITE, AND LOCALISED:** deleting the NeSlide's Jacobian `z` (axis 57) gives
+  **χ²(Ne[0]) = 56.00** with a steep monotone slope `[12, 16, 28, 64]` — failing on `Ne[0]` FIRST,
+  the coordinate that axis actually moves.  Plus the W5-46 zero-sigma guard (acceptance bounded
+  ABOVE as well as below) and a distinct-value floor.
+- ⚠ `ITERS`/`BURN`/`THIN` are 30 000/10 000/25 against the reference's 2500/833/6, and the per-chain
+  ESS is GATED — the standing W5-46 obligation that an inherited thinning is not a measured one.
+- **GATES:** cargo FAST **835/0** unchanged (the cell is `#[ignore]`d) · cargo STAT **57 passed / 0
+  failed** (+1, 132 s) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1
+  **370/370 suites, 3271/3271 tests** · all three clippy seam-gates 0 · typecheck 0 ·
+  `stat-successor-register` 12/12 after `ported 67→68`, `fixtureTranscribed 14→15`,
+  `thresholdInherited 9→10`, `portableAndOwed 4→3` · the tier census 4/4.  ⛔ **TEST-ONLY** — one
+  additive `#[cfg(test)]` module; the perturbed `state.rs` was restored **byte-exact**.
 
 ### ★★★ W5-47 — `_stat_fbd_sa_sbc`: the integrated FBD-SA kernel, and a REFERENCE tilt that survived every obvious remedy (2026-12-08)
 **W5 is 67 of 114.**  The three `(d, ε, ψ)` slides running ALONGSIDE the reversible-jump

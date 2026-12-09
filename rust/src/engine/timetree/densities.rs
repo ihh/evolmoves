@@ -5890,3 +5890,254 @@ mod fbd_sa_sbc_tests {
         }
     }
 }
+
+/// ★★★ **W5-48 — `_stat_masco_sbc`: generative SBC of the MASCO structured-coalescent parameter
+/// moves** — `mascot.NeSlide` (axis 57) and `mascot.migSlide` (axis 58), ranked against the term's
+/// own joint.
+///
+/// ★ **THE TREE IS THE DATA, which is what makes this the cheapest SBC in the family.**  The truth
+/// `(θ⁰, tree⁰)` is drawn from `T(θ, tree) ∝ exp(mascotTerm.logProb)` by SNIS, and the posterior
+/// chain then FIXES `tree⁰` and the deme labelling and moves only `(Ne, migration)`.  So the ranks
+/// test `θ⁰ | tree⁰` against draws from `p(θ | tree⁰)` — valid because both come from the same `T`.
+///
+/// ★ The row's own header is quoted because it is load-bearing: *"this is correct even though MASCOT
+/// is a first-order APPROXIMATION to the true structured coalescent — the SBC only needs the truth
+/// and the posterior to come from the SAME distribution `T`."*  ⇒ ⛔ there is NO forward simulator in
+/// the loop, so W5-1 is **not** a prerequisite here, unlike every other `_stat_*_sbc` row.
+///
+/// ⚠ **A fixed tree makes the likelihood irrelevant**, which is why this cell needs none of W5-47's
+/// care: with no structural move there is no second mode, so the engine's per-node root-length
+/// constant is the same in every state and cancels identically.
+#[cfg(test)]
+mod masco_sbc_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::numerics::rng::MersenneTwister;
+    use crate::stat_harness::{
+        caterpillar_tree, chi_squared_uniformity, draw_tree_prior_truth_snis, histogram_ranks,
+        normalised_rank,
+    };
+    use crate::tree::{make_branch_key, Tree};
+    use rustc_hash::FxHashMap;
+
+    // The reference's own constants.
+    const N: usize = 4; // contemporaneous caterpillar leaves
+    const K_DEMES: usize = 2;
+    const NSUB: usize = 8;
+    const LEAF_DEME_IDX: [usize; N] = [0, 1, 0, 1]; // the DATA the structured coalescent conditions on
+    const NE_HYPER_RATE: f64 = 1.0; // 1/Ne_k ~ Exp(1)
+    const MIG_PRIOR_RATE: f64 = 1.0; // M_kl ~ Exp(1)
+    const N_OFF: usize = K_DEMES * (K_DEMES - 1);
+    const K_PROPOSALS: usize = 2_000;
+    const REPS: usize = 120;
+    const BINS: usize = 4;
+    const CHI2_CRIT: f64 = 16.27; // χ²_{3, 0.999}
+    // ⚠ RAISED over the reference's `ITERS 2500 / BURN 833 / THIN 6`, for the reason W5-46 measured:
+    //   an inherited thinning is not a measured one.  The ESS gate below decides whether it is enough.
+    const ITERS: usize = 30_000;
+    const BURN: usize = 10_000;
+    const THIN: usize = 25;
+
+    fn deme_map() -> FxHashMap<Node, usize> {
+        (0..N).map(|l| (l as Node, LEAF_DEME_IDX[l])).collect()
+    }
+
+    /// The MASCO density at `(θ, interval widths)` — rebuilding the SAME caterpillar the harness
+    /// will return for the winning draw, so the truth's density and the truth's tree agree by
+    /// construction rather than by a parallel transcription.
+    fn masco_density_at(ne: &[f64], mig: &[f64], w: &[f64]) -> f64 {
+        let (edges, node_times, _root) = caterpillar_tree(w, N);
+        let tree: Tree = edges.iter().map(|e| make_branch_key(e[0], e[1])).collect();
+        let nts: FxHashMap<Node, f64> = node_times.iter().map(|&(n, t)| (n, t)).collect();
+        masco_log_density(&tree, &nts, &deme_map(), ne, mig, NSUB, None)
+    }
+
+    fn history_of(edges: &[[u32; 2]]) -> HistoryData {
+        let mut nodes: Vec<u32> = edges.iter().flat_map(|e| e.iter().copied()).collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        HistoryData {
+            edges: edges.to_vec(),
+            branch_length: edges.iter().map(|&[a, b]| (a, b, 0.1)).collect(),
+            seq_len: nodes.iter().map(|&n| (n, 0usize)).collect(),
+            seqs: Vec::new(),
+            pairwise: Vec::<PairwiseData>::new(),
+        }
+    }
+
+    fn wire(node_times: &[(u32, f64)], edges: &[[u32; 2]], root: u32, ne: &[f64], mig: &[f64]) -> String {
+        let nt = node_times.iter().map(|(n, t)| format!("[{n},{t}]")).collect::<Vec<_>>().join(",");
+        let cr = edges.iter().map(|&[a, b]| format!("[{a},{b},1.0]")).collect::<Vec<_>>().join(",");
+        let demes = (0..N).map(|l| format!("[{l},{}]", LEAF_DEME_IDX[l])).collect::<Vec<_>>().join(",");
+        let nes = ne.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+        let migs = mig.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+        format!(
+            r#"{{"root":{root},"tree_prior_kind":"masco","ucln":false,
+               "node_times":[{nt}],"clock_rates":[{cr}],
+               "ne":1.0,"sample_ne":false,"ne_hyper_rate":1.0,
+               "clock_log_mean":0.0,"clock_log_sd":0.5,
+               "w_node_height":0.0,"w_times_scaling":0.0,"w_root_height":0.0,
+               "w_up_down":0.0,"w_ne_gibbs":0.0,
+               "time_log_scale_bound":0.3,"ud_log_scale_bound":0.3,
+               "mascot_k":{K_DEMES},"mascot_ne":[{nes}],"mascot_migration":[{migs}],
+               "mascot_intervals":1,"mascot_change_times":[],
+               "mascot_leaf_demes":[{demes}],
+               "mascot_ne_hyper_rate":{NE_HYPER_RATE},"mascot_mig_prior_rate":{MIG_PRIOR_RATE},
+               "mascot_nsub":{NSUB},
+               "mascot_ne_sigma":0.4,"mascot_mig_sigma":0.4,
+               "w_mascot_ne_slide":1.0,"w_mascot_mig_slide":1.0}}"#
+        )
+    }
+
+    /// `(ranks[4], is_ess, chain_ess_ne0, accepted, proposed, min_distinct)`.
+    #[allow(clippy::type_complexity)]
+    fn replicate(rep: usize) -> ([f64; 4], f64, f64, usize, usize, usize) {
+        let mut rng = MersenneTwister::new(70_001 + rep as u32);
+        let (theta, edges, node_times, root, is_ess) = draw_tree_prior_truth_snis(
+            N,
+            &mut rng,
+            K_PROPOSALS,
+            // ⛔ 0.0, NOT a rate: MASCO is a COALESCENT, so its tree density is proper with no
+            //    root-age prior — `mascotTerm.logProb` is neLogPrior + migLogPrior + density and
+            //    nothing else.  The harness uses this only as an additive term on the envelope rate.
+            0.0,
+            |r| {
+                // 1/Ne_k ~ Exp(NE_HYPER_RATE); M_kl ~ Exp(MIG_PRIOR_RATE).  ⚠ Proposing FROM the
+                // prior is what makes the importance weight the bare density: the θ-prior cancels.
+                let mut draw_exp = |rate: f64| {
+                    let mut u = r.random();
+                    while u <= 0.0 { u = r.random(); }
+                    -u.ln() / rate
+                };
+                let ne: Vec<f64> = (0..K_DEMES).map(|_| 1.0 / draw_exp(NE_HYPER_RATE)).collect();
+                let mig: Vec<f64> = (0..N_OFF).map(|_| draw_exp(MIG_PRIOR_RATE)).collect();
+                (ne, mig)
+            },
+            // The reference's 2-component coalescent-scaled envelope; its header records that a
+            // SINGLE component collapses the ESS.
+            |(ne, _mig): &(Vec<f64>, Vec<f64>)| {
+                let m = ne.iter().map(|x| 1.0 / x).sum::<f64>() / ne.len() as f64;
+                vec![0.5 * m, 1.5 * m]
+            },
+            |(ne, mig): &(Vec<f64>, Vec<f64>), w: &[f64], _n: usize| masco_density_at(ne, mig, w),
+        );
+        let (ne0, mig0) = theta;
+
+        let hist = history_of(&edges);
+        let q = vec![-0.5, 0.5, 0.5, -0.5];
+        let pi = vec![0.5f64; 2];
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = 75_000 + rep as u32;
+        c.n = ITERS;
+        c.thinning = THIN;
+        c.burn_in = BURN;
+        c.scale_bound = 0.1;
+        c.max_internal_seq_len_ratio = 1e9;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.record_trace = true;
+        c.mode2_json = wire(&node_times, &edges, root, &ne0, &mig0);
+        let out = run_mcmc_native(&hist, &q, &pi, c);
+        let col = |j: usize| -> Vec<f64> {
+            out.sampled_tree_prior_params.iter().map(|v| v[j]).collect()
+        };
+        // `sampled_tree_prior_params` for Masco flattens to `[Ne…, migration…]` (dispatch.rs).
+        let (c0, c1, c2, c3) = (col(0), col(1), col(2), col(3));
+        assert!(!c0.is_empty(), "replicate {rep}: the chain recorded no tree-prior params");
+        let mut bits: Vec<u64> = c0.iter().map(|x| x.to_bits()).collect();
+        bits.sort_unstable();
+        bits.dedup();
+        let [acc, prop] = out.acceptance.term_operator;
+        (
+            [
+                normalised_rank(ne0[0], &c0),
+                normalised_rank(ne0[1], &c1),
+                normalised_rank(mig0[0], &c2),
+                normalised_rank(mig0[1], &c3),
+            ],
+            is_ess,
+            crate::analysis::trace_diag::effective_sample_size(&c0),
+            acc as usize,
+            prop as usize,
+            bits.len(),
+        )
+    }
+
+    /// ★★ **THE ASSERTION: every component of `(Ne⁰, migration⁰)` ranks uniformly among the two
+    /// slides' own posterior draws, with the tree held at `tree⁰`.**
+    ///
+    /// ✔ CLEAN: χ² = 3.67 / 3.47 / 2.60 / 6.73 against 16.27.  ✔ PROVEN TO BITE: deleting the
+    /// NeSlide's Jacobian `z` (axis 57) gives **χ²(Ne[0]) = 56.00** with a steep monotone slope
+    /// `[12, 16, 28, 64]` — and it fails on `Ne[0]` FIRST, the coordinate that axis actually moves,
+    /// which is the localisation a per-parameter rank histogram buys over a pooled scalar.
+    ///
+    /// ⚠ **NO TILT HERE, and that is consistent rather than lucky:** W5-47's one-sided tilt came
+    /// from a MODE-dependent likelihood constant, and with the tree fixed there is no second mode for
+    /// such a constant to differ between.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_masco_slides_equilibrate_to_their_own_conditional_posterior() {
+        let mut ranks: [Vec<f64>; 4] = Default::default();
+        let (mut is_ess, mut ch_ess) = (Vec::new(), Vec::new());
+        let (mut acc_tot, mut prop_tot, mut min_distinct) = (0usize, 0usize, usize::MAX);
+        for rep in 0..REPS {
+            let (r4, ie, ce, acc, prop, nd) = replicate(rep);
+            for (j, v) in r4.iter().enumerate() {
+                ranks[j].push(*v);
+            }
+            is_ess.push(ie);
+            ch_ess.push(ce);
+            acc_tot += acc;
+            prop_tot += prop;
+            min_distinct = min_distinct.min(nd);
+        }
+
+        // ⛔ NON-VACUITY FIRST, bounded ABOVE as well as below — the W5-46 zero-sigma class: a slide
+        //    width of 0 is an exact no-op reporting 100 % acceptance at exit 0.
+        let acc_rate = acc_tot as f64 / prop_tot as f64;
+        assert!(
+            (0.05..0.95).contains(&acc_rate),
+            "term-op acceptance {acc_rate:.4} ({acc_tot}/{prop_tot}) — 100 % means a zero slide width"
+        );
+        assert!(min_distinct > 50, "some chain visited only {min_distinct} distinct Ne[0] values");
+
+        // ⚠ THE EXCHANGEABILITY OBLIGATION (W5-46): thin against a MEASURED autocorrelation time.
+        ch_ess.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let n_thinned = (ITERS - BURN) / THIN;
+        let (p05, med) = (ch_ess[(0.05 * ch_ess.len() as f64) as usize], ch_ess[ch_ess.len() / 2]);
+        println!("MASCO SBC chain ESS of thinned Ne[0]: p05={p05:.0} median={med:.0} /{n_thinned}; acceptance {acc_rate:.3}");
+        assert!(
+            med > 0.25 * n_thinned as f64,
+            "median thinned-chain ESS is {med:.0} of {n_thinned} — too correlated for the rank null"
+        );
+
+        // The reference's IS-health floor: median Kish ESS > 2 % of K.
+        is_ess.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let is_med = is_ess[is_ess.len() / 2];
+        println!("MASCO SBC IS ess: min={:.0} median={is_med:.0} /{K_PROPOSALS}", is_ess[0]);
+        assert!(
+            is_med > 0.02 * K_PROPOSALS as f64,
+            "IS median ESS {is_med:.0} — the truth draw is unsound"
+        );
+
+        for (label, rs) in [("Ne[0]", &ranks[0]), ("Ne[1]", &ranks[1]), ("mig[0]", &ranks[2]), ("mig[1]", &ranks[3])] {
+            let bins = histogram_ranks(rs, BINS);
+            let chi2 = chi_squared_uniformity(&bins);
+            println!("MASCO SBC: chi2({label})={chi2:.2} crit={CHI2_CRIT} bins={bins:?} over {REPS} replicates");
+            assert!(
+                chi2 < CHI2_CRIT,
+                "{label} ranks are NOT uniform: chi2 = {chi2:.2} > {CHI2_CRIT} — the MASCO slides do \
+                 not equilibrate to their own conditional posterior"
+            );
+        }
+    }
+}

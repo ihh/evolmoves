@@ -350,7 +350,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 67,
+  ported: 68,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -360,8 +360,8 @@ export const STAT_STATED_COUNTS = {
    * exactly by the census, precisely because the answer is uncomfortable and a derived constant
    * would always agree with itself:
    *
-   *   fixture   transcribed 14 · adapted 27 · authored 26
-   *   threshold inherited    9 · derived 36 · chosen   21 · n/a 1
+   *   fixture   transcribed 15 · adapted 27 · authored 26
+   *   threshold inherited   10 · derived 36 · chosen   21 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -369,17 +369,17 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 14,
+  fixtureTranscribed: 15,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
-  thresholdInherited: 9,
+  thresholdInherited: 10,
   thresholdDerived: 36,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
-   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 67 − 7 = **40**).
+   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 68 − 7 = **39**).
    * Before this field existed the seven sat as `ported: 'no'` and inflated the owed count by 11 %.
    */
   droppedByDirective: 7,
@@ -399,7 +399,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 4,
+  portableAndOwed: 3,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1611,7 +1611,12 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Port the SNIS/caterpillar/rank/histogram/χ² harness into a Rust test-support module FIRST — it is shared infrastructure that pays for the whole `_stat_*_sbc` family, not MASCO-specific — then an in-lib `#[cfg(test)]` module driving axes 57/58 through `run_move` against `masco_log_density` (which is `pub(crate)`, hence in-lib). `#[ignore]`d heavy lane (120 reps × 2000 IS proposals × 2500 chain iters; the suite is already env-tunable via MASCO_SBC_REPS/_K/_ITERS/_SEED_BASE and notes its counts pool across independent chunks).',
     size: 'L',
     blockers: 'nothing — and in particular ⚠ NOT W5-1. The header\'s own claim, quoted because it is TRUE and load-bearing: "A valid SBC draws the truth (θ⁰, tree⁰) from EXACTLY the joint the term defines, T(θ, tree) ∝ exp(mascotTerm.logProb) … This is correct even though MASCOT is a first-order APPROXIMATION to the true structured coalescent: the SBC only needs the truth and the posterior to come from the SAME distribution T." There is NO forward simulator in the loop, so `evolmoves simulate` (W5-1) is not a prerequisite here — worth stating explicitly, because every other `_stat_*_sbc` row is assumed to need it. The size is L only because of the shared-harness port; the MASCO-specific half is S.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/timetree/densities.rs::the_masco_slides_equilibrate_to_their_own_conditional_posterior',
+    fixture: 'transcribed',
+    threshold: 'inherited',
+    provenanceWhy:
+      'Fixture TRANSCRIBED: the reference\'s own K=2 demes, N=4 contemporaneous caterpillar leaves with the fixed alternating labelling [0,1,0,1] (the demes are DATA), nSub=8, 1/Ne_k ~ Exp(1), M_kl ~ Exp(1), K=2000 importance proposals, R=120 replicates, 4 bins, and its 2-component coalescent-scaled envelope {0.5, 1.5}*mean(1/Ne) — whose header records that a SINGLE component collapses the ESS.  Threshold INHERITED (chi2_{3,0.999} = 16.27 and the median-Kish-ESS > 2 % of K floor, on the reference\'s own statistic and fixture). ★ SIZE CORRECTION: the row says \'L only because of the shared-harness port; the MASCO-specific half is S\'.  That harness landed in W5-46 and is reused UNCHANGED (draw_tree_prior_truth_snis / caterpillar_tree / snis_resample / normalised_rank / histogram_ranks / chi_squared_uniformity), so this shipped as S. ★ THE TREE IS THE DATA, which is what makes it the cheapest SBC in the family: the truth (theta0, tree0) is drawn from the term\'s own joint by SNIS, then the posterior chain FIXES tree0 and the deme labelling and moves only (Ne, migration).  The ranks test theta0 | tree0 against draws from p(theta | tree0) — valid because both come from the same T.  ⇒ NO forward simulator is in the loop, so W5-1 is not a prerequisite, which the row flags as true of this row alone. ⚠ The harness\'s root_age_prior_rate is passed 0.0, NOT a rate: MASCO is a COALESCENT, so its tree density is proper with no root-age prior (mascotTerm.logProb = neLogPrior + migLogPrior + density and nothing else); the harness uses the value only as an additive term on the envelope rate. ⚠ A fixed tree also makes this cell immune to W5-47\'s finding: with no structural move there is no second mode, so the engine\'s per-node root-length constant is identical in every state and cancels. ✔ CLEAN: chi2 = 3.67 (Ne[0]) / 3.47 (Ne[1]) / 2.60 (mig[0]) / 6.73 (mig[1]) against 16.27; chain ESS median 565 of 800 thinned draws; IS median ESS 343 of 2000 (17 %, against the 2 % floor). ⚠ ITERS/BURN/THIN are 30 000/10 000/25 against the reference\'s 2500/833/6, and the per-chain ESS is GATED — the W5-46 obligation: an inherited thinning is not a measured one. ✔ PROVEN TO BITE, AND LOCALISED: deleting the NeSlide\'s Jacobian z (axis 57) gives chi2(Ne[0]) = 56.00 with a steep monotone slope [12,16,28,64], failing on Ne[0] FIRST — the coordinate that axis moves.  Plus the W5-46 zero-sigma guard: acceptance bounded ABOVE as well as below, and a distinct-value floor.',
   },
   {
     suite: '_stat_mixdom_joint_db.test.ts',
