@@ -545,8 +545,27 @@ kernel defect, and do not re-derive the measurements: they are in the finding.**
 - **⇒ THE ROW'S DISPOSITION:** `_stat_sbc` is **not economically portable as a single-chain rank
   test**, and neither is its own reference (R = 20 × 1500 iterations cannot give draws independent
   enough for the null to hold).  ⚠ 20× the chain removed only a fifth of the excess, so the required
-  factor is large.  It stays unported with this finding as its blocker, as do the three sibling SBC
-  rows that would share the harness.
+  factor is large.  It stays unported with this finding as its blocker.
+- **⚠⚠ SCOPE CORRECTION — this does NOT automatically block the three sibling SBC rows**, and an
+  earlier version of this landmark said it did: an INFERENCE, not a measurement.  `_stat_bd_sbc` /
+  `_stat_masco_sbc` / `_stat_fbd_sa_sbc` rank CONTINUOUS SCALAR parameters sampled by Metropolis
+  slides (autocorrelation plausibly orders of magnitude shorter than an alignment kernel's on a
+  combinatorial space), use **300** replicates rather than 20, and draw their truth by SNIS from the
+  term's own joint rather than from a forward simulator.  The exchangeability premise is the SAME and
+  must be CHECKED — thin against a MEASURED autocorrelation time, never an inherited one — but
+  nothing measured here says it fails for them.
+- **⚠ AND NOTHING HERE IS AN ARGUMENT AGAINST SBC.**  It is the only instrument in this estate that
+  tests the whole composition — prior, likelihood AND sampler — against the GENERATIVE model; every
+  other statistical gate compares the chain to a density computed with the SAME code it scores, so
+  none can see a target that is self-consistently wrong.  What is disputed is ONE FLAVOUR: all `S`
+  draws from a single chain started at the truth, thinned for cost rather than against a measured
+  autocorrelation time, used as a pass/fail gate.  ★ **For a countable state space there is a
+  strictly more informative decomposition**, and it is what closed this: SBC's claim factors into
+  (1) the simulator draws from the target and (2) the chain's occupancy IS the target — each
+  measurable by RATIOS, needing no normaliser and no independence assumption — with the third leg
+  (the target IS the model) supplied by W5-45's Machine-Boss comparison.  **When the decomposition
+  fails you know WHICH half failed.**  Where the state space is continuous and cannot be tallied,
+  SBC's rank remains the natural statistic — which is exactly the sibling rows' regime.
 - **THE SUPERSEDED HYPOTHESES, kept because the eliminations are the useful part.**  (1) ~~the simulator~~ — EXCLUDED.
   (2) **SLOW MIXING** from a truth start, violating SBC's independence premise — now the favoured
   reading, because **W5-33's occupancy cell drives the SAME move against `π` and PASSES** (19 rows,

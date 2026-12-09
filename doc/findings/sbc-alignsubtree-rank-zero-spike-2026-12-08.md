@@ -153,8 +153,18 @@ behind and the S samples all sit on the plateau.
 reference: R = 20 replicates × 1500 iterations cannot give draws independent enough for the rank null
 to hold. Making it valid needs either draws spaced well beyond the autocorrelation time (measured:
 20× the chain removed only a fifth of the excess, so the required factor is large) or a construction
-that restores exchangeability. ⇒ the row stays unported with this finding as its blocker, and the
-same applies to the three sibling SBC rows that would share the harness.
+that restores exchangeability. ⇒ the row stays unported with this finding as its blocker.
+
+⚠⚠ **SCOPE CORRECTION — this does NOT automatically block the three sibling SBC rows**, and an
+earlier version of this file said it did. That was an INFERENCE, not a measurement. `_stat_bd_sbc`,
+`_stat_masco_sbc` and `_stat_fbd_sa_sbc` differ structurally from `_stat_sbc`: they rank CONTINUOUS
+SCALAR parameters (`d`, `ε`, `ψ`, `Ne`, migration) sampled by Metropolis slides, whose autocorrelation
+time is plausibly orders of magnitude shorter than an alignment kernel's on a combinatorial space;
+they use **300** replicates rather than 20; and their truth is drawn by self-normalised importance
+RESAMPLING from the term's own joint (`drawTreePriorTruthSNIS`), not by a forward simulator. The
+exchangeability premise is the same one and must be CHECKED rather than assumed — thin against a
+MEASURED autocorrelation time, never an inherited one — but nothing measured here says it fails for
+them.
 
 ⚠ **What IS worth keeping from the attempt**, and is recorded here rather than in code: the two
 fixture facts below (gapless simulations, midrank collapse), the unequal-bin flaw in the reference's
@@ -177,3 +187,36 @@ fixture whose history space can be enumerated, and compare the empirical frequen
 `exp(engine_log_indel + engine_log_sub)` normalised over that enumeration — the W5-45 machinery
 already enumerates and normalises exactly this space. A mismatch settles hypothesis 1 immediately
 and localises it to the simulator; agreement leaves hypothesis 2 and makes the SBC cell shippable.
+
+
+## ⚠ What this does NOT say about SBC
+
+Nothing here is an argument against simulation-based calibration. SBC is the only instrument in this
+estate that tests the whole composition — prior, likelihood and sampler — against the GENERATIVE
+model in one shot. Every other statistical gate here (flux balance, occupancy, the recovery family)
+compares the chain to a density computed with the SAME code the chain scores, and so cannot see a
+target that is self-consistently wrong.
+
+What is disputed is one FLAVOUR: taking all `S` posterior draws from a single chain started at the
+truth, with a thinning interval chosen for cost rather than measured against the autocorrelation
+time, and then treating the rank χ² as a pass/fail gate. The premise that fails there is
+exchangeability, and it fails silently.
+
+★ **For this kernel there is a strictly more informative decomposition**, and it is what closed the
+question. SBC's claim factors into two halves, each measurable without rank statistics and without
+any independence assumption, by comparing RATIOS (which need no normaliser):
+
+1. the simulator draws from the target measure — ✔ 4 000 000 draws, ≤ 0.0088 in log over the top 12
+   of 1 559 835 states;
+2. the chain's stationary occupancy IS the target measure — ✔ 2 000 000 iterations, worst 0.029 over
+   the top 15 of 2 631 states.
+
+Together those are SBC's claim, and the third leg — that the target IS the model, which occupancy
+alone cannot see because it shares code with the target — is supplied independently by W5-45's
+Machine-Boss comparison. **When the decomposition fails you know WHICH half failed**; the rank test
+said only "something is wrong" and cost a session to localise.
+
+⇒ the decomposition is available wherever the state space can be visited often enough to count, i.e.
+discrete or effectively-discrete spaces. Where it cannot — continuous parameter spaces with no
+states to tally — SBC's rank remains the natural statistic, which is exactly the regime of the three
+sibling rows.
