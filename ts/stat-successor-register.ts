@@ -350,7 +350,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 65,
+  ported: 66,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -360,8 +360,8 @@ export const STAT_STATED_COUNTS = {
    * exactly by the census, precisely because the answer is uncomfortable and a derived constant
    * would always agree with itself:
    *
-   *   fixture   transcribed 12 · adapted 27 · authored 26
-   *   threshold inherited    7 · derived 36 · chosen   21 · n/a 1
+   *   fixture   transcribed 13 · adapted 27 · authored 26
+   *   threshold inherited    8 · derived 36 · chosen   21 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -369,17 +369,17 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 12,
+  fixtureTranscribed: 13,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
-  thresholdInherited: 7,
+  thresholdInherited: 8,
   thresholdDerived: 36,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
-   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 65 − 7 = **42**).
+   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 66 − 7 = **41**).
    * Before this field existed the seven sat as `ported: 'no'` and inflated the owed count by 11 %.
    */
   droppedByDirective: 7,
@@ -399,7 +399,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 6,
+  portableAndOwed: 5,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -536,7 +536,12 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Port the SNIS truth-draw harness (`drawTreePriorTruthSNIS`, `caterpillarTree`, `intervalAgesAsc`, `intervalTreeLen`, `snisResample` — ~150 lines of `tree-prior-sbc.ts`) plus `histogramRanks`/`chiSquaredUniformity` into Rust (a shared `rust/tests/common/` module, or `rust/src/analysis/sbc.rs` alongside `trace_diag.rs`), then an `#[ignore]`d `rust/tests/stat_treeprior_sbc.rs`. The density half is already Rust-side (`birth_death_log_density` `:362`, `root_age_log_prior` `rust/src/engine/timetree/densities.rs:211`). ★ It does NOT need W5-1 — see blockers.',
     size: 'M',
     blockers: 'nothing. ★ Explicitly NOT W5-1, despite being an SBC: both the suite header and `tree-prior-sbc.ts`\'s module header REFUTE a forward-simulator SBC for this family — the crown-conditioned density\'s times-normaliser `Z_times(theta)` is (d,eps)-dependent ("verified numerically"), so a naive `theta0 ~ hyperprior, tree0 ~ forward process` recipe would target the WRONG joint. The port is of the SNIS harness, not of a simulator.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/timetree/densities.rs::the_crbd_slides_equilibrate_to_the_tree_prior_posterior',
+    fixture: 'transcribed',
+    threshold: 'inherited',
+    provenanceWhy:
+      'Fixture TRANSCRIBED: the reference\'s own constants (N=5 tips, d~Exp(1), eps~Uniform(0,1), rho=1, conditionOnSurvival, rootAgePriorRate=1, K=50 000 importance proposals, R=300 replicates, 4 bins, the 2-component {d, d/(1-eps)} envelope) and its own SNIS truth-draw, ported as stat_harness::draw_tree_prior_truth_snis. Threshold INHERITED for the headline (its chi2_{3,0.999} = 16.27 and its IS-health gates essMed>2000 / essP05>400, on its own fixture and statistic) and DERIVED for the one gate the reference does not have. ⚠⚠ THE CHAIN LENGTH AND THINNING ARE RAISED, and the raise is MEASURED: at the reference\'s ITERS=9000 / BURN=3000 / THIN=6 the thinned d series has a median ESS of 91 of 1000 draws — an integrated autocorrelation time of ~11 thinned steps — so its draws are nowhere near independent and the rank null does not hold.  ⛔ Thinning alone cannot fix it (ESS is a property of the CHAIN; thinning only shrinks n), so the chain is LENGTHENED to 60 000 / 10 000 / 50, which measures p05=492 median=679 of 1000.  That gate is NEW — the reference inherits THIN=6 with no such check — and it is the obligation carried over from doc/findings/sbc-alignsubtree-rank-zero-spike-2026-12-08.md. ★ A CONSTRUCTION DIFFERENCE that is an IMPROVEMENT: the reference starts its chain AT the truth; measured, run_mcmc_native RE-SEEDS (d,eps) from the hyperprior and the wire values do not survive.  For SBC that is better — a chain started at the truth makes (theta0, theta_1..theta_S) a stationary MARKOV sequence, reversible but NOT exchangeable, which is exactly the coupling behind the alignSubtree rank-0 spike. ✔ CLEAN: chi2(d)=1.12, chi2(eps)=4.19 against 16.27; bins d=[68,78,74,80] eps=[76,89,69,66] against an expected 75; IS ess median 4202 / p05 928.  ✔ PROVEN TO BITE: deleting the diversification slide\'s Jacobian ln(d\')-ln(d) gives chi2(d)=214.32 and chi2(eps)=147.17 with a monotone SLOPE d=[14,36,71,179]. ★ AND A NON-VACUITY ASSERTION THE BUILD ITSELF FORCED: with bd_slide_sigma left at serde\'s 0.0 both slides are exact NO-OPS that report 9000 proposed / 9000 ACCEPTED and exit 0 while the chain never leaves its seed — so the acceptance rate is bounded ABOVE as well as below (100 % is the tell), and a per-chain distinct-value floor is asserted.',
   },
   {
     suite: '_stat_bdmm_db.test.ts',

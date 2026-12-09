@@ -143,9 +143,9 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 65 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 42 owed, and 6 of those portable
-today.**  ⚠ Read `portableToday` (72) as *"is this row blocked?"*, NEVER as the work queue: it
+TypeScript never committed to.  **W5 is 66 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 41 owed, and 5 of those portable
+today.**  ⚠ Read `portableToday` (71) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
 
@@ -488,6 +488,54 @@ crate; the arrow now points the other way.
   regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
   no wasm rebuild, no backstop.
 
+
+### ★★★ W5-46 — `_stat_bd_sbc`: generative SBC of the crBD slides, and the thinning that had to be MEASURED (2026-12-08)
+**W5 is 66 of 114.**  `rust/src/engine/timetree/densities.rs::bd_sbc_tests`, on a NEW shared SBC
+harness in `stat_harness.rs` (`draw_tree_prior_truth_snis` · `caterpillar_tree` ·
+`interval_ages_asc` / `_tree_len` · `snis_resample` · `normalised_rank` · `histogram_ranks` ·
+`chi_squared_uniformity`) — extracted BEFORE a second copy existed, since four rows want it.
+- **★★ IT ANSWERS THE QUESTION THE PREVIOUS INCREMENT LEFT OPEN.**  The alignSubtree SBC finding's
+  scope correction said the rank-0 spike should NOT be assumed to generalise to the parameter-space
+  SBC rows.  ✔ MEASURED: it does not.  **χ²(d) = 1.12, χ²(ε) = 4.19** against 16.27, bins
+  `d = [68,78,74,80]` and `ε = [76,89,69,66]` against an expected 75.
+- **⛔⛔ BUT THE OBLIGATION THAT CORRECTION ATTACHED FIRED ON THE FIRST REAL RUN.**  At the reference's
+  own `ITERS 9000 / BURN 3000 / THIN 6` the thinned `d` series has a **median ESS of 91 of 1000
+  draws** — an integrated autocorrelation time of ~11 thinned steps — so its draws are nowhere near
+  independent and the rank null does not hold at its own settings.  ⛔ **Thinning alone cannot fix
+  that**: ESS is a property of the CHAIN, so thinning only shrinks `n`.  ⇒ the chain is LENGTHENED to
+  60 000 / 10 000 / 50, measured **p05 492 / median 679 of 1000**, and the ESS is GATED — a check the
+  reference does not have.
+- **★ A CONSTRUCTION DIFFERENCE that is an IMPROVEMENT, found by measurement.**  The reference starts
+  its chain AT the truth; ✔ `run_mcmc_native` **RE-SEEDS `(d, ε)` from the hyperprior** and the wire's
+  values do not survive.  For SBC that is the better construction: a chain started at the truth makes
+  `(θ⁰, θ_1, …, θ_S)` a stationary MARKOV sequence — reversible but NOT exchangeable — which is
+  exactly the coupling behind the alignSubtree spike.
+- **★ WHY THE PRODUCTION CHAIN CAN EXPRESS THIS TARGET** where the FBD-SA row's first cell could not:
+  ✔ with an EMPTY history `engine_log_sub` has no column to peel and `engine_log_indel`'s per-branch
+  loop is empty, leaving only the per-node `−(deg−1)·tkf92_root_length_log_prob(0, …)` — a CONSTANT in
+  `(d, ε)` and in the node times, so it cancels in every accept ratio and every rank.  Checked, not
+  assumed.
+- **⛔⛔ AND A NO-OP THAT REPORTS 100 % ACCEPTANCE — the W5-7 zero-rate class in a new place.**  With
+  `bd_slide_sigma` left at serde's `0.0` BOTH slides are exact no-ops: **9000 proposed / 9000
+  ACCEPTED**, exit 0, `log_hr = 0.0000` every iteration, and the chain never leaves its seed.  ⇒ the
+  cell bounds the acceptance rate **ABOVE as well as below** (100 % is the tell, not an absence of
+  moves) and asserts a per-chain distinct-value floor.  ⚠ TS's default is `initialSigma = 0.3`
+  (`birth-death.ts:340`); serde's is 0.
+- **✔ PROVEN TO BITE:** deleting the diversification slide's Jacobian `ln(d′) − ln(d)` (arm 31) gives
+  **χ²(d) = 214.32** and χ²(ε) = 147.17 — 13× and 9× the critical value — with a monotone SLOPE,
+  `d = [14, 36, 71, 179]`.  ★ That slope is the diagnostic a rank histogram gives and a pass/fail
+  scalar does not: a biased sampler tilts it, a mis-scaled one makes it U-shaped or humped.
+- **⚠ A SELF-INFLICTED HAZARD, caught by the additive-only diff check:** my `sed` for the slide width
+  matched a **PRE-EXISTING wire elsewhere in the same file**, inserting a DUPLICATE JSON key into an
+  unrelated cell (`bd_slide_recovery_tests`, which already sets `bd_slide_sigma` further down).  Same
+  class as [[never-edit-by-string-index]], by PATTERN rather than index.  ⇒ `git diff -U0 | grep '^-'`
+  before believing an edit was additive.
+- **GATES:** cargo FAST **835/0** unchanged (the cell is `#[ignore]`d) · cargo STAT **55 passed / 0
+  failed** (+1, 64 s) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1 **370/370
+  suites, 3271/3271 tests** · all three clippy seam-gates 0 · typecheck 0 ·
+  `stat-successor-register` 12/12 after `ported 65→66`, `fixtureTranscribed 12→13`,
+  `thresholdInherited 7→8`, `portableAndOwed 6→5` · the tier census 4/4.  ⛔ **TEST-ONLY** — purely
+  additive, 0 deletions in engine source; the perturbed `state.rs` was restored **byte-exact**.
 
 ### ✔ A rank-0 spike in `alignSubtree` SBC — RESOLVED as NOT a kernel defect; the W5 port BUILT and REVERTED (2026-12-08)
 `doc/findings/sbc-alignsubtree-rank-zero-spike-2026-12-08.md`.  ⛔ **CLOSED — do NOT re-open it as a

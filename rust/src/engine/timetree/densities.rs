@@ -5263,3 +5263,280 @@ mod fbd_sa_fixture_tests {
         }
     }
 }
+
+/// ★★★ **W5-46 — `_stat_bd_sbc`: generative SBC of the crBD `(d, ε)` Metropolis slides.**
+///
+/// The reference calls this the more discriminating of its two diversification SBCs: the crBD
+/// parameters have NO closed-form conjugate (unlike the Yule's λ-Gibbs), so this validates that the
+/// two slides actually EQUILIBRATE to the crBD-prior posterior rather than that a Gibbs formula
+/// matches.
+///
+/// ⛔⛔ **The truth is drawn by SNIS, not by a forward simulator, and that is not a shortcut.**  The
+/// crown-conditioned density's times-normaliser `Z_times(θ)` is `(d, ε)`-dependent, so the joint's
+/// parameter marginal is NOT the clean hyperprior and `θ⁰ ~ hyperprior, tree⁰ ~ forward process`
+/// would target the wrong joint.  See `stat_harness::draw_tree_prior_truth_snis`.
+///
+/// # ★ Why the production chain CAN express this target, where `_stat_sbc`'s could not
+///
+/// ✔ MEASURED: with an EMPTY history — no pairwise alignments, no sequences — `engine_log_sub` has
+/// no columns to peel and `engine_log_indel`'s per-branch loop is empty, leaving only the per-node
+/// `−(deg−1)·tkf92_root_length_log_prob(0, …)` correction, which is a CONSTANT in `(d, ε)` and in the
+/// node times.  So `run_mcmc_native`'s target equals the tree prior up to a constant, and a constant
+/// cancels in every accept ratio and every rank.  ⚠ That is exactly the condition the FBD-SA row's
+/// first cell FAILED (there the sequences were empty but TKF92 still scored each branch's
+/// empty→empty alignment, which depends on the branch length); it is checked here, not assumed.
+///
+/// # ⚠ THE EXCHANGEABILITY OBLIGATION, carried over from the alignSubtree SBC finding
+///
+/// `doc/findings/sbc-alignsubtree-rank-zero-spike-2026-12-08.md` measured that taking all `S` draws
+/// from ONE chain started at the truth gives a stationary MARKOV sequence — reversible, but NOT
+/// exchangeable — and that the resulting rank histogram can look exactly like a calibration defect.
+/// The reference uses that construction here too.  ⇒ the thinning is **MEASURED against the chain's
+/// own autocorrelation**, not inherited, and the measurement is asserted so it cannot rot.
+#[cfg(test)]
+mod bd_sbc_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig};
+    use crate::numerics::rng::MersenneTwister;
+    use crate::stat_harness::{
+        chi_squared_uniformity, draw_tree_prior_truth_snis, histogram_ranks, interval_ages_asc,
+        normalised_rank,
+    };
+
+    // The reference's own constants.
+    const N: usize = 5;
+    const RATE_D: f64 = 1.0;
+    const RATE_ROOT: f64 = 1.0;
+    const RHO: f64 = 1.0;
+    const SURVIVAL: bool = true;
+    const K_PROPOSALS: usize = 50_000;
+    // ⚠⚠ RAISED over the reference's `ITERS = 9000, BURN = 3000, THIN = 6`, and the raise is
+    //    MEASURED, not chosen.  At the reference's settings the thinned `d` series has a median ESS
+    //    of **91 of 1000 draws** — an integrated autocorrelation time of ~11 thinned steps, i.e.
+    //    ~66 raw iterations — so its draws are nowhere near independent and the rank null does not
+    //    hold.  ⛔ Thinning alone cannot fix that: ESS is a property of the CHAIN, so thinning only
+    //    shrinks `n`.  The chain is lengthened so there are genuinely more independent draws, and
+    //    THEN thinned past the measured correlation time.  See `doc/findings/
+    //    sbc-alignsubtree-rank-zero-spike-2026-12-08.md` for why this is gated rather than assumed.
+    const ITERS: usize = 60_000;
+    const BURN: usize = 10_000;
+    const BINS: usize = 4;
+    const CHI2_CRIT: f64 = 16.27; // χ²_{3, 0.999}
+
+    fn wire(node_times: &[(Node, f64)], edges: &[[u32; 2]], root: u32, d: f64, eps: f64) -> String {
+        let nt = node_times.iter().map(|(n, t)| format!("[{n},{t}]")).collect::<Vec<_>>().join(",");
+        let cr = edges.iter().map(|&[a, b]| format!("[{a},{b},1.0]")).collect::<Vec<_>>().join(",");
+        format!(
+            r#"{{"root":{root},"tree_prior_kind":"birth_death","ucln":false,
+               "node_times":[{nt}],"clock_rates":[{cr}],
+               "ne":1.0,"sample_ne":false,"ne_hyper_rate":1.0,
+               "clock_log_mean":0.0,"clock_log_sd":0.5,
+               "w_node_height":0.0,"w_times_scaling":0.0,"w_root_height":0.0,
+               "w_up_down":0.0,"w_ne_gibbs":0.0,
+               "time_log_scale_bound":0.3,"ud_log_scale_bound":0.3,
+               "sample_bd":true,
+               "bd_diversification":{d},"bd_turnover":{eps},"bd_slide_sigma":0.3,
+               "bd_rho":{RHO},"bd_root_age_prior_rate":{RATE_ROOT},
+               "bd_diversification_prior_rate":{RATE_D},
+               "bd_condition_on_survival":{SURVIVAL},
+               "w_bd_diversification_slide":1.0,"w_bd_turnover_slide":1.0}}"#
+        )
+    }
+
+    /// ⛔ An EMPTY history on the drawn tree: no pairwise, no sequences.  See the module doc — this
+    /// is what makes the engine's likelihood a constant so the chain's target IS the tree prior.
+    fn empty_history(edges: &[[u32; 2]]) -> HistoryData {
+        let mut nodes: Vec<u32> = edges.iter().flat_map(|e| e.iter().copied()).collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        HistoryData {
+            edges: edges.to_vec(),
+            branch_length: edges.iter().map(|&[a, b]| (a, b, 1.0)).collect(),
+            seq_len: nodes.iter().map(|&n| (n, 0usize)).collect(),
+            seqs: Vec::new(),
+            pairwise: Vec::new(),
+        }
+    }
+
+    fn base_cfg(seed: u32, thinning: usize) -> NativeRunConfig {
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = seed;
+        c.n = ITERS;
+        c.thinning = thinning;
+        c.burn_in = BURN;
+        c.scale_bound = 0.1;
+        c.max_internal_seq_len_ratio = 1e9;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.record_trace = true;
+        c
+    }
+
+    /// One SBC replicate: `(rank_d, rank_eps, is_ess, chain_d, chain_e, accepted, proposed)`.
+    #[allow(clippy::type_complexity)]
+    fn replicate(
+        rep: usize, k_proposals: usize, thinning: usize,
+    ) -> (f64, f64, f64, Vec<f64>, Vec<f64>, usize, usize) {
+        let mut rng = MersenneTwister::new(80_001 + rep as u32);
+        let (theta, edges, node_times, root, is_ess) = draw_tree_prior_truth_snis(
+            N,
+            &mut rng,
+            k_proposals,
+            RATE_ROOT,
+            |r| {
+                let mut u = r.random();
+                while u <= 0.0 { u = r.random(); }
+                let d = -u.ln() / RATE_D; // d ~ Exp(RATE_D)
+                let mut eps = r.random();
+                while eps <= 0.0 || eps >= 1.0 { eps = r.random(); }
+                (d, eps)
+            },
+            // ⚠ The 2-component `{d, λ}` mixture is load-bearing — see the harness doc.
+            |&(d, eps): &(f64, f64)| vec![d, d / (1.0 - eps)],
+            |&(d, eps): &(f64, f64), w: &[f64], n: usize| {
+                let (lambda, mu) = lambda_mu_from_diversification_turnover(d, eps);
+                let ages = interval_ages_asc(w, n);
+                let root_age = *ages.last().unwrap();
+                birth_death_log_density(&ages, n, lambda, mu, RHO, SURVIVAL)
+                    + root_age_log_prior(root_age, RATE_ROOT)
+            },
+        );
+        let (d0, eps0) = theta;
+        let hist = empty_history(&edges);
+        // A 2-state generator with uniform π.  ⚠ INERT: the history carries no sequences and no
+        // pairwise alignments, so there is no column to peel — it is supplied only because
+        // `run_mcmc_native` takes one.
+        let q = vec![-0.5, 0.5, 0.5, -0.5];
+        let pi = vec![0.5f64; 2];
+        let mut c = base_cfg(90_000 + rep as u32, thinning);
+        c.mode2_json = wire(&node_times, &edges, root, d0, eps0);
+        let out = run_mcmc_native(&hist, &q, &pi, c);
+        let chain_d: Vec<f64> = out.sampled_tree_prior_params.iter().map(|v| v[0]).collect();
+        let chain_e: Vec<f64> = out.sampled_tree_prior_params.iter().map(|v| v[1]).collect();
+        assert!(!chain_d.is_empty(), "replicate {rep}: the chain recorded no tree-prior params");
+        let [acc, prop] = out.acceptance.term_operator;
+        (
+            normalised_rank(d0, &chain_d),
+            normalised_rank(eps0, &chain_e),
+            is_ess,
+            chain_d,
+            chain_e,
+            acc as usize,
+            prop as usize,
+        )
+    }
+
+    /// ★★ **THE ASSERTION: `d⁰` and `ε⁰` rank uniformly among the slides' own posterior draws.**
+    ///
+    /// ⚠ **A CONSTRUCTION DIFFERENCE from the reference, and it is an IMPROVEMENT.**  The reference
+    /// starts its chain AT the truth (`mode2State(..., truth.theta.d, truth.theta.eps)`); ✔ measured,
+    /// `run_mcmc_native` RE-SEEDS `(d, ε)` from the hyperprior at construction and the wire's values
+    /// do not survive.  For SBC that is the better construction: a chain started at `H⁰` makes
+    /// `(θ⁰, θ_1, …, θ_S)` a stationary MARKOV sequence, which is reversible but NOT exchangeable —
+    /// exactly the coupling that produced the unexplained rank-0 spike in
+    /// `doc/findings/sbc-alignsubtree-rank-zero-spike-2026-12-08.md`.  Starting from an independent
+    /// hyperprior draw removes it, at the price of needing the burn-in to actually converge, which is
+    /// why the per-chain ESS is gated below rather than assumed.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_crbd_slides_equilibrate_to_the_tree_prior_posterior() {
+        const R: usize = 300;
+        const THIN: usize = 50;
+        let (mut rank_d, mut rank_e, mut ess_all) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut acc_tot, mut prop_tot, mut min_distinct) = (0usize, 0usize, usize::MAX);
+        let mut chain_ess: Vec<f64> = Vec::new();
+        for rep in 0..R {
+            let (rd, re, ess, cd, ce, acc, prop) = replicate(rep, K_PROPOSALS, THIN);
+            let mut bits: Vec<u64> = cd.iter().map(|x| x.to_bits()).collect();
+            bits.sort_unstable();
+            bits.dedup();
+            min_distinct = min_distinct.min(bits.len());
+            chain_ess.push(crate::analysis::trace_diag::effective_sample_size(&cd));
+            let _ = ce;
+            rank_d.push(rd);
+            rank_e.push(re);
+            ess_all.push(ess);
+            acc_tot += acc;
+            prop_tot += prop;
+        }
+
+        // ⛔⛔ NON-VACUITY FIRST, and the first of these is the assertion that would have caught the
+        //    defect this cell hit while being built: with `bd_slide_sigma` left at serde's 0.0 BOTH
+        //    slides are exact NO-OPS that report **9000 proposed / 9000 accepted** and exit 0, while
+        //    the chain never leaves its seed.  A 100 % acceptance rate is the tell, not an absence of
+        //    moves — so both bounds are asserted, not just the lower one.
+        let acc_rate = acc_tot as f64 / prop_tot as f64;
+        assert!(
+            (0.05..0.95).contains(&acc_rate),
+            "term-op acceptance {acc_rate:.4} ({acc_tot}/{prop_tot}) — 100 % means the slide width is \
+             zero and both moves are no-ops; 0 % means they never move"
+        );
+        assert!(
+            min_distinct > 100,
+            "some chain visited only {min_distinct} distinct d values — it is not sampling"
+        );
+
+        // ⚠ THE EXCHANGEABILITY OBLIGATION, measured rather than inherited: the thinned draws must be
+        //    close enough to independent for the rank null to hold.  The reference inherits THIN = 6
+        //    with no such check; here the per-chain ESS of the thinned `d` series is gated.
+        chain_ess.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let ess_p05 = chain_ess[(0.05 * chain_ess.len() as f64) as usize];
+        let ess_med = chain_ess[chain_ess.len() / 2];
+        let n_thinned = (ITERS - BURN) / THIN;
+        println!(
+            "crBD-SBC chain ESS of the thinned d series: p05={ess_p05:.0} median={ess_med:.0} \
+             /{n_thinned} draws; acceptance {acc_rate:.3}"
+        );
+        assert!(
+            ess_med > 0.25 * n_thinned as f64,
+            "the median thinned-chain ESS is {ess_med:.0} of {n_thinned} draws — the draws are too \
+             correlated for the rank null, and THIN must be raised (see the alignSubtree SBC finding)"
+        );
+
+        // The reference's IS-health gates: a collapsed importance ESS means the truth was drawn from
+        // the ENVELOPE, not from the target, and the rank test would be measuring the envelope.
+        let mut sorted = ess_all.clone();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let is_p05 = sorted[(0.05 * sorted.len() as f64) as usize];
+        let is_med = sorted[sorted.len() / 2];
+        println!(
+            "crBD-SBC IS ess: min={:.0} p05={is_p05:.0} median={is_med:.0} /{K_PROPOSALS}",
+            sorted[0]
+        );
+        assert!(is_med > 2000.0, "importance-sampling median ESS {is_med:.0} — the truth draw is unsound");
+        assert!(is_p05 > 400.0, "importance-sampling 5th-percentile ESS {is_p05:.0} — the truth draw is unsound");
+
+        let chi2_d = chi_squared_uniformity(&histogram_ranks(&rank_d, BINS));
+        let chi2_e = chi_squared_uniformity(&histogram_ranks(&rank_e, BINS));
+        println!(
+            "crBD-SBC: chi2(d)={chi2_d:.2} chi2(eps)={chi2_e:.2} crit={CHI2_CRIT} over {R} replicates; \
+             bins d={:?} eps={:?}",
+            histogram_ranks(&rank_d, BINS), histogram_ranks(&rank_e, BINS)
+        );
+        assert!(
+            chi2_d < CHI2_CRIT,
+            "d ranks are NOT uniform: chi2 = {chi2_d:.2} > {CHI2_CRIT} — the diversification slide \
+             does not equilibrate to the crBD-prior posterior"
+        );
+        // ✔ PROVEN TO BITE: deleting the diversification slide's Jacobian `ln(d') − ln(d)` (arm 31)
+        //   gives chi2(d) = **214.32** and chi2(eps) = 147.17 — 13x and 9x the critical value — with
+        //   a monotone SLOPE in the bins, `d = [14, 36, 71, 179]` against an expected 75.  ★ That
+        //   slope is the diagnostic a rank histogram gives and a pass/fail number does not: a biased
+        //   sampler tilts the histogram, a mis-scaled one makes it U-shaped or humped.  ⚠ Both
+        //   parameters move because `d` and `eps` are coupled through the density.
+        assert!(
+            chi2_e < CHI2_CRIT,
+            "eps ranks are NOT uniform: chi2 = {chi2_e:.2} > {CHI2_CRIT} — the turnover slide does \
+             not equilibrate to the crBD-prior posterior"
+        );
+    }
+}

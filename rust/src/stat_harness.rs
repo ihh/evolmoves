@@ -817,3 +817,184 @@ pub(crate) fn chi2_critical_p001(dof: usize) -> f64 {
     let t = 2.0 / (9.0 * d);
     d * (1.0 - t + 3.0902 * t.sqrt()).powi(3)
 }
+
+// ===========================================================================================
+// ★★ W5-46 — the SIMULATION-BASED-CALIBRATION harness, shared by the tree-prior SBC family.
+//
+// Port of `ts/__tests__/__test_helpers__/tree-prior-sbc.ts` + the two rank helpers from
+// `ts/experiments/sbc.ts`.  Four rows want this (`_stat_bd_sbc`, `_stat_yule_sbc`,
+// `_stat_masco_sbc`, `_stat_fbd_sa_sbc`), so it is extracted BEFORE a second copy exists.
+//
+// ⛔⛔ **WHY IMPORTANCE-RESAMPLING AND NOT A FORWARD SIMULATOR**, which is the whole reason this
+// family does not reduce to `simulate_history`.  A valid SBC draws the truth from EXACTLY the joint
+// the term defines, `T(θ, tree) ∝ exp(term.logProb)`.  For these priors the joint's PARAMETER
+// MARGINAL is not the clean hyperprior: the crown-conditioned density's times-integral `Z_times(θ)`
+// is θ-dependent (`∝ 1/λ` for the Yule; a non-trivial function of `(d, ε)` for the crBD — the
+// reference records this as verified numerically).  So "θ⁰ ~ hyperprior, tree⁰ ~ forward process"
+// targets the WRONG joint.  Drawing `(θ⁰, tree⁰)` by self-normalised importance resampling of `T`
+// is consistent with whatever density the term computes, by construction.
+//
+// ⚠ **The ESS is a GATE, not a diagnostic.**  A self-normalised estimate with a collapsed ESS is a
+// draw from the proposal, not the target, and the rank test would then be measuring the envelope.
+// The reference gates on it (`essMed`, `essP05`) and so must any port.
+// ===========================================================================================
+
+/// Total tree time-length `L = Σ_{k=2}^N k·w_k` from interval widths `w[2..=N]`.
+pub(crate) fn interval_tree_len(w: &[f64], n: usize) -> f64 {
+    (2..=n).map(|k| k as f64 * w[k]).sum()
+}
+
+/// Ascending internal-node ages from interval widths `w[2..=N]` (cumulative, youngest first;
+/// the LAST entry is the root age).
+pub(crate) fn interval_ages_asc(w: &[f64], n: usize) -> Vec<f64> {
+    let mut out = Vec::with_capacity(n - 1);
+    let mut acc = 0.0f64;
+    for k in (2..=n).rev() {
+        acc += w[k];
+        out.push(acc);
+    }
+    out
+}
+
+/// A ranked CATERPILLAR N-tip tree from interval widths: leaves `0..N-1` at age 0, internal nodes
+/// `N..2N-2` at the cumulative ages (youngest first).
+///
+/// ★ Any valid ranked topology carries the same density — the Yule/crBD densities are functions of
+/// the node AGES only — so the caterpillar is chosen for being the simplest, not for being special.
+pub(crate) fn caterpillar_tree(w: &[f64], n: usize) -> (Vec<[u32; 2]>, Vec<(u32, f64)>, u32) {
+    let ages = interval_ages_asc(w, n);
+    let mut edges: Vec<[u32; 2]> = Vec::with_capacity(2 * (n - 1));
+    let mut node_times: Vec<(u32, f64)> = (0..n as u32).map(|l| (l, 0.0)).collect();
+    let (mut prev_internal, mut root) = (u32::MAX, n as u32);
+    for j in 0..n - 1 {
+        let internal = n as u32 + j as u32;
+        node_times.push((internal, ages[j]));
+        if j == 0 {
+            edges.push([0, internal]);
+            edges.push([1, internal]);
+        } else {
+            edges.push([prev_internal, internal]);
+            edges.push([j as u32 + 1, internal]);
+        }
+        prev_internal = internal;
+        root = internal;
+    }
+    (edges, node_times, root)
+}
+
+/// One truth `(θ⁰, tree⁰)` drawn from `T ∝ exp(term.logProb)` by self-normalised importance
+/// resampling, with the importance ESS returned as the health gauge the caller MUST gate on.
+///
+/// The proposal draws `θ` from its hyperprior and each interval width `w_k` from a UNIFORM MIXTURE
+/// of `Exp(λ_j·k + root_rate)` over the caller's rates.  ⚠ The MIXTURE is load-bearing for the crBD:
+/// its peak time-scale runs from `~1/d` (low turnover, Yule-like) to `~1/λ` (high turnover), and the
+/// reference records that a single-rate envelope collapses the ESS from 2000+/400+ to 1074/53.
+pub(crate) fn draw_tree_prior_truth_snis<T: Clone>(
+    n: usize,
+    rng: &mut crate::numerics::rng::MersenneTwister,
+    k_proposals: usize,
+    root_age_prior_rate: f64,
+    sample_theta: impl Fn(&mut crate::numerics::rng::MersenneTwister) -> T,
+    envelope_lambdas: impl Fn(&T) -> Vec<f64>,
+    log_times_density: impl Fn(&T, &[f64], usize) -> f64,
+) -> (T, Vec<[u32; 2]>, Vec<(u32, f64)>, u32, f64) {
+    // log of the uniform mixture density `(1/J) Σ_j Exp(w; rate_j)`.
+    let log_mix = |rates: &[f64], wk: f64| -> f64 {
+        let terms: Vec<f64> = rates.iter().map(|r| r.ln() - r * wk).collect();
+        let m = terms.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let s: f64 = terms.iter().map(|t| (t - m).exp()).sum();
+        -(rates.len() as f64).ln() + m + s.ln()
+    };
+    let mut thetas: Vec<T> = Vec::with_capacity(k_proposals);
+    let mut widths: Vec<Vec<f64>> = Vec::with_capacity(k_proposals);
+    let mut log_w: Vec<f64> = Vec::with_capacity(k_proposals);
+    let mut w = vec![0.0f64; n + 1];
+    for _ in 0..k_proposals {
+        let theta = sample_theta(rng);
+        let lams = envelope_lambdas(&theta);
+        let j_len = lams.len();
+        let mut log_env = 0.0f64;
+        for k in 2..=n {
+            let j = ((rng.random() * j_len as f64).floor() as usize).min(j_len - 1);
+            let rate = lams[j] * k as f64 + root_age_prior_rate;
+            let mut u = rng.random();
+            while u <= 0.0 {
+                u = rng.random();
+            }
+            let wk = -u.ln() / rate;
+            w[k] = wk;
+            let rates: Vec<f64> = lams.iter().map(|l| l * k as f64 + root_age_prior_rate).collect();
+            log_env += log_mix(&rates, wk);
+        }
+        let ld = log_times_density(&theta, &w, n);
+        log_w.push(if ld.is_finite() { ld - log_env } else { f64::NEG_INFINITY });
+        thetas.push(theta);
+        widths.push(w.clone());
+    }
+    let (idx, ess) = snis_resample(&log_w, rng);
+    let (edges, node_times, root) = caterpillar_tree(&widths[idx], n);
+    (thetas[idx].clone(), edges, node_times, root, ess)
+}
+
+/// Resample ONE index from unnormalised log-weights, with the effective sample size.
+pub(crate) fn snis_resample(
+    log_weights: &[f64],
+    rng: &mut crate::numerics::rng::MersenneTwister,
+) -> (usize, f64) {
+    let mx = log_weights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if !mx.is_finite() {
+        return (0, 0.0);
+    }
+    let (mut sw, mut sw2) = (0.0f64, 0.0f64);
+    let w: Vec<f64> = log_weights
+        .iter()
+        .map(|lw| {
+            let x = (lw - mx).exp();
+            sw += x;
+            sw2 += x * x;
+            x
+        })
+        .collect();
+    let ess = if sw > 0.0 { sw * sw / sw2 } else { 0.0 };
+    let mut u = rng.random() * sw;
+    let mut idx = 0usize;
+    while idx < w.len() {
+        u -= w[idx];
+        if u <= 0.0 {
+            break;
+        }
+        idx += 1;
+    }
+    (idx.min(w.len() - 1), ess)
+}
+
+/// Normalised rank of `x` among `xs` — the fraction strictly below, in `[0, 1)`.  0.5 if empty.
+pub(crate) fn normalised_rank(x: f64, xs: &[f64]) -> f64 {
+    if xs.is_empty() {
+        return 0.5;
+    }
+    xs.iter().filter(|&&s| s < x).count() as f64 / xs.len() as f64
+}
+
+/// Bin normalised ranks into `k` equal-width bins on `[0, 1]` — `floor(r·k)`, clamped.
+pub(crate) fn histogram_ranks(ranks: &[f64], k: usize) -> Vec<usize> {
+    let mut counts = vec![0usize; k];
+    for &r in ranks {
+        let b = ((r * k as f64).floor() as isize).clamp(0, k as isize - 1) as usize;
+        counts[b] += 1;
+    }
+    counts
+}
+
+/// χ² for uniformity of `counts` against `N/K` per bin; dof = `K − 1`.
+pub(crate) fn chi_squared_uniformity(counts: &[usize]) -> f64 {
+    let n: usize = counts.iter().sum();
+    let expected = n as f64 / counts.len() as f64;
+    counts
+        .iter()
+        .map(|&c| {
+            let d = c as f64 - expected;
+            d * d / expected
+        })
+        .sum()
+}
