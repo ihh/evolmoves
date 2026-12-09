@@ -1,5 +1,33 @@
 # A rank-0 spike in `alignSubtree` SBC — ✔ **RESOLVED: NOT a kernel defect** (2026-12-08)
 
+> ## ⛔ CORRECTION, 2026-12-09 — THE REFERENCE WAS NEVER RUN, AND IT IS RED
+>
+> This finding was written up as though the TypeScript suite PASSED and only the Rust port spiked.
+> **That comparison was never made.**  Run on 2026-12-09, `_stat_sbc.test.ts` **FAILS** in 80 s:
+>
+> ```
+> SBC summary (R=30, K=4, χ²_crit=11.34, elapsed=79.1s):
+>   FAIL scalar="logLikelihood" chi2=52.40 bins=[0,0,19,1] (n=20)
+> ```
+>
+> Its failure is a DIFFERENT artifact from the one investigated below — a **midrank tie collapse**.
+> At this fixture's branch lengths ~74 % of simulated histories are gapless, so the alignment
+> posterior is a point mass, every sample ties with the truth, and the midrank rule assigns nearly
+> every replicate the same middle rank.  The suite's own header anticipates it: the prior *"produces
+> alignments too short for discrete or ratio-based scalars to escape tie-handling artifacts."*
+>
+> ⇒ **there is no cross-tier disagreement here and there never was.**  Both tiers are red for two
+> different harness reasons; nothing in this document is evidence that Rust differs from TypeScript.
+> The port used a random tie-break instead of midrank, which removes the collapse and exposed the
+> start-coupling artifact analysed below — that analysis stands, but its framing did not.
+>
+> ⚠ The cost of skipping the control is the point: the investigation below spent a 4 000 000-draw
+> simulator check and a 2 000 000-iteration occupancy check reaching a conclusion that one 80-second
+> command would have reframed.  ⇒ **run the TypeScript original FIRST when porting a test.**
+> `_stat_` suites are excluded from the default jest config, so use
+> `npx jest --testPathIgnorePatterns "/node_modules/" --runTestsByPath ts/__tests__/<suite>.test.ts`.
+
+
 **Status: CLOSED.** ✔ `align_subtree_move`'s stationary law is MEASURED CORRECT on this very
 fixture; the rank-0 spike is an **autocorrelation artifact of taking all S posterior draws from one
 chain started at the truth**. ⛔ **Do not re-open it as a kernel defect**, and do not re-derive the

@@ -633,6 +633,33 @@ harness in `stat_harness.rs` (`draw_tree_prior_truth_snis` · `caterpillar_tree`
   `thresholdInherited 7→8`, `portableAndOwed 6→5` · the tier census 4/4.  ⛔ **TEST-ONLY** — purely
   additive, 0 deletions in engine source; the perturbed `state.rs` was restored **byte-exact**.
 
+### ⛔ CORRECTION (2026-12-09) — the `_stat_sbc` REFERENCE WAS NEVER RUN, AND IT IS RED
+Ian: *"You are SUPPOSED TO BE PORTING THE TYPESCRIPT TEST SUITE TO RUST.  The code bases are SUPPOSED
+TO BE IDENTICAL … It is not acceptable to spend this long trying … to accurately diagnose a Rust test
+failure without running the TypeScript test you're porting it from, for comparison."*
+- ✔ **MEASURED:** `_stat_sbc.test.ts` **FAILS** in 80 s — `chi2=52.40 bins=[0,0,19,1] (n=20)` against
+  its own crit 11.34.  ⇒ the landmark below was written as *"TS passes, the Rust port spikes"*; **that
+  comparison was never made** and the implied cross-tier disagreement DOES NOT EXIST.
+- The reference's failure is a DIFFERENT artifact: a **MIDRANK TIE COLLAPSE** (~74 % of simulated
+  histories are gapless ⇒ the alignment posterior is a point mass ⇒ every sample ties with the truth
+  ⇒ midrank hands nearly every replicate the same middle rank).  The suite's own header anticipates
+  it.  The port used a RANDOM tie-break, which removes the collapse and exposed the start-coupling
+  artifact — that analysis stands, its framing did not.
+- ★ **And running TS explains the W5-47 tilt in ONE LINE:** `_stat_fbd_sa_sbc` sets
+  `logTarget = st => term.logProb(st)` and drives a hand-built proposer list, i.e. it scores the
+  **TREE PRIOR ONLY**, while the port drives `run_mcmc_native`, which scores the **FULL target incl.
+  the likelihood**.  Two chain-length sweeps and a start-decoupling experiment were spent reaching
+  what the control would have shown immediately.
+- ✔ **The other three references were then run and all PASS** (`_stat_bd_sbc` 278 s, `_stat_fbd_sa_sbc`
+  131 s, `_stat_masco_sbc` 65 s), so W5-46/-47/-48's inherited thresholds were sound — but that was
+  luck, not a check.  ★ `_stat_bd_sbc`'s importance-sampling ESS is **IDENTICAL across tiers**
+  (`min=10 p05=928 median=4202 /50000`) ⇒ same rng stream, same proposals, same weights: the cheapest
+  possible evidence that a truth-draw was transcribed faithfully.
+- ⚠ **`_stat_` suites are EXCLUDED from the default jest config**, so `npx jest _stat_foo.test.ts`
+  reports *"No tests found"* and exits 1 — which reads like a missing file, not a skipped tier.  Use
+  `npx jest --testPathIgnorePatterns "/node_modules/" --runTestsByPath ts/__tests__/_stat_foo.test.ts`.
+  [[run-the-typescript-original-first]]
+
 ### ✔ A rank-0 spike in `alignSubtree` SBC — RESOLVED as NOT a kernel defect; the W5 port BUILT and REVERTED (2026-12-08)
 `doc/findings/sbc-alignsubtree-rank-zero-spike-2026-12-08.md`.  ⛔ **CLOSED — do NOT re-open it as a
 kernel defect, and do not re-derive the measurements: they are in the finding.**
