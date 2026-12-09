@@ -350,7 +350,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 66,
+  ported: 67,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -360,8 +360,8 @@ export const STAT_STATED_COUNTS = {
    * exactly by the census, precisely because the answer is uncomfortable and a derived constant
    * would always agree with itself:
    *
-   *   fixture   transcribed 13 · adapted 27 · authored 26
-   *   threshold inherited    8 · derived 36 · chosen   21 · n/a 1
+   *   fixture   transcribed 14 · adapted 27 · authored 26
+   *   threshold inherited    9 · derived 36 · chosen   21 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -369,17 +369,17 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 13,
+  fixtureTranscribed: 14,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
-  thresholdInherited: 8,
+  thresholdInherited: 9,
   thresholdDerived: 36,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
-   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 66 − 7 = **41**).
+   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 67 − 7 = **40**).
    * Before this field existed the seven sat as `ported: 'no'` and inflated the owed count by 11 %.
    */
   droppedByDirective: 7,
@@ -399,7 +399,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 5,
+  portableAndOwed: 4,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1443,7 +1443,12 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'A cargo test — home `rust/tests/stat_fbd.rs` alongside the sibling row, `#[ignore]`d (300 × (20k IS + 8k chain) is the heaviest cell in this batch). Rust already has every density and move: `fbd_log_density_sa` (rust/src/engine/timetree/densities.rs:544), `fbd_tree_stats_sa` (:637), `fbd_sa_toggle_move` (:670, `run_move` arm 56, dispatched at dispatch.rs:696) and the three slides (arms 31/32/33). ⛔ It MUST be in-process, not CLI-driven: the native binary REFUSES `--weight-fbd-sa > 0` by name (the CO-10 `fbdSampledAncestorUnsupportedReason` mirror), so a `run_mcmc_native` route is unavailable. TS-only pieces to port, all generic and small: `snisResample` + `normalisedRank` (~40 lines) and `histogramRanks` + `chiSquaredUniformity` (ts/experiments/sbc.ts) — these are SHARED by many SBC suites, so port them once as a Rust test-support module.',
     size: 'L',
     blockers: 'nothing hard — portable today. ⚠ NOT blocked on W5-1: this SBC\'s truth-draw is SNIS over the term\'s own density, not a forward simulator. Soft dependency: a shared Rust SBC helper module (rank/χ²/SNIS) that the whole `_stat_*_sbc` population will want — worth landing before this row rather than inlining it.',
-    ported: 'no',
+    ported:
+      'rust/src/engine/timetree/densities.rs::the_fbd_sa_kernel_is_calibrated_against_its_own_conditional_posterior',
+    fixture: 'transcribed',
+    threshold: 'inherited',
+    provenanceWhy:
+      'Fixture TRANSCRIBED: the reference\'s own two-mode fixture and constants (RATE_D=RATE_PSI=RATE_ROOT=1, rho=1, r=0.5, conditionOnSampling=false, K=20 000 importance proposals, R=300 replicates, 4 bins, the per-replicate sampling times t_g in (0.7,1.7) and t_f below it), its SNIS truth draw over the CLEAN conditional posterior p(theta, structure | t_f, t_g), and its IS-health gates (median ESS > 0.1K, p05 > 0.02K).  Threshold INHERITED (chi2_{3,0.999} = 16.27, on the reference\'s own statistic and fixture). ★ Reuses the SBC harness W5-46 extracted — snis_resample / normalised_rank / histogram_ranks / chi_squared_uniformity — which this row\'s blockers named as its soft dependency. ⛔⛔ A MEASURED CORRECTION TO THE TRUTH DRAW, and it is the increment\'s main content: the two modes have DIFFERENT NODE SETS, so the engine\'s per-node root-length constant -(deg-1)*tkf92_root_length_log_prob(0,..) sums to 2 in SA mode against 3 in leaf mode.  It is constant in (d,eps,psi) and in the node times, so it cancels in every slide\'s accept ratio, but NOT between the MODES — so a truth drawn from fbd_log_density_sa ALONE is scoring a different mode balance than the chain.  ✔ MEASURED: rank bin 0 read 92 of 300 against an expected 75 for d across TWO seed bases, pooling to chi2(d)=15.68 over 600 replicates (p~0.001), and it was UNMOVED by 6x the burn-in and UNMOVED by decoupling the chain\'s structure start.  ⇒ neither of the two obvious remedies could have found it: a mis-specified reference and a slow chain produce the same histogram.  With the constant added the signature is GONE — d=[66,85,82,67] chi2 3.92, eps 6.53, psi 3.07. ⚠ TWO CONSTRUCTION DIFFERENCES, both declared and both in the safe direction.  (1) No separate t_p resample: the toggle\'s own sa->leaf arm draws exactly t_p ~ U(t_f,t_g), so t_p refreshes on a flip rather than every fourth iteration; the obvious alternative is WRONG, since w_node_height would slide the sampled ancestor\'s own sampling-date age in SA mode (debt row H-8).  (2) The chain\'s structure start is drawn FRESH rather than taken from the truth, and run_mcmc_native already re-seeds (d,eps,psi) from their hyperpriors — so the chain is independent of theta0, removing the exchangeability coupling behind the alignSubtree rank-0 spike. ITERS/BURN are 120 000/60 000 against the reference\'s 8000/2000: NOT needed for correctness (the tilt is unmoved by burn-in) but kept from the diagnosis because it buys a chain ESS of 982 of 1200 draws against 583 of 1000.  The per-chain ESS is GATED, as in W5-46 — a check the reference does not have. ✔ NON-VACUITY FOR THE RJ HALF, which is what separates this from a crBD cell: pooled P(SA)=0.3394 and 300/300 replicates VISIT BOTH MODES, both asserted — the three slides would rank perfectly uniformly on a chain whose toggle never fired.  Plus the W5-46 zero-sigma guard: acceptance bounded ABOVE as well as below (100 % is the tell for a zero slide width), and a per-chain distinct-value floor. ✔ PROVEN TO BITE, and LOCALISED: deleting the serial-rate slide\'s Jacobian ln(psi\')-ln(psi) (arm 33) gives chi2(psi)=193.55 with a steep monotone slope [6,48,76,170] while d (3.49) and eps (3.60) stay clean — the per-parameter rank histogram names WHICH move broke, which a pooled scalar cannot.',
   },
   {
     suite: '_stat_goldman_yang_branch_omega_db.test.ts',

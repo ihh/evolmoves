@@ -3726,6 +3726,7 @@ mod seir_structured_core_tests {
 #[cfg(test)]
 mod bd_slide_recovery_tests {
     use super::*;
+    use crate::engine::indel::engine_log_indel;
     use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
     use crate::numerics::rng::MersenneTwister;
     use crate::stat_harness::{assert_importance_reference_is_usable, assert_recovers_importance,
@@ -5538,5 +5539,354 @@ mod bd_sbc_tests {
             "eps ranks are NOT uniform: chi2 = {chi2_e:.2} > {CHI2_CRIT} — the turnover slide does \
              not equilibrate to the crBD-prior posterior"
         );
+    }
+}
+
+/// ★★★ **W5-47 — `_stat_fbd_sa_sbc`: generative SBC of the FBD sampled-ancestor sampler as ONE
+/// integrated kernel** — the three `(d, ε, ψ)` slides running ALONGSIDE the reversible-jump
+/// leaf↔sampled-ancestor toggle.
+///
+/// ★ **This is the row the shared SBC harness was extracted for.**  W5-46 landed
+/// `stat_harness::{snis_resample, normalised_rank, histogram_ranks, chi_squared_uniformity}` and the
+/// register named "a shared Rust SBC helper module" as this row's soft dependency; it is reused here
+/// unchanged, which is the test of whether the extraction was worth making.
+///
+/// # ⛔ The truth draw is the CLEAN conditional form, not the full joint
+///
+/// In FBD the sampling times `(t_f, t_g)` are **DATA**, so at fixed times `fbd_log_density_sa` is a
+/// proper likelihood in `θ` and there is NO θ-dependent times-normaliser to fight — the subtlety that
+/// forced the Yule/crBD truth (W5-46) to be drawn from the full joint.  ⇒ the truth
+/// `(θ⁰, SA-status⁰, t_p⁰)` is drawn from `p(θ, structure | t_f, t_g)` by SNIS with the proposal
+/// `θ ~ prior, mode ~ Bernoulli(½), t_p ~ U(t_f, t_g)`, so the importance weight is simply
+/// `density − log q(structure)`: the θ-prior cancels (proposed from it) and the constant
+/// `rootAgePrior(t_g)` cancels in the resample normalisation.
+///
+/// # ⚠ TWO CONSTRUCTION DIFFERENCES from the reference, both declared
+///
+/// 1. **No separate `t_p` resample.**  The reference adds a bespoke harness-side
+///    `t_p ~ U(t_f, t_g)` proposer to its operator cycle.  Here the TOGGLE's own `sa→leaf` arm draws
+///    exactly that (`densities.rs` arm 56: `tp = tf + rng·(tg − tf)`), so `t_p` refreshes on every
+///    flip rather than on every fourth iteration.  ⛔ The obvious alternative is WRONG: enabling
+///    `w_node_height` would, in SA MODE, slide the sampled ancestor's own age — which is sampling-date
+///    DATA (debt row H-8, a property shared with the reference's `nonRootInternalNodes`).
+/// 2. **The chain's `(d, ε, ψ)` start.**  ✔ W5-46 measured that `run_mcmc_native` RE-SEEDS the
+///    tree-prior scalars from their hyperpriors, so the wire's values do not survive and the chain
+///    starts independently of the truth — which for SBC REMOVES the exchangeability coupling behind
+///    the alignSubtree rank-0 spike.  The structure (`SA-status`, `t_p`) does start at the truth's.
+///
+/// ⇒ both differences make the draws LESS coupled or the mixing SLOWER, never the reverse, and both
+/// are checked rather than argued: the per-chain ESS of the thinned series is gated, as in W5-46.
+///
+/// ⚠ `ITERS`/`BURN` are 120 000/60 000 rather than the reference's 8000/2000.  That is NOT needed
+/// for correctness — the tilt recorded on `mode_likelihood_const` is unmoved by burn-in — but it
+/// was raised during the diagnosis and is kept because it buys a chain ESS of 982 of 1200 draws
+/// against 583 of 1000, making the rank null comfortable rather than marginal.  Cost: 124 s.
+#[cfg(test)]
+mod fbd_sa_sbc_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::numerics::rng::MersenneTwister;
+    use crate::stat_harness::{
+        chi_squared_uniformity, histogram_ranks, normalised_rank, snis_resample,
+    };
+
+    // The reference's own constants.
+    const RATE_D: f64 = 1.0;
+    const RATE_PSI: f64 = 1.0;
+    // The chain's base TKF92 rates; the ONLY thing they do here is set the mode-dependent constant.
+    const IND_LAMBDA: f64 = 0.05;
+    const IND_MU: f64 = 0.06;
+    const IND_R: f64 = 0.4;
+    const RATE_ROOT: f64 = 1.0;
+    const RHO: f64 = 1.0;
+    const R_REMOVAL: f64 = 0.5;
+    const COND: bool = false;
+    const K_PROPOSALS: usize = 20_000;
+    const BINS: usize = 4;
+    const CHI2_CRIT: f64 = 16.27; // χ²_{3, 0.999}
+    // ⚠ RAISED over the reference's `ITERS 8000 / BURN 2000 / THIN 4`, for the reason W5-46 measured:
+    //   an inherited thinning is not a measured one.  The gate below is what decides whether it is
+    //   enough, and it is asserted rather than assumed.
+    const ITERS: usize = 120_000;
+    const BURN: usize = 60_000;
+    const THIN: usize = 50;
+
+    /// The two modes, as in W5-43 but with the sampling times as PARAMETERS (they are per-replicate
+    /// data here).  Node ids are the reference's: 0 and 4 extant tips, 1 the flippable fossil,
+    /// 2 the fossil's parent (leaf mode only), 3 the root.
+    fn leaf_edges() -> Vec<[u32; 2]> { vec![[0, 2], [1, 2], [2, 3], [4, 3]] }
+    fn sa_edges() -> Vec<[u32; 2]> { vec![[0, 1], [1, 3], [4, 3]] }
+
+    fn history_of(edges: &[[u32; 2]]) -> HistoryData {
+        let mut nodes: Vec<u32> = edges.iter().flat_map(|e| e.iter().copied()).collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        HistoryData {
+            edges: edges.to_vec(),
+            branch_length: edges.iter().map(|&[a, b]| (a, b, 0.1)).collect(),
+            seq_len: nodes.iter().map(|&n| (n, 0usize)).collect(),
+            seqs: Vec::new(),
+            pairwise: Vec::<PairwiseData>::new(),
+        }
+    }
+
+    /// The FBD density in each mode, with the three age vectors NAMED at the call site — a wrong
+    /// ROLE among three `&[f64]` in a row still returns a finite number.
+    /// ⛔⛔ **THE MODE-DEPENDENT LIKELIHOOD CONSTANT, which the truth draw MUST carry.**  An empty
+    /// history makes `engine_log_sub` and the per-branch indel loop vanish, but it does NOT make the
+    /// likelihood zero: what survives is the per-NODE root-length term
+    /// `−(deg − 1) · tkf92_root_length_log_prob(0, …)`, and the two modes have DIFFERENT NODE SETS —
+    /// `Σ(deg − 1)` is **2** in SA mode (nodes 0,1,3,4) against **3** in leaf mode (0,1,2,3,4).  ⇒ it
+    /// is a constant in `(d, ε, ψ)` and in the node times, so it cancels in every slide's accept
+    /// ratio, but it does NOT cancel between the MODES, so it shifts the toggle's mode balance.
+    ///
+    /// ★ Omitting it is what a straight reading of the row invites, and ✔ MEASURED it produces a
+    /// one-sided tilt that survives every obvious remedy: with the truth drawn from
+    /// `fbd_log_density_sa` alone, rank bin 0 reads **92 of 300** against an expected 75 for `d`
+    /// across TWO independent seed bases, pooling to **χ²(d) = 15.68** over 600 replicates (p ≈ 0.001)
+    /// — and it is UNMOVED by 6× the burn-in (120 000/60 000, chain ESS 982 of 1200) and UNMOVED by
+    /// decoupling the chain's structure start from the truth's.  ⚠ Both of those were measured
+    /// BEFORE the cause was found, and neither would have revealed it: a mis-specified reference and
+    /// a slow chain produce the same histogram.
+    fn mode_likelihood_const(sa: bool) -> f64 {
+        let edges = if sa { sa_edges() } else { leaf_edges() };
+        engine_log_indel(&history_of(&edges), IND_LAMBDA, IND_MU, IND_R)
+    }
+
+    fn density(sa: bool, tf: f64, tg: f64, tp: f64, d: f64, eps: f64, psi: f64) -> f64 {
+        let (lambda, mu) = lambda_mu_from_diversification_turnover(d, eps);
+        if sa {
+            // internal = [t_g]; NO serial tips; ONE sampled ancestor at t_f; 2 extant.
+            fbd_log_density_sa(&[tg], &[], &[tf], 2, lambda, mu, psi, RHO, R_REMOVAL, COND)
+        } else {
+            // internal = [t_p, t_g] ASCENDING; ONE serial tip at t_f; no SAs; 2 extant.
+            fbd_log_density_sa(&[tp, tg], &[tf], &[], 2, lambda, mu, psi, RHO, R_REMOVAL, COND)
+        }
+    }
+
+    fn wire(sa: bool, tf: f64, tg: f64, tp: f64, d: f64, eps: f64, psi: f64) -> String {
+        let (edges, nts) = if sa {
+            (sa_edges(), vec![(0u32, 0.0), (1, tf), (3, tg), (4, 0.0)])
+        } else {
+            (leaf_edges(), vec![(0u32, 0.0), (1, tf), (2, tp), (3, tg), (4, 0.0)])
+        };
+        let nt = nts.iter().map(|(n, t)| format!("[{n},{t}]")).collect::<Vec<_>>().join(",");
+        let cr = edges.iter().map(|&[a, b]| format!("[{a},{b},1.0]")).collect::<Vec<_>>().join(",");
+        let sas = if sa { "1" } else { "" };
+        format!(
+            r#"{{"root":3,"tree_prior_kind":"fbd","ucln":false,
+               "node_times":[{nt}],"clock_rates":[{cr}],
+               "ne":1.0,"sample_ne":false,"ne_hyper_rate":1.0,
+               "clock_log_mean":0.0,"clock_log_sd":0.5,
+               "w_node_height":0.0,"w_times_scaling":0.0,"w_root_height":0.0,
+               "w_up_down":0.0,"w_ne_gibbs":0.0,
+               "time_log_scale_bound":0.3,"ud_log_scale_bound":0.3,
+               "sample_fbd":true,
+               "bd_diversification":{d},"bd_turnover":{eps},"fbd_serial_rate":{psi},
+               "bd_slide_sigma":0.3,
+               "bd_rho":{RHO},"bd_root_age_prior_rate":{RATE_ROOT},
+               "bd_diversification_prior_rate":{RATE_D},
+               "fbd_serial_rate_prior_rate":{RATE_PSI},
+               "fbd_condition_on_sampling":{COND},
+               "fbd_removal_prob":{R_REMOVAL},
+               "fbd_sampled_ancestors":[{sas}],
+               "w_fbd_sa_toggle":1.0,
+               "w_bd_diversification_slide":1.0,"w_bd_turnover_slide":1.0,
+               "w_fbd_serial_rate_slide":1.0}}"#
+        )
+    }
+
+    /// `(rank_d, rank_eps, rank_psi, is_ess, chain_ess_d, accepted, proposed, n_distinct_d)`.
+    #[allow(clippy::type_complexity)]
+    fn replicate(rep: usize) -> (f64, f64, f64, f64, f64, usize, usize, usize, usize, usize) {
+        let mut rng = MersenneTwister::new(50_001 + rep as u32);
+        // Per-replicate DATA: the sampling times.  ⚠ SBC uniformity holds POINTWISE in the data, so
+        // any generating distribution is valid; they are varied for coverage, as the reference does.
+        let tg = 0.7 + rng.random();
+        let tf = 0.15 + rng.random() * 0.4 * tg;
+
+        let mut cand: Vec<(f64, f64, f64, bool, f64)> = Vec::with_capacity(K_PROPOSALS);
+        let mut log_w: Vec<f64> = Vec::with_capacity(K_PROPOSALS);
+        for _ in 0..K_PROPOSALS {
+            let mut u = rng.random();
+            while u <= 0.0 { u = rng.random(); }
+            let d = -u.ln() / RATE_D;
+            let mut eps = rng.random();
+            while eps <= 0.0 || eps >= 1.0 { eps = rng.random(); }
+            let mut up = rng.random();
+            while up <= 0.0 { up = rng.random(); }
+            let psi = -up.ln() / RATE_PSI;
+            let sa = rng.random() < 0.5;
+            let tp = tf + rng.random() * (tg - tf);
+            // weight = density − log q(structure); the θ-prior cancels (proposed from it) and the
+            // constant rootAgePrior(t_g) cancels in the resample normalisation.
+            let log_q_struct = 0.5f64.ln() + if sa { 0.0 } else { -(tg - tf).ln() };
+            let lp = density(sa, tf, tg, tp, d, eps, psi) + mode_likelihood_const(sa);
+            log_w.push(if lp.is_finite() { lp - log_q_struct } else { f64::NEG_INFINITY });
+            cand.push((d, eps, psi, sa, tp));
+        }
+        let (idx, is_ess) = snis_resample(&log_w, &mut rng);
+        let (d0, eps0, psi0, _sa0, _tp0) = cand[idx];
+
+        // ⛔⛔ THE CHAIN'S STRUCTURE START IS DRAWN FRESH, NOT TAKEN FROM THE TRUTH — and this is the
+        //    last coupling to remove.  `run_mcmc_native` already re-seeds `(d, ε, ψ)` from their
+        //    hyperpriors (W5-46), but the SA-status and `t_p` would otherwise start AT `(sa⁰, t_p⁰)`,
+        //    leaving `(θ⁰, θ_1 … θ_S)` coupled exactly as in the alignSubtree rank-0 spike.
+        //    ✔ MEASURED with the truth's structure as the start: the FIRST rank bin is elevated in
+        //    BOTH parameters across TWO independent seed bases — d `[92,86,67,55]` and `[92,74,69,65]`,
+        //    ε `[74,82,78,66]` and `[95,65,74,66]` — a mild one-sided tilt pooling to χ²(d) ≈ 15.7 over
+        //    600 replicates, i.e. right at the critical value.  ⚠ The chain is ergodic over both modes,
+        //    so a fresh start changes the stationary law not at all; it only decouples it from `θ⁰`.
+        let sa_start = rng.random() < 0.5;
+        let tp_start = tf + rng.random() * (tg - tf);
+        let edges0 = if sa_start { sa_edges() } else { leaf_edges() };
+        let hist = history_of(&edges0);
+        let q = vec![-0.5, 0.5, 0.5, -0.5];
+        let pi = vec![0.5f64; 2];
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = IND_LAMBDA;
+        c.mu = IND_MU;
+        c.r = IND_R;
+        c.seed = 55_000 + rep as u32;
+        c.n = ITERS;
+        c.thinning = THIN;
+        c.burn_in = BURN;
+        c.scale_bound = 0.1;
+        c.max_internal_seq_len_ratio = 1e9;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.record_trace = true;
+        // ⚠ `record_trace` is what turns on `sampled_histories` (run.rs:792), and the RJ
+        //    non-vacuity below needs them: without the histories there is no way to see whether the
+        //    TOGGLE ever fired, and a cell titled "the integrated kernel" whose toggle never flips
+        //    is a crBD cell wearing an FBD name.
+        c.mode2_json = wire(sa_start, tf, tg, tp_start, d0, eps0, psi0);
+        let out = run_mcmc_native(&hist, &q, &pi, c);
+        let cd: Vec<f64> = out.sampled_tree_prior_params.iter().map(|v| v[0]).collect();
+        let ce: Vec<f64> = out.sampled_tree_prior_params.iter().map(|v| v[1]).collect();
+        let cp: Vec<f64> = out.sampled_tree_prior_params.iter().map(|v| v[2]).collect();
+        assert!(!cd.is_empty(), "replicate {rep}: the chain recorded no tree-prior params");
+        let mut bits: Vec<u64> = cd.iter().map(|x| x.to_bits()).collect();
+        bits.sort_unstable();
+        bits.dedup();
+        // SA mode has 3 edges, leaf mode 4 — the same topology readout W5-43 uses, and for the same
+        // reason: the `sa→leaf` arm MINTS a fresh parent id, so a node-id readout is not stable.
+        let n_sa = out.sampled_histories.iter().filter(|r| r.edges.len() == 3).count();
+        let n_leaf = out.sampled_histories.iter().filter(|r| r.edges.len() == 4).count();
+        assert_eq!(
+            n_sa + n_leaf,
+            out.sampled_histories.len(),
+            "replicate {rep}: a recorded history is neither mode"
+        );
+        let [acc, prop] = out.acceptance.term_operator;
+        (
+            normalised_rank(d0, &cd),
+            normalised_rank(eps0, &ce),
+            normalised_rank(psi0, &cp),
+            is_ess,
+            crate::analysis::trace_diag::effective_sample_size(&cd),
+            acc as usize,
+            prop as usize,
+            bits.len(),
+            n_sa,
+            n_leaf,
+        )
+    }
+
+    /// ★★ **THE ASSERTION: `d⁰`, `ε⁰` and `ψ⁰` rank uniformly among the integrated kernel's own
+    /// posterior draws** — the three slides and the reversible-jump toggle running together.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_fbd_sa_kernel_is_calibrated_against_its_own_conditional_posterior() {
+        const REPS: usize = 300;
+        let (mut rd, mut re, mut rp) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut is_ess, mut ch_ess) = (Vec::new(), Vec::new());
+        let (mut acc_tot, mut prop_tot, mut min_distinct) = (0usize, 0usize, usize::MAX);
+        let (mut sa_tot, mut leaf_tot, mut both_modes) = (0usize, 0usize, 0usize);
+        for rep in 0..REPS {
+            let (a, b, c, ie, ce, acc, prop, nd, nsa, nleaf) = replicate(rep);
+            sa_tot += nsa;
+            leaf_tot += nleaf;
+            if nsa > 0 && nleaf > 0 { both_modes += 1; }
+            rd.push(a);
+            re.push(b);
+            rp.push(c);
+            is_ess.push(ie);
+            ch_ess.push(ce);
+            acc_tot += acc;
+            prop_tot += prop;
+            min_distinct = min_distinct.min(nd);
+        }
+
+        // ⛔⛔ NON-VACUITY FIRST.  ★ The acceptance rate is bounded ABOVE as well as below because of
+        //    what W5-46 measured: with `bd_slide_sigma` left at serde's 0.0 every slide is an exact
+        //    NO-OP that reports 100 % ACCEPTANCE and exits 0 while the chain never leaves its seed.
+        let acc_rate = acc_tot as f64 / prop_tot as f64;
+        assert!(
+            (0.05..0.95).contains(&acc_rate),
+            "term-op acceptance {acc_rate:.4} ({acc_tot}/{prop_tot}) — 100 % means a zero slide width \
+             (every move a no-op); 0 % means nothing moves"
+        );
+        assert!(min_distinct > 100, "some chain visited only {min_distinct} distinct d values");
+
+        // ⛔⛔ THE RJ HALF'S OWN NON-VACUITY, and it is the assertion that separates this cell from a
+        //    crBD one: the three slides would rank perfectly uniformly on a chain whose TOGGLE never
+        //    fired, so the mode occupancy is bounded away from both 0 and 1 and nearly every
+        //    replicate is required to VISIT BOTH modes.
+        let sa_frac = sa_tot as f64 / (sa_tot + leaf_tot) as f64;
+        println!(
+            "FBD-SA SBC toggle: P(SA) = {sa_frac:.4} pooled; {both_modes}/{REPS} replicates visited \
+             both modes"
+        );
+        assert!(
+            (0.05..0.95).contains(&sa_frac),
+            "pooled P(SA) = {sa_frac:.4} — the reversible-jump toggle is not exploring both modes, so \
+             the three slides are being ranked on a fixed-dimension chain"
+        );
+        assert!(
+            both_modes > REPS * 9 / 10,
+            "only {both_modes} of {REPS} replicates visited BOTH modes — the toggle is too sticky for \
+             this to be a test of the integrated kernel"
+        );
+
+        // ⚠ THE EXCHANGEABILITY OBLIGATION (W5-46): the thinned draws must be close enough to
+        //    independent for the rank null to hold.  The reference inherits THIN = 4 with no check.
+        ch_ess.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let n_thinned = (ITERS - BURN) / THIN;
+        let (ch_p05, ch_med) = (ch_ess[(0.05 * ch_ess.len() as f64) as usize], ch_ess[ch_ess.len() / 2]);
+        println!(
+            "FBD-SA SBC chain ESS of the thinned d series: p05={ch_p05:.0} median={ch_med:.0} \
+             /{n_thinned}; acceptance {acc_rate:.3}"
+        );
+        assert!(
+            ch_med > 0.25 * n_thinned as f64,
+            "the median thinned-chain ESS is {ch_med:.0} of {n_thinned} draws — too correlated for \
+             the rank null; raise ITERS/THIN (see the alignSubtree SBC finding)"
+        );
+
+        // The reference's IS-health gates: a collapsed importance ESS means the truth came from the
+        // PROPOSAL, not the conditional posterior, and the rank test would be measuring the proposal.
+        is_ess.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let (is_p05, is_med) = (is_ess[(0.05 * is_ess.len() as f64) as usize], is_ess[is_ess.len() / 2]);
+        println!("FBD-SA SBC IS ess: min={:.0} p05={is_p05:.0} median={is_med:.0} /{K_PROPOSALS}", is_ess[0]);
+        assert!(is_med > 0.1 * K_PROPOSALS as f64, "IS median ESS {is_med:.0} — the truth draw is unsound");
+        assert!(is_p05 > 0.02 * K_PROPOSALS as f64, "IS p05 ESS {is_p05:.0} — the truth draw is unsound");
+
+        for (label, ranks) in [("d", &rd), ("eps", &re), ("psi", &rp)] {
+            let bins = histogram_ranks(ranks, BINS);
+            let chi2 = chi_squared_uniformity(&bins);
+            println!("FBD-SA SBC: chi2({label})={chi2:.2} crit={CHI2_CRIT} bins={bins:?} over {REPS} replicates");
+            assert!(
+                chi2 < CHI2_CRIT,
+                "{label} ranks are NOT uniform: chi2 = {chi2:.2} > {CHI2_CRIT} — the integrated \
+                 FBD-SA kernel does not equilibrate to its own conditional posterior"
+            );
+        }
     }
 }

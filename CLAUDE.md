@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 66 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 41 owed, and 5 of those portable
+TypeScript never committed to.  **W5 is 67 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 40 owed, and 4 of those portable
 today.**  ⚠ Read `portableToday` (71) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -488,6 +488,58 @@ crate; the arrow now points the other way.
   regenerate-and-diff gate) · all three clippy seam-gates 0 · typecheck 0.  ⛔ No engine source touched —
   no wasm rebuild, no backstop.
 
+
+### ★★★ W5-47 — `_stat_fbd_sa_sbc`: the integrated FBD-SA kernel, and a REFERENCE tilt that survived every obvious remedy (2026-12-08)
+**W5 is 67 of 114.**  The three `(d, ε, ψ)` slides running ALONGSIDE the reversible-jump
+leaf↔sampled-ancestor toggle, ranked against the clean conditional posterior.
+`rust/src/engine/timetree/densities.rs::fbd_sa_sbc_tests`.
+- **★ THE ROW'S NAMED SOFT DEPENDENCY WAS W5-46's DELIVERABLE**, so this is the test of whether the
+  extraction paid: `snis_resample` / `normalised_rank` / `histogram_ranks` /
+  `chi_squared_uniformity` are reused UNCHANGED.
+- **★ THE TRUTH DRAW IS THE CLEAN CONDITIONAL FORM.**  In FBD the sampling times `(t_f, t_g)` are
+  **DATA**, so at fixed times there is NO θ-dependent times-normaliser — the subtlety that forced
+  W5-46's crBD truth to be drawn from the full joint.  ⇒ SNIS over
+  `p(θ, structure | t_f, t_g)` with the proposal `θ ~ prior, mode ~ Bern(½), t_p ~ U(t_f,t_g)`, so
+  the weight is simply `density − log q(structure)`.
+- **⛔⛔ THE FINDING — A MODE-DEPENDENT LIKELIHOOD CONSTANT THE TRUTH DRAW OMITTED.**  An empty
+  history kills `engine_log_sub` and the per-branch indel loop, but NOT the per-NODE term
+  `−(deg−1)·tkf92_root_length_log_prob(0, …)` — and the two modes have **DIFFERENT NODE SETS**:
+  `Σ(deg−1)` is **2** in SA mode against **3** in leaf mode.  It is constant in `(d, ε, ψ)` and in
+  the node times, so it cancels in every slide's accept ratio — but **NOT between the MODES**, so a
+  truth drawn from `fbd_log_density_sa` ALONE scores a different mode balance than the chain.
+- **✔ MEASURED, and the diagnosis is the reusable part: it survived BOTH obvious remedies.**  Rank
+  bin 0 read **92 of 300** against an expected 75 for `d`, across TWO independent seed bases,
+  pooling to **χ²(d) = 15.68** over 600 replicates (p ≈ 0.001) — and it was **UNMOVED by 6× the
+  burn-in** (120 000/60 000, chain ESS 982 of 1200) and **UNMOVED by decoupling the chain's
+  structure start from the truth's**.  ⇒ *a mis-specified reference and a slow chain produce the
+  same histogram*, so neither experiment could have found it; what found it was asking what differs
+  BETWEEN THE MODES.  ✔ With the constant added the signature is GONE: `d = [66, 85, 82, 67]`
+  χ² 3.92, `ε` 6.53, `ψ` 3.07.  ★ Same verdict, reached the same way, as W5-27's first-order
+  quadrature — **suspect the oracle before the kernel**.
+- **⛔⛔ NON-VACUITY FOR THE RJ HALF, which is what separates this from a crBD cell:** the three
+  slides would rank perfectly uniformly on a chain whose TOGGLE never fired.  ✔ pooled
+  **P(SA) = 0.3394** and **300/300 replicates VISIT BOTH MODES**, both asserted.  Plus W5-46's
+  zero-sigma guard — acceptance bounded ABOVE as well as below, and a distinct-value floor.
+- **✔ PROVEN TO BITE, AND LOCALISED:** deleting the serial-rate slide's Jacobian `ln(ψ′) − ln(ψ)`
+  (arm 33) gives **χ²(ψ) = 193.55** with a steep monotone slope `[6, 48, 76, 170]` while `d` (3.49)
+  and `ε` (3.60) stay CLEAN.  ★ The per-parameter rank histogram names WHICH move broke; a pooled
+  scalar cannot.
+- **⚠ TWO CONSTRUCTION DIFFERENCES, both declared, both in the safe direction.**  (1) **No separate
+  `t_p` resample** — the toggle's own `sa→leaf` arm draws exactly `t_p ~ U(t_f, t_g)`, so `t_p`
+  refreshes on a flip rather than every fourth iteration.  ⛔ The obvious alternative is WRONG:
+  `w_node_height` would, in SA mode, slide the sampled ancestor's own **sampling-date** age (debt
+  row H-8).  (2) **The chain's structure start is drawn FRESH**, and `run_mcmc_native` already
+  re-seeds `(d, ε, ψ)` from their hyperpriors — so the chain is independent of `θ⁰`, removing the
+  exchangeability coupling behind the alignSubtree spike.
+- ⚠ `ITERS`/`BURN` 120 000/60 000 against the reference's 8000/2000 is NOT needed for correctness
+  (the tilt is unmoved by burn-in); it is kept from the diagnosis because it buys a chain ESS of
+  982 of 1200 draws against 583 of 1000.  The per-chain ESS is GATED, as in W5-46.
+- **GATES:** cargo FAST **835/0** unchanged (the cell is `#[ignore]`d) · cargo STAT **56 passed / 0
+  failed** (+1, 125 s) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1
+  **370/370 suites, 3271/3271 tests** · all three clippy seam-gates 0 · typecheck 0 ·
+  `stat-successor-register` 12/12 after `ported 66→67`, `fixtureTranscribed 13→14`,
+  `thresholdInherited 8→9`, `portableAndOwed 5→4` · the tier census 4/4.  ⛔ **TEST-ONLY** — one
+  additive `#[cfg(test)]` module; the perturbed `state.rs` was restored **byte-exact**.
 
 ### ★★★ W5-46 — `_stat_bd_sbc`: generative SBC of the crBD slides, and the thinning that had to be MEASURED (2026-12-08)
 **W5 is 66 of 114.**  `rust/src/engine/timetree/densities.rs::bd_sbc_tests`, on a NEW shared SBC
