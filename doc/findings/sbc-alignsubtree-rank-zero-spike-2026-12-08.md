@@ -1,5 +1,40 @@
 # A rank-0 spike in `alignSubtree` SBC — ✔ **RESOLVED: NOT a kernel defect** (2026-12-08)
 
+> ## ⛔⛔ SETTLED, 2026-12-09 — THE CAUSE IS TIE HANDLING.  THE EXPLANATION BELOW IS REFUTED.
+>
+> **The rank-0 spike was `stat_harness::normalised_rank`'s strict-`<` convention, not the kernel and
+> not exchangeability.**  On this fixture 76 % of simulated histories are GAPLESS, so the alignment
+> posterior is an atom and **89 % of thinned samples equal the truth exactly**; the histogram is then
+> decided by the tie rule alone.  Three conventions, same 400 chains, 7 bins:
+>
+> ```text
+>   midrank            (the TS reference)   [0,0,19,1] of 20        χ²  52.40   one bin
+>   strict #{x < t}    (the first port)     [59,22,27,25,19,23,15]  χ²  47.04   spike at rank 0
+>   fair coin per tie  (the obvious fix)    [14,9,90,168,95,13,11]  χ² 403.53   central hump
+>   U₀ jitter          (CORRECT)            [57,55,63,56,48,59,62]  χ²   2.64   flat
+> ```
+>
+> **The start-coupling explanation is refuted by direct measurement.**  The chain's autocorrelation
+> time for this scalar is **τ = 2.74 iterations** (ESS 21 871 of 60 000).  The reference burns in 500
+> (**182 τ**) and thins by 50 (**18 τ**), so the chain has forgotten `H⁰` many times over.  A target
+> mismatch — the W5-47 failure mode — is excluded too: `|cur_ll − recomputed| = 0.000e0` and the
+> prior spread over 60 000 iterations is `0.000e0`.
+>
+> **And the cell still does not ship, for a different and better reason: it has NO POWER.**
+> Tempering the alignSubtree accept to `π^1.30` — a gross defect that demonstrably applies
+> (acceptance 363936 → 363452) — leaves the histogram at **χ² 2.11**; scaling the rewind Hastings by
+> 0.90 moves not a single bin.  Both are invisible because 89 % of ranks are set by the tie-break,
+> which is uniform by construction however the sampler behaves.  A powered alignSubtree SBC belongs
+> on the larger fixture of `_ultrastat_sbc_long.test.ts`, a separate register row.
+>
+> What IS gated: `engine::align::moves::align_subtree_sbc_tests` pins τ and the target identity, and
+> `stat_harness::normalised_rank_with_ties` plus its guard pins that a fair coin is wrong and that
+> `BINS` must divide `n+1` (the reference's `K = 4` over 21 ranks is 5/5/5/6 — non-uniform by
+> construction, independently of the sampler).
+>
+> ⚠ Everything below this banner is kept as the investigation trail.  Its measurements stand; its
+> **conclusion does not**.
+>
 > ## ⛔ CORRECTION, 2026-12-09 — THE REFERENCE WAS NEVER RUN, AND IT IS RED
 >
 > This finding was written up as though the TypeScript suite PASSED and only the Rust port spiked.

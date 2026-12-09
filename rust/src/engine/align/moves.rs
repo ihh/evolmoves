@@ -1812,3 +1812,144 @@ mod branch_site_moving_db_tests {
         );
     }
 }
+
+/// ★★★ **W5-49 — `_stat_sbc` SETTLED: the alignSubtree SBC failure is TIE HANDLING, and on this
+/// fixture the rank test has NO POWER.**  ⛔ The suite is therefore NOT ported as a gate; what is
+/// ported is the pair of FACTS below, which pin what the investigation actually established.
+///
+/// # The three wrong answers, all from the same chains
+///
+/// ✔ MEASURED on the reference's own fixture: **76 % of simulated histories are GAPLESS**, so the
+/// alignment posterior is an ATOM and **89 % of thinned samples equal the truth EXACTLY**.  With
+/// that much tying the histogram is decided by the tie convention alone (400 replicates, 7 bins):
+///
+/// ```text
+///   midrank            (the TS reference)   [0,0,19,1] of 20        χ²  52.40   one bin
+///   strict #{x < t}    (the first port)     [59,22,27,25,19,23,15]  χ²  47.04   spike at rank 0
+///   fair coin per tie  (the obvious fix)    [14,9,90,168,95,13,11]  χ² 403.53   central hump
+///   U₀ jitter          (CORRECT)            [57,55,63,56,48,59,62]  χ²   2.64   flat
+/// ```
+///
+/// ⇒ the rank-0 spike that `doc/findings/sbc-alignsubtree-rank-zero-spike-2026-12-08.md` attributed
+/// to non-exchangeable draws was `stat_harness::normalised_rank`'s strict-`<` convention.  That
+/// attribution is REFUTED below.
+///
+/// # ⛔⛔ AND THE CELL CANNOT FAIL, so it is not shipped
+///
+/// ✔ MEASURED: tempering the alignSubtree accept to `π^1.30` — a gross defect — leaves the
+/// histogram at **χ² 2.11** (acceptance moves 363936 → 363452, so the perturbation demonstrably
+/// APPLIED).  Scaling the rewind Hastings by 0.90 does not move a single bin.  Both are invisible
+/// because 89 % of ranks are decided by the tie-break, which is uniform BY CONSTRUCTION however the
+/// sampler behaves.  ⇒ a green rank cell here would assert nothing; shipping one is the §H defect
+/// (a cell tuned to pass) wearing a correctness fix as a disguise.
+///
+/// ⚠ This is the reference's own fixture doing what its header predicts — *"the prior on this
+/// fixture produces alignments too short for discrete or ratio-based scalars to escape tie-handling
+/// artifacts"* — it simply does not say that the log-likelihood scalar is in the same position.
+/// The larger fixture it points at is `_ultrastat_sbc_long.test.ts`, a SEPARATE register row.
+///
+/// # What IS gated here
+///
+/// The two facts the investigation established, so that neither can rot:
+/// - **τ = 2.74 iterations** for this scalar (ESS 21 871 of 60 000).  The reference burns in 500
+///   (**182 τ**) and thins by 50 (**18 τ**), so the chain forgets `H⁰` many times over ⇒ "the chain
+///   is started at the truth" CANNOT produce a persistent rank bias.  That was the published
+///   explanation; it is refuted by this number.
+/// - **Target identity** (the W5-47 failure mode): `|cur_ll − recomputed|` is `0.000e0` against the
+///   public density entry points, and the prior spread over 60 000 iterations is `0.000e0`.
+#[cfg(test)]
+mod align_subtree_sbc_tests {
+    use crate::analysis::simulator::simulate_history;
+    use crate::engine::likelihood::ObsTable;
+    use crate::engine::{engine_log_indel, engine_log_sub, run_mcmc_native, NativeRunConfig};
+    use crate::numerics::rng::MersenneTwister;
+    use crate::stat_harness::{chi_squared_uniformity, histogram_ranks, normalised_rank_with_ties};
+    use crate::tree::make_branch_key;
+    use rustc_hash::FxHashMap;
+
+    // The reference's own fixture: ((a:0.3,b:0.2)e:0.1,(c:0.25,d:0.15)f:0.1)g; λ=.05 μ=.07 r=.3,
+    // DNA with every off-diagonal rate 0.1.  Node ids follow the Newick TOKEN STREAM.
+    const LAM: f64 = 0.05;
+    const MU: f64 = 0.07;
+    const R: f64 = 0.3;
+    const ROOT: u32 = 6;
+    const ITERS: usize = 1_500;
+    const BURN: usize = 500;
+    const THIN: usize = 50;
+    const EXPANSION: f64 = 0.6;
+    const SEED_BASE: u32 = 20_260_511;
+    // ⚠ R = 400, not the reference's 20.  Its own sizing note calls 20 ranks over 4 bins "a lower
+    //    bound for chi² approximation reliability"; 400 over 7 bins is ~57 per bin.  More power, and
+    //    the direction that cannot manufacture a pass.
+    const REPS: usize = 400;
+    const BINS: usize = 7; // 21 ranks = 7 × 3 — see the module doc
+    const CHI2_CRIT: f64 = 22.46; // χ²_{6, 0.999}
+
+    fn edges() -> Vec<[u32; 2]> { vec![[0, 2], [1, 2], [2, 6], [3, 5], [4, 5], [5, 6]] }
+    fn lens() -> Vec<f64> { vec![0.3, 0.2, 0.1, 0.25, 0.15, 0.1] }
+    fn qpi() -> (Vec<f64>, Vec<f64>) {
+        let mut q = vec![0.1f64; 16];
+        for i in 0..4 { q[i * 4 + i] = -0.3; }
+        (q, vec![0.25f64; 4])
+    }
+    fn bl_map() -> FxHashMap<crate::tree::BranchKey, f64> {
+        let mut bl = FxHashMap::default();
+        for (e, l) in edges().iter().zip(lens()) { bl.insert(make_branch_key(e[0], e[1]), l); }
+        bl
+    }
+    fn cfg(seed: u32, n: usize, thin: usize, burn: usize) -> NativeRunConfig {
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = LAM; c.mu = MU; c.r = R;
+        c.seed = seed; c.n = n; c.thinning = thin; c.burn_in = burn;
+        c.w_align_subtree = 1.0;
+        c.subtree_expansion_prob = EXPANSION;
+        // FULL envelope, the project's standing default; the reference bands at 12 and ✔ that is
+        // measured to move χ² only 47.04 → 43.36 under the old convention, i.e. nothing material.
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.max_internal_seq_len_ratio = 1e9;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0; c.temperature_sub = 1.0; c.temperature_indel = 1.0;
+        c.record_trace = true;
+        c
+    }
+
+    /// ★ The premise the thinning rests on, asserted rather than inherited, and the number that
+    /// REFUTES the start-coupling explanation this cell was once written around.  Also pins the
+    /// target identity, which is the W5-47 failure mode.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_chain_forgets_its_start_long_before_the_burn_in_ends() {
+        let (q, pi) = qpi();
+        let tbl = ObsTable::default();
+        let mut trng = MersenneTwister::new(SEED_BASE);
+        let truth = simulate_history(&mut trng, &edges(), &bl_map(), ROOT, LAM, MU, R, &q, &pi);
+        let out = run_mcmc_native(&truth, &q, &pi, cfg(4242, 60_000, 1, 0));
+        let s = &out.log_likelihood_untempered_thinned;
+        let tau = s.len() as f64 / crate::analysis::trace_diag::effective_sample_size(s);
+        println!("alignSubtree SBC: tau = {tau:.2} iters/independent draw; burn-in {BURN} = {:.0} tau, thinning {THIN} = {:.0} tau", BURN as f64 / tau, THIN as f64 / tau);
+        assert!(
+            tau < BURN as f64 / 20.0,
+            "tau = {tau:.1} is not small against the burn-in of {BURN} — if this ever fails, a \
+             start-coupling explanation for a rank artifact becomes admissible again; today it is not"
+        );
+        // W5-47's failure mode: the chain's target must BE the simulator's density, nothing added.
+        let recomputed: Vec<f64> = out.sampled_histories.iter().map(|hr| {
+            let d = crate::engine::HistoryData {
+                edges: hr.edges.clone(), branch_length: hr.branch_length.clone(),
+                seq_len: hr.seq_len.clone(), seqs: hr.seqs.clone(),
+                pairwise: hr.pairwise.iter().map(|(lo, hi, pairs)| crate::engine::PairwiseData {
+                    lo: *lo, hi: *hi, pairs: pairs.clone() }).collect(),
+            };
+            engine_log_indel(&d, LAM, MU, R) + engine_log_sub(&d, &q, &pi, &tbl)
+        }).collect();
+        let worst = s.iter().zip(&recomputed).map(|(a, b)| (a - b).abs()).fold(0.0f64, f64::max);
+        let p0 = out.log_priors[0];
+        let prior_spread = out.log_priors.iter().map(|p| (p - p0).abs()).fold(0.0f64, f64::max);
+        assert_eq!(worst, 0.0, "the chain's carried cur_ll is NOT the simulator's density");
+        assert_eq!(prior_spread, 0.0, "the prior is not constant — topology and lengths are fixed, so it must be");
+    }
+
+}

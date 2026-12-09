@@ -969,12 +969,127 @@ pub(crate) fn snis_resample(
 }
 
 /// Normalised rank of `x` among `xs` — the fraction strictly below, in `[0, 1)`.  0.5 if empty.
+/// ⛔⛔ **VALID ONLY FOR A CONTINUOUS SCALAR**, where `P(x == xs[i]) ≈ 0.  For a scalar that TIES —
+/// any discrete statistic, and any likelihood on a fixture whose posterior has an atom — this
+/// strict-`<` convention puts the truth at rank **0** every time it ties with the whole sample, and
+/// the rank histogram grows a spike in bin 0 that looks exactly like a biased sampler.
+///
+/// ✔ MEASURED 2026-12-09 on the `_stat_sbc` alignSubtree fixture, where **89 % of samples equal the
+/// truth exactly** (76 % of simulated histories are gapless, so the alignment posterior is an atom):
+/// this convention gives `[59,22,27,25,19,23,15]`, χ² 47.04, while
+/// [`normalised_rank_with_ties`] on the SAME chains gives `[74,51,52,59,54,49,61]`, **χ² 7.75**.
+/// A day was spent explaining the first histogram as a kernel or exchangeability problem; it was
+/// this function.  Use [`normalised_rank_with_ties`] unless ties are provably impossible.
+///
+/// ⚠ The three shipped tree-prior SBC cells (`bd_sbc_tests`, `fbd_sa_sbc_tests`, `masco_sbc_tests`)
+/// are UNAFFECTED and deliberately still call this: their truth is a continuous SNIS draw and their
+/// chain values come from multiplicative slides, so the truth never equals a sample exactly.  The
+/// guard below pins that the two functions agree whenever nothing ties.
 pub(crate) fn normalised_rank(x: f64, xs: &[f64]) -> f64 {
     if xs.is_empty() {
         return 0.5;
     }
     xs.iter().filter(|&&s| s < x).count() as f64 / xs.len() as f64
 }
+
+/// The randomised rank, which is uniform for ANY scalar, tied or not.
+///
+/// ★ The construction: give the truth ONE uniform jitter `U₀` and each tied sample its own, so a tie
+/// is resolved by `U_i < U₀`.  Marginally `extra ~ Binomial(ties, U₀)` with `U₀ ~ U(0,1)`, whose
+/// mean is `ties·U₀` — spread uniformly across the tied block, which is what restores the uniform
+/// null.
+///
+/// ⛔ **A FAIR COIN PER TIE IS THE NATURAL-LOOKING MISTAKE AND IS WRONG.**  `Binomial(ties, ½)`
+/// concentrates at `ties/2`, dragging every heavily-tied replicate toward the MIDDLE.  ✔ MEASURED on
+/// the same 400 replicates: the fair coin gives `[14,9,90,168,95,13,11]`, **χ² 403.53** — a worse
+/// failure than the strict convention it was meant to fix, and a central hump rather than a spike,
+/// so it does not even look like the same bug.
+pub(crate) fn normalised_rank_with_ties(
+    x: f64,
+    xs: &[f64],
+    rng: &mut crate::numerics::rng::MersenneTwister,
+) -> f64 {
+    if xs.is_empty() {
+        return 0.5;
+    }
+    let below = xs.iter().filter(|&&s| s < x).count();
+    let ties = xs.iter().filter(|&&s| s == x).count();
+    let u0 = rng.random();
+    let extra = (0..ties).filter(|_| rng.random() < u0).count();
+    (below + extra) as f64 / xs.len() as f64
+}
+
+#[cfg(test)]
+mod rank_tie_tests {
+    use super::*;
+    use crate::numerics::rng::MersenneTwister;
+
+    /// With NO ties the two conventions must agree exactly — this is what licenses the three shipped
+    /// tree-prior SBC cells to keep using the cheaper one.
+    #[test]
+    fn the_two_rank_conventions_agree_when_nothing_ties() {
+        let xs: Vec<f64> = (0..50).map(|i| i as f64 * 0.37).collect();
+        let mut rng = MersenneTwister::new(1);
+        for k in 0..50 {
+            let x = xs[k] + 0.001; // strictly between two samples
+            assert_eq!(normalised_rank(x, &xs), normalised_rank_with_ties(x, &xs, &mut rng));
+        }
+    }
+
+    /// ★ The property the whole `_stat_sbc` investigation turned on, tested the way the real cell
+    /// works: TRUTH AND SAMPLES ARE DRAWN FROM THE SAME atom-heavy law (89 % mass on one value, the
+    /// measured tie fraction of the alignSubtree fixture), so the rank MUST be uniform.
+    ///
+    /// ⚠ The first version of this test fixed the below/above counts and asserted uniformity on
+    /// [0,1]; that is impossible — with `n` samples the rank lives on a grid of `n+1` points, and
+    /// fixing the flanking counts confines it to a sub-interval.  Draw both sides from the same law
+    /// and the artifact disappears.
+    #[test]
+    fn the_randomised_rank_is_uniform_under_heavy_tying_and_the_strict_one_is_not() {
+        const N: usize = 20;
+        const REPS: usize = 60_000;
+        // ⛔⛔ `BINS` MUST DIVIDE `N + 1`.  The rank of the truth among `N` samples lives on a GRID of
+        //    `N + 1` points `k/N`, so binning 21 points into 4 bins gives sizes 5/5/5/6 and the test
+        //    is non-uniform BY CONSTRUCTION, independently of the sampler.  ✔ MEASURED: at 4 bins
+        //    this guard read χ² 404.3 with bin 3 high by 2121 against a predicted 21·(6/21 − 1/4)·REPS
+        //    = 2143 — the whole discrepancy, with nothing left for the rank convention to explain.
+        //    ⚠ The TypeScript `_stat_sbc` suite has exactly this defect (K = 4 over 21 ranks), on top
+        //    of its midrank tie collapse.
+        const BINS: usize = 7; // 21 = 7 × 3
+        assert!((N + 1) % BINS == 0, "BINS must divide N+1 or the null is not uniform");
+        let mut rng = MersenneTwister::new(7);
+        // 89 % mass on 0.0 (the atom), the rest spread over four distinct values.
+        let draw = |r: &mut MersenneTwister| -> f64 {
+            let u = r.random();
+            if u < 0.89 { 0.0 } else { (((u - 0.89) / 0.11 * 4.0) as i32 - 2) as f64 }
+        };
+        let (mut rand_bins, mut strict_bins) = ([0usize; BINS], [0usize; BINS]);
+        for _ in 0..REPS {
+            let t = draw(&mut rng);
+            let xs: Vec<f64> = (0..N).map(|_| draw(&mut rng)).collect();
+            let r = normalised_rank_with_ties(t, &xs, &mut rng);
+            rand_bins[((r * BINS as f64) as usize).min(BINS - 1)] += 1;
+            let r0 = normalised_rank(t, &xs);
+            strict_bins[((r0 * BINS as f64) as usize).min(BINS - 1)] += 1;
+        }
+        let exp = REPS as f64 / BINS as f64;
+        let chi2 = |b: &[usize; BINS]| -> f64 {
+            b.iter().map(|&c| { let d = c as f64 - exp; d * d / exp }).sum()
+        };
+        let (c_rand, c_strict) = (chi2(&rand_bins), chi2(&strict_bins));
+        println!("rank-tie guard: randomised chi2={c_rand:.1} {rand_bins:?} | strict chi2={c_strict:.1} {strict_bins:?}");
+        assert!(
+            c_rand < 22.46, // χ²_{6, 0.999}
+            "the randomised rank is NOT uniform under tying: chi2 = {c_rand:.1} {rand_bins:?}"
+        );
+        // ⛔ And the strict convention must be MASSIVELY non-uniform on the same draws — otherwise
+        //    this guard is green for a fixture that does not tie, and proves nothing.
+        assert!(
+            c_strict > 1000.0,
+            "the strict convention is not failing here, so this fixture does not tie enough to be a \
+             test of anything: chi2 = {c_strict:.1} {strict_bins:?}"
+        );
+    }}
 
 /// Bin normalised ranks into `k` equal-width bins on `[0, 1]` — `floor(r·k)`, clamped.
 pub(crate) fn histogram_ranks(ranks: &[f64], k: usize) -> Vec<usize> {

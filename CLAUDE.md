@@ -633,6 +633,47 @@ harness in `stat_harness.rs` (`draw_tree_prior_truth_snis` · `caterpillar_tree`
   `thresholdInherited 7→8`, `portableAndOwed 6→5` · the tier census 4/4.  ⛔ **TEST-ONLY** — purely
   additive, 0 deletions in engine source; the perturbed `state.rs` was restored **byte-exact**.
 
+### ⛔⛔ W5-49 — `_stat_sbc` SETTLED: the cause is TIE HANDLING, and the cell has NO POWER (2026-12-09)
+Ian: *"Settle this.  Stop papering over it."*  ⛔ **The rank-0 spike was `normalised_rank`'s strict-`<`
+convention.**  NOT the kernel, NOT exchangeability, NOT the simulator — and the published
+start-coupling explanation is **REFUTED by direct measurement**.
+- **✔ THE FIXTURE IS AN ATOM:** 76 % of simulated histories are GAPLESS ⇒ **89 % of thinned samples
+  equal the truth EXACTLY** ⇒ the histogram is decided by the tie rule alone.  Three conventions,
+  the SAME 400 chains, 7 bins:
+  ```text
+    midrank            (the TS reference)   [0,0,19,1] of 20        χ²  52.40   one bin
+    strict #{x < t}    (the first port)     [59,22,27,25,19,23,15]  χ²  47.04   spike at rank 0
+    fair coin per tie  (the obvious fix)    [14,9,90,168,95,13,11]  χ² 403.53   central hump
+    U₀ jitter          (CORRECT)            [57,55,63,56,48,59,62]  χ²   2.64   flat
+  ```
+  ★ The correct randomised rank gives the TRUTH one uniform `U₀` and each tied sample its own, so
+  `extra ~ Binomial(ties, U₀)`.  ⛔ A **FAIR COIN** is `Binomial(ties, ½)`, concentrates at `ties/2`,
+  and is a **WORSE** failure than the bug it fixes — and a central hump, so it does not even look
+  like the same defect.
+- **⛔ `BINS` MUST DIVIDE `n+1`.**  The rank lives on a grid of `n+1` points, so the reference's
+  `K = 4` over 21 ranks is 5/5/5/6 and non-uniform BY CONSTRUCTION.  ✔ Measured in the harness guard:
+  at 4 bins it read χ² 404.3 with the top bin high by 2121 against a predicted 2143 — the WHOLE
+  discrepancy, with nothing left for the rank convention to explain.
+- **✔ START-COUPLING REFUTED:** **τ = 2.74 iterations** (ESS 21 871 of 60 000) against a burn-in of
+  500 (**182 τ**) and a thinning of 50 (**18 τ**).  The chain forgets `H⁰` many times over.
+  ✔ Target mismatch (the W5-47 failure mode) excluded too: `|cur_ll − recomputed| = 0.000e0`, prior
+  spread `0.000e0`.
+- **⛔⛔ AND THE CELL IS NOT SHIPPED, because it CANNOT FAIL.**  Tempering the accept to `π^1.30` — a
+  gross defect that demonstrably APPLIES (acceptance 363936 → 363452) — leaves χ² at **2.11**;
+  scaling the rewind Hastings by 0.90 moves not one bin.  89 % of ranks are set by a tie-break that
+  is uniform however the sampler behaves.  ⇒ a green rank cell here asserts NOTHING — the §H defect
+  wearing a correctness fix as a disguise.  A powered alignSubtree SBC belongs on
+  `_ultrastat_sbc_long.test.ts`'s larger fixture, a SEPARATE row.
+- **★ WHAT SHIPS:** `stat_harness::normalised_rank_with_ties` + a guard proving the fair coin wrong
+  and the bin rule necessary (randomised χ² 2.6 vs strict χ² 270 946 on the same draws), and
+  `engine::align::moves::align_subtree_sbc_tests`, which gates τ and the target identity so neither
+  refuted claim can return.  ⚠ The three shipped tree-prior SBC cells are UNAFFECTED and keep the
+  cheap convention: their truth is a continuous SNIS draw and never ties with a sample.
+- ★ **The process lesson, and it is the expensive one:** τ and the tie fraction are each a
+  seconds-long measurement, and either would have ended this on day one.  I measured the simulator
+  (4 M draws) and the occupancy (2 M iterations) instead — both correct, both answering a question
+  that was not the problem.  **Measure the INSTRUMENT before the subject.**
+
 ### ⛔ CORRECTION (2026-12-09) — the `_stat_sbc` REFERENCE WAS NEVER RUN, AND IT IS RED
 Ian: *"You are SUPPOSED TO BE PORTING THE TYPESCRIPT TEST SUITE TO RUST.  The code bases are SUPPOSED
 TO BE IDENTICAL … It is not acceptable to spend this long trying … to accurately diagnose a Rust test
