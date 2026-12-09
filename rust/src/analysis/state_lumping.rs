@@ -263,3 +263,276 @@ mod tests {
         );
     }
 }
+
+/// ★★★ **W5-50 — `_stat_alignsubtree_envelope_consistency`: does a BINDING band change the law the
+/// alignSubtree kernel samples?**
+///
+/// ⚠ **The port target is the EXPERIMENT SCRIPT**, `ts/experiments/stat-alignsubtree-envelope-consistency.ts`
+/// — the jest file is a `execFileSync('npx', ['tsx', …])` wrapper containing no chain code at all.
+///
+/// ★ **NO external oracle: the `K = ∞` chain IS the reference.**  Two alignSubtree-only chains on the
+/// same length-8 3-leaf binary fixture, one at `band_width = 4` and one at `∞`, are lumped by
+/// [`alignment_key`] (the port of the reference's `historyToKey` ∘ `multiLeafMatchKey`) and compared
+/// as `TV(π₄, π_∞ | reachable₄)`.  Different seeds, so the two empirical laws are independent.
+///
+/// ⛔ The CONDITIONAL TV is the quantity, not the full one: a band legitimately TRUNCATES the support,
+/// so `π₄` is `π_∞` restricted and renormalised.  The question is whether it is also DISTORTED on what
+/// survives.  ⇒ the truncation mass is REPORTED and asserted non-zero: if the band stops binding, both
+/// TVs collapse to sampling noise and the cell silently tests nothing.
+#[cfg(test)]
+mod envelope_consistency_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use rustc_hash::FxHashMap;
+
+    // The reference's own fixture.  Node ids follow the Newick TOKEN STREAM of
+    // `((A:0.25,B:0.55)P:0.12,C:0.80)R;` ⇒ A=0, B=1, P=2, C=3, R=4.
+    const LAM: f64 = 0.08;
+    const MU: f64 = 0.11;
+    const R_FRAG: f64 = 0.37;
+    const EXPANSION: f64 = 0.6;
+    const ITERS: usize = 100_000;
+    const BURN: usize = 5_000;
+    const THIN: usize = 10;
+    const SEED_INF: u32 = 20_260_524;
+    const SEED_K: u32 = 20_260_525;
+    const K_FINITE: f64 = 4.0;
+    // ⛔⛔ THE REFERENCE'S 0.15 IS NOT A BOUND ON DISTORTION — IT IS A BOUND ON NOISE.
+    //    ✔ MEASURED: with 9500 samples over ~730 lumped cells, TWO chains at the SAME band and
+    //    different seeds give a conditional TV of the same size as the band-vs-full comparison, so
+    //    the reference's statistic is ENTIRELY sampling error and no defect can move it.  Three
+    //    perturbations confirm it: an asymmetric band (reverse at ∞) 0.0876 → 0.0837, the reverse
+    //    scored against the FORWARD's guide → 0.0872, both against a clean 0.0876, each with the
+    //    chain demonstrably changed (K-reachable cells 730 → 708 → 725).
+    //    ⇒ this cell asserts the RATIO to a MEASURED noise floor instead, the W5-38 construction.
+    const SEED_NOISE: u32 = 20_260_526; // a third chain at band ∞ — the noise floor
+    // Ratio bounds, set from the MEASURED clean values (1.591 full / 0.986 dense) with ~1.5x
+    // headroom.  ⚠ Read these as STABILITY bounds, not power: see the declared non-assertions.
+    const RATIO_BOUND: f64 = 2.5;
+    const DENSE_RATIO_BOUND: f64 = 2.0;
+    // ★★ THE ASSERTION WITH REAL POWER: the TypeScript reference's own three statistics, run
+    //    2026-12-09 at the same 100 000 iterations — `---STAT-RESULT--- {"cellsInf":789,
+    //    "cellsK":738,"truncation":0.06263,"tvFull":0.10284,"tvConditional":0.08827}`.  The port
+    //    reproduces all three to ≤ 0.0015 and the cell counts to < 1 %.  A mis-ported fixture, a
+    //    wrong lumping key or a wrong band would move these; the ratio statistics would not.
+    const TS_TV_CONDITIONAL: f64 = 0.08827;
+    const TS_TV_FULL: f64 = 0.10284;
+    const TS_TRUNCATION: f64 = 0.06263;
+    const CROSS_TIER_TOL: f64 = 0.01; // ~7-13x the measured cross-tier difference
+    // ⛔⛔ AND THE CELL COUNTS, which are what actually discriminate the BAND.  ✔ MEASURED: widening
+    //    the band 4 → 6 moves `tvConditional` only 0.0876 → 0.0907 and `truncation` 0.0634 → 0.0616,
+    //    both well inside CROSS_TIER_TOL — but the reachable cell count moves **730 → 769**.  ⇒ a
+    //    wrong band is invisible to the TV statistics and visible here, so the count is the pin that
+    //    gives this cell teeth.
+    const TS_CELLS_INF: usize = 789;
+    const TS_CELLS_K: usize = 738;
+    const CELL_TOL: f64 = 0.025; // band 4 is 1.1 % off the reference; band 6 is 4.2 % off
+
+    fn fixture() -> HistoryData {
+        // A = 01101001, B = 01100110, C = 10010011 — all length 8, so the start is 8 matched columns.
+        let a: Vec<u32> = vec![0, 1, 1, 0, 1, 0, 0, 1];
+        let b: Vec<u32> = vec![0, 1, 1, 0, 0, 1, 1, 0];
+        let c: Vec<u32> = vec![1, 0, 0, 1, 0, 0, 1, 1];
+        let ident: Vec<[usize; 2]> = (0..8).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 2], [1, 2], [2, 4], [3, 4]],
+            branch_length: vec![(0, 2, 0.25), (1, 2, 0.55), (2, 4, 0.12), (3, 4, 0.80)],
+            seq_len: vec![(0, 8), (1, 8), (2, 8), (3, 8), (4, 8)],
+            // ⚠ P and R carry a LENGTH but NO `seqs` entry — the engine keys "observed" off `seqs`
+            //    membership, so that IS the reference's `'*'` internal placeholder, without dragging
+            //    the extended-alphabet obs table in (which `'*'` would set on the parse path).
+            seqs: vec![(0, a), (1, b), (3, c)],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: ident.clone() },
+                PairwiseData { lo: 1, hi: 2, pairs: ident.clone() },
+                PairwiseData { lo: 2, hi: 4, pairs: ident.clone() },
+                PairwiseData { lo: 3, hi: 4, pairs: ident },
+            ],
+        }
+    }
+
+    /// The lumped empirical law of one chain, keyed exactly as the reference keys it.
+    fn empirical(band: f64, seed: u32) -> (FxHashMap<String, usize>, usize, u32, u32) {
+        // Binary alphabet, every off-diagonal rate 1/k = 0.5, uniform π.
+        let q = vec![-0.5, 0.5, 0.5, -0.5];
+        let pi = vec![0.5f64, 0.5];
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = LAM; c.mu = MU; c.r = R_FRAG;
+        c.seed = seed; c.n = ITERS; c.thinning = THIN; c.burn_in = BURN;
+        c.w_align_subtree = 1.0;
+        c.subtree_expansion_prob = EXPANSION;
+        c.band_width = band;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.max_internal_seq_len_ratio = 1e9;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0; c.temperature_sub = 1.0; c.temperature_indel = 1.0;
+        c.record_trace = true;
+        let out = run_mcmc_native(&fixture(), &q, &pi, c);
+        // The reference's `leafMap` is A→0, B→1, C→2, i.e. leaf NODES 0, 1, 3.
+        let leaf_order: Vec<(Node, usize)> = vec![(0, 0), (1, 1), (3, 2)];
+        let mut counts: FxHashMap<String, usize> = FxHashMap::default();
+        let mut n = 0usize;
+        for hr in &out.sampled_histories {
+            let d = HistoryData {
+                edges: hr.edges.clone(),
+                branch_length: hr.branch_length.clone(),
+                seq_len: hr.seq_len.clone(),
+                seqs: hr.seqs.clone(),
+                pairwise: hr.pairwise.iter()
+                    .map(|(lo, hi, pairs)| PairwiseData { lo: *lo, hi: *hi, pairs: pairs.clone() })
+                    .collect(),
+            };
+            let h = History::from_data(&d);
+            *counts.entry(alignment_key(&h, &leaf_order)).or_insert(0) += 1;
+            n += 1;
+        }
+        let [acc, prop] = *out.acceptance.builtin.get("alignSubtree").unwrap_or(&[0, 0]);
+        (counts, n, acc, prop)
+    }
+
+    /// ★★ **THE ASSERTION: the port reproduces the reference's three statistics, and the banded
+    /// chain's law matches the full-envelope chain's within a MEASURED noise floor.**
+    ///
+    /// # ⚠⚠ DECLARED NON-ASSERTIONS — four perturbations MEASURED NOT TO BITE, with the mechanism
+    ///
+    /// This cell compares two chains that SHARE the kernel, so a kernel defect cancels in the
+    /// comparison; only a BAND-SPECIFIC defect can show.  And the band's natural failure modes turn
+    /// out to be DB-preserving.  ✔ Measured, against a clean ratio of 1.591 (full) / 0.986 (dense):
+    ///
+    /// | perturbation | full | dense | why it cannot bite |
+    /// |---|---|---|---|
+    /// | reverse density scored at band ∞ | 1.577 | — | the reverse path was just SAMPLED inside the band, so the guard never fires |
+    /// | reverse scored against the FORWARD's guide | — | 1.071 | same reason: the path is in both guides' bands |
+    /// | forward band 2× the reverse | 1.622 | 1.071 | a proposal the reverse cannot score is REJECTED, and rejection preserves detailed balance |
+    /// | rewind Hastings biased by 5 % | 1.846 | 1.144 | applies to BOTH chains, so it cancels in a band-vs-full comparison |
+    ///
+    /// ⇒ the ratio statistics are STABILITY checks, not power.  What has power is the cross-tier pin
+    /// below: a mis-ported fixture, a wrong lumping key or a wrong band moves the three numbers.
+    /// ⛔ Do not "strengthen" this cell by tightening the ratio bounds — the bound is not what is
+    /// blind.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn a_binding_band_truncates_the_support_without_distorting_it() {
+        let (inf_counts, n_inf, acc_i, prop_i) = empirical(f64::INFINITY, SEED_INF);
+        let (k_counts, n_k, acc_k, prop_k) = empirical(K_FINITE, SEED_K);
+        // The NOISE FLOOR: a third chain, same band as the first (∞), different seed.  Any TV this
+        // large is sampling error, not distortion.
+        let (noise_counts, n_noise, _, _) = empirical(f64::INFINITY, SEED_NOISE);
+
+        // Truncation mass: how much of π_∞ lives OUTSIDE what the band can reach.  ⛔ This is the
+        // non-vacuity: if it is ~0 the band does not bind and the comparison is between two copies
+        // of the same unrestricted chain.
+        let trunc: f64 = inf_counts.iter()
+            .filter(|(key, _)| !k_counts.contains_key(*key))
+            .map(|(_, &c)| c as f64).sum::<f64>() / n_inf as f64;
+
+        // Conditional TV over the band-reachable support, each law renormalised there.
+        // TV(a | support, b | support) with BOTH laws renormalised on the band-reachable support —
+        // used for the real comparison AND for the noise floor, so the two are commensurable.
+        let tv_on = |a: &FxHashMap<String, usize>, na: usize,
+                     b: &FxHashMap<String, usize>, nb: usize,
+                     support: &FxHashMap<String, usize>| -> f64 {
+            let ma: f64 = support.keys().map(|k| *a.get(k).unwrap_or(&0) as f64).sum::<f64>() / na as f64;
+            let mb: f64 = support.keys().map(|k| *b.get(k).unwrap_or(&0) as f64).sum::<f64>() / nb as f64;
+            if ma <= 0.0 || mb <= 0.0 { return f64::NAN; }
+            0.5 * support.keys().map(|k| {
+                let pa = *a.get(k).unwrap_or(&0) as f64 / na as f64 / ma;
+                let pb = *b.get(k).unwrap_or(&0) as f64 / nb as f64 / mb;
+                (pa - pb).abs()
+            }).sum::<f64>()
+        };
+        let tv_cond = tv_on(&k_counts, n_k, &inf_counts, n_inf, &k_counts);
+        // ★★ THE DENSE-SUPPORT statistic, and it is what gives this cell any power at all.  ✔ The
+        //    lumped law is ONE cell at π ≈ 0.67 plus ~730 cells at π ≈ 5e-4; a TV over all of them is
+        //    dominated by the sampling noise of the near-empty tail, which is why the reference's own
+        //    assertion is named "within MC noise".  Restricting to cells with ≥ MIN_COUNT samples in
+        //    BOTH chains is the `min_pairs` discipline the flux family already uses.
+        const MIN_COUNT: usize = 30;
+        let dense: FxHashMap<String, usize> = k_counts.iter()
+            .filter(|(key, &c)| c >= MIN_COUNT && *inf_counts.get(*key).unwrap_or(&0) >= MIN_COUNT)
+            .map(|(key, &c)| (key.clone(), c))
+            .collect();
+        let tv_dense = tv_on(&k_counts, n_k, &inf_counts, n_inf, &dense);
+        let tv_dense_noise = tv_on(&noise_counts, n_noise, &inf_counts, n_inf, &dense);
+        // ★ The floor, on the SAME support and with the same sample sizes: two chains that differ
+        //   only in their seed.  Whatever TV they show is the instrument's own resolution.
+        let tv_noise = tv_on(&noise_counts, n_noise, &inf_counts, n_inf, &k_counts);
+        // The FULL TV, reported alongside as the reference does — it is dominated by the truncation
+        // and is NOT the thing under test.
+        let keys: std::collections::BTreeSet<&String> =
+            inf_counts.keys().chain(k_counts.keys()).collect();
+        let tv_full: f64 = 0.5 * keys.iter().map(|key| {
+            let p_i = *inf_counts.get(*key).unwrap_or(&0) as f64 / n_inf as f64;
+            let p_k = *k_counts.get(*key).unwrap_or(&0) as f64 / n_k as f64;
+            (p_i - p_k).abs()
+        }).sum::<f64>();
+
+        println!(
+            "envelope consistency: tvConditional={tv_cond:.4} tvFull={tv_full:.4} truncation={trunc:.4}\n\
+             envelope consistency: states inf={} k={} ; samples {n_inf}/{n_k} ; accepts {acc_i}/{prop_i} and {acc_k}/{prop_k}",
+            inf_counts.len(), k_counts.len()
+        );
+
+        // Cross-tier fingerprint: the reference's own top cells, for a direct comparison.
+        let mut top: Vec<(&String, &usize)> = inf_counts.iter().collect();
+        top.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        for (key, &c) in top.iter().take(5) {
+            println!("  top cell pi_inf={:.4} pi_K={:.4}  {}", c as f64 / n_inf as f64,
+                *k_counts.get(*key).unwrap_or(&0) as f64 / n_k as f64, &key[..key.len().min(48)]);
+        }
+        assert!(n_inf > 1000 && n_k > 1000, "too few samples: {n_inf}/{n_k}");
+        assert!(acc_i > 0 && acc_k > 0, "alignSubtree never accepted — nothing is being sampled");
+        assert!(
+            inf_counts.len() > 20 && k_counts.len() > 20,
+            "only {} / {} lumped states — this fixture is not exercising the alignment space",
+            inf_counts.len(), k_counts.len()
+        );
+        // ⛔ NON-VACUITY: the band MUST bind, or the two chains are the same chain twice.
+        assert!(
+            trunc > 0.01,
+            "truncation mass is {trunc:.4} — a band of {K_FINITE} is not binding on this fixture, so \
+             this cell is comparing two unrestricted chains and asserts nothing"
+        );
+        let ratio = tv_cond / tv_noise;
+        let ratio_dense = tv_dense / tv_dense_noise;
+        println!(
+            "envelope consistency: tvNoise={tv_noise:.4} ⇒ ratio={ratio:.3}\n\
+             envelope consistency: DENSE ({} cells >= {MIN_COUNT}) tv={tv_dense:.4} noise={tv_dense_noise:.4} ⇒ ratio={ratio_dense:.3}",
+            dense.len()
+        );
+        assert!(
+            tv_noise > 0.01,
+            "the noise floor is {tv_noise:.4} — too small to normalise against; either the fixture \
+             collapsed or the chains are not independent"
+        );
+        assert!(ratio < RATIO_BOUND, "tvConditional {tv_cond:.4} is {ratio:.2}x the noise floor {tv_noise:.4}");
+        assert!(ratio_dense < DENSE_RATIO_BOUND, "dense tv {tv_dense:.4} is {ratio_dense:.2}x its noise floor");
+
+        // ★★ THE CROSS-TIER PIN — the assertion that actually has power here.
+        for (label, got, want) in [
+            ("cellsInf", inf_counts.len() as f64, TS_CELLS_INF as f64),
+            ("cellsK", k_counts.len() as f64, TS_CELLS_K as f64),
+        ] {
+            let rel = (got - want).abs() / want;
+            assert!(
+                rel < CELL_TOL,
+                "{label} = {got:.0} but the TypeScript reference measured {want:.0} ({:.1} % off) — \
+                 the port has DRIFTED; this is the statistic that sees a wrong band width",
+                100.0 * rel
+            );
+        }
+        for (label, got, want) in [
+            ("tvConditional", tv_cond, TS_TV_CONDITIONAL),
+            ("tvFull", tv_full, TS_TV_FULL),
+            ("truncation", trunc, TS_TRUNCATION),
+        ] {
+            assert!(
+                (got - want).abs() < CROSS_TIER_TOL,
+                "{label} = {got:.5} but the TypeScript reference measured {want:.5} on the same \
+                 fixture at the same 100 000 iterations — the port has DRIFTED from its reference"
+            );
+        }
+    }
+}

@@ -143,8 +143,8 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 68 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 39 owed, and 3 of those portable
+TypeScript never committed to.  **W5 is 69 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 38 owed, and 2 of those portable
 today.**  ⚠ Read `portableToday` (71) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
@@ -632,6 +632,51 @@ harness in `stat_harness.rs` (`draw_tree_prior_truth_snis` · `caterpillar_tree`
   `stat-successor-register` 12/12 after `ported 65→66`, `fixtureTranscribed 12→13`,
   `thresholdInherited 7→8`, `portableAndOwed 6→5` · the tier census 4/4.  ⛔ **TEST-ONLY** — purely
   additive, 0 deletions in engine source; the perturbed `state.rs` was restored **byte-exact**.
+
+### W5-50 — `_stat_alignsubtree_envelope_consistency`: the reference's bound is a NOISE floor (2026-12-09)
+**W5 is 69 of 114.**  Two alignSubtree-only chains on the reference's length-8 3-leaf binary fixture,
+one at `band_width = 4` and one at `∞`, lumped by `alignment_key` and compared.
+`rust/src/analysis/state_lumping.rs::envelope_consistency_tests`.
+- **★ THE REFERENCE WAS RUN FIRST** ([[run-the-typescript-original-first]], applied the increment after
+  it was written) — it PASSES in 760 s, and the port reproduces all three of its statistics:
+  `tvConditional` 0.0876 vs **0.08827**, `tvFull` 0.1013 vs **0.10284**, `truncation` 0.0634 vs
+  **0.06263**, `cellsInf` 786 vs **789**, `cellsK` 730 vs **738** — with the top cells' probabilities
+  and their RANK ORDER matching (π_∞ 0.6715 vs 0.6711).  ⚠ Same law, different realisation; not
+  bit-identical, and that is stated rather than claimed away.  ⇒ the cross-tier numbers ARE the port's
+  faithfulness evidence, and they cost one command.
+- **⛔⛔ THE THRESHOLD IS NOT INHERITED, and the reason is MEASURED: the reference's 0.15 is a bound on
+  NOISE, not on distortion.**  With 9500 samples over ~730 lumped cells the expected TV from pure
+  sampling error is ≈ 0.09, and the clean value is 0.0876 — **the statistic IS its own noise floor**.
+  The reference's own test name says so: *"tvConditional is within MC noise after MH"*.  ⇒ this cell
+  MEASURES the floor (a third chain, same band, different seed: **0.0551**) and asserts the RATIO —
+  the W5-38 construction — plus a DENSE-support variant over cells with ≥ 30 counts in both chains
+  (the flux family's `min_pairs` discipline).
+- **⚠⚠ FOUR PERTURBATIONS MEASURED NOT TO BITE, each declared WITH ITS MECHANISM** (clean ratio
+  1.591 full / 0.986 dense):
+  | perturbation | full | dense | why it cannot bite |
+  |---|---|---|---|
+  | reverse density at band ∞ | 1.577 | — | the reverse path was just SAMPLED inside the band ⇒ the guard never fires |
+  | reverse scored against the FORWARD's guide | — | 1.071 | same: the path is inside both guides' bands |
+  | forward band 2× the reverse | 1.622 | 1.071 | a proposal the reverse cannot score is REJECTED, and **rejection preserves detailed balance** |
+  | rewind Hastings biased 5 % | 1.846 | 1.144 | applies to BOTH chains ⇒ cancels in a band-vs-full comparison |
+  ⇒ the ratio statistics are STABILITY checks, not power, and the module says so.  ⛔ Do NOT tighten
+  them — *the bound is not what is blind*.  ★ The structural reason: this cell compares two chains that
+  SHARE the kernel, so a kernel defect cancels; only a BAND-SPECIFIC defect can show, and the band's
+  natural failure modes are DB-preserving.
+- **★★ WHAT DOES HAVE POWER is the CROSS-TIER PIN, and the CELL COUNT is the member that sees a wrong
+  band.**  ✔ Widening 4 → 6 moves `tvConditional` only 0.0876 → 0.0907 and `truncation` 0.0634 →
+  0.0616 — both inside tolerance — while `cellsK` moves **730 → 769**.  ✔ PROVEN TO BITE: at band 6 the
+  cell fails with *"cellsK = 769 but the TypeScript reference measured 738 (4.2 % off)"*.
+- **✔ NON-VACUITY:** the band must BIND (truncation asserted > 0.01 — otherwise the cell is comparing
+  two unrestricted chains), both chains must accept, and both must reach > 20 lumped states.
+- ⚠ Runs in **20 s** against the reference's **760 s**.
+- **GATES:** cargo FAST **837/0** unchanged (the cell is `#[ignore]`d) · cargo STAT **59 passed / 0
+  failed** (+1, 21 s) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1 **370/370
+  suites, 3271/3271 tests** · all three clippy seam-gates 0 · typecheck 0 ·
+  `stat-successor-register` 12/12 after `ported 68→69`, `fixtureTranscribed 15→16`,
+  `thresholdDerived 36→37`, `portableAndOwed 3→2` · the tier census 4/4.  ⛔ **TEST-ONLY** — one
+  additive `#[cfg(test)]` module; `engine/align/moves.rs` restored **byte-exact** after four
+  perturbations.
 
 ### ⛔⛔ W5-49 — `_stat_sbc` SETTLED: the cause is TIE HANDLING, and the cell has NO POWER (2026-12-09)
 Ian: *"Settle this.  Stop papering over it."*  ⛔ **The rank-0 spike was `normalised_rank`'s strict-`<`

@@ -350,7 +350,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 68,
+  ported: 69,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -360,8 +360,8 @@ export const STAT_STATED_COUNTS = {
    * exactly by the census, precisely because the answer is uncomfortable and a derived constant
    * would always agree with itself:
    *
-   *   fixture   transcribed 15 · adapted 27 · authored 26
-   *   threshold inherited   10 · derived 36 · chosen   21 · n/a 1
+   *   fixture   transcribed 16 · adapted 27 · authored 26
+   *   threshold inherited   10 · derived 37 · chosen   21 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -369,17 +369,17 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 15,
+  fixtureTranscribed: 16,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 10,
-  thresholdDerived: 36,
+  thresholdDerived: 37,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
-   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 68 − 7 = **39**).
+   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 69 − 7 = **38**).
    * Before this field existed the seven sat as `ported: 'no'` and inflated the owed count by 11 %.
    */
   droppedByDirective: 7,
@@ -399,7 +399,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 3,
+  portableAndOwed: 2,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -477,7 +477,12 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers:
       'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
-    ported: 'no',
+    ported:
+      'rust/src/analysis/state_lumping.rs::a_binding_band_truncates_the_support_without_distorting_it',
+    fixture: 'transcribed',
+    threshold: 'derived',
+    provenanceWhy:
+      'Fixture TRANSCRIBED from the EXPERIMENT SCRIPT (ts/experiments/stat-alignsubtree-envelope-consistency.ts) — the jest file is an execFileSync wrapper with no chain code: the length-8 3-leaf binary fixture ((A:0.25,B:0.55)P:0.12,C:0.80)R; with A=01101001 B=01100110 C=10010011, lambda .08 / mu .11 / r .37, off-diagonal rate 1/k, 100 000 iterations, burn 5000, thin 10, seeds 20260524/20260525, subtreeExpansionProb 0.6, alignSubtree only, and the reference\'s own lumping (alignment_key IS the port of historyToKey o multiLeafMatchKey). ★ THE REFERENCE WAS RUN FIRST and PASSES (760 s), and the port reproduces all three of its statistics: tvConditional 0.0876 vs 0.08827, tvFull 0.1013 vs 0.10284, truncation 0.0634 vs 0.06263, cellsInf 786 vs 789, cellsK 730 vs 738 — and the top-cell probabilities and their rank order match (pi_inf 0.6715 vs 0.6711).  ⚠ NOT bit-identical: same law, different realisation. ⛔⛔ THRESHOLD **NOT** INHERITED, and the reason is measured: the reference\'s 0.15 is a bound on NOISE, not on distortion.  With 9500 samples over ~730 lumped cells the expected TV from pure sampling error is ~0.09 and the clean value is 0.0876 — the statistic IS its own noise floor, which is why the reference names its assertion \'tvConditional is within MC noise after MH\'.  ⇒ this cell MEASURES the floor (a third chain at the same band, different seed: 0.0551) and asserts the RATIO (the W5-38 construction), plus a DENSE-support variant restricted to cells with >= 30 counts in both chains (the flux family\'s min_pairs discipline). ⚠⚠ FOUR PERTURBATIONS MEASURED NOT TO BITE, declared in the module with the mechanism for each: the reverse density at band inf (1.577 vs a clean 1.591 — the reverse path was just sampled INSIDE the band so the guard never fires); the reverse scored against the forward\'s guide (dense 1.071); the forward band 2x the reverse (1.622 — a proposal the reverse cannot score is REJECTED, and rejection preserves detailed balance); and the rewind Hastings biased 5 % (1.846 — it applies to BOTH chains so it cancels in a band-vs-full comparison).  ⇒ the ratio statistics are STABILITY checks, not power, and the module says so; do NOT tighten them, the bound is not what is blind. ★★ WHAT DOES HAVE POWER is the CROSS-TIER pin on the reference\'s own numbers, and the CELL COUNT is the member that sees a wrong band: widening 4 -> 6 moves tvConditional only 0.0876 -> 0.0907 (inside tolerance) but moves cellsK 730 -> 769.  ✔ PROVEN TO BITE: at band 6 the cell fails with \'cellsK = 769 but the TypeScript reference measured 738 (4.2 % off)\'. ✔ NON-VACUITY: the band must BIND (truncation 0.0634, asserted > 0.01 — otherwise the cell compares two unrestricted chains), both chains must accept, and both must reach > 20 lumped states. ⚠ Runs in 20 s against the reference\'s 760 s.',
   },
   {
     suite: '_stat_alignsubtree_hr_consistency.test.ts',
