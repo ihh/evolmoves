@@ -6141,3 +6141,187 @@ mod masco_sbc_tests {
         }
     }
 }
+
+/// ★★ **W5-51 — `_stat_yule_sbc`: generative SBC of the Yule conjugate λ-Gibbs.**  The direct sibling
+/// of W5-46's crBD cell, and the row the register sized as "one port serves both".
+///
+/// ★ **FREED BY A STALE-BLOCKER RE-MEASUREMENT, not by new work.**  Its blocker read *"port
+/// tree-prior-sbc.ts — SHARED with `_stat_bd_sbc`, so one port serves both"*; that port IS W5-46, and
+/// the harness (`draw_tree_prior_truth_snis` · `caterpillar_tree` · `snis_resample` ·
+/// `normalised_rank` · `histogram_ranks` · `chi_squared_uniformity`) is reused UNCHANGED.
+///
+/// ⛔ **The envelope is SINGLE-component here, and that is not a simplification — it is EXACT.**
+/// crBD needs the 2-component `{d, d/(1−ε)}` mixture because its peak time-scale runs between the two;
+/// under a pure-birth process the interval conditional IS `Exp(λk + rootRate)`, so one component gives
+/// the exact proposal and the importance weights are near-constant (✔ MEASURED: min IS ESS
+/// **33089 of 40000** in the reference, 83 %).
+///
+/// ⚠ **NO exchangeability obligation here, and the reason is structural rather than lucky.**  With the
+/// tree FIXED, λ's conditional is the exact conjugate `Gamma(N−1, treeLen + rate)`, so every Gibbs
+/// draw is INDEPENDENT — τ = 1 by construction, not by measurement.  That is why this cell gates no
+/// chain ESS while W5-46/-47/-48 all do: there is no autocorrelation to thin against.
+#[cfg(test)]
+mod yule_sbc_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use crate::numerics::rng::MersenneTwister;
+    use crate::stat_harness::{
+        chi_squared_uniformity, histogram_ranks, interval_tree_len, normalised_rank,
+        draw_tree_prior_truth_snis,
+    };
+
+    // The reference's own constants.
+    const N: usize = 5;
+    const RATE_LAMBDA: f64 = 1.0;
+    const RATE_ROOT: f64 = 1.0;
+    const REPS: usize = 300;
+    const K_PROPOSALS: usize = 40_000;
+    const M_DRAWS: usize = 1_200; // λ-Gibbs draws per posterior
+    const BINS: usize = 4;
+    const CHI2_CRIT: f64 = 16.27; // χ²_{3, 0.999}
+    // ✔ The TypeScript reference, run 2026-12-09:
+    //   `Yule-SBC λ: R=300 counts=[80,86,65,69] χ²=3.76 (min IS ess=33089/40000)`.
+    const TS_IS_ESS_MIN: f64 = 33_089.0;
+
+    /// An EMPTY history on the drawn tree: no pairwise, no sequences.  ⚠ W5-47's mode-dependent
+    /// likelihood constant cannot bite here — there is ONE topology for the whole chain (every
+    /// structural weight is 0), so any such constant is the same in every state and cancels.
+    fn empty_history(edges: &[[u32; 2]]) -> HistoryData {
+        let mut nodes: Vec<u32> = edges.iter().flat_map(|e| e.iter().copied()).collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        HistoryData {
+            edges: edges.to_vec(),
+            branch_length: edges.iter().map(|&[a, b]| (a, b, 0.1)).collect(),
+            seq_len: nodes.iter().map(|&n| (n, 0usize)).collect(),
+            seqs: Vec::new(),
+            pairwise: Vec::<PairwiseData>::new(),
+        }
+    }
+
+    fn wire(node_times: &[(u32, f64)], edges: &[[u32; 2]], root: u32, lambda: f64) -> String {
+        let nt = node_times.iter().map(|(n, t)| format!("[{n},{t}]")).collect::<Vec<_>>().join(",");
+        let cr = edges.iter().map(|&[a, b]| format!("[{a},{b},1.0]")).collect::<Vec<_>>().join(",");
+        format!(
+            r#"{{"root":{root},"tree_prior_kind":"yule","ucln":false,
+               "node_times":[{nt}],"clock_rates":[{cr}],
+               "ne":1.0,"sample_ne":false,"ne_hyper_rate":1.0,
+               "clock_log_mean":0.0,"clock_log_sd":0.5,
+               "w_node_height":0.0,"w_times_scaling":0.0,"w_root_height":0.0,
+               "w_up_down":0.0,"w_ne_gibbs":0.0,
+               "time_log_scale_bound":0.3,"ud_log_scale_bound":0.3,
+               "sample_yule_lambda":true,"yule_lambda":{lambda},
+               "yule_lambda_prior_rate":{RATE_LAMBDA},
+               "yule_root_age_prior_rate":{RATE_ROOT},
+               "w_yule_lambda_gibbs":1.0}}"#
+        )
+    }
+
+    /// `(rank, is_ess, n_draws, distinct, accepted, proposed)`.
+    fn replicate(rep: usize) -> (f64, f64, usize, usize, u32, u32) {
+        let mut rng = MersenneTwister::new(70_001 + rep as u32);
+        let (lambda0, edges, node_times, root, is_ess) = draw_tree_prior_truth_snis(
+            N,
+            &mut rng,
+            K_PROPOSALS,
+            RATE_ROOT,
+            |r| {
+                let mut u = r.random();
+                while u <= 0.0 { u = r.random(); }
+                -u.ln() / RATE_LAMBDA // λ ~ Exp(RATE_LAMBDA)
+            },
+            // ⛔ SINGLE component — the EXACT Yule interval conditional; see the module doc.
+            |&lam: &f64| vec![lam],
+            |&lam: &f64, w: &[f64], n: usize| {
+                let tree_len = interval_tree_len(w, n);
+                let root_age: f64 = w[2..=n].iter().sum();
+                yule_log_density(n, tree_len, lam) + root_age_log_prior(root_age, RATE_ROOT)
+            },
+        );
+
+        let hist = empty_history(&edges);
+        let q = vec![-0.5, 0.5, 0.5, -0.5];
+        let pi = vec![0.5f64; 2];
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.05; c.mu = 0.06; c.r = 0.4;
+        c.seed = 75_500 + rep as u32;
+        c.n = M_DRAWS; c.thinning = 1; c.burn_in = 0;
+        c.scale_bound = 0.1;
+        c.max_internal_seq_len_ratio = 1e9;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0; c.temperature_sub = 1.0; c.temperature_indel = 1.0;
+        c.record_trace = true;
+        c.mode2_json = wire(&node_times, &edges, root, lambda0);
+        let out = run_mcmc_native(&hist, &q, &pi, c);
+        let chain: Vec<f64> = out.sampled_tree_prior_params.iter().map(|v| v[0]).collect();
+        assert!(!chain.is_empty(), "replicate {rep}: the chain recorded no λ");
+        let mut bits: Vec<u64> = chain.iter().map(|x| x.to_bits()).collect();
+        bits.sort_unstable();
+        bits.dedup();
+        let [acc, prop] = out.acceptance.term_operator;
+        (normalised_rank(lambda0, &chain), is_ess, chain.len(), bits.len(), acc, prop)
+    }
+
+    /// ★★ **THE ASSERTION: `λ⁰` ranks uniformly among the conjugate Gibbs's own posterior draws.**
+    ///
+    /// ✔ CLEAN: χ² **2.61**, bins `[82, 82, 68, 68]` against the reference's 3.76 `[80,86,65,69]`.
+    /// ✔ PROVEN TO BITE: dropping `lambdaPriorRate` from the Erlang rate (arm 25) gives χ² **135.60**
+    /// with a steep monotone slope `[158, 71, 44, 27]` — the signature of a λ drawn systematically too
+    /// large, which is exactly what removing the prior's contribution to the rate does.
+    /// ⚠ Runs in **4.9 s** against the reference's **135 s**.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_yule_lambda_gibbs_recovers_the_prior_posterior() {
+        let (mut ranks, mut is_ess) = (Vec::new(), Vec::new());
+        let (mut acc_tot, mut prop_tot, mut min_distinct, mut min_n) =
+            (0u32, 0u32, usize::MAX, usize::MAX);
+        for rep in 0..REPS {
+            let (r, ie, n, d, acc, prop) = replicate(rep);
+            ranks.push(r);
+            is_ess.push(ie);
+            acc_tot += acc;
+            prop_tot += prop;
+            min_distinct = min_distinct.min(d);
+            min_n = min_n.min(n);
+        }
+
+        // ⛔ NON-VACUITY.  ★ A Gibbs move is ALWAYS accepted, so unlike the Metropolis siblings the
+        //    tell for a dead move is not a 100 % rate — it is a FROZEN λ.  Hence the distinct-value
+        //    floor is the load-bearing assertion here, not the acceptance rate.
+        assert_eq!(acc_tot, prop_tot, "the λ-Gibbs must accept every draw (kind: 'gibbs')");
+        assert!(prop_tot > 0, "the λ-Gibbs never fired");
+        assert!(
+            min_distinct > M_DRAWS / 2,
+            "some chain produced only {min_distinct} distinct λ of {min_n} draws — a conjugate Gibbs \
+             on a fixed tree must give a fresh independent draw every time"
+        );
+
+        // IS health, against the reference's own measured minimum.
+        is_ess.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let (lo, med) = (is_ess[0], is_ess[is_ess.len() / 2]);
+        println!("Yule SBC: IS ess min={lo:.0} median={med:.0} /{K_PROPOSALS} (TS min {TS_IS_ESS_MIN:.0})");
+        // ★★ A BIT-LEVEL CROSS-TIER PIN, and it is free: ✔ MEASURED, the minimum importance-sampling
+        //    ESS is **33089 on BOTH tiers** — same rng stream, same proposals, same weights.  That is
+        //    the strongest cheap evidence a truth draw was transcribed faithfully, and it fires if the
+        //    harness, the envelope or the density ever drifts.  (The same fingerprint appeared in
+        //    W5-46's crBD cell: `min=10 p05=928 median=4202 /50000` identical across tiers.)
+        assert!(
+            (lo - TS_IS_ESS_MIN).abs() < 1.0,
+            "min IS ESS {lo:.1} but the TypeScript reference measured {TS_IS_ESS_MIN:.0} on the same \
+             seeds — the truth draw has DRIFTED from its reference"
+        );
+
+        let bins = histogram_ranks(&ranks, BINS);
+        let chi2 = chi_squared_uniformity(&bins);
+        println!("Yule SBC: chi2={chi2:.2} crit={CHI2_CRIT} bins={bins:?} over {REPS} replicates (TS: 3.76 [80,86,65,69])");
+        assert!(
+            chi2 < CHI2_CRIT,
+            "λ ranks are NOT uniform: chi2 = {chi2:.2} > {CHI2_CRIT}, bins {bins:?} — the conjugate \
+             λ-Gibbs does not recover the Yule-prior posterior"
+        );
+    }
+}

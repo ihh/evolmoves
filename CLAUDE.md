@@ -143,9 +143,9 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 69 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 38 owed, and 2 of those portable
-today.**  ⚠ Read `portableToday` (71) as *"is this row blocked?"*, NEVER as the work queue: it
+TypeScript never committed to.  **W5 is 70 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 37 owed, and 3 of those portable
+today.**  ⚠ Read `portableToday` (73) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
 
@@ -632,6 +632,51 @@ harness in `stat_harness.rs` (`draw_tree_prior_truth_snis` · `caterpillar_tree`
   `stat-successor-register` 12/12 after `ported 65→66`, `fixtureTranscribed 12→13`,
   `thresholdInherited 7→8`, `portableAndOwed 6→5` · the tier census 4/4.  ⛔ **TEST-ONLY** — purely
   additive, 0 deletions in engine source; the perturbed `state.rs` was restored **byte-exact**.
+
+### W5-51 — `_stat_yule_sbc`, and a STALE-BLOCKER AUDIT that moved portable-today 2 → 4 (2026-12-09)
+**W5 is 70 of 114.**  The Yule conjugate λ-Gibbs under SBC — the direct sibling of W5-46's crBD cell.
+`rust/src/engine/timetree/densities.rs::yule_sbc_tests`.
+- **★★ THE AUDIT IS THE LARGER HALF, and it is the THIRD recurrence of a class this file already
+  documents.**  ✔ MEASURED over the 36 blocked rows: **24 cite W5-2** (shipped in Phase B increment 10
+  and USED by W5-50), and several more cite the SBC harness or the simulator as having "NO Rust twin".
+  All TEN named-missing functions exist (`topology_key`/`alignment_key`/`state_key` at
+  `analysis/state_lumping.rs:55/118/151`; `draw_tree_prior_truth_snis`/`snis_resample`/
+  `normalised_rank`/`histogram_ranks`/`chi_squared_uniformity`/`caterpillar_tree` in
+  `stat_harness.rs`; `simulate_history` at `analysis/simulator.rs:294`).  ⇒ **`portableAndOwed` 2 → 4.**
+  ⛔ Corrected ROW BY ROW, NOT by regex — the 2026-12-04 bulk repair of this same field overshot on
+  four rows, and two of the four here turned out to have a real SECOND blocker behind the dead clause.
+- **★ THE RANKED LIST OF WHAT IS ACTUALLY MISSING** (rows unblocked): **operator-level propose seams**
+  — drive one move's proposal without its accept (arms 19-24, tipDateSlide, arm 57, an
+  `align_subtree` split, `AlignSubtreeBreakdown`) — **5**, and it is ONE design, not five;
+  **`parseColumnToken` + `tokensToMultiLeafPartialOrder`** (the fixture-TOKEN→key direction; W5-2
+  ported HISTORY→key only) — **5**, and **S**; the TKF-DP cap-2 family — 3; the BMTR gaps
+  (inherited-pendant arm, deferred-pendant, dated BMTR) — 3; forward simulators (`simulateMixDom`,
+  `simulateMixFragCherry`) — 2; `tkfdpTopology` — 2; then singletons.
+- **★★ THE CROSS-TIER FINGERPRINT IS EXACT, AND IT IS FREE.**  The reference was RUN FIRST and passes
+  (135 s): `Yule-SBC λ: R=300 counts=[80,86,65,69] χ²=3.76 (min IS ess=33089/40000)`.  The port's
+  minimum importance-sampling ESS is **33089 — identical** — same rng stream, same proposals, same
+  weights, and it is now ASSERTED to within 1.0.  ⇒ second occurrence of this signal (W5-46's crBD gave
+  `min=10 p05=928 median=4202 /50000` across tiers); **read it on every port.**
+- **⛔ The envelope is SINGLE-component, and that is EXACT rather than a simplification:** under a
+  pure-birth process the interval conditional IS `Exp(λk + rootRate)`, which is why the IS ESS is 83 %
+  of K where crBD needs the 2-component `{d, d/(1−ε)}` mixture.
+- **⚠ NO exchangeability obligation here, STRUCTURALLY.**  With the tree fixed, λ's conditional is the
+  exact conjugate `Gamma(N−1, treeLen + rate)`, so every Gibbs draw is INDEPENDENT — τ = 1 by
+  construction, not by measurement.  That is why this cell gates no chain ESS while W5-46/-47/-48 all
+  do.
+- **✔ NON-VACUITY, and it differs in KIND from the Metropolis siblings:** a Gibbs move is ALWAYS
+  accepted, so the tell for a dead move is not a 100 % rate but a **FROZEN λ**.  The load-bearing
+  assertion is the per-chain distinct-value floor (> M/2), alongside `accepted == proposed`.
+- **✔ CLEAN:** χ² **2.61**, bins `[82, 82, 68, 68]`.  **✔ PROVEN TO BITE:** dropping `lambdaPriorRate`
+  from the Erlang rate (arm 25) gives χ² **135.60** with a steep monotone slope `[158, 71, 44, 27]` —
+  a λ drawn systematically too large, exactly what removing the prior's contribution to the rate does.
+  ⚠ Runs in **4.9 s** against the reference's **135 s**.
+- **GATES:** cargo FAST **837/0** unchanged (the cell is `#[ignore]`d) · cargo STAT **60 passed / 0
+  failed** (+1, 5 s) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1 **370/370
+  suites, 3271/3271 tests** · all three clippy seam-gates 0 · typecheck 0 ·
+  `stat-successor-register` 12/12 after `ported 69→70`, `fixtureTranscribed 16→17`,
+  `thresholdInherited 10→11`, `portableToday 71→73`, `portableAndOwed 4→3` · the tier census 4/4.
+  ⛔ **TEST-ONLY** — one additive `#[cfg(test)]` module; `state.rs` restored **byte-exact**.
 
 ### W5-50 — `_stat_alignsubtree_envelope_consistency`: the reference's bound is a NOISE floor (2026-12-09)
 **W5 is 69 of 114.**  Two alignSubtree-only chains on the reference's length-8 3-leaf binary fixture,

@@ -350,7 +350,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 69,
+  ported: 70,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -360,8 +360,8 @@ export const STAT_STATED_COUNTS = {
    * exactly by the census, precisely because the answer is uncomfortable and a derived constant
    * would always agree with itself:
    *
-   *   fixture   transcribed 16 · adapted 27 · authored 26
-   *   threshold inherited   10 · derived 37 · chosen   21 · n/a 1
+   *   fixture   transcribed 17 · adapted 27 · authored 26
+   *   threshold inherited   11 · derived 37 · chosen   21 · n/a 1
    *
    * ⚠ Read these as a BURN-DOWN, not a scoreboard.  `authored` is legitimate where the reference's
    * fixture cannot exercise the Rust path (several are, and say so); `chosen` is legitimate where
@@ -369,17 +369,17 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 16,
+  fixtureTranscribed: 17,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
-  thresholdInherited: 10,
+  thresholdInherited: 11,
   thresholdDerived: 37,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
    * …the ones that will never have one, by the standing dynfield directive.
    *
-   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 69 − 7 = **38**).
+   * ⛔ Read `suites − ported − droppedByDirective` as the OWED figure (114 − 70 − 7 = **37**).
    * Before this field existed the seven sat as `ported: 'no'` and inflated the owed count by 11 %.
    */
   droppedByDirective: 7,
@@ -389,7 +389,7 @@ export const STAT_STATED_COUNTS = {
   /// their only blocker.  A blocker nobody re-measures is how available work stays invisible: the
   /// "portable today" figure had been understating the ready queue by a third since that increment
   /// landed.  ⇒ re-derive this from the rows after ANY workstream completes, never inherit it.
-  portableToday: 71,
+  portableToday: 73,
   /**
    * …and the figure that actually describes the QUEUE: rows that are portable today AND still
    * owed (not ported, not dropped).
@@ -399,7 +399,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 2,
+  portableAndOwed: 3,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -613,7 +613,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'rank uniformity: 30 replicates × 6 params (ω0, ω2, w0..w3); the normalised rank of each drawn TRUTH among its posterior draws must pool to Uniform[0,1], asserted as χ² over K=4 bins < χ²_{3,0.999} = 16.3. The truth is drawn from the prior (ω0~Gamma(2,2), ω2~Gamma(2,2) truncated to [1,∞), w~Dir(1·1_4)) and the DATA is made by a forward simulator written INLINE in the suite (lines 94-127): per column draw z_c~Cat(w*), then propagate a root codon through `preorder` with `gridQ[SITE_CLASS_OF[z](fg)(bk)].exp(bl)` row-sampling.',
     successor: 'in-crate #[ignore]d heavy lane; the chain side is already expressible (branch-site resident + term-op codes 71-74 at nonzero weight, every core move weight 0 — the `native-cli-zero-move-weight` precedent), `sample_dirichlet` is rust/src/kernels/block_gibbs.rs:85.',
     size: 'L',
-    blockers: 'TWO new pieces, neither covered by W5-1. (1) An SBC RANK HARNESS: `histogramRanks` (ts/experiments/sbc.ts:797) and `chiSquaredUniformity` (:813) have NO Rust twin (grep for `chi_squared_uniformity`/`histogram_ranks` in rust/src returns nothing). (2) A FIXED-ALIGNMENT SUBSTITUTION-ONLY forward column simulator with per-site class dispatch over branch-masked generators. ⛔ `rust/src/analysis/simulator.rs`\'s `simulate_history` (:294) / `simulate_history_capped` (:383) — i.e. W5-1\'s subject — is the TKF92 JOINT simulator (samples a root LENGTH from the equilibrium length distribution, then indel paths per branch), so it cannot produce the gapless L=24-column per-class codon fixture this SBC needs. W5-1 does NOT unblock this row.',
+    blockers:
+      'ONE piece, NARROWED 2026-12-09 from two.  ⚠ A STALE-BLOCKER CORRECTION, 2026-12-09: this row previously named W5-2 (and in some cases asserted that a grep for the lumping returns NOTHING).  ✔ MEASURED: topology_key / alignment_key / state_key are at rust/src/analysis/state_lumping.rs:55/118/151 and were USED by W5-50; the SBC harness (draw_tree_prior_truth_snis, snis_resample, normalised_rank, histogram_ranks, chi_squared_uniformity, caterpillar_tree) is in rust/src/stat_harness.rs; simulate_history is at analysis/simulator.rs:294.  ⇒ that clause is dead.  ⇒ the SBC RANK HARNESS half of this blocker is DEAD (histogram_ranks / chi_squared_uniformity exist at stat_harness.rs:1095/1105).  WHAT REMAINS IS REAL: a FIXED-ALIGNMENT SUBSTITUTION-ONLY forward column simulator with per-site class dispatch over branch-masked generators.  ⛔ W5-1 does NOT supply it: simulate_history is the TKF92 JOINT simulator (root length from the equilibrium length law, then indel paths per branch), so it cannot produce the gapless L=24-column per-class codon fixture this SBC needs.',
     ported: 'no',
   },
   {
@@ -960,7 +961,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'Its own reverse flux under TWO projections of the SAME chain output — (topology, alignment) and (topology, alignment, geometric branch-length bin; edges [0.0625, 0.125, 0.25, 0.5, 1.0, 2.0], branches keyed by induced bipartition so the key is topology-relative) — broken out per move type. ⚠ REPORTED, NOT ASSERTED: both projections are `console.log`ged; the file\'s only `expect` is `samples.length > 100` (line 327).',
     successor: 'A NEW `#[ignore]`d cargo heavy lane on W5-2\'s lumping, plus a bipartition-keyed branch-length-bin key (small: Rust already has `bipartitions_leaf_id`, state.rs:14). The port is the moment to DECIDE the threshold this file has never had — otherwise the successor is a 100k-iteration Rust test that cannot fail.',
     size: 'M',
-    blockers: 'W5-2. (The engine side needs nothing new: every move, weight, prior and cap in the config has a Rust field.)',
+    blockers:
+      'nothing — PORTABLE TODAY.  ⚠ A STALE-BLOCKER CORRECTION, 2026-12-09: this row previously named W5-2 (and in some cases asserted that a grep for the lumping returns NOTHING).  ✔ MEASURED: topology_key / alignment_key / state_key are at rust/src/analysis/state_lumping.rs:55/118/151 and were USED by W5-50; the SBC harness (draw_tree_prior_truth_snis, snis_resample, normalised_rank, histogram_ranks, chi_squared_uniformity, caterpillar_tree) is in rust/src/stat_harness.rs; simulate_history is at analysis/simulator.rs:294.  ⇒ that clause is dead.  The row\'s own parenthetical already said the rest: \'the engine side needs nothing new: every move, weight, prior and cap in the config has a Rust field\', and the successor\'s one extra need (a bipartition-keyed branch-length-bin key) is satisfied by `bipartitions_leaf_id` (engine/state.rs:14). ⚠ The port must DECIDE the threshold this file has never had.',
     ported: 'no',
   },
   {
@@ -1929,8 +1931,14 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'The truth (λ⁰, tree⁰) is drawn from the term\'s OWN exact joint T ∝ exp(yuleTerm.logProb) by self-normalised importance resampling — drawTreePriorTruthSNIS in ts/__tests__/__test_helpers__/tree-prior-sbc.ts (184 lines: caterpillarTree, intervalTreeLen, intervalAgesAsc, normalisedRank, the Exp(λk+rootRate) envelope mixture) — then λ⁰ is ranked among 1200 Gibbs draws and the 300 ranks are χ²-tested on 4 bins against 16.27, with an importance-sampling ESS health gate (> 5% of K)',
     successor: 'An #[ignore]d heavy cargo lane. The SAMPLER side is wholly Rust already (the four densities + the Erlang arm above). What must be ported is the SNIS truth-draw harness (ts/__tests__/__test_helpers__/tree-prior-sbc.ts) plus ts/experiments/sbc.ts:797 histogramRanks and :813 chiSquaredUniformity',
     size: 'M',
-    blockers: 'port tree-prior-sbc.ts — and it is SHARED with _stat_bd_sbc (the crBD sibling, which needs the 2-component {d, λ=d/(1−ε)} envelope mixture), so one port serves both and should be sequenced as one increment. ⛔ Explicitly does NOT need W5-1, and substituting a forward simulator here would be a CORRECTNESS REGRESSION, not a convenience: the helper\'s own docstring records that the crown-conditioned density\'s times-normaliser Z_times(λ) ∝ 1/λ, so the joint\'s λ-marginal is NOT the Exp hyperprior and a \'λ⁰ ~ hyperprior, tree⁰ ~ forward process\' recipe targets the wrong joint',
-    ported: 'no',
+    blockers:
+      'nothing — PORTABLE TODAY.  ⚠ A STALE-BLOCKER CORRECTION, 2026-12-09: this row previously named W5-2 (and in some cases asserted that a grep for the lumping returns NOTHING).  ✔ MEASURED: topology_key / alignment_key / state_key are at rust/src/analysis/state_lumping.rs:55/118/151 and were USED by W5-50; the SBC harness (draw_tree_prior_truth_snis, snis_resample, normalised_rank, histogram_ranks, chi_squared_uniformity, caterpillar_tree) is in rust/src/stat_harness.rs; simulate_history is at analysis/simulator.rs:294.  ⇒ that clause is dead.  Specifically: the blocker was \'port tree-prior-sbc.ts, SHARED with _stat_bd_sbc, so one port serves both\' — that port IS W5-46, which shipped the SNIS truth draw, the caterpillar builder, the 2-component envelope and the rank/chi2 utilities, and used them to port _stat_bd_sbc.  This row is its direct sibling and should reuse them unchanged.  ⛔ Its standing correctness note is UNAFFECTED and still binds: do NOT substitute a forward simulator for the SNIS draw — the crown-conditioned density\'s times-normaliser is theta-dependent, so a \'lambda0 ~ hyperprior, tree0 ~ forward process\' recipe targets the wrong joint.',
+    ported:
+      'rust/src/engine/timetree/densities.rs::the_yule_lambda_gibbs_recovers_the_prior_posterior',
+    fixture: 'transcribed',
+    threshold: 'inherited',
+    provenanceWhy:
+      'Fixture TRANSCRIBED: the reference\'s own constants (N=5, lambda ~ Exp(1), rootAgePriorRate 1, R=300 replicates, K=40 000 importance proposals, M=1200 lambda-Gibbs draws, 4 bins) and its SNIS truth draw, reusing W5-46\'s harness UNCHANGED.  Threshold INHERITED (chi2_{3,0.999} = 16.27, the reference\'s own, on its own fixture and statistic). ★ THE ROW WAS FREED BY A STALE-BLOCKER RE-MEASUREMENT, not by new work: its blocker read \'port tree-prior-sbc.ts — SHARED with _stat_bd_sbc, so one port serves both\', and that port IS W5-46. ★ THE REFERENCE WAS RUN FIRST and PASSES (135 s): \'Yule-SBC lambda: R=300 counts=[80,86,65,69] chi2=3.76 (min IS ess=33089/40000)\'. ★★ AND THE CROSS-TIER FINGERPRINT IS EXACT: the minimum importance-sampling ESS is 33089 on BOTH tiers — same rng stream, same proposals, same weights — which is ASSERTED (to within 1.0), so a drift in the harness, the envelope or the density fires it.  The same fingerprint appeared in W5-46\'s crBD cell (min=10 p05=928 median=4202 /50000 identical across tiers). ⛔ The envelope is SINGLE-component, and that is EXACT rather than a simplification: under a pure-birth process the interval conditional IS Exp(lambda*k + rootRate), which is why the IS ESS is 83 % of K where crBD needs a 2-component mixture. ⚠ NO exchangeability obligation here, structurally: with the tree fixed, lambda\'s conditional is the exact conjugate Gamma(N-1, treeLen + rate), so every Gibbs draw is INDEPENDENT — tau = 1 by construction.  That is why this cell gates no chain ESS while W5-46/-47/-48 all do. ✔ NON-VACUITY: a Gibbs move is ALWAYS accepted, so unlike the Metropolis siblings the tell for a dead move is not a 100 % rate but a FROZEN lambda — the per-chain distinct-value floor (> M/2) is the load-bearing assertion, alongside accepted == proposed. ✔ CLEAN: chi2 2.61, bins [82,82,68,68].  ✔ PROVEN TO BITE: dropping lambdaPriorRate from the Erlang rate (arm 25) gives chi2 135.60 with a steep monotone slope [158,71,44,27] — a lambda drawn systematically too large, exactly what removing the prior\'s contribution to the rate does. ⚠ Runs in 4.9 s against the reference\'s 135 s.',
   },
   {
     suite: '_ultrastat_chain_vs_oracle_3leaf.test.ts',
@@ -1940,7 +1948,8 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'A COMMITTED frozen JSON oracle: experiments/oracle/fixtures/cases/marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json — 101 per-alignment log_p entries with log_z_exact = −9.619516084976244, bucketed into 24 partial-order cells by tokensToMultiLeafPartialOrder + multiLeafMatchKey (experiments/oracle/boss-dp.ts:374/:395). Three assertions: the top-two-cell probability ratio within 5%, the accepted-flux ratio N(A→B)/N(B→A) within 5%, and TV < 0.10 (loose, because the moderate cells are under-visited at 200k)',
     successor: 'An #[ignore]d heavy cargo lane. The oracle NUMBERS are frozen data and move with the fixture unchanged — nothing to port there. What is TS and must be ported is the CELL SPACE on both sides: multiLeafMatchKey + tokensToMultiLeafPartialOrder (boss-dp.ts) for the reference buckets, and historyToPartialOrderKey (the BuildMSA-driven key assembly) for the sampled side. Rust build_msa already exists at engine/history.rs:328. This is exactly W5-2',
     size: 'M',
-    blockers: 'needs W5-2 (the state lumping). ⚠ Plus a real porting hazard the header documents: the suite uses a DIRECT chain precisely because runMCMC\'s extra selectMove draw shifts the rng trajectory, and at this seed runMCMC gets stuck in 5 of 24 cells while the direct chain reaches 8. A Rust port routed through EngineState::step() inherits that same selection draw, so it must either call align_subtree_move directly (the faithful shape) or re-establish mixing at a new seed/length — and if it re-tunes, the 5%/5%/0.10 tolerances need re-deriving, not inheriting',
+    blockers:
+      'the FIXTURE-TOKEN -> key direction of the lumping (parseColumnToken / tokensToMultiLeafPartialOrder, boss-dp.ts), which W5-2 does NOT cover — it ported the HISTORY -> key direction only.  ⚠ A STALE-BLOCKER CORRECTION, 2026-12-09: this row previously named W5-2 (and in some cases asserted that a grep for the lumping returns NOTHING).  ✔ MEASURED: topology_key / alignment_key / state_key are at rust/src/analysis/state_lumping.rs:55/118/151 and were USED by W5-50; the SBC harness (draw_tree_prior_truth_snis, snis_resample, normalised_rank, histogram_ranks, chi_squared_uniformity, caterpillar_tree) is in rust/src/stat_harness.rs; simulate_history is at analysis/simulator.rs:294.  ⇒ that clause is dead.  ⇒ the W5-2 clause is dead; this is the narrowed, real precondition, and it is SHARED with _stat_alignsubtree_always_accept / _stat_alignsubtree_mh_vs_exact / _stat_atomic_alignnodes_gibbs / _ultrastat_db_3leaf_Kinf, so one small port serves five rows.  ⚠ The row\'s porting hazard still binds: the suite uses a DIRECT chain because runMCMC\'s extra selectMove draw shifts the rng trajectory (at this seed runMCMC reaches 5 of 24 cells, the direct chain 8).  A port through EngineState::step() inherits that draw, so it must call align_subtree_move directly or re-derive the 5%/5%/0.10 tolerances rather than inherit them.',
     ported: 'no',
   },
   {
