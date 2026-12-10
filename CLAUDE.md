@@ -651,9 +651,20 @@ underneath it.  `rust/src/analysis/state_lumping.rs::atomic_alignnodes_gibbs_tes
   `…_01v10v1_target.json` hold **the same 101 alignments with BIT-IDENTICAL `log_p`**, the same
   `log_z` AND the same `log_z_exact`, differing only in `name` and `oracle_version`
   (`"(tkf92-target-rebake)"`).  `TV(target, proposal) = 1.8e-15`.  ⇒ the corpus supplies ONE law and
-  the discrimination is unavailable from it.  ⚠ **Whether the two presets genuinely coincide on this
-  fixture, or the re-bake did not change the preset, is an OPEN QUESTION for the owner** — not a guess
-  to make in a test.  The coincidence is PINNED, so a re-bake that separates them fails the cell and
+  the discrimination is unavailable from it.  ⚠ **NARROWED by two further measurements: the presets do NOT
+  coincide — the base file was simply never a ν-singlet enumeration.**  (a) W5-45 established that its
+  `log_z_exact = −9.619516084976244` IS the standard-TKF92 partition function, because the ENGINE
+  (which computes standard TKF92) enumerates to it.  (b) The ν-singlet value is **−10.006333**, a
+  different number, and ✔ it exists ONLY as a hardcoded constant at
+  `_stat_makeTKFLogLikelihood_vs_boss.test.ts:137` — no committed fixture carries a `log_z_proposal`
+  field.  ⇒ **the mislabel is in the SUITE HEADERS and the register prose, not in the data**, and the
+  corpus has never held the ν-singlet enumeration those four suites wanted to compare against.
+  ⬜ **What is left for the owner is narrower:** (i) `…_target.json` is byte-duplicate data under a
+  second name whose `oracle_version` is a hand-written string with NO generator in `regenerate.sh`, so
+  it cannot be regenerated — keep both files or collapse to one and re-point the three cells that read
+  it?  (ii) Should the ν-singlet per-alignment enumeration be BAKED, which is what would make those
+  suites' central question answerable?  (W5-45 declared the ν-singlet out of scope on different
+  grounds: it is the PROPOSAL preset, so asserting it pins a quantity no production path computes.)  The coincidence is PINNED, so a re-bake that separates them fails the cell and
   puts the reading back on the table; both register rows are corrected.
 - **⛔⛔ AND THE SECOND FINDING OVERTURNS THE PREVIOUS INCREMENT'S LESSON: WHICH STATISTIC HAS POWER
   DEPENDS ON THE DEFECT'S SHAPE, not just on the fixture.**  ✔ MEASURED by scaling the branch length

@@ -1571,9 +1571,15 @@ mod atomic_alignnodes_gibbs_tests {
     /// `name` and in `oracle_version` (`"(tkf92-target-rebake)"`). `TV(target, proposal) = 1.8e-15`.
     /// ⇒ the corpus supplies ONE law, the discrimination the header describes is unavailable from it,
     /// and the register's own prose describing the two as different presets is wrong too.
-    /// ⚠ WHY they coincide is NOT settled here — either the two presets really agree on this fixture,
-    /// or the re-bake did not change the preset. That is an owner question, not a guess to make in a
-    /// test. It is PINNED (`oracles_coincide`) so that a corpus re-bake which genuinely separates them
+    /// ⚠ WHY they coincide IS settled, by two further measurements: the two presets do NOT agree —
+    /// the base file was simply never a ν-singlet enumeration. (a) W5-45 showed its
+    /// `log_z_exact = −9.619516084976244` is the STANDARD-TKF92 partition function, because the engine
+    /// (which computes standard TKF92) enumerates to it. (b) The ν-singlet value is **−10.006333**, a
+    /// different number, living only as a hardcoded constant in
+    /// `_stat_makeTKFLogLikelihood_vs_boss.test.ts:137` — no committed fixture carries a
+    /// `log_z_proposal` field at all. ⇒ the mislabel is in the SUITE HEADERS, not in the data, and the
+    /// corpus has never held the ν-singlet per-alignment enumeration those suites wanted to compare
+    /// against. It is PINNED (`oracles_coincide`) so that a corpus re-bake which genuinely separates them
     /// fails this cell and puts the three-way reading back on the table.
     ///
     /// # ⛔⛔ WHICH STATISTIC HAS POWER DEPENDS ON THE DEFECT'S SHAPE — not just on the fixture
