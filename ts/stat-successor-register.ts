@@ -197,6 +197,25 @@ export const ASSERT_NOTHING_TODAY: readonly string[] = [
  * it costs a line someone has to write.
  */
 export const WROTE_THE_MISSING_ASSERTION: Readonly<Record<string, string>> = {
+  '_ultrastat_db_3leaf_Kinf.test.ts':
+    'The reference PRINTS an occupancy table and a flux table and asserts `expect(true).toBe(true)`.  ' +
+    'Its own header names the three readings those tables are for -- DB violated means a kernel bug, ' +
+    'DB holds AND the ratios match means correct, DB holds and the ratios are WRONG means ' +
+    '"mixing is the issue" -- and never evaluates them.  The port DECIDES the four-part decomposition ' +
+    'that settles it, each part with its own warrant: (1) the ENGINE own per-cell marginal, enumerated ' +
+    'over 445916 histories and sharing no code with Machine Boss, must match the committed oracle ' +
+    '(|ln| < 0.01; measured 2.3e-4) -- the TARGET; (2) accepted flux symmetric on every pair clearing a ' +
+    '200-transition floor (|ln(a/b)| < 0.5, the estate OWN flux bound taken with its own statistic; ' +
+    'measured 0.1001) -- DB; (3) TV against the conditional of the (|P|,|R|)=(2,2) slice < 0.004, POOLED ' +
+    'over three seeds (measured 0.0010) -- the chain samples what it can reach; (4) TV against the FULL ' +
+    'oracle must stay more than 5x that, which pins the slice as NOT everything.  ' +
+    'Assertion (4) is written to fail if the defect is FIXED: if the internal-length mode is ever ' +
+    'unstuck this cell goes red and says so by name, because W5-53/-54/-55 then carry bounds calibrated ' +
+    'against a bias that no longer exists.  ' +
+    'Proven to bite on two DIFFERENT claims: the (deg-1)->deg root-length perturbation fails (1) at ' +
+    '0.2894 naming the target; a pi^1.5 accept temper fails (3) at 0.0072 while (2) correctly stays ' +
+    'green, since a tempered chain is still detailed-balanced with respect to the tempered law.  ' +
+    'Resolution floor stated: pi^1.08 passes at 0.0023.',
   '_stat_atomic_alignnodes_gibbs.test.ts':
     'The reference\'s last line is `expect(true).toBe(true)` with the comment "diagnostic only"; ' +
     'everything it computes is `console.log`ged.  The port DECIDES three assertions against the ' +
@@ -367,7 +386,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 73,
+  ported: 74,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -386,11 +405,11 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 20,
+  fixtureTranscribed: 21,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 12,
-  thresholdDerived: 39,
+  thresholdDerived: 40,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
@@ -416,7 +435,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 4,
+  portableAndOwed: 3,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1983,11 +2002,14 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     subject: 'AlignSubtree (ts/mcmc.ts:2292) driven at FULL envelope (K=Infinity) with a hand-rolled MH accept, over a 3-leaf ((A,B)P,C)R fixture; subtree chosen by SampleSubtree (ts/mcmc.ts:41, p=0.6). Rust counterpart: engine/align/moves.rs:1227 align_subtree_move.',
     asserts: 'flux-balance',
     referenceTier: 'mathematics',
-    reference: 'The FROZEN exact enumeration in experiments/oracle/fixtures/cases/marginal_3leaf_..._01v10v1_target.json: every column-token alignment\'s log_p plus log_z, bucketed by lumping key into targetRef (test lines 97-108). The DB table then compares N(i->j accepted) vs N(j->i accepted) against the identity ratio 1.000, with targetRef\'s pi_j/pi_i printed alongside. Also a move-structure (rootNode|leaves) breakdown of accepted/rejected.',
-    successor: '#[ignore]d diagnostic lane in rust/src/engine/tests.rs (precedent: o6a_gpu_log_sub_timing at :1244) driving align_subtree_move directly — it is pub(crate), so this CANNOT live in rust/tests/. Needs W5-2 AND W5-2\'s missing token-side half: parseColumnToken/findTopColon/parseChild/parseTopPair/countLeaves/tokensToMultiLeafPartialOrder + the TreeShape type (experiments/oracle/boss-dp.ts:291-395, ~105 lines), which decode boss\'s nested leaf-tape token encoding so the fixture\'s per_alignment list can be bucketed. The fixture JSON itself needs no port (serde_json reads it).',
+    reference: 'The FROZEN exact enumeration in experiments/oracle/fixtures/cases/marginal_3leaf_..._01v10v1_target.json: every column-token alignment\'s log_p plus log_z, bucketed by lumping key into targetRef (test lines 97-108). The DB table then compares N(i->j accepted) vs N(j->i accepted) against the identity ratio 1.000, with targetRef\'s pi_j/pi_i printed alongside. Also a move-structure (rootNode|leaves) breakdown of accepted/rejected. ⛔⛔ CORRECTION 2026-12-10: this field previously implied three assertions (top-cell ratio within 5%, flux ratio within 5%, TV < 0.10) — those are _ultrastat_chain_vs_oracle_3leaf (W5-54), NOT this suite. THIS suite ASSERTS NOTHING: its last line is expect(true).toBe(true) and it is in ASSERT_NOTHING_TODAY. It PRINTS an occupancy table and a flux table and leaves the reader to draw the conclusion.',
+    successor: '✔ SHIPPED 2026-12-10 as `rust/src/engine/indel.rs::the_chain_is_db_correct_and_samples_the_reachable_slice_exactly`, beside the W5-45 enumerator it reuses (it needs `engine_log_indel` + `engine_log_sub` over enumerated histories, which is that module). It drives `run_mcmc_native` and shares `oracle_fixture_support` with W5-53/-54/-55. ⛔ PLAN CORRECTION: the row routed it to `rust/src/engine/tests.rs` driving `align_subtree_move` DIRECTLY; that composition is not cheaply available (W5-54 measured why: it draws its accept from the FORKED CHILD rng where a hand-rolled chain draws from the PARENT, and its `MoveCtx` is a 60-line selection assembly), so the cell drives the production path and derives its bounds.',
     size: 'M',
-    blockers: 'nothing. ✔ 2026-12-09: W5-52 ported the TOKEN -> key direction into `rust/src/analysis/state_lumping.rs` (`TreeShape` / `count_leaves` / `find_top_colon` / `parse_child` / `parse_top_pair` / `parse_column_token` / `tokens_to_multi_leaf_partial_order` / `multi_leaf_match_key`), with the reference suite\'s 7-shape parser table and this fixture\'s 24 cells frozen cross-tier. The move, the fixture and the chain all exist (`align_subtree_move` engine/align/moves.rs:1233, `sample_subtree` engine/align/triad.rs:412), and — as this row already noted — `align_subtree_move` is `pub(crate)`, so the cell must live INSIDE `rust/src/`, not in `rust/tests/`.',
-    ported: 'no',
+    blockers: 'nothing — PORTED. ✔ 2026-12-09: W5-52 ported the TOKEN -> key direction into `rust/src/analysis/state_lumping.rs` (`TreeShape` / `count_leaves` / `find_top_colon` / `parse_child` / `parse_top_pair` / `parse_column_token` / `tokens_to_multi_leaf_partial_order` / `multi_leaf_match_key`), with the reference suite\'s 7-shape parser table and this fixture\'s 24 cells frozen cross-tier. The move, the fixture and the chain all exist (`align_subtree_move` engine/align/moves.rs:1233, `sample_subtree` engine/align/triad.rs:412), and — as this row already noted — `align_subtree_move` is `pub(crate)`, so the cell must live INSIDE `rust/src/`, not in `rust/tests/`.',
+    fixture: 'transcribed',
+    threshold: 'derived',
+    provenanceWhy: 'FIXTURE transcribed whole (the committed oracle JSON + a start history dumped from the live TypeScript parseTreeAndMSA, shared with W5-53/-54/-55). THRESHOLDS derived. ⛔⛔ AND THE PORT FOUND WHAT THE SUITE WAS BUILT TO FIND AND NEVER ASSERTED. Its header names three readings — DB violated / DB holds and ratios match / DB holds and ratios wrong = "mixing is the issue" — and the third holds, measurably: (1) the ENGINE OWN per-cell marginal, enumerated over 445916 histories from engine_log_indel + engine_log_sub and sharing no code with Machine Boss, matches the oracle to |ln| = 2.3e-4, so the TARGET is right; (2) accepted flux is symmetric and |ln(n_ij/n_ji)| CONVERGES to 0 with chain length (A<->D 0.1395 -> 0.0533 -> 0.0022 at 200k -> 1M -> 4M), so DB holds; (3) against the conditional of the (|P|,|R|)=(2,2) internal-length slice the chain is exact, TV 0.0010; (4) it NEVER LEAVES that slice (18997/19000 samples) and the slice carries only 0.8081 of the posterior. ⇒ the TV ~ 0.053 that W5-53/-54/-55 absorb as a noise floor is the 0.19 of posterior mass OUTSIDE THE REACHABLE SET, not Monte-Carlo error and not an ESS floor; the reference own note that the floor "does NOT shrink with iterations (100k -> 0.0303; 300k -> 0.0300)" is this, observed and mis-attributed. ⚠ A MIXING defect, not a correctness one, and NOT specific to alignSubtree: every realign move mix measures the same 0.00-0.01% long-internal share. Bounds: flux < 0.5 (the estate OWN flux bound taken WITH its statistic; clean 0.1001) and TV(chain,slice) < 0.004 (POOLED over 3 seeds, because a single chain reads 0.00098-0.00330 against a pi^1.5 perturbation of 0.0063 — a 1.9x separation no single-chain threshold fits inside). Proven to bite on BOTH claims separately: the (deg-1)->deg target perturbation fails claim 1 at 0.2894; pi^1.5 fails claim 3 at 0.0072 while claim 2 correctly stays green. Resolution floor pi^1.08 (0.0023, passes). Write-up: doc/findings/realign-internal-length-mode-2026-12-10.md.',
+    ported: 'rust/src/engine/indel.rs::the_chain_is_db_correct_and_samples_the_reachable_slice_exactly',
   },
   {
     suite: '_ultrastat_db_3leaf_finiteK.test.ts',

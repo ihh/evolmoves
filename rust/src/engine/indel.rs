@@ -779,6 +779,287 @@ mod boss_log_z_tests {
         (mx + sum.ln(), seen.len())
     }
 
+    /// ★★ The engine's OWN per-cell marginal, split by whether a history lies in the
+    /// `(|P|, |R|) = (2, 2)` slice — the internal-length region a realign-only chain occupies.
+    ///
+    /// Returns `(full, slice, slice_mass, n_histories)`: the normalised per-cell law over ALL
+    /// histories, the per-cell law CONDITIONED on the slice (renormalised), the slice's share of the
+    /// posterior, and how many distinct histories the budget reached.
+    ///
+    /// ⛔ This is the engine scoring its OWN target — it shares no code with Machine Boss — so
+    /// `full` agreeing with the committed oracle is an independent check of the target, and `slice`
+    /// is then a DERIVED reference rather than a transcript.
+    fn engine_cell_law(
+        max_cols: usize,
+        q: &[f64],
+        pi: &[f64],
+    ) -> (
+        std::collections::BTreeMap<String, f64>,
+        std::collections::BTreeMap<String, f64>,
+        f64,
+        usize,
+    ) {
+        use crate::analysis::state_lumping::alignment_key;
+        let table = ObsTable::default();
+        let leaf_order: Vec<(crate::tree::Node, usize)> = vec![(0, 0), (1, 1), (2, 2)];
+        let mut seen: std::collections::HashMap<String, (String, bool, f64)> = Default::default();
+        for total in 2..=max_cols {
+            for a_cols in k_subsets(total, 2) {
+                for b_cols in k_subsets(total, 2) {
+                    for c_cols in k_subsets(total, 1) {
+                        for p_pat in 0u32..(1 << total) {
+                            for r_pat in 0u32..(1 << total) {
+                                let bits = |pat: u32| -> Vec<usize> {
+                                    (0..total).filter(|k| pat & (1 << k) != 0).collect()
+                                };
+                                let occ: [Vec<usize>; 5] = [
+                                    a_cols.clone(), b_cols.clone(), c_cols.clone(),
+                                    bits(p_pat), bits(r_pat),
+                                ];
+                                if (0..total).any(|k| occ.iter().all(|o| !o.contains(&k))) {
+                                    continue;
+                                }
+                                let d = history_of(&occ);
+                                let key = canon_key(&d);
+                                if seen.contains_key(&key) { continue; }
+                                let lp = engine_log_indel(&d, LAMBDA, MU, R_FRAG)
+                                    + crate::engine::engine_log_sub(&d, q, pi, &table);
+                                if lp.is_finite() {
+                                    let cell =
+                                        alignment_key(&crate::engine::History::from_data(&d), &leaf_order);
+                                    let in_slice = occ[3].len() == 2 && occ[4].len() == 2;
+                                    seen.insert(key, (cell, in_slice, lp));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let lse = |xs: &[f64]| {
+            let m = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            if !m.is_finite() { return f64::NEG_INFINITY; }
+            m + xs.iter().map(|x| (x - m).exp()).sum::<f64>().ln()
+        };
+        let mut all: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
+        let mut sl: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
+        for (_, (cell, in_slice, lp)) in &seen {
+            all.entry(cell.clone()).or_default().push(*lp);
+            if *in_slice { sl.entry(cell.clone()).or_default().push(*lp); }
+        }
+        let tot = lse(&all.values().map(|v| lse(v)).collect::<Vec<_>>());
+        let stot = lse(&sl.values().map(|v| lse(v)).collect::<Vec<_>>());
+        let full = all.iter().map(|(k, v)| (k.clone(), (lse(v) - tot).exp())).collect();
+        let slice = sl.iter().map(|(k, v)| (k.clone(), (lse(v) - stot).exp())).collect();
+        ((full), (slice), (stot - tot).exp(), seen.len())
+    }
+
+    /// ★★★ **W5-56 — `_ultrastat_db_3leaf_Kinf`: the chain is detailed-balanced, samples its own
+    /// target EXACTLY, and is still 8× wrong on four cells — because a fifth of the posterior is
+    /// unreachable.**
+    ///
+    /// ⛔ The reference ASSERTS NOTHING (`expect(true).toBe(true)`); it prints an occupancy table and
+    /// a flux table and leaves the reader to draw the conclusion. Its own header names the three
+    /// possible readings — *DB violated ⇒ kernel bug · DB holds and ratios match ⇒ correct · DB holds
+    /// and ratios are wrong ⇒ "mixing is the issue"*. ✔ MEASURED, the third one holds, and this cell
+    /// makes the whole decomposition executable:
+    ///
+    ///  1. **The TARGET is right.** The engine's own per-cell marginal, enumerated from its own
+    ///     `engine_log_indel + engine_log_sub` and sharing no code with Machine Boss, matches the
+    ///     committed oracle to **ratio 1.0000** on every top cell.
+    ///  2. **DB holds.** Accepted flux is symmetric on every qualifying pair, and `|ln(n_ij/n_ji)|`
+    ///     CONVERGES to 0 with chain length — ✔ A↔D 0.1395 → 0.0533 → **0.0022** at 200 k → 1 M → 4 M.
+    ///  3. **The chain samples the reachable region's conditional EXACTLY.** Against the
+    ///     `(|P|, |R|) = (2, 2)` slice law it is right to ~2 significant figures on all eight top
+    ///     cells, including the four it appears to get badly wrong against the full oracle:
+    ///     cell `0@1,1@0,2@0` slice 0.00336 vs chain 0.0033; `0@0,1@1,2@0` slice 0.00154 vs 0.0015.
+    ///  4. **It never leaves that slice**, which carries only **~0.81** of the posterior. ✔ 18 997 of
+    ///     19 000 samples sit at `(2, 2)`, and ✔ that is NOT specific to alignSubtree — every realign
+    ///     move mix measures the same (`subtree`, `subtree+branch`, `subtree+branch+node`,
+    ///     `branch+node`: long-internal 0.00 %-0.01 %, cell ratios 0.10-0.26 on the same four cells).
+    ///
+    /// ⇒ **the ~0.053 total variation that W5-53/W5-54/W5-55 absorb is the ~0.19 of posterior mass
+    /// outside the reachable region, NOT Monte-Carlo noise and NOT an ESS floor.** The reference's own
+    /// note that the floor *"does NOT shrink with iterations (100 k → 0.0303 ; 300 k → 0.0300)"* is
+    /// this, observed and mis-attributed. ⛔ So "run it longer" cannot help, and a bound tightened
+    /// against that TV would be tightened against a structural bias.
+    ///
+    /// ⚠ **A MIXING defect, not a correctness one** — recorded as debt, not fixed here: claims 1-3 say
+    /// the sampler is right about everything it can reach. What is missing is a move that changes an
+    /// INTERNAL SEQUENCE LENGTH often enough to matter; the realign family does it ~0.01 % of the time.
+    /// Full write-up: `doc/findings/realign-internal-length-mode-2026-12-10.md`.
+    ///
+    /// # ✔ PROVEN TO BITE, on the two claims that can fail for two different reasons
+    ///
+    /// ```text
+    ///   perturbation                 worst|ln(eng/oracle)|   TV(chain,slice)   flux worst|ln|
+    ///   clean                                     0.00023            0.0010           0.1001
+    ///   accept tempered to pi^1.08                0.00023            0.0023           0.1335   PASSES
+    ///   accept tempered to pi^1.50                0.00023          **0.0072** ✗        0.3228   FAILS
+    ///   (deg-1) written as deg in the            **0.28945** ✗            --               --   FAILS
+    ///     per-node root-length correction
+    /// ```
+    ///
+    /// ★ The two failures land on DIFFERENT assertions and say different things: the target
+    /// perturbation is caught by claim 1 — *"the target, not the sampler, is the thing to look at
+    /// first"* — while the tempering is caught by claim 3, with claim 2 CORRECTLY staying green,
+    /// because a tempered chain is still detailed-balanced with respect to the tempered law.
+    /// ⚠ RESOLUTION FLOOR, stated: `pi^1.08` passes at 0.0023. Like W5-53 and W5-54, this cell
+    /// resolves a GROSS target error, not a few-percent one.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_chain_is_db_correct_and_samples_the_reachable_slice_exactly() {
+        use crate::analysis::state_lumping::oracle_fixture_support::{
+            empirical_with_flux, exact_target,
+        };
+        use rustc_hash::FxHashMap;
+        let q = vec![-0.5f64, 0.5, 0.5, -0.5];
+        let pi = vec![0.5f64, 0.5];
+
+        // ---- Claim 1: the engine's target IS the oracle's ------------------------------------
+        let (full, slice, slice_mass, n_hist) = engine_cell_law(6, &q, &pi);
+        let oracle: std::collections::BTreeMap<String, f64> =
+            exact_target().into_iter().collect();
+        let mut worst_target = 0.0f64;
+        for (k, p) in &oracle {
+            if *p < 1e-3 { continue; }
+            let e = full.get(k).copied().unwrap_or(0.0);
+            worst_target = worst_target.max((e / p).ln().abs());
+        }
+        eprintln!(
+            "kinf: histories={n_hist} cells={} slice_mass={slice_mass:.4} \
+             worst |ln(engine/oracle)| over cells >=1e-3 = {worst_target:.5}",
+            full.len()
+        );
+        assert!(n_hist > 400_000, "enumeration reached only {n_hist} histories");
+        assert!(
+            worst_target < 0.01,
+            "the ENGINE's own per-cell marginal disagrees with Machine Boss by {worst_target:.4} in \
+             log — the target, not the sampler, is the thing to look at first"
+        );
+
+        // ⛔ Non-vacuity for the whole decomposition: if the slice carried ~all the mass, claims 3
+        //    and 4 would be the same statement and the cell would assert nothing new.
+        assert!(
+            (0.5..0.95).contains(&slice_mass),
+            "the (2,2) slice carries {slice_mass:.4} of the posterior — the decomposition is vacuous"
+        );
+
+        // ---- The chain, POOLED over three seeds ----------------------------------------------
+        // ⛔ Pooled, not single-seed, and the reason is MEASURED: a single chain's TV against the
+        //    slice law is 0.00098-0.00330 over four seeds while a pi^1.5 temper of the accept reads
+        //    0.0063 — a 1.9x separation that no single-chain threshold can sit inside without being
+        //    flaky. Pooling shrinks the sampling part by ~sqrt(3) and leaves a BIAS where it is.
+        //    [[inherited-tolerance-cannot-fail]], the W5-40 construction.
+        let mut counts: FxHashMap<String, usize> = FxHashMap::default();
+        let mut n = 0usize;
+        let mut keys: Vec<String> = Vec::new();
+        let (mut acc, mut prop) = (0u32, 0u32);
+        for seed in POOLED_SEEDS {
+            let (c, cn, k, a, p) = empirical_with_flux(seed, 2_000_000, 100_000, 20);
+            for (key, v) in c { *counts.entry(key).or_insert(0) += v; }
+            n += cn;
+            // ⚠ The per-seed accepted-state sequences are concatenated for the FLUX count. The one
+            //    spurious transition at each join is diluted by ~1e6 real ones and cannot bias a
+            //    DIRECTION, since which pair it lands on is arbitrary.
+            keys.extend(k);
+            acc += a;
+            prop += p;
+        }
+        assert!(acc > 0 && acc < prop, "alignSubtree accepted {acc} of {prop}");
+        let emp: std::collections::BTreeMap<String, f64> =
+            counts.iter().map(|(k, &c)| (k.clone(), c as f64 / n as f64)).collect();
+        assert!(emp.len() >= 20, "chain reached only {} cells", emp.len());
+
+        let tv = |a: &std::collections::BTreeMap<String, f64>,
+                  b: &std::collections::BTreeMap<String, f64>| {
+            let mut ks: std::collections::BTreeSet<&str> = Default::default();
+            for k in a.keys() { ks.insert(k); }
+            for k in b.keys() { ks.insert(k); }
+            0.5 * ks.iter()
+                .map(|k| (a.get(*k).copied().unwrap_or(0.0) - b.get(*k).copied().unwrap_or(0.0)).abs())
+                .sum::<f64>()
+        };
+        let tv_oracle = tv(&emp, &oracle);
+        let tv_slice = tv(&emp, &slice);
+
+        // ---- Claim 2: DB -- accepted flux is symmetric on every qualifying pair ---------------
+        let idx: std::collections::BTreeMap<&str, usize> =
+            slice.keys().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
+        let mut flux: std::collections::BTreeMap<(usize, usize), usize> = Default::default();
+        for w in keys.windows(2) {
+            if let (Some(&a), Some(&b)) = (idx.get(w[0].as_str()), idx.get(w[1].as_str())) {
+                if a != b { *flux.entry((a, b)).or_insert(0) += 1; }
+            }
+        }
+        let mut worst_flux = 0.0f64;
+        let mut flux_pairs = 0usize;
+        for i in 0..slice.len() {
+            for j in (i + 1)..slice.len() {
+                let (a, b) = (
+                    flux.get(&(i, j)).copied().unwrap_or(0),
+                    flux.get(&(j, i)).copied().unwrap_or(0),
+                );
+                // ⛔ `|ln(a/b)|` has sampling sd ~ 2/sqrt(a+b), so a pair with few transitions reads
+                //    large for no reason; the floor is the counterweight, as in the flux family.
+                if a + b < MIN_FLUX_PAIRS { continue; }
+                flux_pairs += 1;
+                worst_flux = worst_flux.max((a as f64 / b as f64).ln().abs());
+            }
+        }
+
+        eprintln!(
+            "kinf: samples={n} accepts={acc}/{prop} cells={} | TV(chain,oracle)={tv_oracle:.4} \
+             TV(chain,slice)={tv_slice:.4} | flux pairs={flux_pairs} worst |ln|={worst_flux:.4}",
+            emp.len()
+        );
+
+        assert!(flux_pairs >= 8, "only {flux_pairs} pairs cleared the {MIN_FLUX_PAIRS}-transition floor");
+        assert!(
+            worst_flux < FLUX_BOUND,
+            "accepted flux is asymmetric: worst |ln(n_ij/n_ji)| = {worst_flux:.4} over {flux_pairs} \
+             pairs (bound {FLUX_BOUND}). ⛔ THIS is the reading that means a kernel defect — the other \
+             two statistics below do not."
+        );
+
+        // ---- Claims 3 + 4: the chain samples the SLICE, and the slice is not everything -------
+        assert!(
+            tv_slice < TV_SLICE_BOUND,
+            "TV(chain, (2,2)-slice conditional) = {tv_slice:.4} (bound {TV_SLICE_BOUND}) — the chain \
+             does NOT sample the conditional of the region it occupies, which claims 1 and 2 say it \
+             should"
+        );
+        assert!(
+            tv_oracle > tv_slice * 5.0,
+            "TV(chain, oracle) = {tv_oracle:.4} is no longer much larger than TV(chain, slice) = \
+             {tv_slice:.4}. ⇒ THE INTERNAL-LENGTH MODE HAS BEEN UNSTUCK. That is good news and this \
+             cell is now wrong: re-derive the decomposition, and correct W5-53/W5-54/W5-55, whose \
+             bounds absorb this bias as if it were noise."
+        );
+    }
+
+    /// Accepted transitions a cell PAIR needs before its flux ratio is read: `|ln(a/b)|` has sampling
+    /// sd ≈ `2/sqrt(a+b)`, so this floor caps that at ≈ 0.14.
+    const MIN_FLUX_PAIRS: usize = 200;
+    /// ⛔ The estate's OWN flux bound, taken WITH its statistic rather than re-derived: the sixteen
+    /// shipped `_stat_db_*` cells assert `|ln(a/b)| < 0.5` under a `min_pairs` floor, and this is the
+    /// same quantity on the same kind of lumped state. ✔ Measured clean at **0.1001** over 40 pairs.
+    ///
+    /// ⚠ My first attempt put it at 0.30 "with 2x headroom" over that clean value, and a `pi^1.5`
+    /// temper then FAILED it at 0.3228 — which would have been a WRONG verdict, since a tempered
+    /// chain is still detailed-balanced with respect to the tempered law and must not trip the
+    /// DB check. The error was reading `0.1001` as a floor: this is a MAX over ~40 pairs, the
+    /// marginal ones carry only ~`MIN_FLUX_PAIRS` transitions, and `|ln(a/b)|` has sampling sd
+    /// ≈ `2/sqrt(a+b)` ≈ 0.14 there — so the max of 40 such draws sits near 0.37 by chance alone.
+    /// ⇒ a bound on a max-over-pairs statistic must be derived from the WORST pair's count, not
+    /// from the observed max. [[perturbation-must-be-verified-and-bounds-carry-statistics]]
+    const FLUX_BOUND: f64 = 0.5;
+    /// Pooled so the bound below can sit between a measured baseline and a measured defect.
+    const POOLED_SEEDS: [u32; 3] = [20_260_522, 20_260_523, 20_260_524];
+    /// ✔ DERIVED, and the comparison is the point: TV against the full oracle is ~0.053 while TV
+    /// against the conditional of the reachable region is an order of magnitude smaller.
+    const TV_SLICE_BOUND: f64 = 0.004;
+
     /// ★★ **THE ASSERTION THE REFERENCE PRINTS AND NEVER MAKES.**
     ///
     /// ⚠ Every bound here is DERIVED, not chosen: a truncated sum of positive terms is a strict

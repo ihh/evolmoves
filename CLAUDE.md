@@ -143,9 +143,9 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 73 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 34 owed, and 4 of those portable
-today** (W5-52 freed four at once by porting the lumping's FIXTURE-TOKEN half; W5-53/-54/-55 took three).  ⚠ Read `portableToday` (77) as *"is this row blocked?"*, NEVER as the work queue: it
+TypeScript never committed to.  **W5 is 74 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 33 owed, and 3 of those portable
+today** (W5-52 freed four at once by porting the lumping's FIXTURE-TOKEN half; W5-53/-54/-55/-56 took all four).  ⚠ Read `portableToday` (77) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
 
@@ -633,6 +633,82 @@ harness in `stat_harness.rs` (`draw_tree_prior_truth_snis` · `caterpillar_tree`
   `thresholdInherited 7→8`, `portableAndOwed 6→5` · the tier census 4/4.  ⛔ **TEST-ONLY** — purely
   additive, 0 deletions in engine source; the perturbed `state.rs` was restored **byte-exact**.
 
+### ★★★ W5-56 — `_ultrastat_db_3leaf_Kinf`: the chain is DB-CORRECT, samples its own target EXACTLY, and is still 8× wrong — because a FIFTH OF THE POSTERIOR IS UNREACHABLE (2026-12-10)
+**W5 is 74 of 114.**  The suite ASSERTS NOTHING (`expect(true).toBe(true)`) — it prints an occupancy
+table and a flux table and leaves the reader to draw the conclusion.  Its own header names the three
+readings those tables are for: *DB violated ⇒ kernel bug · DB holds AND ratios match ⇒ correct · DB
+holds and ratios WRONG ⇒ "mixing is the issue"*.  ✔ The third one holds, and the port makes the whole
+decomposition executable.  `rust/src/engine/indel.rs::the_chain_is_db_correct_and_samples_the_reachable_slice_exactly`.
+Full write-up: **`doc/findings/realign-internal-length-mode-2026-12-10.md`**.
+- **★★★ THE FINDING, in four measured parts.**  **(1) The TARGET is right** — the engine's OWN
+  per-cell marginal, enumerated over **445 916** histories from `engine_log_indel + engine_log_sub`
+  and sharing no code with Machine Boss, matches the committed oracle to
+  **`|ln(engine/oracle)| = 2.3e-4`**.  **(2) DB HOLDS** — accepted flux is symmetric and
+  `|ln(n_ij/n_ji)|` **CONVERGES to 0 with chain length**: A↔D **0.1395 → 0.0533 → 0.0022** at
+  200 k → 1 M → 4 M.  **(3) The chain samples the conditional of the region it occupies EXACTLY** —
+  TV against the `(|P|,|R|) = (2,2)` internal-length slice law is **0.0010**, right to ~2 significant
+  figures on all eight top cells INCLUDING the four it appears to get badly wrong: cell
+  `0@1,1@0,2@0` slice 0.00336 vs chain 0.0033; `0@0,1@1,2@0` slice 0.00154 vs 0.0015.
+  **(4) It NEVER LEAVES that slice** — ✔ 18 997 of 19 000 samples — and the slice carries only
+  **0.8081** of the posterior.
+- **⛔⛔ ⇒ THE `TV ≈ 0.053` THAT W5-53/-54/-55 ABSORB AS A NOISE FLOOR IS THE ~0.19 OF POSTERIOR MASS
+  OUTSIDE THE REACHABLE SET.**  Not Monte-Carlo error, not an ESS floor, and running longer cannot
+  touch it: `TV(chain, oracle) = 0.0530` against `TV(chain, slice) = 0.0010`, a **54× ratio**.
+  ★ The reference suite's own note that the floor *"does NOT shrink with iterations (100 k → 0.0303 ;
+  300 k → 0.0300), 3x iters, no improvement = ESS-, not n-, limited"* is THIS, observed and
+  mis-attributed — and I repeated that attribution in the W5-53 landmark.  Both are corrected below.
+- **⚠ NOT SPECIFIC TO alignSubtree.**  ✔ Every realign move mix measures the same long-internal share
+  of **0.00-0.01 %** and the same cell ratios (`subtree` / `subtree+branch` / `subtree+branch+node` /
+  `branch+node`: 0.10-0.26 on the same four cells).  It is the realign FAMILY.
+- **⚠⚠ A HYPOTHESIS OF MINE WAS REFUTED MID-INVESTIGATION, and the measurement is what caught it.**
+  The obvious reading is *"those cells need long internal sequences"*.  ✔ MEASURED FALSE: splitting
+  each cell's mass by `max(|P|,|R|) > 2` shows the two worst cells draw only **0.4 %** of their mass
+  from long-internal histories.  The confinement is to `(2,2)` **exactly**, not to "short internals" —
+  their mass sits one indel away and is still never visited.  ⇒ *measure the attribution; do not infer
+  it from the direction of an effect.*
+- **⛔ A MIXING defect, NOT a correctness one**, recorded as debt rather than fixed: claims 1-3 say the
+  sampler is right about everything it can reach.  ⛔ And NOT a reason to tighten W5-53/-54/-55 — those
+  bounds sit above a STRUCTURAL bias, so tightening them would make three cells flaky while detecting
+  nothing.
+- **★ PROVEN TO BITE ON TWO DIFFERENT CLAIMS, which is the point of decomposing at all.**
+  ```text
+    perturbation                      |ln(eng/oracle)|   TV(chain,slice)   flux worst|ln|
+    clean                                      0.00023            0.0010           0.1001
+    accept tempered to π^1.08                  0.00023            0.0023           0.1335   PASSES
+    accept tempered to π^1.50                  0.00023          0.0072 ✗           0.3228   FAILS
+    (deg−1) written as deg                     0.28945 ✗               —                —   FAILS
+  ```
+  The target perturbation fails claim 1 naming *"the target, not the sampler, is the thing to look at
+  first"*; the tempering fails claim 3 while **claim 2 CORRECTLY stays green**, because a tempered
+  chain is still detailed-balanced with respect to the tempered law.  ⚠ Resolution floor stated:
+  `π^1.08` passes at 0.0023.
+- **★ AND ASSERTION (4) IS WRITTEN TO FAIL IF THE DEFECT IS FIXED.**  If the internal-length mode is
+  ever unstuck, `TV(chain, oracle) > 5 × TV(chain, slice)` goes red and says so by name — because
+  W5-53/-54/-55 would then carry bounds calibrated against a bias that no longer exists.
+- **⚠⚠ A BOUND OF MINE WAS WRONG AND A PERTURBATION CAUGHT IT.**  I first set the flux bound to 0.30,
+  *"2× headroom"* over the clean 0.1001 — and `π^1.5` then FAILED it at 0.3228, which would have been
+  a WRONG VERDICT (a tempered chain must not trip the DB check).  The error: `0.1001` is a MAX over
+  ~40 pairs whose marginal members carry only ~200 transitions, where `|ln(a/b)|` has sampling sd
+  ≈ `2/√(a+b)` ≈ 0.14 — so the max of 40 such draws sits near 0.37 by chance.  ⇒ the bound is the
+  estate's OWN `|ln(a/b)| < 0.5`, taken WITH its statistic rather than re-derived.  **A bound on a
+  max-over-pairs statistic must come from the WORST pair's count, not from the observed max.**
+- **★ The TV bound is POOLED over three seeds, and that was forced by measurement:** a single chain
+  reads 0.00098-0.00330 over four seeds against a `π^1.5` perturbation of 0.0063 — a **1.9×**
+  separation no single-chain threshold fits inside without being flaky.  Pooling shrinks the sampling
+  part by ~√3 and leaves a BIAS where it is (the W5-40 construction).
+- **⚠ PLAN CORRECTIONS:** the row's `reference` field described *"three assertions: top-cell ratio
+  within 5 %, flux ratio within 5 %, TV < 0.10"* — those are **W5-54's**, not this suite's, which
+  asserts nothing; and the row routed the cell to `rust/src/engine/tests.rs` driving
+  `align_subtree_move` DIRECTLY, which W5-54 already measured is not cheaply available.  It lives
+  beside the W5-45 enumerator it reuses.
+- **GATES:** cargo FAST **846/0** unchanged (the cell is `#[ignore]`d) · cargo STAT **63 passed / 0
+  failed** (+1, 290 s) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1 **370/370
+  suites, 3271/3271 tests** · all three clippy seam-gates 0 · typecheck 0 ·
+  `stat-successor-register` 12/12 after `ported 73→74`, `fixtureTranscribed 20→21`,
+  `thresholdDerived 39→40`, `portableAndOwed 4→3` · the tier census 4/4 after re-stating the
+  `boss_log_z_tests` budget 14.5 → 305 s.  ⛔ **TEST-ONLY** — `engine/align/moves.rs` and
+  `engine/indel.rs`'s production half restored **byte-exact** after four perturbations.
+
 ### ★★★ W5-55 — `_stat_atomic_alignnodes_gibbs`: the two "oracles" are ONE ORACLE, and WHICH STATISTIC HAS POWER DEPENDS ON THE DEFECT (2026-12-09)
 **W5 is 73 of 114.**  AlignNodes ALONE as a single-branch Gibbs kernel — `delete_branch` →
 `align_nodes` → `state_path_to_pair_align` → `add_branch`, uniform branch, ALWAYS accept, no
@@ -735,7 +811,9 @@ module with its sibling so both cells bucket into ONE cell space by construction
     k=3.00  100956           ratio 0.0682 ✗ flux 0.0020   tv 0.0505   cells 24
   ```
   **(1) `tv` is blind AND MOVES THE WRONG WAY** — 0.0530 → 0.0505 as the defect grows.  Second
-  independent confirmation of W5-53's finding, now at a different chain length.
+  independent confirmation of W5-53's finding, now at a different chain length.  ⚠ **And W5-56 later
+  explained the 0.053 ITSELF:** it is the ~0.19 of posterior mass the realign family cannot reach, not
+  a noise floor — which is also why no tempering moves it.
   **(2) The FLUX ratio is blind TO THIS DEFECT BY CONSTRUCTION, and that is CORRECT rather than a
   gap:** a chain tempered to `π^k` is still perfectly detailed-balanced — with respect to the TEMPERED
   law — so its accepted flux stays symmetric at 0.0016-0.0020 for every `k`.  ★ That is **W5-33's
@@ -803,9 +881,13 @@ the register calls it *"the strongest single-fixture correctness check we have"*
   exactly at 21 — **the same shape as W5-50 one increment earlier: the aggregate statistic is the
   blind one, the count is what has teeth.**
 - **⚠ And `π^1.08` — W5-33's defect — PASSES here.**  Stated rather than glossed: the per-cell floor
-  is ~0.030 and ESS-limited (the reference measured 100k → 0.0303, 300k → 0.0300), so this cell
-  resolves a GROSS target error, not a sub-noise one, and raising `ITERS` is the wrong lever if it
-  ever reads marginal.  ⇒ it is strictly stronger than the flux family on a big defect and no
+  is ~0.030, so this cell resolves a GROSS target error, not a sub-noise one, and raising `ITERS` is
+  the wrong lever if it ever reads marginal.  ⛔⛔ **ATTRIBUTION CORRECTED 2026-12-10 by W5-56:** I
+  called that floor *"ESS-limited (the reference measured 100k → 0.0303, 300k → 0.0300)"*, repeating
+  the reference's own words.  ✔ The INVARIANCE is real and the CAUSE is not ESS — it is that the
+  realign family never leaves the `(|P|,|R|) = (2,2)` internal-length slice, which carries only 0.81
+  of the posterior.  ⇒ "raising ITERS is the wrong lever" is right for a different reason than I gave,
+  and the floor is a STRUCTURAL bias rather than noise.  See the W5-56 landmark.  ⇒ it is strictly stronger than the flux family on a big defect and no
   stronger on a small one.
 - **★ The THRESHOLD is legitimately INHERITED, and the condition is checked rather than asserted:**
   the fixture, params, tree, seed, chain length, burn-in, thinning, expansion probability and move

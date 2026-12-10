@@ -1795,4 +1795,3 @@ mod atomic_alignnodes_gibbs_tests {
         assert!((eb - TS_EMP_B).abs() < 0.01, "π_B {eb:.4} vs reference {TS_EMP_B:.4}");
     }
 }
-

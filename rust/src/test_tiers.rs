@@ -72,7 +72,9 @@ const STAT_TIER_MODULES: [(&str, f64); 34] = [
     ("engine::mixdom::joint_target_tests", 20.0),
     ("kernels::block_gibbs::hr_block_gibbs_db_tests", 17.0),
     ("models::codon::omega_recovery_tests", 30.9),
-    ("engine::indel::boss_log_z_tests", 14.5),
+    // W5-45 (the log-Z convergence, 14.5 s) + W5-56 (the DB/reachability decomposition, 290 s --
+    // three pooled 2M-iteration chains plus one 445 916-history enumeration).
+    ("engine::indel::boss_log_z_tests", 305.0),
     ("engine::timetree::densities::bd_sbc_tests", 64.0),
     ("engine::timetree::densities::yule_sbc_tests", 5.0),
     ("engine::timetree::densities::fbd_sa_sbc_tests", 125.0),
