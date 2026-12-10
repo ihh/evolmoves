@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-12-07)
+## Current state (last updated 2026-12-09)
 
 ★ **NEXT STEP — EXECUTE `doc/plans/rust-endgame.md`.** It **SUPERSEDES
 `doc/plans/rust-port-ts-retirement.md`**; ⛔ **do not follow the old one** — it is retained only for its
@@ -144,8 +144,8 @@ mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
 TypeScript never committed to.  **W5 is 70 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 37 owed, and 3 of those portable
-today.**  ⚠ Read `portableToday` (73) as *"is this row blocked?"*, NEVER as the work queue: it
+family, omitted from the port by standing owner directive) ⇒ 37 owed, and 7 of those portable
+today** (W5-52 freed four at once by porting the lumping's FIXTURE-TOKEN half).  ⚠ Read `portableToday` (77) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
 
@@ -632,6 +632,73 @@ harness in `stat_harness.rs` (`draw_tree_prior_truth_snis` · `caterpillar_tree`
   `stat-successor-register` 12/12 after `ported 65→66`, `fixtureTranscribed 12→13`,
   `thresholdInherited 7→8`, `portableAndOwed 6→5` · the tier census 4/4.  ⛔ **TEST-ONLY** — purely
   additive, 0 deletions in engine source; the perturbed `state.rs` was restored **byte-exact**.
+
+### W5-52 — the FIXTURE-TOKEN → key half of the lumping: one S port that FREED FOUR ROWS (2026-12-09)
+**W5 is still 70 of 114 — this ports no suite. It ports the PRECONDITION five suites shared**, which is
+why it was the cheapest thing on the board. `rust/src/analysis/state_lumping.rs`.
+- **★★ W5-2 PORTED ONE DIRECTION OF A TWO-DIRECTION FUNCTION, and the gap was invisible from its own
+  side.** `alignment_key` turns a `History` into the cell key; the frozen Machine-Boss fixtures carry
+  their alignments as boss's **leaf-tape column TOKENS** (`{0:1}:0` — a top-level pair is
+  `<left>:<right>`, a NESTED pair is `{…}`-wrapped, an absent leaf is the empty string), so a cell
+  that buckets a fixture's `per_alignment` list needs the TOKEN → key direction too. Ported:
+  `TreeShape` · `count_leaves` · `find_top_colon` · `parse_child` · `parse_top_pair` ·
+  `parse_column_token` · `tokens_to_multi_leaf_partial_order` · `multi_leaf_match_key`
+  (`experiments/oracle/boss-dp.ts:291-395`).
+- **★ BOTH DIRECTIONS NOW RENDER THROUGH ONE FUNCTION, which is the point rather than tidiness.**
+  `alignment_key`'s inline `format!("{d}@{}", …).join(",")` is replaced by a call to
+  `multi_leaf_match_key` over a `Vec<MultiLeafMatch>`. ⛔ The dependent gates bucket the FIXTURE by
+  token and the CHAIN's histories by key and compare the two distributions — so a divergence in the
+  rendering would silently put the same alignment in two different cells, and no assertion on either
+  side could see it. Sharing the renderer makes that unrepresentable instead of tested. ✔ Byte-neutral,
+  proven by W5-2's own whole-string freeze (`the_lumping_reproduces_the_typescript_keys_exactly`).
+- **★ THE REFERENCE WAS RUN FIRST and PASSES** (`oracle-constrained-dp-multileaf` 7/7, 3.7 s)
+  [[run-the-typescript-original-first]]. Its `multi-leaf token parser` describe — **the ONLY unit
+  coverage these functions have on either tier**, which is why the W12 census row insists it travel
+  with the port — is transcribed verbatim (all 7 token shapes).
+- **★★ AND THE BUCKETING ROUND-TRIP TRAVELLED STRONGER THAN THE REFERENCE'S.** The TS suite checks its
+  buckets against `constrainedForwardMultiLeaf`, the DP half the census DROPS (zero consumers). The
+  port instead FREEZES the cell space whole: all **24 cells** of
+  `marginal_3leaf_…_01v10v1.json` — every key, every alignment count, every cell mass to 1e-12 —
+  transcribed from the live TypeScript, **both set directions**. ⛔ Frozen whole for the sibling's
+  reason: after retirement these strings ARE the cell space, and five statistical rows will compare a
+  chain against exactly these buckets.
+- **★ Plus a partition identity that needs NO TypeScript at all:** the 24 cells' masses log-sum-exp
+  back to the fixture's own `log_z_exact` (−9.619516084976244, computed offline by Machine Boss) to
+  4e-15, and the counts sum to 101. ⚠ Necessary, NOT sufficient — a WRONG parse still partitions —
+  which is why the frozen keys are the discriminating half and this is the free backstop.
+- **✔ PROVEN TO BITE TWICE, AT TWO DIFFERENT ASSERTIONS.** Making `find_top_colon` ignore brace depth
+  (the nested-pair decode) fails 4 of 7 **at the parse**, naming `malformed pair text: "{0"`. Relaxing
+  the lumping threshold `subset.len() >= 2` → `>= 1` — which leaves every token parsing correctly —
+  fails exactly the two CELL-SPACE cells with *"cell key set differs from the reference"* while the
+  parser table stays green. ⇒ the parser half and the lumping half are separately falsifiable.
+- **⚠ ONE DECLARED DIVERGENCE, in the louder direction.** The reference indexes its cursor array by
+  leaf index with no bound check, so a shape whose indices are not `0..N` reads `undefined`, increments
+  to `NaN`, and renders a key containing `d@undefined` — a silent wrong answer. The port refuses by
+  name, and a test pins it so it cannot quietly regress to the reference's behaviour.
+- **★★ FOUR ROWS FREED, and each was CROSS-CHECKED against the field NEXT to its `blockers` before
+  being declared free** (the 2026-12-04 bulk repair overshot on exactly that): `_stat_alignsubtree_mh_vs_exact`,
+  `_stat_atomic_alignnodes_gibbs`, `_ultrastat_db_3leaf_Kinf`, `_ultrastat_chain_vs_oracle_3leaf`
+  ⇒ `portableToday` **73 → 77**, `portableAndOwed` **3 → 7**. Every Rust prerequisite their successors
+  name was verified present (`align_subtree_move` moves.rs:1233 · `align_nodes` kernels.rs:654 ·
+  `delete_branch`/`add_branch`/`state_path_to_pair_align` surgery.rs:32/108/11 · `sample_subtree`
+  triad.rs:412). The fifth, `_stat_alignsubtree_always_accept`, is NARROWED to its real second
+  blocker — the operator-level propose seam — not freed.
+- **⚠ TWO HAZARDS RECORDED IN THE FREED ROWS rather than left to be rediscovered.** (1) `align_nodes`
+  and `align_subtree_move` are `pub(crate)`, so those cells must live INSIDE `rust/src/`, not in
+  `rust/tests/` — one row's successor said `rust/tests/` and is corrected. (2) The inherited tolerances
+  (`tv < 0.10`, `maxDev < 0.045`) were measured on a chain driven through `runMCMC`, whose selectMove
+  draw shifts the rng trajectory; a port that calls the move DIRECTLY does not inherit that draw and
+  must re-derive both bounds [[inherited-tolerance-cannot-fail]].
+- **★ The fixtures these functions read SURVIVE the retirement.** `experiments/` is outside `ts/` and
+  the plan's D1/D2 attic lists do not name it — unlike the `../ts/__tests__/__data__` files the sibling
+  tests in this very module load, which is pre-existing debt rather than this increment's.
+- **GATES:** cargo FAST **844/0** (+7, all in the fast lane at 0.00 s ⇒ no `test_tiers` declaration
+  owed) · cargo STAT **60 passed / 0 failed** unchanged · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved** · tier-1 **370/370 suites, 3271/3271 tests** · all three clippy seam-gates 0 · typecheck 0
+  · `stat-successor-register` 12/12 after `portableToday 73→77`, `portableAndOwed 3→7` ·
+  `unit-census` 13/13 after `ported 139→140`. ⛔ **TEST-ONLY plus one byte-neutral refactor** inside
+  `analysis/` — no engine source moved, so no wasm rebuild and no backstop owed; both perturbed states
+  were restored **byte-exact** (`cmp` clean).
 
 ### W5-51 — `_stat_yule_sbc`, and a STALE-BLOCKER AUDIT that moved portable-today 2 → 4 (2026-12-09)
 **W5 is 70 of 114.**  The Yule conjugate λ-Gibbs under SBC — the direct sibling of W5-46's crBD cell.

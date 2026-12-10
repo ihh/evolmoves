@@ -343,7 +343,7 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 117,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 139,
+  ported: 140,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
   d13Ported: 139,
 } as const;
@@ -2813,10 +2813,10 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     subject: 'experiments/oracle/boss-dp.ts:427 constrainedForwardMultiLeaf + :345 parseColumnToken + :374 tokensToMultiLeafPartialOrder + :395 multiLeafMatchKey',
     assertKinds: ['differential', 'closed-form-pin', 'invariant', 'reduction-identity', 'other'],
     rustCounterpart: 'partial',
-    destination: 'SPLIT, and the split is the whole value of this row. (a) The `multi-leaf token parser` describe (parseColumnToken over the 7 3-leaf token shapes) and the lumping key (tokensToMultiLeafPartialOrder + multiLeafMatchKey) go to **W5-2** — the plan\'s single highest-leverage W5 item, named in the blockers of 45 of the 114 stat suites, with no Rust peer today (grep multi_leaf_match_key over rust/src/ returns nothing). ★ This suite is the ONLY unit coverage those functions have, so its parser table and bucketing round-trip MUST travel with the W5-2 port or the port lands unguarded. (b) The 5 fixture cases + the `multi-leaf DP at N=2 reduces to the 2-leaf constrainedForward` reduction describe are DROPPED-BECAUSE constrainedForwardMultiLeaf has zero consumers outside these two suites (same measurement as the sibling row) and its subject survives Phase 4 under experiments/',
+    destination: 'SPLIT, and the split is the whole value of this row. (a) The `multi-leaf token parser` describe (parseColumnToken over the 7 3-leaf token shapes) and the lumping key (tokensToMultiLeafPartialOrder + multiLeafMatchKey) go to **W5-2** — the plan\'s single highest-leverage W5 item, named in the blockers of 45 of the 114 stat suites, with no Rust peer today (grep multi_leaf_match_key over rust/src/ returns nothing). ★ This suite is the ONLY unit coverage those functions have, so its parser table and bucketing round-trip MUST travel with the W5-2 port or the port lands unguarded. ✔ DONE 2026-12-09 (W5-52): `TreeShape` / `count_leaves` / `find_top_colon` / `parse_child` / `parse_top_pair` / `parse_column_token` / `tokens_to_multi_leaf_partial_order` / `multi_leaf_match_key` are in `rust/src/analysis/state_lumping.rs`, the 7-shape parser table travelled verbatim, and the bucketing round-trip travelled STRONGER — all 24 of the `01v10v1` fixture\'s cells (key, count, mass) frozen cross-tier, plus the partition identity against the fixture\'s own `log_z_exact`. ⚠ Only half (a) is ported; `ported` names its cargo tests. (b) The 5 fixture cases + the `multi-leaf DP at N=2 reduces to the 2-leaf constrainedForward` reduction describe are DROPPED-BECAUSE constrainedForwardMultiLeaf has zero consumers outside these two suites (same measurement as the sibling row) and its subject survives Phase 4 under experiments/',
     size: 'S',
-    blockers: 'W5-2 for half (a). Half (b) is unblocked and out of scope',
-    ported: 'no',
+    blockers: 'nothing for half (a) — ✔ W5-52 ported it 2026-12-09. Half (b) is unblocked and out of scope (DROPPED-BECAUSE, above)',
+    ported: 'rust/src/analysis/state_lumping.rs::the_parser_table_matches_the_reference,a_leaf_shape_takes_the_whole_token_and_an_empty_token_is_absence,a_malformed_token_is_refused_by_name,an_out_of_range_leaf_index_is_refused_rather_than_silently_wrong,the_key_format_is_the_one_alignment_key_renders,singleton_and_silent_columns_are_dropped_but_still_move_the_cursor,the_frozen_boss_fixture_buckets_into_the_reference_cells',
   },
   {
     suite: 'oracle-constrained-dp.test.ts',

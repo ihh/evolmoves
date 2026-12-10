@@ -389,7 +389,7 @@ export const STAT_STATED_COUNTS = {
   /// their only blocker.  A blocker nobody re-measures is how available work stays invisible: the
   /// "portable today" figure had been understating the ready queue by a third since that increment
   /// landed.  ⇒ re-derive this from the rows after ANY workstream completes, never inherit it.
-  portableToday: 73,
+  portableToday: 77,
   /**
    * …and the figure that actually describes the QUEUE: rows that are portable today AND still
    * owed (not ported, not dropped).
@@ -399,7 +399,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 3,
+  portableAndOwed: 7,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -426,7 +426,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'TWO frozen Machine-Boss enumeration fixtures read off disk: `experiments/oracle/fixtures/cases/marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json` (`per_alignment[].log_p` normalised by its baked `log_z_exact` = the nu-singlet PROPOSAL law) and its `..._target.json` sibling (`log_z` = standard TKF92). Each is bucketed into lumped cells by `tokensToMultiLeafPartialOrder` + `multiLeafMatchKey` (`experiments/oracle/boss-dp.ts:374,395`) and compared to the chain\'s empirical distribution as two TVs, plus a top-2-cell ratio table. NOTE: only `console.log`ged — the sole assertion is `expect(true).toBe(true)` (line 220).',
     successor: 'Needs W5-2 AND a proposal/accept SPLIT in Rust. `align_subtree_move` performs the accept internally (`accepted = accept_draw < log_hr && respects_length_cap(...)`, ~`rust/src/engine/align/moves.rs:1400`) and applies it to `&mut History`, so "force logHR = 0" is not expressible against the shipped move — it needs an `always_accept` escape or a separated propose step. (The TS kernel/runner split is what makes this cheap in TS: `AlignSubtree` RETURNS `[proposed, logHR]` and the runner accepts.) Then an `#[ignore]`d `rust/tests/stat_alignsubtree.rs`.',
     size: 'L',
-    blockers: 'W5-2 (incl. `parseColumnToken` `boss-dp.ts:345` for the frozen-fixture token bucketing) + a Rust proposal/accept split in `align_subtree_move`',
+    blockers: 'a Rust proposal/accept split in `align_subtree_move` (the suite scores the PROPOSAL without its accept). ✔ 2026-12-09 the token half is CLOSED: W5-52 ported `parse_column_token` / `tokens_to_multi_leaf_partial_order` / `multi_leaf_match_key` into `rust/src/analysis/state_lumping.rs`, so only the propose seam remains — and that seam is SHARED with four other rows, so it is one design, not five.',
     ported: 'no',
   },
   {
@@ -503,7 +503,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'The FROZEN Machine-Boss EXACT alignment posterior `experiments/oracle/fixtures/cases/marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json`: `per_alignment[].log_p` logSumExp-summed per lumped cell and normalised by the file\'s baked `log_z`. The file is generated OFFLINE by `experiments/oracle/_emit_marginal_3leaf.py` + Machine Boss (`experiments/oracle/regenerate.sh`), so the NUMBERS are neither TS nor Rust. Assertions: `tv < 0.10` and `maxDevOnReliable < 0.045`.',
     successor: 'Needs W5-2 plus the boss COLUMN-TOKEN parser; then an `#[ignore]`d `rust/tests/stat_mh_vs_exact.rs` driving `run_mcmc_native` with only `w_align_subtree` nonzero and reading the committed fixture JSON via serde. The reference VALUES need no port (frozen, in-repo, readable from Rust) — the TS-only part is `parseColumnToken` (`boss-dp.ts:345`) + `tokensToMultiLeafPartialOrder` (`:374`) + `multiLeafMatchKey` (`:395`), ~60 lines. Given its stated power this should be an EARLY W5-5 batch.',
     size: 'M',
-    blockers: 'W5-2 + `parseColumnToken` (the frozen boss fixtures encode each alignment as a column-TOKEN list; W5-2\'s plan wording names only `multiLeafMatchKey` + the BuildMSA/parseBranch assembly)',
+    blockers: 'nothing. ✔ 2026-12-09: W5-52 ported the TOKEN -> key direction into `rust/src/analysis/state_lumping.rs` (`TreeShape` / `count_leaves` / `find_top_colon` / `parse_child` / `parse_top_pair` / `parse_column_token` / `tokens_to_multi_leaf_partial_order` / `multi_leaf_match_key`), with the reference suite\'s 7-shape parser table and this fixture\'s 24 cells frozen cross-tier. ⚠ ONE porting hazard, not a blocker: the reference\'s `tv < 0.10` / `maxDevOnReliable < 0.045` were measured on a chain driven through `runMCMC`, whose per-iteration selectMove draw shifts the rng trajectory. A port that drives `run_mcmc_native` inherits that draw and so reproduces the reference\'s construction; a port that calls `align_subtree_move` directly does NOT, and must re-derive both bounds rather than inherit them.',
     ported: 'no',
   },
   {
@@ -514,7 +514,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'The frozen nu-singlet PROPOSAL oracle `marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json` (`per_alignment[].log_p`, `log_z_exact`), bucketed by `tokensToMultiLeafPartialOrder` + `multiLeafMatchKey`; reports TV, the top-5 deviations and the top-2 cell ratio. NOTE: only `console.log`ged — the sole assertion is `expect(true).toBe(true)` (line 250, commented "diagnostic only"). ALSO: the header\'s second oracle, the TARGET distribution "computed in `_oracle_target_distribution.test.ts`", is never loaded by this file at all, so the header\'s three-way interpretation (chain ~ TARGET vs ~ PROPOSAL vs neither) cannot actually be read off a run.',
     successor: 'Needs W5-2 + `parseColumnToken`; then an `#[ignore]`d `rust/tests/stat_alignnodes_gibbs.rs`. Every engine piece is already Rust-side and `state_path_to_pair_align` takes just `&[u8]` (no pair-HMM object needed, unlike TS which constructs a `TKF92JointPairHMM` to call `StatePathToPairAlign`), so this is a harness port plus WRITING the TV assertion the TS version never made.',
     size: 'M',
-    blockers: 'W5-2 + `parseColumnToken`',
+    blockers: 'nothing. ✔ 2026-12-09: W5-52 ported the TOKEN -> key direction into `rust/src/analysis/state_lumping.rs` (`TreeShape` / `count_leaves` / `find_top_colon` / `parse_child` / `parse_top_pair` / `parse_column_token` / `tokens_to_multi_leaf_partial_order` / `multi_leaf_match_key`), with the reference suite\'s 7-shape parser table and this fixture\'s 24 cells frozen cross-tier.',
     ported: 'no',
   },
   {
@@ -1949,7 +1949,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'An #[ignore]d heavy cargo lane. The oracle NUMBERS are frozen data and move with the fixture unchanged — nothing to port there. What is TS and must be ported is the CELL SPACE on both sides: multiLeafMatchKey + tokensToMultiLeafPartialOrder (boss-dp.ts) for the reference buckets, and historyToPartialOrderKey (the BuildMSA-driven key assembly) for the sampled side. Rust build_msa already exists at engine/history.rs:328. This is exactly W5-2',
     size: 'M',
     blockers:
-      'the FIXTURE-TOKEN -> key direction of the lumping (parseColumnToken / tokensToMultiLeafPartialOrder, boss-dp.ts), which W5-2 does NOT cover — it ported the HISTORY -> key direction only.  ⚠ A STALE-BLOCKER CORRECTION, 2026-12-09: this row previously named W5-2 (and in some cases asserted that a grep for the lumping returns NOTHING).  ✔ MEASURED: topology_key / alignment_key / state_key are at rust/src/analysis/state_lumping.rs:55/118/151 and were USED by W5-50; the SBC harness (draw_tree_prior_truth_snis, snis_resample, normalised_rank, histogram_ranks, chi_squared_uniformity, caterpillar_tree) is in rust/src/stat_harness.rs; simulate_history is at analysis/simulator.rs:294.  ⇒ that clause is dead.  ⇒ the W5-2 clause is dead; this is the narrowed, real precondition, and it is SHARED with _stat_alignsubtree_always_accept / _stat_alignsubtree_mh_vs_exact / _stat_atomic_alignnodes_gibbs / _ultrastat_db_3leaf_Kinf, so one small port serves five rows.  ⚠ The row\'s porting hazard still binds: the suite uses a DIRECT chain because runMCMC\'s extra selectMove draw shifts the rng trajectory (at this seed runMCMC reaches 5 of 24 cells, the direct chain 8).  A port through EngineState::step() inherits that draw, so it must call align_subtree_move directly or re-derive the 5%/5%/0.10 tolerances rather than inherit them.',
+      'nothing. ✔ 2026-12-09: W5-52 ported the FIXTURE-TOKEN -> key direction of the lumping (parseColumnToken / tokensToMultiLeafPartialOrder, boss-dp.ts) into rust/src/analysis/state_lumping.rs, which W5-2 did NOT cover — it ported the HISTORY -> key direction only, and both now render through ONE multi_leaf_match_key.  ⚠ A STALE-BLOCKER CORRECTION, 2026-12-09: this row previously named W5-2 (and in some cases asserted that a grep for the lumping returns NOTHING).  ✔ MEASURED: topology_key / alignment_key / state_key are at rust/src/analysis/state_lumping.rs:55/118/151 and were USED by W5-50; the SBC harness (draw_tree_prior_truth_snis, snis_resample, normalised_rank, histogram_ranks, chi_squared_uniformity, caterpillar_tree) is in rust/src/stat_harness.rs; simulate_history is at analysis/simulator.rs:294.  ⇒ that clause is dead.  ⇒ the W5-2 clause is dead; this is the narrowed, real precondition, and it is SHARED with _stat_alignsubtree_always_accept / _stat_alignsubtree_mh_vs_exact / _stat_atomic_alignnodes_gibbs / _ultrastat_db_3leaf_Kinf, so one small port serves five rows.  ⚠ The row\'s porting hazard still binds: the suite uses a DIRECT chain because runMCMC\'s extra selectMove draw shifts the rng trajectory (at this seed runMCMC reaches 5 of 24 cells, the direct chain 8).  A port through EngineState::step() inherits that draw, so it must call align_subtree_move directly or re-derive the 5%/5%/0.10 tolerances rather than inherit them.',
     ported: 'no',
   },
   {
@@ -1960,7 +1960,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'The FROZEN exact enumeration in experiments/oracle/fixtures/cases/marginal_3leaf_..._01v10v1_target.json: every column-token alignment\'s log_p plus log_z, bucketed by lumping key into targetRef (test lines 97-108). The DB table then compares N(i->j accepted) vs N(j->i accepted) against the identity ratio 1.000, with targetRef\'s pi_j/pi_i printed alongside. Also a move-structure (rootNode|leaves) breakdown of accepted/rejected.',
     successor: '#[ignore]d diagnostic lane in rust/src/engine/tests.rs (precedent: o6a_gpu_log_sub_timing at :1244) driving align_subtree_move directly — it is pub(crate), so this CANNOT live in rust/tests/. Needs W5-2 AND W5-2\'s missing token-side half: parseColumnToken/findTopColon/parseChild/parseTopPair/countLeaves/tokensToMultiLeafPartialOrder + the TreeShape type (experiments/oracle/boss-dp.ts:291-395, ~105 lines), which decode boss\'s nested leaf-tape token encoding so the fixture\'s per_alignment list can be bucketed. The fixture JSON itself needs no port (serde_json reads it).',
     size: 'M',
-    blockers: 'W5-2 (lumping) PLUS a W5-2 scope correction: the plan words W5-2 as "multiLeafMatchKey + the BuildMSA/parseBranch key assembly", i.e. the HISTORY->key direction only. This suite also needs the FIXTURE-TOKEN->key direction (tokensToMultiLeafPartialOrder/parseColumnToken). Nothing else blocks: the move, the fixture and the chain all exist.',
+    blockers: 'nothing. ✔ 2026-12-09: W5-52 ported the TOKEN -> key direction into `rust/src/analysis/state_lumping.rs` (`TreeShape` / `count_leaves` / `find_top_colon` / `parse_child` / `parse_top_pair` / `parse_column_token` / `tokens_to_multi_leaf_partial_order` / `multi_leaf_match_key`), with the reference suite\'s 7-shape parser table and this fixture\'s 24 cells frozen cross-tier. The move, the fixture and the chain all exist (`align_subtree_move` engine/align/moves.rs:1233, `sample_subtree` engine/align/triad.rs:412), and — as this row already noted — `align_subtree_move` is `pub(crate)`, so the cell must live INSIDE `rust/src/`, not in `rust/tests/`.',
     ported: 'no',
   },
   {

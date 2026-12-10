@@ -126,7 +126,13 @@ pub fn alignment_key(h: &History, leaf_order: &[(Node, usize)]) -> String {
     let msa = crate::engine::build_msa(h, root, &dir, &post);
     let n = leaf_order.len();
     let mut cursor = vec![0usize; n];
-    let mut out: Vec<String> = Vec::new();
+    // ⛔ The match list is RENDERED by `multi_leaf_match_key`, the same function the TOKEN side
+    //    (`tokens_to_multi_leaf_partial_order`) renders through — see the "two directions" section
+    //    below.  A gate that buckets a frozen boss fixture by token and the chain's histories by
+    //    key is comparing the two, so a divergence in the rendering would silently put the same
+    //    alignment in two different cells.  Sharing one renderer makes that unrepresentable
+    //    instead of merely tested.  (Byte-neutral: this is the expression that used to be inline.)
+    let mut out: Vec<MultiLeafMatch> = Vec::new();
     for col in &msa {
         let mut subset: Vec<usize> = Vec::new();
         for &(node, idx) in leaf_order {
@@ -136,15 +142,214 @@ pub fn alignment_key(h: &History, leaf_order: &[(Node, usize)]) -> String {
         }
         subset.sort_unstable();
         if subset.len() >= 2 {
-            out.push(
-                subset.iter().map(|&d| format!("{d}@{}", cursor[d])).collect::<Vec<_>>().join(","),
-            );
+            out.push(MultiLeafMatch {
+                positions: subset.iter().map(|&d| cursor[d]).collect(),
+                leaves: subset.clone(),
+            });
         }
         for &d in &subset {
             cursor[d] += 1;
         }
     }
-    out.join("|")
+    multi_leaf_match_key(&out)
+}
+
+// =====================================================================
+// The second direction: a frozen boss column-TOKEN list -> the SAME key
+// =====================================================================
+
+/// The tree shape a Machine-Boss column-TOKEN is rendered against.
+///
+/// ★ **Why this exists, and why it is the other half of the lumping.** `alignment_key` above takes
+/// a `History` and produces the cell key. The frozen oracle fixtures under
+/// `experiments/oracle/fixtures/cases/` carry their alignments NOT as histories but as boss's own
+/// **leaf-tape column tokens** — one string per MSA column, nested to mirror the tree. Five
+/// statistical rows bucket a fixture's `per_alignment` list into cells and compare that reference
+/// distribution to the chain's empirical one, so they need the TOKEN -> key direction as well.
+/// W5-2 ported the HISTORY -> key direction only; this is the missing half.
+///
+/// ⛔ Both directions render through [`multi_leaf_match_key`], so the two cell spaces are the same
+/// space by construction rather than by agreement.
+///
+/// **The encoding.** A top-level pair renders `<left>:<right>`; a NESTED pair is wrapped in
+/// `{...}`; a leaf child renders as just its residue, or as the empty string when that leaf is
+/// absent from the column. So for `((A,B)P,C)R` — `pair(pair(leaf 0, leaf 1), leaf 2)` — the token
+/// `{0:1}:0` means all three leaves present, and `{:1}:` means only leaf 1.
+///
+/// Ported from `experiments/oracle/boss-dp.ts:291-395` (`TreeShape` / `countLeaves` /
+/// `findTopColon` / `parseChild` / `parseTopPair` / `parseColumnToken` /
+/// `tokensToMultiLeafPartialOrder` / `multiLeafMatchKey`).
+///
+/// ⚠ `experiments/` is OUTSIDE `ts/` and the plan's D1/D2 attic lists do not name it, so the
+/// fixtures these functions read SURVIVE the TypeScript retirement unchanged — unlike the
+/// `../ts/__tests__/__data__` files the sibling tests in this module load.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeShape {
+    /// A leaf carrying its index `d` in the key (the `d` of `d@pos`).
+    Leaf(usize),
+    /// An internal pair; `left` renders before the colon, `right` after.
+    Pair(Box<TreeShape>, Box<TreeShape>),
+}
+
+impl TreeShape {
+    /// `pair(left, right)`, boxing for the caller.
+    pub fn pair(left: TreeShape, right: TreeShape) -> TreeShape {
+        TreeShape::Pair(Box::new(left), Box::new(right))
+    }
+
+    /// The number of leaves under this shape (port of `countLeaves`).
+    pub fn count_leaves(&self) -> usize {
+        match self {
+            TreeShape::Leaf(_) => 1,
+            TreeShape::Pair(l, r) => l.count_leaves() + r.count_leaves(),
+        }
+    }
+}
+
+/// The index of the first `:` at brace depth 0, or `None` (port of `findTopColon`).
+///
+/// ⚠ Returns a BYTE offset, scanned by `char_indices` so the two slices `parse_top_pair` takes
+/// around it always land on char boundaries (`:` is one byte, so `i + 1` is one too). The tokens are
+/// ASCII in every committed fixture; this just means a non-ASCII residue cannot panic the parser.
+fn find_top_colon(s: &str) -> Option<usize> {
+    let mut depth: i32 = 0;
+    for (i, c) in s.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ':' if depth == 0 => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Port of `parseChild`: decode one side of a pair into `out`.
+fn parse_child(
+    text: &str,
+    shape: &TreeShape,
+    out: &mut std::collections::BTreeMap<usize, String>,
+) -> Result<(), String> {
+    match shape {
+        TreeShape::Leaf(d) => {
+            // An empty child means this leaf is ABSENT from the column — not a residue.
+            if !text.is_empty() {
+                out.insert(*d, text.to_string());
+            }
+            Ok(())
+        }
+        TreeShape::Pair(l, r) => {
+            if text.is_empty() {
+                return Ok(()); // the whole sub-pair is absent
+            }
+            if !(text.starts_with('{') && text.ends_with('}')) {
+                return Err(format!("malformed pair text: {text:?}"));
+            }
+            // len >= 2 here: '{' != '}', so one character cannot satisfy both tests.
+            parse_top_pair(&text[1..text.len() - 1], l, r, out)
+        }
+    }
+}
+
+/// Port of `parseTopPair`. Takes the two child shapes directly, so the "this must be a pair"
+/// precondition the reference carries in its type signature is unrepresentable here.
+fn parse_top_pair(
+    token: &str,
+    left: &TreeShape,
+    right: &TreeShape,
+    out: &mut std::collections::BTreeMap<usize, String>,
+) -> Result<(), String> {
+    let i = find_top_colon(token)
+        .ok_or_else(|| format!("malformed pair token: {token:?}"))?;
+    parse_child(&token[..i], left, out)?;
+    parse_child(&token[i + 1..], right, out)
+}
+
+/// Parse one boss leaf-tape column token into `leaf index -> residue`. Leaves absent from the map
+/// are absent from the column. Port of `parseColumnToken`.
+///
+/// ⚠ A `BTreeMap` where the reference uses a JS `Map`: the single consumer immediately sorts the
+/// keys ascending, so the ordered map supplies that for free and makes the order a property of the
+/// type rather than of a `sort` someone could drop.
+pub fn parse_column_token(
+    token: &str,
+    shape: &TreeShape,
+) -> Result<std::collections::BTreeMap<usize, String>, String> {
+    let mut out = std::collections::BTreeMap::new();
+    match shape {
+        TreeShape::Leaf(d) => {
+            if !token.is_empty() {
+                out.insert(*d, token.to_string());
+            }
+        }
+        TreeShape::Pair(l, r) => parse_top_pair(token, l, r, &mut out)?,
+    }
+    Ok(out)
+}
+
+/// One match in a multi-leaf partial-order alignment: `leaves` ascending, `positions[i]` the
+/// per-leaf residue index of `leaves[i]` at the moment the match fired.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiLeafMatch {
+    pub leaves: Vec<usize>,
+    pub positions: Vec<usize>,
+}
+
+/// Project a column-token list to its multi-leaf partial order. Port of
+/// `tokensToMultiLeafPartialOrder`.
+///
+/// ⛔ Columns whose present-leaf subset has size < 2 contribute NOTHING — that omission IS the
+/// lumping, exactly as in `alignment_key`: a lone residue is an insertion, not a homology
+/// statement, and counting it would make every insertion its own state.
+pub fn tokens_to_multi_leaf_partial_order(
+    tokens: &[String],
+    shape: &TreeShape,
+) -> Result<Vec<MultiLeafMatch>, String> {
+    let n = shape.count_leaves();
+    let mut cursor = vec![0usize; n];
+    let mut matches: Vec<MultiLeafMatch> = Vec::new();
+    for tok in tokens {
+        let res = parse_column_token(tok, shape)?;
+        // ⚠ A DECLARED divergence, in the louder direction. The reference indexes its cursor array
+        //   by leaf index with no bound check, so a shape whose leaf indices are not `0..N` reads
+        //   `undefined`, increments to `NaN`, and renders a key containing `d@undefined` — a silent
+        //   wrong answer. Refuse by name instead.
+        for &d in res.keys() {
+            if d >= n {
+                return Err(format!(
+                    "leaf index {d} is outside the shape's {n} leaves (indices must be 0..{n})"
+                ));
+            }
+        }
+        let subset: Vec<usize> = res.keys().copied().collect(); // BTreeMap keys: already ascending
+        if subset.len() >= 2 {
+            matches.push(MultiLeafMatch {
+                positions: subset.iter().map(|&d| cursor[d]).collect(),
+                leaves: subset.clone(),
+            });
+        }
+        for &d in &subset {
+            cursor[d] += 1;
+        }
+    }
+    Ok(matches)
+}
+
+/// Render a multi-leaf partial order as the canonical cell key `d@pos,d@pos|d@pos,…`. Port of
+/// `multiLeafMatchKey` — and the ONE renderer both directions of the lumping go through.
+pub fn multi_leaf_match_key(matches: &[MultiLeafMatch]) -> String {
+    matches
+        .iter()
+        .map(|m| {
+            m.leaves
+                .iter()
+                .zip(m.positions.iter())
+                .map(|(d, p)| format!("{d}@{p}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .collect::<Vec<_>>()
+        .join("|")
 }
 
 /// `topology_key :: alignment_key` — the lumped state a flux gate counts transitions between.
@@ -534,5 +739,218 @@ mod envelope_consistency_tests {
                  fixture at the same 100 000 iterations — the port has DRIFTED from its reference"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod token_lumping_tests {
+    use super::*;
+
+    /// The shape of `((A,B)P,C)R` — `pair(pair(leaf 0, leaf 1), leaf 2)`, the tree every committed
+    /// 3-leaf boss fixture is built from, and the one all five dependent statistical rows use.
+    fn abc_shape() -> TreeShape {
+        TreeShape::pair(
+            TreeShape::pair(TreeShape::Leaf(0), TreeShape::Leaf(1)),
+            TreeShape::Leaf(2),
+        )
+    }
+
+    /// ★ The reference's OWN parser table, transcribed verbatim from
+    /// `ts/__tests__/oracle-constrained-dp-multileaf.test.ts`'s `multi-leaf token parser` describe
+    /// — the ONLY unit coverage these functions have on either tier, which is why it travels with
+    /// the port rather than being left behind with the suite's dropped DP half.
+    ///
+    /// ✔ That suite was RUN FIRST and PASSES (7/7, 3.7 s) before any of this was written.
+    #[test]
+    fn the_parser_table_matches_the_reference() {
+        let shape = abc_shape();
+        let cases: &[(&str, &[(usize, &str)])] = &[
+            ("{0:1}:0", &[(0, "0"), (1, "1"), (2, "0")]),
+            ("{0:}:", &[(0, "0")]),
+            ("{:1}:", &[(1, "1")]),
+            ("{0:1}:", &[(0, "0"), (1, "1")]),
+            ("{0:}:0", &[(0, "0"), (2, "0")]),
+            ("{:1}:0", &[(1, "1"), (2, "0")]),
+            (":0", &[(2, "0")]),
+        ];
+        for (token, expected) in cases {
+            let got = parse_column_token(token, &shape)
+                .unwrap_or_else(|e| panic!("{token:?} should parse: {e}"));
+            let want: std::collections::BTreeMap<usize, String> =
+                expected.iter().map(|(d, r)| (*d, (*r).to_string())).collect();
+            assert_eq!(got, want, "token {token:?}");
+        }
+    }
+
+    /// A leaf-only shape is its own base case (the reference's `shape.kind === 'leaf'` branch).
+    #[test]
+    fn a_leaf_shape_takes_the_whole_token_and_an_empty_token_is_absence() {
+        let shape = TreeShape::Leaf(3);
+        assert_eq!(shape.count_leaves(), 1);
+        assert_eq!(abc_shape().count_leaves(), 3);
+        let got = parse_column_token("x", &shape).unwrap();
+        assert_eq!(got.get(&3).map(String::as_str), Some("x"));
+        assert!(parse_column_token("", &shape).unwrap().is_empty());
+    }
+
+    /// The reference THROWS on both malformed shapes; refuse by the same two names.
+    #[test]
+    fn a_malformed_token_is_refused_by_name() {
+        let shape = abc_shape();
+        // A nested pair that is not brace-wrapped.
+        let e = parse_column_token("0:1:0", &shape).unwrap_err();
+        assert!(e.contains("malformed pair text"), "{e}");
+        // A pair with no colon at depth 0.
+        let e = parse_column_token("{0:1}0", &shape).unwrap_err();
+        assert!(e.contains("malformed pair token"), "{e}");
+    }
+
+    /// ⚠ The DECLARED divergence, asserted so it cannot quietly become the reference's silent
+    /// `d@undefined`. A shape whose leaf index exceeds its own leaf COUNT is refused by name.
+    #[test]
+    fn an_out_of_range_leaf_index_is_refused_rather_than_silently_wrong() {
+        // One leaf, numbered 7: count_leaves() == 1, so index 7 has no cursor slot.
+        let shape = TreeShape::pair(TreeShape::Leaf(0), TreeShape::Leaf(7));
+        let toks = vec!["a:b".to_string()];
+        let e = tokens_to_multi_leaf_partial_order(&toks, &shape).unwrap_err();
+        assert!(e.contains("leaf index 7 is outside"), "{e}");
+    }
+
+    /// Both directions of the lumping render through `multi_leaf_match_key`, so the key FORMAT is
+    /// pinned once here; `alignment_key`'s own frozen-string test is the other end of that identity.
+    #[test]
+    fn the_key_format_is_the_one_alignment_key_renders() {
+        assert_eq!(multi_leaf_match_key(&[]), "");
+        let m = vec![
+            MultiLeafMatch { leaves: vec![0, 1], positions: vec![0, 0] },
+            MultiLeafMatch { leaves: vec![0, 1, 2], positions: vec![1, 1, 0] },
+        ];
+        assert_eq!(multi_leaf_match_key(&m), "0@0,1@0|0@1,1@1,2@0");
+    }
+
+    /// Single-leaf and silent columns are DROPPED, and the cursor still advances past them — the
+    /// property that makes the positions homology coordinates rather than column numbers.
+    #[test]
+    fn singleton_and_silent_columns_are_dropped_but_still_move_the_cursor() {
+        let shape = abc_shape();
+        let toks: Vec<String> =
+            ["{0:}:", "{:1}:", "{0:1}:0", ":", "{0:1}:"].iter().map(|s| s.to_string()).collect();
+        let m = tokens_to_multi_leaf_partial_order(&toks, &shape).unwrap();
+        // Only columns 3 and 5 are multi-leaf. By then leaf 0 has seen 1 residue and leaf 1 has
+        // seen 1, so the first match sits at (1,1,0) — NOT at (2,2,0), its column index.
+        assert_eq!(multi_leaf_match_key(&m), "0@1,1@1,2@0|0@2,1@2");
+    }
+
+    const FIXTURE: &str =
+        "marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json";
+
+    /// ★ The 24 cells the live TypeScript bucketed this fixture into, transcribed on 2026-12-09.
+    /// `(key, alignment count, log-sum-exp of the cell's `log_p`)`.
+    const TS_CELLS: &[(&str, usize, f64)] = &[
+        ("0@0,1@0|0@1,1@1,2@0", 1, -10.281251049605064),
+        ("0@0,1@0,2@0|0@1,1@1", 1, -10.57551412883815),
+        ("0@0,1@0|0@1,1@1", 3, -13.14093775387225),
+        ("0@1,1@0,2@0", 1, -13.220007978770763),
+        ("0@0,1@1,2@0", 1, -14.00332233357235),
+        ("0@1,1@1,2@0", 2, -14.292160774102667),
+        ("0@0,1@0,2@0", 2, -14.586423853335752),
+        ("0@0,1@1|0@1,2@0", 1, -15.41122846571611),
+        ("0@1,2@0", 6, -15.999184606387555),
+        ("0@0,2@0|0@1,1@0", 1, -16.053131293324068),
+        ("0@0,1@0|0@1,2@0", 2, -16.091313962497278),
+        ("1@0,2@0|0@0,1@1", 1, -16.514364763066197),
+        ("0@0,2@0", 6, -16.641087433995505),
+        ("0@0,2@0|0@1,1@1", 2, -16.733216790105235),
+        ("0@1,1@0|1@1,2@0", 1, -16.982586345798197),
+        ("1@0,2@0", 6, -17.261225549318507),
+        ("1@0,2@0|0@1,1@1", 2, -17.424530488020626),
+        ("", 30, -17.633044169622277),
+        ("0@1,1@0", 4, -17.689393653629384),
+        ("0@0,1@1", 4, -17.689393653629388),
+        ("1@1,2@0", 6, -17.729447132050506),
+        ("0@0,1@0|1@1,2@0", 2, -17.892752070752614),
+        ("0@1,1@1", 8, -18.412520475168442),
+        ("0@0,1@0", 8, -18.412520475168442),
+    ];
+
+    fn lse(xs: &[f64]) -> f64 {
+        let m = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if !m.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        m + xs.iter().map(|x| (x - m).exp()).sum::<f64>().ln()
+    }
+
+    /// ★★ The cross-tier gate: bucket the committed boss fixture's 101 alignments by token and
+    /// reproduce the reference's cell space WHOLE — every key, every count, every cell mass.
+    ///
+    /// ⛔ Frozen whole rather than checked against some weaker property, for the reason the sibling
+    /// `alignment_key` test gives: after the TypeScript retires these strings ARE the definition of
+    /// the cell space, and five statistical rows will compare a chain's empirical distribution
+    /// against exactly these buckets.
+    #[test]
+    fn the_frozen_boss_fixture_buckets_into_the_reference_cells() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../experiments/oracle/fixtures/cases")
+            .join(FIXTURE);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let v: serde_json::Value = serde_json::from_str(&text).expect("fixture is JSON");
+        let per = v["per_alignment"].as_array().expect("per_alignment");
+        let log_z_exact = v["log_z_exact"].as_f64().expect("log_z_exact");
+        let shape = abc_shape();
+
+        let mut buckets: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
+        for e in per {
+            let toks: Vec<String> = e["alignment"]
+                .as_array()
+                .expect("alignment")
+                .iter()
+                .map(|t| t.as_str().expect("token is a string").to_string())
+                .collect();
+            let m = tokens_to_multi_leaf_partial_order(&toks, &shape)
+                .unwrap_or_else(|err| panic!("{toks:?}: {err}"));
+            buckets.entry(multi_leaf_match_key(&m)).or_default().push(
+                e["log_p"].as_f64().expect("log_p"),
+            );
+        }
+
+        // Non-vacuity: a parser that returned an empty map for every token would put all 101
+        // alignments in the single empty cell and every assertion below about that cell would
+        // still read fine.
+        assert_eq!(per.len(), 101, "fixture size");
+        assert!(buckets.len() >= 2, "bucketing collapsed to {} cell(s)", buckets.len());
+        assert!(
+            buckets.keys().filter(|k| !k.is_empty()).count() >= 20,
+            "only {} non-empty cells",
+            buckets.keys().filter(|k| !k.is_empty()).count()
+        );
+
+        // The cell SPACE, both directions.
+        let want: std::collections::BTreeSet<&str> = TS_CELLS.iter().map(|c| c.0).collect();
+        let got: std::collections::BTreeSet<&str> = buckets.keys().map(String::as_str).collect();
+        assert_eq!(got, want, "cell key set differs from the reference");
+
+        // Per-cell count and mass.
+        for (key, n, lp) in TS_CELLS {
+            let v = buckets.get(*key).unwrap_or_else(|| panic!("missing cell {key:?}"));
+            assert_eq!(v.len(), *n, "count for cell {key:?}");
+            let got = lse(v);
+            assert!(
+                (got - lp).abs() < 1e-12,
+                "cell {key:?}: got {got}, reference {lp}"
+            );
+        }
+
+        // The bucketing is a PARTITION: every alignment lands in exactly one cell, so the cells'
+        // masses sum back to the fixture's own independently-computed exact log Z.
+        let total: usize = buckets.values().map(Vec::len).sum();
+        assert_eq!(total, per.len(), "cells do not partition the alignment list");
+        let cell_masses: Vec<f64> = buckets.values().map(|v| lse(v)).collect();
+        let summed = lse(&cell_masses);
+        assert!(
+            (summed - log_z_exact).abs() < 1e-12,
+            "cells sum to {summed}, fixture log_z_exact {log_z_exact}"
+        );
     }
 }
