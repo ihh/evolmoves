@@ -856,11 +856,27 @@ why it was the cheapest thing on the board. `rust/src/analysis/state_lumping.rs`
   with the port — is transcribed verbatim (all 7 token shapes).
 - **★★ AND THE BUCKETING ROUND-TRIP TRAVELLED STRONGER THAN THE REFERENCE'S.** The TS suite checks its
   buckets against `constrainedForwardMultiLeaf`, the DP half the census DROPS (zero consumers). The
-  port instead FREEZES the cell space whole: all **24 cells** of
-  `marginal_3leaf_…_01v10v1.json` — every key, every alignment count, every cell mass to 1e-12 —
-  transcribed from the live TypeScript, **both set directions**. ⛔ Frozen whole for the sibling's
-  reason: after retirement these strings ARE the cell space, and five statistical rows will compare a
-  chain against exactly these buckets.
+  port instead checks the cell space whole: all **24 cells** of `marginal_3leaf_…_01v10v1.json` —
+  every key, every alignment count, every cell mass to 1e-12 — **both set directions**.
+  ⛔⛔ **REVISED 2026-12-10 — the cell SET and the per-cell COUNTS are now DERIVED, not frozen** (Ian:
+  *"it is better to have goldens derived from principle or from trusted oracles rather than hard
+  coded"*).  They were transcribed from the live TypeScript; ✔ MEASURED that **48 of those 72 numbers
+  follow from the combinatorial definition alone** — every alignment of these leaves is a SEQUENCE OF
+  COLUMNS, each a non-empty subset of the leaves that still have residues left, so the cell space and
+  its multiplicities are enumerable.  ⇒ `enumerate_partial_order_cells` computes them and the
+  transcript is GONE; only the 24 MASSES remain data, and they are the one thing no principle here can
+  supply — Machine Boss's exact answer, i.e. the TRUSTED ORACLE.
+- **★ THE ENUMERATION IS AN INDEPENDENT ROUTE, AND THAT IS WHAT MAKES IT WORTH MORE THAN THE FREEZE.**
+  It builds leaf SUBSETS combinatorially and never calls `parse_column_token`, so the two sides share
+  only `multi_leaf_match_key` — the RENDERING convention W5-52 deliberately unified — while the match-list
+  CONTENT, which is the claim, is derived twice.  ✔ Proven by a THIRD perturbation the frozen table
+  could not express: breaking the **ENUMERATOR's** own `len >= 2` fails the cell-set comparison (and the
+  hand-countable `(1,1)` pin fires first), exactly as breaking the PRODUCTION one does.  ⇒ a
+  disagreement is reported whichever side is wrong, instead of one side vouching for itself.
+- **★ And it certifies the FIXTURE, which nothing did before:** ✔ 101 column sequences is the COMPLETE
+  enumeration for lengths (2, 2, 1), so the fixture IS the whole space.  A future re-bake under a column
+  budget now fails here by name, rather than silently shrinking the reference distribution every
+  dependent statistical cell compares a chain against.
 - **★ Plus a partition identity that needs NO TypeScript at all:** the 24 cells' masses log-sum-exp
   back to the fixture's own `log_z_exact` (−9.619516084976244, computed offline by Machine Boss) to
   4e-15, and the counts sum to 101. ⚠ Necessary, NOT sufficient — a WRONG parse still partitions —

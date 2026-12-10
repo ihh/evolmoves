@@ -844,33 +844,108 @@ mod token_lumping_tests {
     const FIXTURE: &str =
         "marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json";
 
-    /// ★ The 24 cells the live TypeScript bucketed this fixture into, transcribed on 2026-12-09.
-    /// `(key, alignment count, log-sum-exp of the cell's `log_p`)`.
-    const TS_CELLS: &[(&str, usize, f64)] = &[
-        ("0@0,1@0|0@1,1@1,2@0", 1, -10.281251049605064),
-        ("0@0,1@0,2@0|0@1,1@1", 1, -10.57551412883815),
-        ("0@0,1@0|0@1,1@1", 3, -13.14093775387225),
-        ("0@1,1@0,2@0", 1, -13.220007978770763),
-        ("0@0,1@1,2@0", 1, -14.00332233357235),
-        ("0@1,1@1,2@0", 2, -14.292160774102667),
-        ("0@0,1@0,2@0", 2, -14.586423853335752),
-        ("0@0,1@1|0@1,2@0", 1, -15.41122846571611),
-        ("0@1,2@0", 6, -15.999184606387555),
-        ("0@0,2@0|0@1,1@0", 1, -16.053131293324068),
-        ("0@0,1@0|0@1,2@0", 2, -16.091313962497278),
-        ("1@0,2@0|0@0,1@1", 1, -16.514364763066197),
-        ("0@0,2@0", 6, -16.641087433995505),
-        ("0@0,2@0|0@1,1@1", 2, -16.733216790105235),
-        ("0@1,1@0|1@1,2@0", 1, -16.982586345798197),
-        ("1@0,2@0", 6, -17.261225549318507),
-        ("1@0,2@0|0@1,1@1", 2, -17.424530488020626),
-        ("", 30, -17.633044169622277),
-        ("0@1,1@0", 4, -17.689393653629384),
-        ("0@0,1@1", 4, -17.689393653629388),
-        ("1@1,2@0", 6, -17.729447132050506),
-        ("0@0,1@0|1@1,2@0", 2, -17.892752070752614),
-        ("0@1,1@1", 8, -18.412520475168442),
-        ("0@0,1@0", 8, -18.412520475168442),
+    /// ★★ **THE CELL SPACE AND THE PER-CELL COUNTS ARE DERIVED FROM FIRST PRINCIPLES, not frozen.**
+    ///
+    /// They were transcribed from the live TypeScript on 2026-12-09; ✔ MEASURED 2026-12-10 that **48
+    /// of those 72 numbers follow from the combinatorial definition alone**, so they are now COMPUTED
+    /// by [`enumerate_partial_order_cells`] and the transcript is gone. Only the 24 cell MASSES remain
+    /// data, and they are the TRUSTED ORACLE's — Machine Boss's exact enumeration, which is the one
+    /// thing no principle here can supply.
+    ///
+    /// ⛔ The enumeration is an INDEPENDENT route to the same cell space: it builds leaf SUBSETS
+    /// combinatorially and never calls `parse_column_token`, so an error in the token parser shows up
+    /// as a cell-set or per-cell-count disagreement rather than being reproduced on both sides. The
+    /// two sides share only `multi_leaf_match_key` — the RENDERING convention, which is what the
+    /// W5-52 single-renderer decision deliberately made shared; the match-list CONTENT, which is the
+    /// claim, is derived twice.
+    fn enumerate_partial_order_cells(
+        lengths: &[usize],
+    ) -> (std::collections::BTreeMap<String, usize>, usize) {
+        // Every alignment of these leaves is a SEQUENCE OF COLUMNS, each column a non-empty subset of
+        // the leaves that still have residues left, each leaf consuming its residues in order. (A
+        // silent all-absent column contributes nothing and cannot repeat indefinitely in the oracle's
+        // enumeration, so the sequence space is finite: at most `Σ lengths` columns.)
+        let n = lengths.len();
+        let mut cells: std::collections::BTreeMap<String, usize> = Default::default();
+        let mut total = 0usize;
+        let mut remaining = lengths.to_vec();
+        let mut cursor = vec![0usize; n];
+        let mut matches: Vec<MultiLeafMatch> = Vec::new();
+
+        fn rec(
+            n: usize,
+            remaining: &mut Vec<usize>,
+            cursor: &mut Vec<usize>,
+            matches: &mut Vec<MultiLeafMatch>,
+            cells: &mut std::collections::BTreeMap<String, usize>,
+            total: &mut usize,
+        ) {
+            if remaining.iter().all(|&r| r == 0) {
+                *cells.entry(multi_leaf_match_key(matches)).or_insert(0) += 1;
+                *total += 1;
+                return;
+            }
+            let avail: Vec<usize> = (0..n).filter(|&d| remaining[d] > 0).collect();
+            // Every non-empty subset of the available leaves, in ascending-index order (which is the
+            // order a match list records, so no sort is needed).
+            for mask in 1u32..(1u32 << avail.len()) {
+                let subset: Vec<usize> =
+                    (0..avail.len()).filter(|&i| mask >> i & 1 == 1).map(|i| avail[i]).collect();
+                let pushed = subset.len() >= 2;
+                if pushed {
+                    matches.push(MultiLeafMatch {
+                        positions: subset.iter().map(|&d| cursor[d]).collect(),
+                        leaves: subset.clone(),
+                    });
+                }
+                for &d in &subset {
+                    remaining[d] -= 1;
+                    cursor[d] += 1;
+                }
+                rec(n, remaining, cursor, matches, cells, total);
+                for &d in &subset {
+                    remaining[d] += 1;
+                    cursor[d] -= 1;
+                }
+                if pushed {
+                    matches.pop();
+                }
+            }
+        }
+
+        rec(n, &mut remaining, &mut cursor, &mut matches, &mut cells, &mut total);
+        (cells, total)
+    }
+
+    /// ★ The 24 cell MASSES — the log-sum-exp of each cell's `log_p` under Machine Boss's exact
+    /// enumeration. ⛔ These are the ONE part of this gate that cannot be derived here: they are the
+    /// trusted oracle's answer, computed offline by a different program. Everything else about the
+    /// cell space is now computed.
+    const ORACLE_CELL_MASS: &[(&str, f64)] = &[
+        ("0@0,1@0|0@1,1@1,2@0", -10.281251049605064),
+        ("0@0,1@0,2@0|0@1,1@1", -10.57551412883815),
+        ("0@0,1@0|0@1,1@1", -13.14093775387225),
+        ("0@1,1@0,2@0", -13.220007978770763),
+        ("0@0,1@1,2@0", -14.00332233357235),
+        ("0@1,1@1,2@0", -14.292160774102667),
+        ("0@0,1@0,2@0", -14.586423853335752),
+        ("0@0,1@1|0@1,2@0", -15.41122846571611),
+        ("0@1,2@0", -15.999184606387555),
+        ("0@0,2@0|0@1,1@0", -16.053131293324068),
+        ("0@0,1@0|0@1,2@0", -16.091313962497278),
+        ("1@0,2@0|0@0,1@1", -16.514364763066197),
+        ("0@0,2@0", -16.641087433995505),
+        ("0@0,2@0|0@1,1@1", -16.733216790105235),
+        ("0@1,1@0|1@1,2@0", -16.982586345798197),
+        ("1@0,2@0", -17.261225549318507),
+        ("1@0,2@0|0@1,1@1", -17.424530488020626),
+        ("", -17.633044169622277),
+        ("0@1,1@0", -17.689393653629384),
+        ("0@0,1@1", -17.689393653629388),
+        ("1@1,2@0", -17.729447132050506),
+        ("0@0,1@0|1@1,2@0", -17.892752070752614),
+        ("0@1,1@1", -18.412520475168442),
+        ("0@0,1@0", -18.412520475168442),
     ];
 
     fn lse(xs: &[f64]) -> f64 {
@@ -881,15 +956,20 @@ mod token_lumping_tests {
         m + xs.iter().map(|x| (x - m).exp()).sum::<f64>().ln()
     }
 
-    /// ★★ The cross-tier gate: bucket the committed boss fixture's 101 alignments by token and
-    /// reproduce the reference's cell space WHOLE — every key, every count, every cell mass.
+    /// ★★ **The gate: bucket the committed boss fixture by TOKEN and reproduce a cell space DERIVED
+    /// from the combinatorial definition** — every key, every alignment count, every cell mass.
     ///
-    /// ⛔ Frozen whole rather than checked against some weaker property, for the reason the sibling
-    /// `alignment_key` test gives: after the TypeScript retires these strings ARE the definition of
-    /// the cell space, and five statistical rows will compare a chain's empirical distribution
-    /// against exactly these buckets.
+    /// Three claims, with three different warrants:
+    ///  1. the cell SET and the per-cell COUNTS match an independent enumeration ⇒ FROM PRINCIPLE;
+    ///  2. the cell MASSES match Machine Boss's exact per-alignment log-probabilities ⇒ TRUSTED ORACLE;
+    ///  3. the masses log-sum-exp back to the fixture's own `log_z_exact` ⇒ a PARTITION IDENTITY,
+    ///     which needs neither.
+    ///
+    /// ★ Claim 1 also certifies the FIXTURE: 101 column sequences is the COMPLETE enumeration for
+    /// lengths (2, 2, 1), so a future re-bake under a column budget would be caught here rather than
+    /// silently shrinking the cell space every dependent statistical cell compares against.
     #[test]
-    fn the_frozen_boss_fixture_buckets_into_the_reference_cells() {
+    fn the_boss_fixture_buckets_into_the_derived_cell_space() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../experiments/oracle/fixtures/cases")
             .join(FIXTURE);
@@ -899,6 +979,14 @@ mod token_lumping_tests {
         let per = v["per_alignment"].as_array().expect("per_alignment");
         let log_z_exact = v["log_z_exact"].as_f64().expect("log_z_exact");
         let shape = abc_shape();
+
+        // ⛔ The leaf lengths come from the FIXTURE, not from a literal: the enumeration must describe
+        //    the alignments actually on disk, or claim 1 would be two independent answers to two
+        //    different questions.
+        let lengths: Vec<usize> = ["seq_A", "seq_B", "seq_C"]
+            .iter()
+            .map(|k| v[*k].as_str().expect("seq").chars().count())
+            .collect();
 
         let mut buckets: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
         for e in per {
@@ -915,35 +1003,51 @@ mod token_lumping_tests {
             );
         }
 
-        // Non-vacuity: a parser that returned an empty map for every token would put all 101
-        // alignments in the single empty cell and every assertion below about that cell would
-        // still read fine.
-        assert_eq!(per.len(), 101, "fixture size");
-        assert!(buckets.len() >= 2, "bucketing collapsed to {} cell(s)", buckets.len());
+        // ---- Claim 1: the cell space, FROM PRINCIPLE ----------------------------------------
+        let (derived, derived_total) = enumerate_partial_order_cells(&lengths);
+
+        // Non-vacuity: a parser returning an empty map for every token would put all 101 alignments
+        // in the single empty cell, and an enumerator that generated nothing would agree with it.
+        assert!(derived.len() >= 2, "the enumeration produced {} cell(s)", derived.len());
         assert!(
-            buckets.keys().filter(|k| !k.is_empty()).count() >= 20,
-            "only {} non-empty cells",
-            buckets.keys().filter(|k| !k.is_empty()).count()
+            derived.keys().filter(|k| !k.is_empty()).count() >= 20,
+            "only {} non-empty derived cells",
+            derived.keys().filter(|k| !k.is_empty()).count()
         );
 
-        // The cell SPACE, both directions.
-        let want: std::collections::BTreeSet<&str> = TS_CELLS.iter().map(|c| c.0).collect();
-        let got: std::collections::BTreeSet<&str> = buckets.keys().map(String::as_str).collect();
-        assert_eq!(got, want, "cell key set differs from the reference");
+        assert_eq!(
+            derived_total,
+            per.len(),
+            "the fixture holds {} alignments but the complete enumeration for lengths {lengths:?} \
+             has {derived_total} — the oracle is no longer the complete enumeration (a column \
+             budget?), so every dependent cell's reference distribution has changed",
+            per.len()
+        );
 
-        // Per-cell count and mass.
-        for (key, n, lp) in TS_CELLS {
-            let v = buckets.get(*key).unwrap_or_else(|| panic!("missing cell {key:?}"));
-            assert_eq!(v.len(), *n, "count for cell {key:?}");
-            let got = lse(v);
-            assert!(
-                (got - lp).abs() < 1e-12,
-                "cell {key:?}: got {got}, reference {lp}"
-            );
+        let got: std::collections::BTreeSet<&str> = buckets.keys().map(String::as_str).collect();
+        let want: std::collections::BTreeSet<&str> = derived.keys().map(String::as_str).collect();
+        assert_eq!(got, want, "the bucketed cell key set differs from the derived one");
+
+        for (key, n) in &derived {
+            let v = buckets.get(key).unwrap_or_else(|| panic!("missing cell {key:?}"));
+            assert_eq!(v.len(), *n, "alignment count for cell {key:?}");
         }
 
-        // The bucketing is a PARTITION: every alignment lands in exactly one cell, so the cells'
-        // masses sum back to the fixture's own independently-computed exact log Z.
+        // ---- Claim 2: the cell masses, FROM THE ORACLE ---------------------------------------
+        assert_eq!(
+            ORACLE_CELL_MASS.len(),
+            derived.len(),
+            "the oracle mass table has {} rows against {} derived cells",
+            ORACLE_CELL_MASS.len(),
+            derived.len()
+        );
+        for (key, mass) in ORACLE_CELL_MASS {
+            let v = buckets.get(*key).unwrap_or_else(|| panic!("missing cell {key:?}"));
+            let got = lse(v);
+            assert!((got - mass).abs() < 1e-12, "cell {key:?}: got {got}, oracle {mass}");
+        }
+
+        // ---- Claim 3: the partition identity, needing neither --------------------------------
         let total: usize = buckets.values().map(Vec::len).sum();
         assert_eq!(total, per.len(), "cells do not partition the alignment list");
         let cell_masses: Vec<f64> = buckets.values().map(|v| lse(v)).collect();
@@ -952,6 +1056,23 @@ mod token_lumping_tests {
             (summed - log_z_exact).abs() < 1e-12,
             "cells sum to {summed}, fixture log_z_exact {log_z_exact}"
         );
+    }
+
+    /// ⛔ The enumerator must be able to FAIL — otherwise claim 1 is two spellings of one answer.
+    /// Pinned at a shape small enough to count by hand: lengths (1, 1) over two leaves give exactly
+    /// three alignments — `A` then `B`, `B` then `A`, or one shared column — i.e. two cells, the
+    /// empty one (seen twice) and the single match `0@0,1@0`.
+    #[test]
+    fn the_enumeration_is_falsifiable_at_a_hand_countable_shape() {
+        let (cells, total) = enumerate_partial_order_cells(&[1, 1]);
+        assert_eq!(total, 3, "column sequences for (1,1)");
+        assert_eq!(cells.len(), 2, "cells for (1,1)");
+        assert_eq!(cells.get(""), Some(&2));
+        assert_eq!(cells.get("0@0,1@0"), Some(&1));
+        // And the cursor must advance past UNMATCHED columns: with lengths (2,1) the shared column
+        // can fall after leaf 0's first residue, which is the `0@1,1@0` cell.
+        let (cells2, _) = enumerate_partial_order_cells(&[2, 1]);
+        assert!(cells2.contains_key("0@1,1@0"), "cells: {:?}", cells2.keys().collect::<Vec<_>>());
     }
 }
 
