@@ -554,7 +554,7 @@ mod visit_ratio_tests {
     use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
     use std::collections::HashMap;
 
-    const A: usize = 2;
+    pub(crate) const A: usize = 2;
 
     /// The reference's `historyKey` — sorted branch pair-lists + per-node sequence lengths.
     fn history_key(h: &crate::engine::HistoryRecord) -> String {
@@ -574,7 +574,7 @@ mod visit_ratio_tests {
     }
 
     /// `((A,B)P,C)R` on a binary alphabet, started at the canonical (highest-π) alignment.
-    fn data() -> HistoryData {
+    pub(crate) fn data() -> HistoryData {
         // A = 0101, B = 01--, C = 01--  ⇒ B and C carry 2 residues, A carries 4.
         let full: Vec<[usize; 2]> = vec![[0, 0], [1, 1]];
         HistoryData {
@@ -1418,5 +1418,439 @@ mod estimator_contrast_tests {
             "scalar ESS {s_ess} is outside [1, {}]",
             trace.len()
         );
+    }
+}
+
+/// ★★★ **W5-57 — `_stat_db_report`: the Detailed Balance Report, and the measured fact that its own
+/// z-score is the wrong statistic.**
+#[cfg(test)]
+mod db_report_tests {
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use rustc_hash::FxHashMap;
+
+    pub(crate) const A: usize = 2;
+    const SEED: u32 = 20_260_524;
+    const N_CHAIN: usize = 200_000;
+    const BIAS_Z: f64 = 3.0;
+    const MIN_VISITS: usize = 3;
+
+    /// The reference's own fixture, read off `marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json`
+    /// — `((A:0.25,B:0.55)P:0.12,C:0.8)R`, A=`0101`, B=`01`, C=`01` on a binary alphabet.
+    pub(crate) fn data() -> HistoryData {
+        let full: Vec<[usize; 2]> = vec![[0, 0], [1, 1]];
+        HistoryData {
+            edges: vec![[0, 2], [1, 2], [3, 4], [2, 4]],
+            branch_length: vec![(0, 2, 0.25), (1, 2, 0.55), (3, 4, 0.80), (2, 4, 0.12)],
+            seq_len: vec![(0, 4), (1, 2), (3, 2), (2, 4), (4, 4)],
+            seqs: vec![(0, vec![0, 1, 0, 1]), (1, vec![0, 1]), (3, vec![0, 1])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: (0..4).map(|i| [i, i]).collect() },
+                PairwiseData { lo: 1, hi: 2, pairs: full.clone() },
+                PairwiseData { lo: 3, hi: 4, pairs: full },
+                PairwiseData { lo: 2, hi: 4, pairs: (0..4).map(|i| [i, i]).collect() },
+            ],
+        }
+    }
+
+    pub(crate) struct Rows {
+        pub key: String,
+        pub visits: usize,
+        pub lp: f64,
+        pub z_naive: f64,
+        pub z_batch: f64,
+        pub bias: f64,
+        pub expected: f64,
+    }
+
+    /// Run the reference's chain and return `(rows, pair-counts, n_states, ref_ratio, tau_median)`.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn run_report_chain(
+        n: usize,
+    ) -> (Vec<Rows>, FxHashMap<(String, String), (usize, usize)>, f64, f64) {
+        let q = vec![-0.5f64, 0.5, 0.5, -0.5];
+        let pi = vec![0.5f64; A];
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.08;
+        c.mu = 0.11;
+        c.r = 0.37;
+        c.seed = SEED;
+        c.n = n;
+        c.thinning = 1;
+        c.burn_in = 0;
+        c.scale_bound = 0.5;
+        // ⛔ The reference's own settings: alignSubtree ONLY, expansion 0.6, FULL envelope.
+        c.w_align_subtree = 1.0;
+        c.subtree_expansion_prob = 0.6;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.max_internal_seq_len_ratio = 1e9;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+        c.record_proposals = true; // ★ W5-57 — the channel this cell exists on top of
+        let out = run_mcmc_native(&data(), &q, &pi, c);
+
+        // The reference's own accumulation, per PROPOSAL (not per thinned sample).
+        let mut visits: FxHashMap<String, usize> = FxHashMap::default();
+        let mut log_pi: FxHashMap<String, f64> = FxHashMap::default();
+        let mut pairs: FxHashMap<(String, String), (usize, usize)> = FxHashMap::default();
+        // Per-state visit indicator, batched, for the autocorrelation-aware variance.
+        let nb = 200usize;
+        let bsz = out.proposal_rows.len().div_ceil(nb).max(1);
+        let mut batched: FxHashMap<String, Vec<f64>> = FxHashMap::default();
+        for (i, (src, tgt, src_ll, tgt_ll, accepted, _mt)) in out.proposal_rows.iter().enumerate() {
+            *visits.entry(src.clone()).or_insert(0) += 1;
+            log_pi.entry(src.clone()).or_insert(*src_ll);
+            log_pi.entry(tgt.clone()).or_insert(*tgt_ll);
+            let e = pairs.entry((src.clone(), tgt.clone())).or_insert((0, 0));
+            e.0 += 1;
+            if *accepted {
+                e.1 += 1;
+            }
+            let b = batched.entry(src.clone()).or_insert_with(|| vec![0.0; nb]);
+            b[(i / bsz).min(nb - 1)] += 1.0;
+        }
+
+        // refRatio = MEDIAN of the top-10-by-visits states' `visits / exp(logπ)`.
+        let mut by_visits: Vec<(&String, &usize)> = visits.iter().collect();
+        by_visits.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        let mut top: Vec<f64> = by_visits
+            .iter()
+            .take(10)
+            .map(|(k, v)| **v as f64 / log_pi[*k].exp())
+            .collect();
+        top.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let ref_ratio = if top.is_empty() { 1.0 } else { top[top.len() / 2] };
+
+        let mut rows: Vec<Rows> = Vec::new();
+        let mut taus: Vec<f64> = Vec::new();
+        for (k, v) in &visits {
+            let lp = log_pi[k];
+            let expected = lp.exp() * ref_ratio;
+            let sigma_naive = expected.sqrt();
+            let z_naive = if sigma_naive > 0.0 { (*v as f64 - expected) / sigma_naive } else { 0.0 };
+            // ★ The autocorrelation-aware σ: batch means.  `Var(total) ≈ nb · Var(batch count)`.
+            let b = &batched[k];
+            let m: f64 = b.iter().sum::<f64>() / nb as f64;
+            let var_b: f64 = b.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / (nb as f64 - 1.0);
+            let sigma_batch = (nb as f64 * var_b).sqrt();
+            if sigma_naive > 0.0 && sigma_batch > 0.0 && *v >= MIN_VISITS {
+                taus.push((sigma_batch / sigma_naive).powi(2));
+            }
+            let z_batch = if sigma_batch > 0.0 { (*v as f64 - expected) / sigma_batch } else { 0.0 };
+            rows.push(Rows {
+                key: k.clone(),
+                visits: *v,
+                lp,
+                z_naive,
+                z_batch,
+                bias: (*v as f64 / lp.exp()) / ref_ratio,
+                expected,
+            });
+        }
+        rows.sort_by(|a, b| b.z_naive.abs().partial_cmp(&a.z_naive.abs()).unwrap().then(a.key.cmp(&b.key)));
+        taus.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let tau_med = if taus.is_empty() { 1.0 } else { taus[taus.len() / 2] };
+        (rows, pairs, ref_ratio, tau_med)
+    }
+
+    /// ★ The reference's OWN published catalog — its 17 flagged states, transcribed from the
+    /// `db-report.md` this suite produced on 2026-12-10 (`visits`, `logπ`, `z`), in its own |z| order.
+    ///
+    /// ⛔ TRUSTED-ORACLE provenance, and it has to be: these are Monte-Carlo outputs of a specific
+    /// seeded chain, so no principle derives them — the only honest source is the reference itself,
+    /// run live.  ★ What makes freezing them worth more than a summary: all three columns agreeing
+    /// row for row is the evidence that the Rust chain IS the reference's chain, which no aggregate
+    /// can show.
+    const TS_FLAGGED: &[(usize, f64, f64)] = &[
+        (6, -31.029, 110.09),
+        (3, -29.156, 21.45),
+        (3, -28.799, 17.89),
+        (6, -27.389, 17.51),
+        (3, -28.446, 14.94),
+        (3, -27.855, 11.00),
+        (4, -27.251, 10.74),
+        (3, -27.361, 8.46),
+        (3, -27.343, 8.37),
+        (5, -26.348, 8.27),
+        (3, -27.238, 7.91),
+        (3, -26.792, 6.17),
+        (4, -25.597, 4.03),
+        (4, -25.597, 4.03),
+        (4, -25.473, 3.69),
+        (141, -20.525, 3.15),
+        (74, -21.261, 3.08),
+    ];
+    /// ✔ The reference's own header figures, same run: `Distinct states visited: 355`,
+    /// `ref ratio: 8.874e+10`.
+    const TS_STATES: usize = 355;
+    const TS_REF_RATIO: f64 = 8.874e10;
+
+    /// Render the report, in the reference's section order.
+    fn render_report(
+        rows: &[Rows],
+        pairs: &FxHashMap<(String, String), (usize, usize)>,
+        snaps: &FxHashMap<String, crate::engine::History>,
+        ref_ratio: f64,
+        n_states: usize,
+    ) -> String {
+        let flagged: Vec<&Rows> =
+            rows.iter().filter(|r| r.z_naive.abs() > BIAS_Z && r.visits >= MIN_VISITS).collect();
+        let mut md = String::new();
+        md.push_str("# Detailed Balance Report\n\n");
+        md.push_str(&format!(
+            "Fixture: marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01\n\
+             Chain seed: {SEED}, iterations: {N_CHAIN}, ref ratio: {ref_ratio:.3e}\n\
+             Distinct states visited: {n_states}\n\
+             Biased states (|z|>{BIAS_Z}, visits >= {MIN_VISITS}): **{}**\n\n",
+            flagged.len()
+        ));
+        md.push_str("## State catalog\n\n");
+        md.push_str("| ID | visits | logpi | expected | z (naive Poisson) | z (batch means) | bias |\n");
+        md.push_str("|---|---|---|---|---|---|---|\n");
+        for (i, r) in flagged.iter().enumerate() {
+            md.push_str(&format!(
+                "| {} | {} | {:.3} | {:.3} | {:.2} | {:.2} | {:.2}x |\n",
+                i + 1,
+                r.visits,
+                r.lp,
+                r.expected,
+                r.z_naive,
+                r.z_batch,
+                r.bias
+            ));
+        }
+        md.push_str("\n### State MSAs\n\n");
+        for (i, r) in flagged.iter().enumerate() {
+            md.push_str(&format!("**State {}** (visits {})\n\n```\n", i + 1, r.visits));
+            match snaps.get(&r.key) {
+                Some(h) => md.push_str(&render_msa(h)),
+                None => md.push_str("(no snapshot)\n"),
+            }
+            md.push_str("```\n\n");
+        }
+        md.push_str("## Detailed Balance pair-counts\n\n");
+        md.push_str(
+            "Stationary DB requires nAcc(A->B) ~ nAcc(B->A).  `alpha_emp` is the per-direction \
+             acceptance rate, which only the proposal-level channel can supply.\n\n",
+        );
+        md.push_str("| nProp(A->B) | nAcc(A->B) | nProp(B->A) | nAcc(B->A) | nAcc_diff | A->B alpha | B->A alpha |\n");
+        md.push_str("|---|---|---|---|---|---|---|\n");
+        let mut listed: Vec<(&(String, String), &(usize, usize))> =
+            pairs.iter().filter(|((a, b), _)| a != b).collect();
+        listed.sort_by(|x, y| (y.1 .0).cmp(&x.1 .0).then(x.0.cmp(y.0)));
+        for ((a, b), (np, na)) in listed.iter().take(40) {
+            let (rp, ra) = pairs.get(&(b.clone(), a.clone())).copied().unwrap_or((0, 0));
+            md.push_str(&format!(
+                "| {np} | {na} | {rp} | {ra} | {} | {:.3} | {:.3} |\n",
+                *na as i64 - ra as i64,
+                if *np > 0 { *na as f64 / *np as f64 } else { 0.0 },
+                if rp > 0 { ra as f64 / rp as f64 } else { 0.0 },
+            ));
+        }
+        md
+    }
+
+    /// The leaf rows of a history's MSA, as the reference renders them.
+    fn render_msa(h: &crate::engine::History) -> String {
+        use crate::engine::build_msa;
+        use crate::tree::{canonical_root, degree, directed_topology, postorder_from_dir};
+        let root = canonical_root(&h.tree);
+        let dir = directed_topology(&h.tree, root);
+        let post = postorder_from_dir(&dir, root);
+        let msa = build_msa(h, root, &dir, &post);
+        let mut leaves: Vec<crate::tree::Node> = h
+            .seq_len
+            .keys()
+            .copied()
+            .filter(|n| degree(*n, &h.tree) == 1)
+            .collect();
+        leaves.sort_unstable();
+        let mut out = String::new();
+        for n in leaves {
+            let mut row = String::new();
+            for col in &msa {
+                // `build_msa` yields each column as `(node, position-in-that-node's-sequence)`.
+                match col.iter().find(|(nd, _)| *nd == n) {
+                    Some((_, pos)) => {
+                        let sym = h.seqs.get(&n).and_then(|q| q.get(*pos)).copied().unwrap_or(0);
+                        row.push(if sym == 0 { '0' } else { '1' });
+                    }
+                    None => row.push('-'),
+                }
+            }
+            out.push_str(&format!("{n}  {row}\n"));
+        }
+        out
+    }
+
+    /// ★★★ **The gate.**  The reference ASSERTS only that the file exists and carries three headings;
+    /// this asserts those AND the three things that actually make the report trustworthy.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_report_reproduces_the_reference_and_its_z_score_is_the_wrong_statistic() {
+        let (rows, pairs, ref_ratio, tau_med) = run_report_chain(N_CHAIN);
+        let snaps = crate::engine::proposal_rec_take_snapshots();
+        let flagged: Vec<&Rows> =
+            rows.iter().filter(|r| r.z_naive.abs() > BIAS_Z && r.visits >= MIN_VISITS).collect();
+
+        // ---- 1. The chain IS the reference's chain -------------------------------------------
+        assert_eq!(rows.len(), TS_STATES, "distinct states visited");
+        assert!(
+            ((ref_ratio / TS_REF_RATIO).ln()).abs() < 1e-3,
+            "ref ratio {ref_ratio:.4e} vs reference {TS_REF_RATIO:.4e}"
+        );
+        assert_eq!(flagged.len(), TS_FLAGGED.len(), "flagged-state count");
+        for (i, (r, (v, lp, z))) in flagged.iter().zip(TS_FLAGGED.iter()).enumerate() {
+            assert_eq!(r.visits, *v, "row {i}: visits");
+            assert!((r.lp - lp).abs() < 1e-3, "row {i}: logpi {:.4} vs {lp}", r.lp);
+            assert!((r.z_naive - z).abs() < 5e-3, "row {i}: z {:.4} vs {z}", r.z_naive);
+        }
+
+        // ---- 2. The report's z-score is the WRONG statistic, and the mechanism is MEASURED ----
+        // ⛔ NOT (mainly) autocorrelation, though the generator's own comment names only that: the
+        //    dominant term is that a z-score is a NORMAL approximation to a Poisson count, and most
+        //    of the flagged states have an expected count BELOW ONE, where it does not hold.
+        let tiny = flagged.iter().filter(|r| r.expected < 1.0).count();
+        let well = rows.iter().filter(|r| r.expected >= 10.0).count();
+        let well_flagged =
+            rows.iter().filter(|r| r.expected >= 10.0 && r.z_naive.abs() > BIAS_Z).count();
+        let flagged_batch =
+            rows.iter().filter(|r| r.z_batch.abs() > BIAS_Z && r.visits >= MIN_VISITS).count();
+        eprintln!(
+            "db-report: states={} pairs={} flagged_naive={} (expected<1: {tiny}) \
+             flagged_batch={flagged_batch} | states with expected>=10: {well}, flagged: {well_flagged} \
+             | median tau={tau_med:.2} (sigma inflation {:.2}x)",
+            rows.len(),
+            pairs.len(),
+            flagged.len(),
+            tau_med.sqrt()
+        );
+        assert!(
+            tiny >= TINY_FLOOR,
+            "only {tiny} of {} flagged states have an expected count below 1 — the claim that the \
+             naive z-score is dominated by the invalid-normal-approximation regime no longer holds, \
+             so re-derive the decomposition before trusting either number",
+            flagged.len()
+        );
+        assert!(
+            well >= WELL_FLOOR && well_flagged <= WELL_FLAGGED_CEIL,
+            "{well_flagged} of {well} states with expected>=10 are flagged (ceiling \
+             {WELL_FLAGGED_CEIL}); in the regime where a normal approximation IS valid the report \
+             should flag almost nothing"
+        );
+        // ⛔ Non-vacuity for the comparison itself: an autocorrelation-aware sigma must actually
+        //    differ from the Poisson one, or `flagged_batch` is the same statistic under a new name.
+        assert!(tau_med > 1.2, "median tau {tau_med:.2} — the two sigmas are indistinguishable here");
+        assert!(
+            flagged_batch < flagged.len() / 4,
+            "batch-means sigma still flags {flagged_batch} of {}",
+            flagged.len()
+        );
+
+        // ---- 3. The reference's OWN three structural assertions, on the rendered report -------
+        let md = render_report(&rows, &pairs, &snaps, ref_ratio, rows.len());
+        assert!(md.starts_with("# Detailed Balance Report"), "missing the report heading");
+        assert!(md.contains("State catalog"), "missing the State catalog section");
+        assert!(md.contains("Detailed Balance pair-counts"), "missing the pair-counts section");
+        // ⛔ The reference asserts only the HEADINGS, so a report whose sections were EMPTY would
+        //    satisfy it.  These are what make them non-vacuous.
+        assert!(md.len() > 4_000, "report is only {} bytes", md.len());
+        assert!(
+            md.matches("\n| ").count() >= 40,
+            "the two tables carry only {} rows between them",
+            md.matches("\n| ").count()
+        );
+        assert!(md.contains("\n0  "), "no MSA was rendered for any flagged state");
+        if let Ok(path) = std::env::var("STAT_REPORT_PATH") {
+            std::fs::write(&path, &md).unwrap_or_else(|e| panic!("write {path}: {e}"));
+            eprintln!("db-report: wrote {} bytes to {path}", md.len());
+        }
+    }
+
+    /// ✔ Measured floors, each one under the value this fixture produces (17 flagged, 15 of them
+    /// below an expected count of 1; 75 states at expected>=10, of which 2 are flagged).  They are
+    /// floors rather than equalities because the DECOMPOSITION is the claim, not the exact split.
+    const TINY_FLOOR: usize = 14;
+    const WELL_FLOOR: usize = 60;
+    const WELL_FLAGGED_CEIL: usize = 3;
+
+}
+
+/// ★ W5-57 — the proposal recorder's FAST-LANE guards, in their own module.
+///
+/// ⛔ Separate from `db_report_tests` deliberately: that module is stat-tier (`#[ignore]`d, 10 s), and
+/// `no_stat_tier_module_is_only_half_ignored` refuses a declared stat module holding a test that is
+/// NOT ignored — correctly, since a cell added to such a module later would silently land in the fast
+/// lane.  Splitting is the W5-36 precedent; loosening the guard to fit is not.
+#[cfg(test)]
+mod db_report_census_tests {
+    use super::db_report_tests::{data, A};
+    use crate::engine::{run_mcmc_native, NativeRunConfig};
+
+    /// ⛔ The proposal recorder's DECLARED arm census (see `engine::align::moves`).  An empty pair
+    /// table must mean "this arm proposed nothing", never "this arm is not wired".
+    #[test]
+    fn the_proposal_recorder_census_is_declared() {
+        let q = vec![-0.5f64, 0.5, 0.5, -0.5];
+        let pi = vec![0.5f64; A];
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.08;
+        c.mu = 0.11;
+        c.r = 0.37;
+        c.seed = 20_260_524;
+        c.n = 400;
+        c.thinning = 1;
+        c.burn_in = 0;
+        c.scale_bound = 0.5;
+        c.w_align_subtree = 1.0;
+        c.subtree_expansion_prob = 0.6;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.max_internal_seq_len_ratio = 1e9;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+
+        // OFF (the default) ⇒ nothing recorded ⇒ an ordinary run pays nothing.
+        let off = run_mcmc_native(&data(), &q, &pi, c.clone());
+        assert!(off.proposal_rows.is_empty(), "recorder is armed without being asked");
+
+        c.record_proposals = true;
+        let on = run_mcmc_native(&data(), &q, &pi, c);
+        // ⛔ FEWER rows than iterations, and that is FAITHFUL, not a gap: `align_subtree_move` has
+        //    three STRUCTURAL rejects that return before a proposal is ever formed (an empty or
+        //    too-small sampled subtree), so there is no proposed state to record.  ✔ The reference
+        //    skips exactly these — its hook opens `if (breakdown === undefined) return` — which is
+        //    why the ported chain reproduces its visit counts row for row.
+        let n_rows = on.proposal_rows.len();
+        assert!(
+            n_rows > 100 && n_rows < 400,
+            "{n_rows} rows from 400 iterations: expected a majority-but-not-all, since the \
+             structural rejects form no proposal"
+        );
+        let census = crate::engine::proposal_rows_move_types();
+        for (i, (src, tgt, src_ll, tgt_ll, _acc, mt)) in on.proposal_rows.iter().enumerate() {
+            assert!(
+                census.contains(mt),
+                "row {i} carries move_type {mt}, which is NOT in the declared census {census:?} — \
+                 either a new arm was wired without declaring it, or the move-type numbering moved"
+            );
+            assert!(!src.is_empty() && !tgt.is_empty(), "row {i}: empty key");
+            assert!(src_ll.is_finite(), "row {i}: non-finite source log-target");
+            let _ = tgt_ll; // may legitimately be -inf for a structurally impossible proposal
+        }
+        // ⛔ Non-vacuity: a recorder whose src and tgt always agreed would make every pair a
+        //    self-loop and the whole pair table empty.
+        let moved = on.proposal_rows.iter().filter(|(s, t, ..)| s != t).count();
+        assert!(moved > 50, "only {moved} of 400 proposals changed the state key");
+        let accepted = on.proposal_rows.iter().filter(|(.., a, _)| *a).count();
+        assert!(accepted > 0 && accepted < 400, "{accepted} of 400 accepted");
     }
 }

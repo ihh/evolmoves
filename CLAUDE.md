@@ -143,9 +143,9 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 74 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 33 owed, and 3 of those portable
-today** (W5-52 freed four at once by porting the lumping's FIXTURE-TOKEN half; W5-53/-54/-55/-56 took all four).  ⚠ Read `portableToday` (77) as *"is this row blocked?"*, NEVER as the work queue: it
+TypeScript never committed to.  **W5 is 75 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 32 owed, and 2 of those portable
+today** (W5-52 freed four at once by porting the lumping's FIXTURE-TOKEN half; W5-53/-54/-55/-56 took all four; W5-57 closed port-debt H-9, which UNBLOCKS W5-44's Measurement 1).  ⚠ Read `portableToday` (77) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
 
@@ -632,6 +632,85 @@ harness in `stat_harness.rs` (`draw_tree_prior_truth_snis` · `caterpillar_tree`
   `stat-successor-register` 12/12 after `ported 65→66`, `fixtureTranscribed 12→13`,
   `thresholdInherited 7→8`, `portableAndOwed 6→5` · the tier census 4/4.  ⛔ **TEST-ONLY** — purely
   additive, 0 deletions in engine source; the perturbed `state.rs` was restored **byte-exact**.
+
+### ★★★ W5-57 — `_stat_db_report`: the PROPOSAL-level channel (port-debt H-9 CLOSED), and the report's own z-score measured to be the WRONG STATISTIC (2026-12-10)
+**W5 is 75 of 114.**  The register calls this row *"NOT a kernel gate"* — a 34-line wrapper that spawns
+a 356-line generator and asserts `fs.existsSync` plus three heading regexes.  What made it worth an
+increment is what it NEEDED: a readout no shipped channel supplied.
+`rust/src/analysis/trace_diag.rs::the_report_reproduces_the_reference_and_its_z_score_is_the_wrong_statistic`.
+- **★★★ THE ENGINE CHANNEL — port-debt row H-9, CLOSED, and it was named by TWO register rows.**  The
+  chain records only the ACCEPTED trajectory (`run.rs` pushes `state_key_trace` under `if accepted`;
+  `EngineState::step` returns `(move_type, log_hr, accepted)`), so a REJECTED proposal left no record
+  of WHAT was proposed — and `Q` is a property of the PROPOSAL.  NEW `MoveChainOut::proposal_rows`
+  behind `NativeRunConfig::record_proposals`: `(src key, tgt key, log π(src), log π(tgt), accepted,
+  move_type)` per proposal, written at `align_subtree_move`'s accept test — the one point where BOTH
+  endpoints and both their log-targets still exist, which is EXACTLY the reference's
+  `onProposal(h_pre, h_proposed, …, breakdown)` payload.
+- **★ It is the `LENGTH_CAP_REJ` shape, deliberately** — a thread-local, zero move-arm surgery beyond
+  one call — and **trajectory-neutral BY CONSTRUCTION**, which is stronger than "measured neutral":
+  the call sits AFTER `accepted` is bound, reads only values that already exist, returns `()` and
+  consumes no rng, so there is no path by which it could reach a float or a draw.  ✔ MEASURED anyway:
+  **14 configs byte-identical** pre-vs-post on every layer, including an **alignSubtree-ONLY
+  400-iteration chain (400 proposed, 55 accepted) identical on `-o`, the full trace, move-stats,
+  both streams and the exit code** — the cell that actually exercises the hook 400 times.
+- **⛔ The arm census is DECLARED, not implied** (`proposal_rows_move_types`, pinned by
+  `the_proposal_recorder_census_is_declared`): exactly ONE arm is wired, because a recorder that
+  silently covered some arms and not others would make an EMPTY pair table indistinguishable from a
+  move that never proposed.  ⚠ And the recorder carries MORE than H-9 sized: the FULL key (not the
+  lumped one — a visit count compared to a DENSITY needs the fine key, the W5-33 rule) and a
+  first-seen history SNAPSHOT per distinct state, bounded by the **355** distinct states rather than
+  the 200 000 proposals, so the report can still render each flagged state's MSA.
+- **★★ THE CHAIN IS REPRODUCED EXACTLY, and that is the port's faithfulness evidence.**  ✔ The
+  reference was RUN FIRST and passes in **800 s**: `Distinct states visited: 355`, `ref ratio
+  8.874e+10`, `Biased states (|z|>3, visits ≥ 3): 17`.  The port matches **all three**, and its 17
+  flagged rows match the reference's published catalog **ROW FOR ROW** — visits, logπ to 3 dp, z to
+  2 dp, in the reference's own |z| order — **in 10.2 s (79×)**.
+- **⛔⛔ THE FINDING: THE REPORT'S OWN z-SCORE IS THE WRONG STATISTIC, AND THE GENERATOR NAMES ONLY THE
+  SMALLER HALF.**  Its comment blames *"naive Poisson sigma which ignores MCMC autocorrelation"*.
+  ✔ MEASURED: that accounts for **2 of 17**.  The dominant term is that a z-score is a NORMAL
+  approximation to a Poisson count and **15 of the 17 flagged states have an EXPECTED COUNT BELOW
+  ONE**, where it is simply invalid — `σ = √expected` divides by ≈0, so a state seen 3 times against
+  an expectation of 0.003 reads **z = 110**.  Only **2** of the 17 lie in the regime where the
+  approximation holds (`expected ≥ 10`), and those two are exactly the autocorrelation inflation
+  (median **τ = 1.98** ⇒ σ×1.41; z 3.15/3.08 → **1.70/1.78**).  Of the **75** states with
+  `expected ≥ 10`, only 2 are flagged; a batch-means σ estimated FROM THE DATA leaves **1**.
+- **★ And it connects to a SHIPPED cell: W5-33's occupancy gate PILOT-SELECTS states with ≥30 visits,
+  which is exactly this trap avoided.**  Same fixture, same alignSubtree-only chain, same full-history
+  key — the two cells are the same question asked with and WITHOUT the guard, so this one measures
+  what the guard buys.
+- **★ PROVEN TO BITE, including on a defect two shipped cells are blind to.**  A **`π^1.08` accept
+  temper — the defect W5-53 and W5-54 both measured TV to be BLIND to — fails the FIRST assertion**
+  (`distinct states visited`), so the cross-tier state-count transcript is a sharper instrument than
+  an aggregate TV on this fixture.  A recorder that skipped REJECTED proposals (the defect the channel
+  exists to fix) fails too.
+- **⚠ A DECLARED NON-BITE, measured rather than reasoned.**  `full_state_key` sorts branches
+  LEXICOGRAPHICALLY on the decimal packed `BranchKey`, because the reference's is `[...h.tree].sort()`
+  — a JS `Array.sort` with NO comparator — ✔ confirmed in the reference's own live output, whose tree
+  table reads `134217732, 2, 201326596`.  ★ SECOND instance of the W5-2 landmine, in a different
+  function.  ⇒ I claimed it is identity-only; ✔ MEASURED by switching to a numeric sort: **every key
+  STRING changes and NOT ONE number does** (355 / 4578 / 17 / 15 / 1 / 75 / 2 / 1.98, all identical).
+  So it is pinned because a tidy would break a cross-tier key comparison, NOT because a report number
+  depends on it — and the NODE sort beside it is numeric, so the two sorts in one function differ.
+- **⚠ Fewer rows than iterations, and that is FAITHFUL:** 217 of 400 on the census fixture, because
+  `align_subtree_move`'s three STRUCTURAL rejects return before a proposal exists — which is exactly
+  what the reference skips, its hook opening `if (breakdown === undefined) return`.  That the ported
+  chain then reproduces its visit counts row for row is the confirmation.
+- **⚠ PLAN CORRECTION:** the row's successor field proposed rebuilding the two-endpoint shape *"from
+  the sampled-history stream"*.  That could not have worked — the stream is accepted-only, so a
+  rejected proposal has no target and no density in it, and the per-pair `nProp` table is precisely
+  the part that needs them.  The row's diagnosis (no `onProposal` hook in Rust) was right; its
+  proposed workaround was not.
+- **GATES:** cargo FAST **847/0** (+1, the fast-lane census; the report cell is `#[ignore]`d) · cargo
+  STAT **64 passed / 0 failed** (+1, 10.2 s) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved** · tier-1 **370/370 suites, 3271/3271 tests** · all three clippy seam-gates 0 ·
+  typecheck 0 · `stat-successor-register` 12/12 after `ported 74→75`, `fixtureTranscribed 21→22`,
+  `thresholdDerived 40→41`, `portableAndOwed 3→2` · the tier census 4/4 after declaring the module
+  (34 → 35) and SPLITTING the fast-lane census test into its own module (the W5-36 precedent —
+  `no_stat_tier_module_is_only_half_ignored` refuses a declared stat module holding a non-ignored
+  test) · W2-1's `SERIALISED_FIELD_COUNT` fired on the new config field and was bumped 109 → 110
+  deliberately.  ⛔ **ENGINE SOURCE MOVED**, so this owes — and carries — a **wasm rebuild +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit**, with `npm run test:wasm-tier` **4 of 4
+  digest-bearing cells** verified against the frozen values.
 
 ### ★★★ W5-56 — `_ultrastat_db_3leaf_Kinf`: the chain is DB-CORRECT, samples its own target EXACTLY, and is still 8× wrong — because a FIFTH OF THE POSTERIOR IS UNREACHABLE (2026-12-10)
 **W5 is 74 of 114.**  The suite ASSERTS NOTHING (`expect(true).toBe(true)`) — it prints an occupancy

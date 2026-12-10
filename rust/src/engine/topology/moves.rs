@@ -1587,6 +1587,14 @@ pub struct MoveChainOut {
     /// ⚠ Consecutive entries may be EQUAL: an accepted branch-length move changes no lumped state.
     /// A flux gate must drop those self-loops; they are kept here because dropping them in the
     /// engine would make the trace unable to report how often that happens.
+    /// ★★ W5-57 (port-debt H-9) — the PROPOSAL-level rows: `(src, tgt, log π(src), log π(tgt),
+    /// accepted, move_type)` for EVERY proposal of a wired arm, rejected ones included.
+    ///
+    /// ⛔ This is the ONE channel that is not derivable from `state_key_trace`: that trace is pushed
+    /// only `if accepted`, so a rejected proposal's TARGET — and its density — are unobservable from
+    /// it.  Empty unless `NativeRunConfig::record_proposals`; see
+    /// `engine::align::moves::proposal_rows_move_types` for the DECLARED arm census.
+    pub proposal_rows: Vec<(String, String, f64, f64, bool, u8)>,
     pub state_key_trace: Vec<String>,
     /// W5-21 — the MOVE TYPE that produced each transition: `state_key_move_type[i]` is the move
     /// that took `state_key_trace[i]` to `state_key_trace[i + 1]`, so this is ONE SHORTER than the

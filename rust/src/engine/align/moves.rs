@@ -88,6 +88,115 @@ pub(crate) fn max_proposed_node_len<'a>(paths: impl Iterator<Item = &'a [u8]>) -
 // unchanged ⇒ trajectory-neutral) and ZERO move-arm surgery.  Pure readout ⇒ firewall-safe (never feeds a
 // move's rng/decision).  `engine_move_chain` resets it at loop start + reads it into the MoveChainOut.
 thread_local! { pub(crate) static LENGTH_CAP_REJ: std::cell::Cell<usize> = std::cell::Cell::new(0); }
+// ★★★ W5-57 — **THE PROPOSAL-LEVEL READOUT** (port-debt row H-9), and the reason it has to exist.
+//
+// ⛔ The chain records only the ACCEPTED trajectory: `run.rs` pushes `state_key_trace` under
+// `if accepted`, and `EngineState::step` returns `(move_type, log_hr, accepted)` — NOT the proposed
+// history.  So a REJECTED proposal left no record of what was proposed, and `Q` is a property of the
+// PROPOSAL, not of the accepted transition.  ✔ TWO register rows need exactly this and no shipped
+// channel supplies it: `_stat_db_report`'s per-pair `N_prop`/`N_acc` table, and
+// `_stat_kernel_q_density`'s Measurement 1 (the empirical forward/reverse Q-ratio).
+//
+// ★ This is the `LENGTH_CAP_REJ` shape ABOVE, deliberately, and it inherits that comment's argument:
+// a thread-local (wasm is single-threaded) written from inside the mover, with ZERO move-arm surgery
+// beyond one call and ZERO change to any decision.  ⛔ **Trajectory-neutral BY CONSTRUCTION**, which
+// is stronger than "measured neutral": the call sits AFTER `accepted` is already bound, reads only
+// values that already exist, returns `()`, and consumes no rng — so there is no path by which it
+// could reach a float or a draw.  (It is measured as well: a 14-config pre/post binary A/B.)
+// ⛔ FIREWALL: a pure readout, never fed back into a move's rng or decision.
+//
+// ⚠ **The census is DECLARED, not implied.**  Exactly ONE arm fills this today —
+// `align_subtree_move`'s base fold — because that is the arm both consumers drive, and a recorder
+// that silently covered some arms and not others would make an EMPTY pair table indistinguishable
+// from a move that never proposed.  `proposal_rows_move_types()` reports which, and
+// `the_proposal_recorder_census_is_declared` pins it: adding an arm means adding it there too.
+#[derive(Clone)]
+pub(crate) struct ProposalRow {
+    /// The FULL key of the state proposed FROM (the chain's current state; not yet mutated).
+    pub(crate) src: String,
+    /// The FULL key of the state proposed TO — recorded whether or not it was accepted.
+    pub(crate) tgt: String,
+    /// `log π(src)` — the reference's `breakdown.logTargetHistory`.
+    pub(crate) src_ll: f64,
+    /// `log π(tgt)` — the reference's `breakdown.logTargetHistoryPrime`.  ★ This is the half that
+    /// cannot be recovered from the accepted stream: for a REJECTED proposal the chain never visits
+    /// `tgt`, so its density is unobservable without recording it here.
+    pub(crate) tgt_ll: f64,
+    pub(crate) accepted: bool,
+    pub(crate) move_type: u8,
+}
+
+/// The recorder's state: `(armed, rows, first-seen snapshot per key)`.
+///
+/// ⚠ The snapshot map is bounded by the number of DISTINCT states (355 on the reference's fixture),
+/// NOT by the proposal count (200 000) — it mirrors the reference's own `snapshots` map, which the
+/// report needs to render each flagged state's MSA.  Without it the report could name a biased state
+/// but not show it, which would be a capability loss rather than a port.
+pub(crate) type ProposalRecState =
+    (bool, Vec<ProposalRow>, rustc_hash::FxHashMap<String, History>);
+
+thread_local! {
+    pub(crate) static PROPOSAL_REC: std::cell::RefCell<ProposalRecState> =
+        std::cell::RefCell::new((false, Vec::new(), rustc_hash::FxHashMap::default()));
+}
+
+/// Arm (or disarm) the recorder and drop anything already held.  Called by `run.rs` at loop start.
+pub(crate) fn proposal_rec_arm(on: bool) {
+    PROPOSAL_REC.with(|c| {
+        let mut r = c.borrow_mut();
+        r.0 = on;
+        r.1 = Vec::new();
+        r.2 = rustc_hash::FxHashMap::default();
+    });
+}
+
+/// Take the recorded rows and disarm.  Called by `run.rs` after the loop.
+pub(crate) fn proposal_rec_take() -> Vec<ProposalRow> {
+    PROPOSAL_REC.with(|c| {
+        let mut r = c.borrow_mut();
+        r.0 = false;
+        std::mem::take(&mut r.1)
+    })
+}
+
+/// Take the first-seen snapshot per state key (see [`ProposalRecState`]).  Called with
+/// `proposal_rec_take`; left separate so a consumer that does not render MSAs pays nothing.
+pub(crate) fn proposal_rec_take_snapshots() -> rustc_hash::FxHashMap<String, History> {
+    PROPOSAL_REC.with(|c| std::mem::take(&mut c.borrow_mut().2))
+}
+
+/// The move types the recorder is WIRED into — the declared census (see the note above).
+///
+/// ⚠ The literal is unavoidable: `MT_ALIGN_SUBTREE` is a const LOCAL to `align_subtree_move`, so it
+/// cannot be named here.  ⛔ It is therefore CHECKED rather than trusted —
+/// `the_proposal_recorder_census_is_declared` runs a chain and requires every recorded row's
+/// `move_type` to be in this list, so a renumbering fails instead of silently mis-labelling.
+pub(crate) fn proposal_rows_move_types() -> &'static [u8] {
+    &[7] // alignSubtree
+}
+
+/// Record one proposal.  ⛔ Inert (one borrow + a bool test) unless armed, so an ordinary run pays
+/// nothing and changes nothing.
+pub(crate) fn record_proposal(
+    src: &History, tgt: &History, src_ll: f64, tgt_ll: f64, accepted: bool, move_type: u8,
+) {
+    PROPOSAL_REC.with(|c| {
+        let mut r = c.borrow_mut();
+        if !r.0 {
+            return;
+        }
+        let sk = crate::analysis::state_lumping::full_state_key(src);
+        let tk = crate::analysis::state_lumping::full_state_key(tgt);
+        if !r.2.contains_key(&sk) {
+            r.2.insert(sk.clone(), src.clone());
+        }
+        if !r.2.contains_key(&tk) {
+            r.2.insert(tk.clone(), tgt.clone());
+        }
+        let row = ProposalRow { src: sk, tgt: tk, src_ll, tgt_ll, accepted, move_type };
+        r.1.push(row);
+    });
+}
 // ★ #114: when set, `midpoint_seqm_edge_peel` uses the MAX-rooted whole-tree `forEdge` peel (TS
 // `contentKeyedWholeTreePeel`, used by BMTR's `usePeelBatch`) instead of the l-rooted per-edge
 // `contentKeyedEdgePeel` (reattachMtm / SPRA / nni / slideNodeAlign).  The two diverge only on a gapped
@@ -1404,6 +1513,10 @@ pub(crate) fn align_subtree_move(
     let accept_draw = child.random().dln();
     // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
     let accepted = accept_draw < log_hr && respects_length_cap(&history_prime, &caps);
+    // ★ W5-57 (port-debt H-9): the proposal-level readout.  `history` is still the SOURCE here (it is
+    //   replaced below, on accept), so this records BOTH endpoints and both their log-targets — the
+    //   reference's `onProposal(h_pre, h_proposed, …, breakdown)` payload exactly.  Inert unless armed.
+    record_proposal(history, &history_prime, *cur_ll, new_ll, accepted, MT_ALIGN_SUBTREE);
     if accepted {
         *history = history_prime;
         *cur_ll = new_ll;

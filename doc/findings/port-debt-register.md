@@ -752,13 +752,29 @@ express it today, for two independent reasons.
    `run_move`; a hand-built one in a test would be a second copy of that assembly, i.e. exactly the
    drift class this repo keeps finding.
 
-⬜ **OWED, and sized.** Two ADDITIVE opt-in channels on `MoveChainOut`, filled per iteration regardless
-of acceptance: the proposed state's lumped key, and the proposed state's log-likelihood (the latter is
-what turns `log_hr` into the Q-ratio, since `logQratio = log_hr − (ll' − ll)` when no prior is active).
-Both would have to be written where the proposed history still exists — inside the mover — so the
-honest shape is a declared recorder with a census over the arms that fill it, not a silent one-site
-hook. ⚠ That makes it an ENGINE-source change owing a wasm rebuild and a provenance regeneration, which
-is why it is not a rider on a test-only increment.
+✔✔ **CLOSED 2026-12-10 by W5-57** — the channel exists, and it shipped in the shape this row
+specified: `MoveChainOut::proposal_rows`, filled per proposal regardless of acceptance with
+`(src key, tgt key, log π(src), log π(tgt), accepted, move_type)`, behind
+`NativeRunConfig::record_proposals`. Written at `align_subtree_move`'s accept test — the one point
+where BOTH endpoints and both their log-targets still exist — as a thread-local, the `LENGTH_CAP_REJ`
+shape, with a DECLARED arm census (`proposal_rows_move_types`, pinned by
+`the_proposal_recorder_census_is_declared`) exactly as this row asked, so an empty pair table can
+never mean "that arm is not wired".
+
+★ It carries MORE than this row sized: the proposed state's FULL key (not the lumped one — a visit
+count compared to a DENSITY needs the fine key, the W5-33 rule) and a first-seen history SNAPSHOT per
+distinct state, bounded by the 355 distinct states rather than the 200 000 proposals.
+
+⛔ Trajectory-neutral BY CONSTRUCTION — the call sits after `accepted` is bound, reads only values
+that already exist, returns `()` and consumes no rng — and MEASURED as well: 14 configs byte-identical
+pre-vs-post, including an alignSubtree-ONLY 400-iteration chain (400 proposals, 55 accepts) identical
+on every layer. The wasm rebuild + provenance regeneration rode in the same commit, as this row
+required.
+
+⬜ **WHAT IS STILL OWED: W5-44's Measurement 1 itself.** The channel unblocks it; the cell has not been
+written. `logQratio = log_hr − (ll' − ll)` is now formable per proposal, which is the arithmetic M1
+needs. ⚠ The recorder is wired into ONE arm (alignSubtree) — which is the arm M1 drives — so M1 needs
+no further engine work; a consumer wanting a different mover must add that arm AND its census entry.
 
 **What IS already covered, said rather than implied:** W5-33's occupancy cell drives
 `align_subtree_move` against `π`, and the flux-balance family covers local balance. M1's unique content

@@ -386,7 +386,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 74,
+  ported: 75,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -405,11 +405,11 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 21,
+  fixtureTranscribed: 22,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 12,
-  thresholdDerived: 40,
+  thresholdDerived: 41,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
@@ -435,7 +435,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 3,
+  portableAndOwed: 2,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1256,11 +1256,14 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     asserts: 'other',
     referenceTier: 'ts-only',
     reference: 'NONE external. It computes a per-state bias `visits/exp(logπ)` normalised by the MEDIAN ratio over the top-10 most-visited states, plus a Poisson-σ z-score, and tabulates per-pair `nProp/nAcc` in both directions — a self-consistency DIAGNOSTIC, never asserted numerically. The three regex assertions are structural',
-    successor: 'an `#[ignore]`d Rust reporter (or a `golden`-style diagnostic subcommand) over `mcmc --weight-align <w>` + `--sample-histories`, recomputing logπ in-crate with `engine_likelihood` (engine/target.rs:349) + `engine_prior` (:370) — both `pub(crate)` ⇒ in-lib. ⚠ Rust has NO `onProposal`/breakdown hook (`grep -rn on_proposal rust/src` returns one comment at engine/run.rs:1214), so the two-endpoint-logπ-per-proposal shape must be rebuilt from the sampled-history stream, not ported',
+    successor: '✔ SHIPPED 2026-12-10 as `rust/src/analysis/trace_diag.rs::the_report_reproduces_the_reference_and_its_z_score_is_the_wrong_statistic`, beside W5-33\'s occupancy cell (same fixture, same alignSubtree-only chain). ★ It rests on a NEW engine channel — the PROPOSAL-level recorder (port-debt H-9): a thread-local written at `align_subtree_move`\'s accept test, where BOTH endpoints and both their log-targets still exist, which is exactly the reference `onProposal(h_pre, h_proposed, …, breakdown)` payload. ⚠ The row correctly predicted Rust has no `onProposal` hook; its suggested workaround (rebuild from the sampled-history stream) is NOT what shipped and could not have worked — that stream is accepted-only, so a REJECTED proposal has no target and no density there, and the per-pair nProp table is exactly the part that needs them.',
     size: 'S',
     blockers:
-      'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
-    ported: 'no',
+      'nothing — PORTED. W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
+    fixture: 'transcribed',
+    threshold: 'derived',
+    provenanceWhy: 'FIXTURE transcribed whole — the reference\'s own oracle case (lam .08 mu .11 r .37, ((A:0.25,B:0.55)P:0.12,C:0.8)R, A=0101 B=01 C=01 binary), its own chain (alignSubtree ONLY, expansion 0.6, FULL envelope, seed 20260524, 200k iters, burn 0), and its own published 17-row catalog. ★★ THE CHAIN IS REPRODUCED EXACTLY: distinct states 355, ref ratio 8.874e10 and ALL 17 flagged rows (visits, logpi to 3dp, z to 2dp) match the live reference ROW FOR ROW, in its own order — in 10.2 s against the reference\'s 800 s (79x). THRESHOLDS derived from measurement. ⛔⛔ AND THE PORT MEASURED THAT THE REPORT\'S OWN z-SCORE IS THE WRONG STATISTIC. The generator\'s comment blames "naive Poisson sigma which ignores MCMC autocorrelation" — that names only the SMALLER half. Measured: 15 of the 17 flagged states have an EXPECTED COUNT BELOW ONE, where a z-score (a normal approximation to a Poisson) is simply invalid; only 2 lie in the regime where it holds (expected>=10), and those two are exactly the autocorrelation inflation (median tau 1.98 => sigma 1.41x; z 3.15/3.08 -> 1.70/1.78). Of the 75 states with expected>=10, only 2 are flagged. A batch-means sigma estimated FROM THE DATA leaves 1. ★ W5-33\'s occupancy cell avoids this exact trap by PILOT-SELECTING states with >=30 visits, so the two cells are the same question asked with and without the guard. Proven to bite: a pi^1.08 accept temper — the defect W5-53/W5-54 measured TV to be BLIND to — fails the FIRST assertion (distinct states 355); a recorder that skipped REJECTED proposals (the defect the channel exists to fix) fails too. ⚠ A DECLARED NON-BITE, measured: sorting the key\'s branches NUMERICALLY instead of the reference\'s lexicographic `[...h.tree].sort()` changes EVERY key string and NOT ONE number (355/4578/17/15/1/75/2/1.98 identical) — the order is identity-only, so it is pinned rather than trusted.',
+    ported: 'rust/src/analysis/trace_diag.rs::the_report_reproduces_the_reference_and_its_z_score_is_the_wrong_statistic;rust/src/analysis/trace_diag.rs::the_proposal_recorder_census_is_declared',
   },
   {
     suite: '_stat_db_serial_coalescent.test.ts',
@@ -1595,7 +1598,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: '★ THERE IS NO ASSERTED REFERENCE — all five `expect`s are `expect(true).toBe(true)` (lines 327, 344, 421, 545, 666) and the header says so in terms: "NOTE: this is a diagnostic. It prints stats and never fails (except for obvious infrastructure errors). Read the console output to interpret." What it COMPUTES and prints: (M1) empirical bucketed Q_emp(h\'|h) from 20k forward proposals and Q_emp(h|h\') from 20k reverse proposals off a materialised representative h\', bucketed by `multiLeafMatchKey` (experiments/oracle/boss-dp.ts), compared by eye to the kernel claim `logHR − targetRatio`; (M2a) `SamplePaths` empirical frequency vs the analytic Gibbs density `logPathTransProb − logPairAlignGapProb`; (M2b) `SampleMidpoint` empirical frequency vs `logSampledMidpointPathProb`.',
     successor: 'Not a transcription — a RE-POINTING, because the port must ADD the assertions the TS never made. M2a/M2b are straightforwardly assertable in Rust and their analytic references already exist there: `log_path_trans_prob` align/kernels.rs:703, `log_pair_align_gap_prob` engine/indel.rs:87, `log_sampled_paths_prob` align/kernels.rs:945, `log_sampled_midpoint_path_prob` align/triad.rs:370 ⇒ an in-lib `#[cfg(test)]` module in rust/src/engine/align/ asserting empirical-vs-analytic (TV or χ²) for both samplers. M1 additionally needs the state lumping (W5-2). `#[ignore]`d heavy lane (2 × 20k proposals + a 10k materialisation search).',
     size: 'M',
-    blockers: 'W5-2 for M1\'s bucket key (`multiLeafMatchKey`, and note it lives in top-level experiments/oracle/boss-dp.ts, NOT under ts/ — the plan\'s D1/D2 attic lists do not name `experiments/`). M2a/M2b: nothing. ⚠ ALSO an owner/scope question, not a technical blocker: a suite whose every assertion is `expect(true).toBe(true)` has no verdict to reproduce, so "the Rust successor reproduces the TS gate\'s VERDICT" (W5-5\'s acceptance condition) is unsatisfiable as written. This is NOT a DROPPED-BECAUSE candidate under D-A — it is a row that needs assertions invented.',
+    blockers: 'W5-2 for M1\'s bucket key (`multiLeafMatchKey`, and note it lives in top-level experiments/oracle/boss-dp.ts, NOT under ts/ — the plan\'s D1/D2 attic lists do not name `experiments/`). M2a/M2b: nothing. ⚠ ALSO an owner/scope question, not a technical blocker: a suite whose every assertion is `expect(true).toBe(true)` has no verdict to reproduce, so "the Rust successor reproduces the TS gate\'s VERDICT" (W5-5\'s acceptance condition) is unsatisfiable as written. This is NOT a DROPPED-BECAUSE candidate under D-A — it is a row that needs assertions invented. ★★ M1 UNBLOCKED 2026-12-10 (W5-57): the PROPOSAL-level readout M1 really needed — port-debt H-9, NOT W5-2 — now EXISTS as `MoveChainOut::proposal_rows` behind `NativeRunConfig::record_proposals`: every proposal of the alignSubtree arm, ACCEPTED OR NOT, recorded at the accept test as (src key, tgt key, log pi(src), log pi(tgt), accepted, move_type). So `logQratio = log_hr - (ll_prime - ll)` is formable per proposal and M1 needs no further engine work. ⚠ The CELL is still owed: the channel is the prerequisite, not the measurement.',
     ported:
       'rust/src/engine/align/kernels.rs::the_path_sampler_draws_from_the_density_it_reports,only_a_two_sided_gap_region_gives_the_traceback_a_decision',
     fixture: 'transcribed',
@@ -1612,7 +1615,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'Should NOT be a second Rust file. The two suites differ only in input, so the successor is ONE parameterised Rust test (a fixture list / `#[test_case]`-style loop) in the same in-lib `#[cfg(test)]` module as its twin, exercising both the 101-alignment and the 2741-alignment case. Marginal cost over the twin\'s row is XS once the twin is ported; the size below is the honest MARGINAL figure, not a re-port.',
     size: 'XS',
     blockers:
-      'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
+      'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible. ★★ M1 UNBLOCKED 2026-12-10 (W5-57): the PROPOSAL-level readout M1 really needed — port-debt H-9, NOT W5-2 — now EXISTS as `MoveChainOut::proposal_rows` behind `NativeRunConfig::record_proposals`: every proposal of the alignSubtree arm, ACCEPTED OR NOT, recorded at the accept test as (src key, tgt key, log pi(src), log pi(tgt), accepted, move_type). So `logQratio = log_hr - (ll_prime - ll)` is formable per proposal and M1 needs no further engine work. ⚠ The CELL is still owed: the channel is the prerequisite, not the measurement.',
     ported:
       'rust/src/engine/align/kernels.rs::the_path_sampler_draws_from_the_density_it_reports,only_a_two_sided_gap_region_gives_the_traceback_a_decision',
     fixture: 'transcribed',

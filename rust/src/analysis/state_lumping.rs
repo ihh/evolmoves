@@ -353,6 +353,65 @@ pub fn multi_leaf_match_key(matches: &[MultiLeafMatch]) -> String {
 }
 
 /// `topology_key :: alignment_key` — the lumped state a flux gate counts transitions between.
+/// ★★ **W5-57 — the FULL (unlumped) state key**: the port of `ts/experiments/diag-db-report.ts
+/// `fullHistoryKey`, and the key every visit-count-vs-DENSITY comparison needs.
+///
+/// ⛔ **NOT a lumping, and that is the point.** [`state_key`] DROPS size-1 columns and keys the
+/// topology by BIPARTITION, so two histories differing by a singleton insertion lump TOGETHER while
+/// carrying DIFFERENT densities.  That is right for a flux gate — which compares the chain to ITSELF,
+/// so a consistent coarsening is harmless — and WRONG for anything that compares a visit COUNT to a
+/// DENSITY, which is the W5-33 rule.  This key separates every distinct history.
+///
+/// ⚠⚠ **The BRANCH sort is LEXICOGRAPHIC on the decimal packed `BranchKey`, not numeric.** The
+/// reference's is `[...h.tree].sort()` — a JS `Array.sort` with NO comparator, which stringifies its
+/// elements.  ✔ MEASURED in the reference's own live output, whose tree table reads
+/// `134217732, 2, 201326596`: `"134…" < "2" < "201…"`.  ★ SECOND instance of the W5-2 landmine
+/// (`\[\[canonical-enumeration-ledger-reproducibility\]\]`), in a different function.
+/// ⚠ Here it is IDENTITY-ONLY — any consistent order induces the SAME partition of states, so no
+/// report number depends on it — but a tidy to a numeric sort would silently change every key STRING,
+/// so it is pinned rather than left to taste.  ⛔ The NODE sort is NUMERIC: the reference passes an
+/// explicit `(a, b) => a - b` there, so the two sorts in one function genuinely differ.
+pub fn full_state_key(h: &History) -> String {
+    // The node set: every node carrying a length.  (The reference iterates its node-NAME map; a
+    // parsed history names exactly the nodes that have a length, so the two agree.)
+    let mut nodes: Vec<Node> = h.seq_len.keys().copied().collect();
+    nodes.sort_unstable();
+
+    let mut branches: Vec<crate::tree::BranchKey> = h.tree.iter().copied().collect();
+    branches.sort_by(|a, b| a.to_string().cmp(&b.to_string()));
+
+    let mut pw_keys: Vec<String> = Vec::new();
+    for bk in branches {
+        let Some(pairs) = h.pairwise.get(&bk) else { continue };
+        let ps: Vec<String> = pairs.iter().map(|q| format!("{}-{}", q[0], q[1])).collect();
+        pw_keys.push(format!("{bk}:{}", ps.join(";")));
+    }
+
+    // ⚠ The reference interpolates the residue ARRAY (`${s}`), which JS renders comma-joined, and an
+    //   ABSENT sequence as the literal `?` — an internal node with a length but no pinned residues.
+    let seq_entries: Vec<String> = nodes
+        .iter()
+        .map(|n| match h.seqs.get(n) {
+            Some(s) => format!("{n}={}", s.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(",")),
+            None => format!("{n}=?"),
+        })
+        .collect();
+    let len_entries: Vec<String> = nodes
+        .iter()
+        .map(|n| match h.seq_len.get(n) {
+            Some(l) => format!("{n}={l}"),
+            None => format!("{n}=?"),
+        })
+        .collect();
+
+    format!(
+        "PW={}||SEQS={}||LENS={}",
+        pw_keys.join("|"),
+        seq_entries.join(","),
+        len_entries.join(",")
+    )
+}
+
 pub fn state_key(h: &History, leaf_set: &FxHashSet<Node>, leaf_order: &[(Node, usize)]) -> String {
     format!("{}::{}", topology_key(h, leaf_set), alignment_key(h, leaf_order))
 }
