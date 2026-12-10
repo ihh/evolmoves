@@ -197,6 +197,23 @@ export const ASSERT_NOTHING_TODAY: readonly string[] = [
  * it costs a line someone has to write.
  */
 export const WROTE_THE_MISSING_ASSERTION: Readonly<Record<string, string>> = {
+  '_stat_atomic_alignnodes_gibbs.test.ts':
+    'The reference\'s last line is `expect(true).toBe(true)` with the comment "diagnostic only"; ' +
+    'everything it computes is `console.log`ged.  The port DECIDES three assertions against the ' +
+    'committed Machine-Boss enumeration of the same fixture, each with a DERIVED bound: ' +
+    '(1) TV(empirical, exact) < 0.07 (measured baseline 0.0536-0.0552 over four seeds, sd ~0.0007; ' +
+    'perturbed 0.0939 and 0.1361); (2) the chain must reach >= 22 of the 24 cells (a wrong ' +
+    'conditional COLLAPSES the support to 8); (3) the top-cell ratio relative error < 0.02 ' +
+    '(measured baseline 0.0016-0.0070).  Proven to bite twice by scaling the branch length inside ' +
+    '`align_nodes`\' own transition matrix (x3 and x0.2) - TV fires first in both cases, with the ' +
+    'cells floor as the second line of defence on the collapsing one.  ' +
+    '⛔ AND IT CORRECTS THE REFERENCE\'S PREMISE: its header proposes a three-way reading against a ' +
+    'TARGET and a PROPOSAL oracle, but the two committed fixtures hold the SAME law (bit-identical ' +
+    'log_p, TV 1.8e-15), so that discrimination is unavailable from the corpus.  The coincidence is ' +
+    'PINNED, so a re-bake that genuinely separates them fails the cell and re-opens the reading.  ' +
+    '⚠ Declared non-assertion: the top-cell RATIO is inert to this defect class (0.0002 under a 5x ' +
+    'wrong branch length) - it moves the top two cells together, where W5-54\'s tempering re-weights ' +
+    'them against each other.  Which statistic has power depends on the DEFECT\'s shape.',
   '_stat_makeTKFLogLikelihood_vs_boss.test.ts':
     'The reference hardcodes BOTH oracle values and asserts neither — its only `expect` is ' +
     '`expect(true).toBe(true)` (line 235) and the deltas are printed.  The port DECIDES: the engine\'s ' +
@@ -350,7 +367,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 72,
+  ported: 73,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -369,11 +386,11 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 19,
+  fixtureTranscribed: 20,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 12,
-  thresholdDerived: 38,
+  thresholdDerived: 39,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
@@ -399,7 +416,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 5,
+  portableAndOwed: 4,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -423,7 +440,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     subject: '`AlignSubtree`\'s stochastic proposal kernel in ISOLATION — `ts/mcmc.ts:2292` — with M-H disabled (`h = proposed` unconditionally, line 152, logHR forced to 0), driven by `SampleSubtree` `ts/mcmc.ts:41` at expansionProb 0.6, 100k iterations. Rust twin `align_subtree_move` `rust/src/engine/align/moves.rs:1227`.',
     asserts: 'other',
     referenceTier: 'ts-only',
-    reference: 'TWO frozen Machine-Boss enumeration fixtures read off disk: `experiments/oracle/fixtures/cases/marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json` (`per_alignment[].log_p` normalised by its baked `log_z_exact` = the nu-singlet PROPOSAL law) and its `..._target.json` sibling (`log_z` = standard TKF92). Each is bucketed into lumped cells by `tokensToMultiLeafPartialOrder` + `multiLeafMatchKey` (`experiments/oracle/boss-dp.ts:374,395`) and compared to the chain\'s empirical distribution as two TVs, plus a top-2-cell ratio table. NOTE: only `console.log`ged — the sole assertion is `expect(true).toBe(true)` (line 220).',
+    reference: 'TWO frozen Machine-Boss enumeration fixtures read off disk: `experiments/oracle/fixtures/cases/marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json` (`per_alignment[].log_p` normalised by its baked `log_z_exact` = the nu-singlet PROPOSAL law) and its `..._target.json` sibling (`log_z` = standard TKF92). Each is bucketed into lumped cells by `tokensToMultiLeafPartialOrder` + `multiLeafMatchKey` (`experiments/oracle/boss-dp.ts:374,395`) and compared to the chain\'s empirical distribution as two TVs, plus a top-2-cell ratio table. NOTE: only `console.log`ged — the sole assertion is `expect(true).toBe(true)` (line 220). ⛔⛔ MEASURED CORRECTION, 2026-12-09 (W5-55): the two files are ONE ORACLE. They hold the same 101 alignments with bit-identical log_p, the same log_z and the same log_z_exact, differing only in `name` and `oracle_version` (\'(tkf92-target-rebake)\'); TV(target, proposal) = 1.8e-15. ⇒ the \'nu-singlet PROPOSAL vs standard-TKF92 TARGET\' description in this field is WRONG, and the three-way interpretation it supports is unavailable from the committed corpus. Whether the two presets genuinely coincide on this fixture or the re-bake did not change the preset is an OPEN question for the owner. The coincidence is pinned by `state_lumping.rs::the_single_branch_gibbs_chain_matches_the_exactly_enumerated_posterior`, so a re-bake that separates them fails that cell and re-opens the reading.',
     successor: 'Needs W5-2 AND a proposal/accept SPLIT in Rust. `align_subtree_move` performs the accept internally (`accepted = accept_draw < log_hr && respects_length_cap(...)`, ~`rust/src/engine/align/moves.rs:1400`) and applies it to `&mut History`, so "force logHR = 0" is not expressible against the shipped move — it needs an `always_accept` escape or a separated propose step. (The TS kernel/runner split is what makes this cheap in TS: `AlignSubtree` RETURNS `[proposed, logHR]` and the runner accepts.) Then an `#[ignore]`d `rust/tests/stat_alignsubtree.rs`.',
     size: 'L',
     blockers: 'a Rust proposal/accept split in `align_subtree_move` (the suite scores the PROPOSAL without its accept). ✔ 2026-12-09 the token half is CLOSED: W5-52 ported `parse_column_token` / `tokens_to_multi_leaf_partial_order` / `multi_leaf_match_key` into `rust/src/analysis/state_lumping.rs`, so only the propose seam remains — and that seam is SHARED with four other rows, so it is one design, not five.',
@@ -514,11 +531,14 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     subject: '`AlignNodes` as a single-branch GIBBS kernel (`ts/mcmc.ts:631`), composed BY HAND — `DeleteBranch` -> `AlignNodes` -> `StatePathToPairAlign` -> `AddBranch`, no M-H, 200 000 iterations over a uniformly picked branch of the 4-branch tree, never touching `AlignSubtree`. Rust twins all exist: `align_nodes` `rust/src/engine/align/kernels.rs:654`; `delete_branch` / `add_branch` / `state_path_to_pair_align` at `rust/src/engine/surgery.rs:32,108,11`.',
     asserts: 'other',
     referenceTier: 'ts-only',
-    reference: 'The frozen nu-singlet PROPOSAL oracle `marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json` (`per_alignment[].log_p`, `log_z_exact`), bucketed by `tokensToMultiLeafPartialOrder` + `multiLeafMatchKey`; reports TV, the top-5 deviations and the top-2 cell ratio. NOTE: only `console.log`ged — the sole assertion is `expect(true).toBe(true)` (line 250, commented "diagnostic only"). ALSO: the header\'s second oracle, the TARGET distribution "computed in `_oracle_target_distribution.test.ts`", is never loaded by this file at all, so the header\'s three-way interpretation (chain ~ TARGET vs ~ PROPOSAL vs neither) cannot actually be read off a run.',
-    successor: 'Needs W5-2 + `parseColumnToken`; then an `#[ignore]`d `rust/tests/stat_alignnodes_gibbs.rs`. Every engine piece is already Rust-side and `state_path_to_pair_align` takes just `&[u8]` (no pair-HMM object needed, unlike TS which constructs a `TKF92JointPairHMM` to call `StatePathToPairAlign`), so this is a harness port plus WRITING the TV assertion the TS version never made.',
+    reference: 'The frozen nu-singlet PROPOSAL oracle `marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json` (`per_alignment[].log_p`, `log_z_exact`), bucketed by `tokensToMultiLeafPartialOrder` + `multiLeafMatchKey`; reports TV, the top-5 deviations and the top-2 cell ratio. NOTE: only `console.log`ged — the sole assertion is `expect(true).toBe(true)` (line 250, commented "diagnostic only"). ALSO: the header\'s second oracle, the TARGET distribution "computed in `_oracle_target_distribution.test.ts`", is never loaded by this file at all, so the header\'s three-way interpretation (chain ~ TARGET vs ~ PROPOSAL vs neither) cannot actually be read off a run. ⛔⛔ MEASURED CORRECTION, 2026-12-09 (W5-55): the two files are ONE ORACLE. They hold the same 101 alignments with bit-identical log_p, the same log_z and the same log_z_exact, differing only in `name` and `oracle_version` (\'(tkf92-target-rebake)\'); TV(target, proposal) = 1.8e-15. ⇒ the \'nu-singlet PROPOSAL vs standard-TKF92 TARGET\' description in this field is WRONG, and the three-way interpretation it supports is unavailable from the committed corpus. Whether the two presets genuinely coincide on this fixture or the re-bake did not change the preset is an OPEN question for the owner. The coincidence is pinned by `state_lumping.rs::the_single_branch_gibbs_chain_matches_the_exactly_enumerated_posterior`, so a re-bake that separates them fails that cell and re-opens the reading. ⇒ loading it would not have helped either.',
+    successor: '✔ SHIPPED 2026-12-09 as `rust/src/analysis/state_lumping.rs::atomic_alignnodes_gibbs_tests`, sharing `oracle_fixture_support` with W5-53/W5-54. Every engine piece was already Rust-side and `state_path_to_pair_align` takes just `&[u8]` (no pair-HMM object, unlike TS which constructs a `TKF92JointPairHMM`), so this was a harness port plus WRITING the assertion. ⛔ TWO PLAN CORRECTIONS: (a) it cannot live in `rust/tests/` — `delete_branch` / `add_branch` / `align_nodes` / `History` are all `pub(crate)`; (b) it is NOT `#[ignore]`d — at 2.4 s the tier census REFUSED a stat-tier declaration (below the 3 s fast-lane budget), so it runs per-PR.',
     size: 'M',
-    blockers: 'nothing. ✔ 2026-12-09: W5-52 ported the TOKEN -> key direction into `rust/src/analysis/state_lumping.rs` (`TreeShape` / `count_leaves` / `find_top_colon` / `parse_child` / `parse_top_pair` / `parse_column_token` / `tokens_to_multi_leaf_partial_order` / `multi_leaf_match_key`), with the reference suite\'s 7-shape parser table and this fixture\'s 24 cells frozen cross-tier.',
-    ported: 'no',
+    blockers: 'nothing — PORTED. ✔ 2026-12-09: W5-52 ported the TOKEN -> key direction into `rust/src/analysis/state_lumping.rs` (`TreeShape` / `count_leaves` / `find_top_colon` / `parse_child` / `parse_top_pair` / `parse_column_token` / `tokens_to_multi_leaf_partial_order` / `multi_leaf_match_key`), with the reference suite\'s 7-shape parser table and this fixture\'s 24 cells frozen cross-tier.',
+    fixture: 'transcribed',
+    threshold: 'derived',
+    provenanceWhy: 'FIXTURE transcribed whole (the committed oracle JSON + a start history dumped from the live TypeScript parseTreeAndMSA, shared with W5-53/W5-54); the chain settings (200k / burn 5000 / thin 10 / seed 20260522 / uniform branch pick / always accept) are the reference\'s. THRESHOLDS derived, because the reference asserts NOTHING (see WROTE_THE_MISSING_ASSERTION). Measured baseline over four seeds: tv 0.0536-0.0552 (sd ~0.0007), top-cell ratio relErr 0.0016-0.0070, cells 23-24 of 24. Perturbing the branch length inside align_nodes own transition matrix gives tv 0.1361 (ell x3) and 0.0939 with the support COLLAPSED to 8 cells (ell x0.2). ⇒ TV bound 0.07, cells floor 22, ratio bound 0.02. ⛔⛔ TWO MEASURED FINDINGS IN THE CELL: (1) the two committed oracles are ONE LAW - ..._01v10v1.json and ..._01v10v1_target.json hold the same 101 alignments with bit-identical log_p, same log_z and log_z_exact, differing only in name and oracle_version, TV 1.8e-15 - so the suite header\'s TARGET-vs-PROPOSAL three-way interpretation is EMPTY and the register\'s own prose describing them as different presets is wrong; it is PINNED so a genuine re-bake re-opens it. (2) The TOP-CELL RATIO, the only statistic with power in W5-54, is INERT here (0.0002 under a 5x wrong branch length) because this defect moves the top two cells TOGETHER where a tempering re-weights them against each other - TV and the SUPPORT SIZE are what bite. ⇒ the three oracle cells are complementary, not three spellings of one check.',
+    ported: 'rust/src/analysis/state_lumping.rs::the_single_branch_gibbs_chain_matches_the_exactly_enumerated_posterior',
   },
   {
     suite: '_stat_bd_db.test.ts',

@@ -972,6 +972,11 @@ pub(crate) mod oracle_fixture_support {
     pub(crate) const EXPANSION: f64 = 0.6;
     pub(crate) const FIXTURE: &str =
         "marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json";
+    /// ⚠ The SAME tree/sequences/params, enumerated under the ν-singlet PROPOSAL preset instead of
+    /// standard TKF92 — the two differ ONLY in the root-length law. Its `log_z_exact` is the
+    /// exact-LSE codegen oracle.
+    pub(crate) const FIXTURE_PROPOSAL: &str =
+        "marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json";
 
     /// ⚠ The reference also passes `logScaleBound: 0.5`. ✔ MEASURED INERT: its only consumer is
     /// `TreeScaling` (`ts/moves/core-moves.ts:361`), whose weight is 0 in this chain — so there is no
@@ -1007,17 +1012,20 @@ pub(crate) mod oracle_fixture_support {
         m + xs.iter().map(|x| (x - m).exp()).sum::<f64>().ln()
     }
 
-    /// ★★ The EXACT target, read off the committed fixture and bucketed with W5-52's TOKEN → key
-    /// direction — the same `multi_leaf_match_key` the chain side is lumped through, so the two land
-    /// in one cell space by construction.
-    pub(crate) fn exact_target() -> FxHashMap<String, f64> {
+    /// ★★ An oracle law, read off a committed Machine-Boss fixture and bucketed with W5-52's
+    /// TOKEN → key direction — the same `multi_leaf_match_key` the chain side is lumped through, so
+    /// the two land in one cell space by construction.
+    ///
+    /// `file` picks WHICH oracle: `..._01v10v1_target.json` is the standard-TKF92 TARGET (normalised
+    /// by its `log_z`), `..._01v10v1.json` the ν-singlet PROPOSAL preset (by its `log_z_exact`).
+    pub(crate) fn oracle_cells(file: &str, z_field: &str) -> FxHashMap<String, f64> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../experiments/oracle/fixtures/cases")
-            .join(FIXTURE);
+            .join(file);
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let v: serde_json::Value = serde_json::from_str(&text).expect("fixture is JSON");
-        let log_z = v["log_z"].as_f64().expect("log_z");
+        let log_z = v[z_field].as_f64().unwrap_or_else(|| panic!("{file}: no {z_field}"));
         let shape = TreeShape::pair(
             TreeShape::pair(TreeShape::Leaf(0), TreeShape::Leaf(1)),
             TreeShape::Leaf(2),
@@ -1032,6 +1040,16 @@ pub(crate) mod oracle_fixture_support {
                 .push(e["log_p"].as_f64().expect("log_p"));
         }
         buckets.into_iter().map(|(k, lps)| (k, (lse(&lps) - log_z).exp())).collect()
+    }
+
+    /// The standard-TKF92 TARGET law — what the production chain is supposed to sample.
+    pub(crate) fn exact_target() -> FxHashMap<String, f64> {
+        oracle_cells(FIXTURE, "log_z")
+    }
+
+    /// The ν-singlet PROPOSAL-preset law, the OTHER committed enumeration of the same fixture.
+    pub(crate) fn exact_proposal() -> FxHashMap<String, f64> {
+        oracle_cells(FIXTURE_PROPOSAL, "log_z_exact")
     }
 
     /// The chain's lumped empirical law AND its per-accept lumped trajectory, keyed exactly as the
@@ -1436,6 +1454,218 @@ mod chain_vs_oracle_tests {
             (acc as f64 / TS_ACCEPTS as f64 - 1.0).abs() < 0.02,
             "accepts {acc} vs reference {TS_ACCEPTS}"
         );
+    }
+}
+
+/// ★★★ **W5-55 — `_stat_atomic_alignnodes_gibbs`: AlignNodes ALONE, as a single-branch Gibbs kernel.**
+///
+/// Every other cell in this module drives `alignSubtree` — the multi-branch peel/rewind move. This one
+/// isolates the ATOM underneath it: pick one branch uniformly, `delete_branch` → `align_nodes` →
+/// `state_path_to_pair_align` → `add_branch`, and ALWAYS accept. No Metropolis step at all. If
+/// `align_nodes` really is Gibbs at `p(alignment on (m,x) | the rest)`, a long scan over the four
+/// branches converges to the joint on histories.
+///
+/// ⛔ **The reference ASSERTS NOTHING** — its last line is `expect(true).toBe(true)` with the comment
+/// *"diagnostic only"*. So the port DECIDES the assertion (`WROTE_THE_MISSING_ASSERTION`), and the
+/// assertion it writes is the one the reference's own header asks for and then cannot evaluate.
+#[cfg(test)]
+mod atomic_alignnodes_gibbs_tests {
+    use super::oracle_fixture_support::*;
+    use super::*;
+    use crate::engine::{
+        add_branch, align_nodes, delete_branch, state_path_to_pair_align,
+        MixtureCfg, ObsTable, SubSpace,
+    };
+    use crate::numerics::rng::MersenneTwister;
+    use crate::tree::{parse_branch, BranchKey};
+    use rustc_hash::FxHashMap;
+
+    const ITERS: usize = 200_000;
+    const BURN: usize = 5_000;
+    const THIN: usize = 10;
+    const SEED: u32 = 20_260_522;
+
+    /// The Gibbs chain: one branch per iteration, resampled by `align_nodes`, always accepted.
+    fn gibbs_chain(seed: u32, iters: usize, burn: usize, thin: usize)
+        -> (FxHashMap<String, usize>, usize)
+    {
+        let d = fixture_history();
+        let mut h = History::from_data(&d);
+        let q = vec![-0.5f64, 0.5, 0.5, -0.5];
+        let pi = vec![0.5f64, 0.5];
+        let table = ObsTable::legacy();
+        let mix = MixtureCfg { p_inv: 0.0, gamma_alpha: 1.0, gamma_k: 1, t_sub: 1.0, t_indel: 1.0 };
+        let space = SubSpace::new(&q, &pi, mix, &table);
+        // ⛔ CANONICAL branch order, where the reference takes the JS `Set`'s insertion order. A
+        //    uniform draw over a set is order-INVARIANT in distribution, so this is the same kernel —
+        //    but an rng-indexed enumeration must never depend on how the set was built.
+        //    [[canonical-enumeration-ledger-reproducibility]]
+        let mut branches: Vec<BranchKey> = h.tree.iter().copied().collect();
+        branches.sort_unstable();
+        assert_eq!(branches.len(), 4, "the fixture is the 4-branch 3-leaf tree");
+        let leaf_order: Vec<(Node, usize)> = vec![(0, 0), (1, 1), (3, 2)];
+
+        let mut rng = MersenneTwister::new(seed);
+        let mut counts: FxHashMap<String, usize> = FxHashMap::default();
+        let mut n = 0usize;
+        for i in 0..iters {
+            let bk = branches[(rng.random() * branches.len() as f64) as usize];
+            let (u, v) = parse_branch(bk);
+            let (hm, hx, ell) = delete_branch(&h, u, v);
+            // The reference forks for AlignNodes and keeps the branch pick on the parent stream.
+            let mut child = rng.fork();
+            // ⚠ `guide_pairs: None` — the reference passes the original alignment "just for
+            //    completeness" and says so: at `band_width = ∞` the guide is inert.
+            let (path, _, _) = align_nodes(
+                &hm, u, &hx, v, ell, space, LAM, MU, R_FRAG,
+                None, None, f64::INFINITY, None, None, &mut || child.random(),
+            );
+            h = add_branch(u, v, &hm, &hx, ell, state_path_to_pair_align(&path));
+            if i >= burn && (i - burn) % thin == 0 {
+                *counts.entry(alignment_key(&h, &leaf_order)).or_insert(0) += 1;
+                n += 1;
+            }
+        }
+        (counts, n)
+    }
+
+    fn tv(a: &FxHashMap<String, f64>, b: &FxHashMap<String, f64>) -> f64 {
+        let mut all: std::collections::BTreeSet<&str> = Default::default();
+        for k in a.keys() { all.insert(k); }
+        for k in b.keys() { all.insert(k); }
+        0.5 * all.iter()
+            .map(|k| (a.get(*k).copied().unwrap_or(0.0) - b.get(*k).copied().unwrap_or(0.0)).abs())
+            .sum::<f64>()
+    }
+
+    // ★★ THE REFERENCE'S OWN RUN, 2026-12-09, at 200 000 iterations / burn 5 000 / thin 10:
+    //    `Samples 19500 · reference cells 24, empirical 24 · TV vs the oracle 0.0542 ·
+    //     π_A 0.5465 π_B 0.4078 ratio 1.3400 (oracle 0.5160 / 0.3844 = 1.3421)`, in 49 s.
+    //    ✔ The port reproduces EVERY ONE to four decimal places — the closest cross-tier agreement in
+    //    the W5 burn-down, and unsurprising: the composition is the same four calls in the same order.
+    const TS_TV: f64 = 0.0542;
+    const TS_EMP_A: f64 = 0.5465;
+    const TS_EMP_B: f64 = 0.4078;
+    const TS_SAMPLES: usize = 19_500;
+
+    // ★ DERIVED bounds. ✔ MEASURED baseline over four seeds:
+    //      tv     0.0542 / 0.0541 / 0.0536 / 0.0552   (max 0.0552, sd ≈ 0.0007)
+    //      ratio  0.0016 / 0.0029 / 0.0070 / 0.0026   (max 0.0070)
+    //      cells      24 /     24 /     23 /     24
+    /// Baseline max 0.0552; the perturbed values are 0.0939 and 0.1361. ⚠ The margin over baseline is
+    /// only 1.27×, which is fine here because the baseline spread is ~0.0007 — 25 sd, not 1.3 sd.
+    const TV_BOUND: f64 = 0.07;
+    /// Baseline 23-24 of 24; a wrong conditional collapses it to 8.
+    const CELLS_FLOOR: usize = 22;
+    /// Baseline max 0.0070. ⚠ DECLARED not to bite on the defects available here — see below.
+    const RATIO_BOUND: f64 = 0.02;
+
+    /// ★★★ **The assertion the reference never made.**
+    ///
+    /// # ⛔⛔ THE REFERENCE'S THREE-WAY INTERPRETATION IS EMPTY — the two "oracles" are ONE ORACLE
+    ///
+    /// Its header proposes to read the chain against a TARGET law (standard TKF92) and a PROPOSAL law
+    /// (the ν-singlet preset) and conclude from which one it matches. ✔ MEASURED: the two committed
+    /// fixtures `…_01v10v1.json` and `…_01v10v1_target.json` hold **the same 101 alignments with
+    /// bit-identical `log_p`, the same `log_z` and the same `log_z_exact`** — they differ only in
+    /// `name` and in `oracle_version` (`"(tkf92-target-rebake)"`). `TV(target, proposal) = 1.8e-15`.
+    /// ⇒ the corpus supplies ONE law, the discrimination the header describes is unavailable from it,
+    /// and the register's own prose describing the two as different presets is wrong too.
+    /// ⚠ WHY they coincide is NOT settled here — either the two presets really agree on this fixture,
+    /// or the re-bake did not change the preset. That is an owner question, not a guess to make in a
+    /// test. It is PINNED (`oracles_coincide`) so that a corpus re-bake which genuinely separates them
+    /// fails this cell and puts the three-way reading back on the table.
+    ///
+    /// # ⛔⛔ WHICH STATISTIC HAS POWER DEPENDS ON THE DEFECT'S SHAPE — not just on the fixture
+    ///
+    /// ✔ MEASURED, by scaling the branch length inside `align_nodes`'s own transition matrix (a Gibbs
+    /// kernel drawing from a WRONG conditional — the exact failure this cell exists for):
+    ///
+    /// | `ell ×` | tv | ratio relErr | cells |
+    /// |---|---|---|---|
+    /// | 1.00 | 0.0542 | 0.0016 | 24 |
+    /// | 1.02 | 0.0533 | 0.0000 | 24 |
+    /// | 1.10 | 0.0495 | 0.0024 | 24 |
+    /// | 3.00 | **0.1361** | 0.0087 | 24 |
+    /// | 0.20 | **0.0939** | 0.0002 | **8** |
+    ///
+    /// ★★ **The TOP-CELL RATIO — the one statistic with power in W5-54 — is INERT here**, at 0.0002
+    /// under a 5× wrong branch length. The reason is structural and worth carrying: W5-54's defect was
+    /// an accept TEMPERING, which re-weights the dominant cells against each other, and a ratio is
+    /// exactly what that moves. THIS defect shifts mass between few-column and many-column cells, and
+    /// the top two move TOGETHER, so their ratio survives. ⇒ **TV and the SUPPORT SIZE are the
+    /// statistics with power here, and they were the blind ones there.** The three oracle cells in
+    /// this module are complementary, not three spellings of one check.
+    ///
+    /// ⚠ RESOLUTION FLOOR, stated: at `ell × 1.02` and `× 1.10` TV moves the WRONG WAY (0.0533,
+    /// 0.0495 against a clean 0.0542) — the third occurrence of that class in three increments. A mild
+    /// distortion is invisible to every statistic here; the cell resolves a GROSS one.
+    /// ⚠ NOT `#[ignore]`d, and that was the TIER CENSUS's call rather than mine: I declared it in the
+    /// stat tier out of habit and `the_stat_tier_budget_is_stated_and_non_trivial` REFUSED it — at
+    /// 2.4 s it is below the 3 s fast-lane budget, so it belongs where it runs per-PR. Moved rather
+    /// than weakening the guard to fit the cell (the W5-31 precedent). ⛔ If a future edit makes it
+    /// slower than 3 s, declare it in `test_tiers` and `#[ignore]` it — do not raise the budget.
+    #[test]
+    fn the_single_branch_gibbs_chain_matches_the_exactly_enumerated_posterior() {
+        let target = exact_target();
+        let proposal = exact_proposal();
+
+        // ★ THE FINDING, pinned: the corpus holds ONE law under two names.
+        let sep = tv(&target, &proposal);
+        assert!(
+            sep < 1e-12,
+            "the two committed oracles now DIFFER (TV {sep:.3e}). That is a change in the fixture \
+             corpus, not a regression here — the reference's TARGET-vs-PROPOSAL discrimination has \
+             become available and this cell should be extended to make it."
+        );
+
+        let (counts, n) = gibbs_chain(SEED, ITERS, BURN, THIN);
+        let emp: FxHashMap<String, f64> =
+            counts.iter().map(|(k, &c)| (k.clone(), c as f64 / n as f64)).collect();
+
+        // The two highest-mass EXACT cells, chosen from the ORACLE (never from the chain).
+        let mut by_mass: Vec<(&String, &f64)> = target.iter().collect();
+        by_mass.sort_by(|a, b| b.1.partial_cmp(a.1).unwrap().then(a.0.cmp(b.0)));
+        let (ka, pa) = (by_mass[0].0.clone(), *by_mass[0].1);
+        let (kb, pb) = (by_mass[1].0.clone(), *by_mass[1].1);
+        let (ea, eb) = (emp.get(&ka).copied().unwrap_or(0.0), emp.get(&kb).copied().unwrap_or(0.0));
+        let ratio_rel_err = ((ea / eb.max(1e-9)) / (pa / pb) - 1.0).abs();
+        let tv_emp = tv(&emp, &target);
+
+        eprintln!(
+            "alignnodes-gibbs: tv={tv_emp:.4} (TS {TS_TV:.4})  cells={} of {}  samples={n}\n\
+             alignnodes-gibbs: emp A={ea:.4} (TS {TS_EMP_A:.4}) B={eb:.4} (TS {TS_EMP_B:.4})  \
+             ratio={:.4} vs exact {:.4} (relErr {ratio_rel_err:.4})",
+            emp.len(), target.len(), ea / eb.max(1e-9), pa / pb
+        );
+
+        // ⛔ NON-VACUITY FIRST — a frozen chain would sit in one cell and still report a finite TV.
+        assert_eq!(n, TS_SAMPLES, "thinned sample count");
+        assert!(emp.len() > 1, "the chain never left its starting cell");
+        assert!(ea > 0.0 && eb > 0.0, "a top-two cell was never visited");
+        assert!(target.values().sum::<f64>() > 0.999, "the oracle does not normalise");
+
+        // ★ The three statistics, with their derived bounds.
+        assert!(
+            tv_emp < TV_BOUND,
+            "TV(empirical, exact) = {tv_emp:.4}, bound {TV_BOUND}. ⛔ Raising ITERS is the wrong \
+             lever — the baseline is stable to ±0.0008 across seeds."
+        );
+        assert!(
+            emp.len() >= CELLS_FLOOR,
+            "the chain reached only {} of {} cells (floor {CELLS_FLOOR}) — a wrong conditional \
+             COLLAPSES the support, which is the failure TV is slowest to show.",
+            emp.len(), target.len()
+        );
+        assert!(
+            ratio_rel_err < RATIO_BOUND,
+            "top-cell ratio relative error {ratio_rel_err:.4} (bound {RATIO_BOUND})"
+        );
+
+        // ★★ CROSS-TIER: the reference's own numbers, to the precision they agreed at.
+        assert!((tv_emp - TS_TV).abs() < 0.005, "tv {tv_emp:.4} vs reference {TS_TV:.4}");
+        assert!((ea - TS_EMP_A).abs() < 0.01, "π_A {ea:.4} vs reference {TS_EMP_A:.4}");
+        assert!((eb - TS_EMP_B).abs() < 0.01, "π_B {eb:.4} vs reference {TS_EMP_B:.4}");
     }
 }
 

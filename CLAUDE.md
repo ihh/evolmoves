@@ -143,9 +143,9 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 72 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 35 owed, and 5 of those portable
-today** (W5-52 freed four at once by porting the lumping's FIXTURE-TOKEN half; W5-53 and W5-54 took two).  ⚠ Read `portableToday` (77) as *"is this row blocked?"*, NEVER as the work queue: it
+TypeScript never committed to.  **W5 is 73 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 34 owed, and 4 of those portable
+today** (W5-52 freed four at once by porting the lumping's FIXTURE-TOKEN half; W5-53/-54/-55 took three).  ⚠ Read `portableToday` (77) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
 
@@ -632,6 +632,68 @@ harness in `stat_harness.rs` (`draw_tree_prior_truth_snis` · `caterpillar_tree`
   `stat-successor-register` 12/12 after `ported 65→66`, `fixtureTranscribed 12→13`,
   `thresholdInherited 7→8`, `portableAndOwed 6→5` · the tier census 4/4.  ⛔ **TEST-ONLY** — purely
   additive, 0 deletions in engine source; the perturbed `state.rs` was restored **byte-exact**.
+
+### ★★★ W5-55 — `_stat_atomic_alignnodes_gibbs`: the two "oracles" are ONE ORACLE, and WHICH STATISTIC HAS POWER DEPENDS ON THE DEFECT (2026-12-09)
+**W5 is 73 of 114.**  AlignNodes ALONE as a single-branch Gibbs kernel — `delete_branch` →
+`align_nodes` → `state_path_to_pair_align` → `add_branch`, uniform branch, ALWAYS accept, no
+Metropolis step at all.  Every other oracle cell here drives `alignSubtree`; this isolates the ATOM
+underneath it.  `rust/src/analysis/state_lumping.rs::atomic_alignnodes_gibbs_tests`.
+- **★★ THE CLOSEST CROSS-TIER AGREEMENT IN THE BURN-DOWN.**  The reference was RUN FIRST (49 s):
+  `samples 19500 · cells 24/24 · TV 0.0542 · π_A 0.5465 π_B 0.4078 ratio 1.3400`.  The port reproduces
+  **every one of those to four decimal places**, in **2.4 s** — unsurprising, since the composition is
+  the same four calls in the same order, but it is the strongest evidence yet that the hand-composed
+  Rust chain IS the reference's chain.
+- **⛔ The reference ASSERTS NOTHING** (`expect(true).toBe(true)`, *"diagnostic only"*), so the port
+  DECIDES — `WROTE_THE_MISSING_ASSERTION`, three statistics with derived bounds.
+- **⛔⛔⛔ THE FINDING: THE TWO COMMITTED "ORACLES" ARE THE SAME LAW.**  The suite's header proposes a
+  three-way reading — *chain ≈ TARGET (standard TKF92) vs ≈ PROPOSAL (the ν-singlet preset) vs
+  neither* — and the register repeats that description in two rows.  ✔ MEASURED: `…_01v10v1.json` and
+  `…_01v10v1_target.json` hold **the same 101 alignments with BIT-IDENTICAL `log_p`**, the same
+  `log_z` AND the same `log_z_exact`, differing only in `name` and `oracle_version`
+  (`"(tkf92-target-rebake)"`).  `TV(target, proposal) = 1.8e-15`.  ⇒ the corpus supplies ONE law and
+  the discrimination is unavailable from it.  ⚠ **Whether the two presets genuinely coincide on this
+  fixture, or the re-bake did not change the preset, is an OPEN QUESTION for the owner** — not a guess
+  to make in a test.  The coincidence is PINNED, so a re-bake that separates them fails the cell and
+  puts the reading back on the table; both register rows are corrected.
+- **⛔⛔ AND THE SECOND FINDING OVERTURNS THE PREVIOUS INCREMENT'S LESSON: WHICH STATISTIC HAS POWER
+  DEPENDS ON THE DEFECT'S SHAPE, not just on the fixture.**  ✔ MEASURED by scaling the branch length
+  inside `align_nodes`'s own transition matrix (a Gibbs kernel drawing from a WRONG conditional):
+  ```text
+    ell×1.00   tv 0.0542   ratio 0.0016   cells 24   clean
+    ell×1.02   tv 0.0533   ratio 0.0000   cells 24
+    ell×1.10   tv 0.0495   ratio 0.0024   cells 24
+    ell×3.00   tv 0.1361 ✗ ratio 0.0087   cells 24
+    ell×0.20   tv 0.0939 ✗ ratio 0.0002   cells  8 ✗
+  ```
+  **The TOP-CELL RATIO — the ONLY statistic with power in W5-54 — is INERT here**, reading 0.0002
+  under a 5× wrong branch length.  ★ The reason is structural: W5-54's defect was an accept
+  TEMPERING, which re-weights the dominant cells AGAINST each other, and a ratio is exactly what that
+  moves; THIS defect shifts mass between few-column and many-column cells, so the top two move
+  TOGETHER and their ratio survives.  ⇒ **TV and the SUPPORT SIZE are the statistics with power here,
+  and they were the blind ones there.**  The three oracle cells in this module are COMPLEMENTARY, not
+  three spellings of one check — which is the answer to "why port the third one".
+- **⚠ TV moved the WRONG WAY again at the mild perturbations** (0.0533 / 0.0495 against a clean
+  0.0542) — third occurrence in three increments.  The resolution floor is stated: this cell resolves
+  a GROSS wrong conditional, not a few-percent one.
+- **★ BOUNDS DERIVED** from a four-seed baseline (`tv 0.0536-0.0552`, sd ≈ 0.0007; `ratio relErr
+  0.0016-0.0070`; `cells 23-24`) against the measured broken values: TV **0.07**, cells floor **22**,
+  ratio **0.02**.  ⚠ The TV margin over baseline is only 1.27× — fine here because the baseline spread
+  is 0.0007, i.e. 25 sd, which is why the sd is recorded next to it.
+- **★ AND THE TIER CENSUS OVERRULED ME, for the second time in the burn-down.**  I declared the module
+  `#[ignore]`d out of habit; `the_stat_tier_budget_is_stated_and_non_trivial` REFUSED it — at 2.4 s it
+  is below the 3 s fast-lane budget, so it belongs where it runs per-PR.  Moved rather than weakening
+  the guard to fit the cell (the W5-31 precedent).
+- **⚠ TWO PLAN CORRECTIONS:** it cannot live in `rust/tests/` (`delete_branch`/`add_branch`/
+  `align_nodes`/`History` are all `pub(crate)`), and it is NOT `#[ignore]`d.  ⚠ Also faithful by
+  measurement, not assumption: the reference passes the original alignment as a guide *"just for
+  completeness"* and says so — at `band_width = ∞` the guide is inert, so the port passes `None`.
+- **GATES:** cargo FAST **845/0** (+1 — the cell is in the FAST lane) · cargo STAT **62 passed / 0
+  failed** unchanged · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1 **370/370
+  suites, 3271/3271 tests** · all three clippy seam-gates 0 · typecheck 0 ·
+  `stat-successor-register` 12/12 after `ported 72→73`, `fixtureTranscribed 19→20`,
+  `thresholdDerived 38→39`, `portableAndOwed 5→4` · the tier census 4/4 (STAT_TIER_MODULES unchanged
+  at 34).  ⛔ **TEST-ONLY** — one additive `#[cfg(test)]` module; `engine/align/kernels.rs` restored
+  **byte-exact** after four perturbations.
 
 ### ★★ W5-54 — `_ultrastat_chain_vs_oracle_3leaf`: the TOP-CELL RATIO is the statistic with power, and the FLUX is blind BY CONSTRUCTION (2026-12-09)
 **W5 is 72 of 114.**  Same fixture and oracle as W5-53, deliberately — what it adds is the two LOCAL
