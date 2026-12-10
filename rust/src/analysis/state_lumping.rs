@@ -955,39 +955,22 @@ mod token_lumping_tests {
     }
 }
 
-/// ★★★ **W5-53 — `_stat_alignsubtree_mh_vs_exact`: the alignSubtree chain against the EXACT
-/// enumerated alignment posterior.**
-///
-/// The register calls this *"the strongest single-fixture correctness check we have"*, and the
-/// reason is the one thing a flux/DB gate structurally cannot do: a chain can be perfectly
-/// reversible with respect to the WRONG law, and every `_stat_db_*` cell in this estate would still
-/// pass (W5-33 measured exactly that — tempering the accept to `π^1.08` left all sixteen flux cells
-/// green). Here the comparison is against a target computed by a DIFFERENT PROGRAM — Machine Boss's
-/// exact enumeration of all 101 alignments of the 3-leaf `01v10v1` fixture, frozen on disk — so a
-/// self-consistently wrong target has nowhere to hide.
-///
-/// ⚠ **The port target is the EXPERIMENT SCRIPT**, `ts/experiments/stat-alignsubtree-mh-vs-exact.ts`;
-/// the jest file is an `execFileSync('npx', ['tsx', …])` wrapper holding no chain code.
-///
-/// ⛔ **It must live inside `rust/src/`, not `rust/tests/`** (the register row said the latter and is
-/// corrected): the lumping takes a `&History`, and `History` is `pub(crate)`.
+
+/// Shared fixture + oracle machinery for the two cells that drive the committed 3-leaf Machine-Boss
+/// `01v10v1` oracle (W5-53 `mh_vs_exact_tests` and W5-54 `chain_vs_oracle_tests`).  ⛔ ONE copy: the
+/// two cells must bucket the SAME fixture into the SAME cell space, which is the whole premise of
+/// comparing their statistics to each other and to the reference.
 #[cfg(test)]
-mod mh_vs_exact_tests {
+pub(crate) mod oracle_fixture_support {
     use super::*;
     use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
     use rustc_hash::FxHashMap;
 
-    // The reference's own fixture and chain settings, transcribed. Node ids follow the Newick TOKEN
-    // STREAM of `((A:0.25,B:0.55)P:0.12,C:0.80)R;` ⇒ A=0, B=1, P=2, C=3, R=4.
-    const LAM: f64 = 0.08;
-    const MU: f64 = 0.11;
-    const R_FRAG: f64 = 0.37;
-    const EXPANSION: f64 = 0.6;
-    const ITERS: usize = 100_000;
-    const BURN: usize = 5_000;
-    const THIN: usize = 10;
-    const SEED: u32 = 20_260_524;
-    const FIXTURE: &str =
+    pub(crate) const LAM: f64 = 0.08;
+    pub(crate) const MU: f64 = 0.11;
+    pub(crate) const R_FRAG: f64 = 0.37;
+    pub(crate) const EXPANSION: f64 = 0.6;
+    pub(crate) const FIXTURE: &str =
         "marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json";
 
     /// ⚠ The reference also passes `logScaleBound: 0.5`. ✔ MEASURED INERT: its only consumer is
@@ -1001,7 +984,7 @@ mod mh_vs_exact_tests {
     /// ⛔ P and R carry a LENGTH but NO `seqs` entry — that IS the `'*'` placeholder, and going through
     /// `parse_tree_and_msa` with a literal `'*'` instead would set `uses_extended` and drag the IUPAC
     /// obs table into a binary-alphabet chain.
-    fn fixture_history() -> HistoryData {
+    pub(crate) fn fixture_history() -> HistoryData {
         HistoryData {
             edges: vec![[0, 2], [1, 2], [2, 4], [3, 4]],
             branch_length: vec![(0, 2, 0.25), (1, 2, 0.55), (2, 4, 0.12), (3, 4, 0.80)],
@@ -1016,7 +999,7 @@ mod mh_vs_exact_tests {
         }
     }
 
-    fn lse(xs: &[f64]) -> f64 {
+    pub(crate) fn lse(xs: &[f64]) -> f64 {
         let m = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         if !m.is_finite() {
             return f64::NEG_INFINITY;
@@ -1027,7 +1010,7 @@ mod mh_vs_exact_tests {
     /// ★★ The EXACT target, read off the committed fixture and bucketed with W5-52's TOKEN → key
     /// direction — the same `multi_leaf_match_key` the chain side is lumped through, so the two land
     /// in one cell space by construction.
-    fn exact_target() -> FxHashMap<String, f64> {
+    pub(crate) fn exact_target() -> FxHashMap<String, f64> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../experiments/oracle/fixtures/cases")
             .join(FIXTURE);
@@ -1051,14 +1034,24 @@ mod mh_vs_exact_tests {
         buckets.into_iter().map(|(k, lps)| (k, (lse(&lps) - log_z).exp())).collect()
     }
 
-    /// The chain's lumped empirical law, keyed exactly as the reference keys it.
-    fn empirical() -> (FxHashMap<String, usize>, usize, u32, u32) {
+    /// The chain's lumped empirical law AND its per-accept lumped trajectory, keyed exactly as the
+    /// reference keys it.
+    ///
+    /// Returns `(thinned counts, sample count, the ACCEPTED-state sequence, accepts, proposals)`.
+    /// ⛔ The accepted sequence comes from `state_key_trace`, which the engine pushes on iteration 0
+    /// and after every ACCEPT — so consecutive pairs are exactly the accepted transitions a flux
+    /// statistic counts. Its keys are `topology_key :: alignment_key`; alignSubtree cannot change the
+    /// topology, so the prefix is constant and is ASSERTED to be (that constancy is itself a check on
+    /// the move) before the suffix is compared to the oracle's alignment-only keys.
+    pub(crate) fn empirical_with_flux(
+        seed: u32, iters: usize, burn: usize, thin: usize,
+    ) -> (FxHashMap<String, usize>, usize, Vec<String>, u32, u32) {
         // Binary alphabet, every off-diagonal rate 1/k = 0.5, uniform π — the reference's `dnaParams`.
         let q = vec![-0.5, 0.5, 0.5, -0.5];
         let pi = vec![0.5f64, 0.5];
         let mut c = NativeRunConfig { ..Default::default() };
         c.lambda = LAM; c.mu = MU; c.r = R_FRAG;
-        c.seed = SEED; c.n = ITERS; c.thinning = THIN; c.burn_in = BURN;
+        c.seed = seed; c.n = iters; c.thinning = thin; c.burn_in = burn;
         c.w_align_subtree = 1.0;
         c.subtree_expansion_prob = EXPANSION;
         c.band_width = f64::INFINITY;
@@ -1069,6 +1062,7 @@ mod mh_vs_exact_tests {
         c.bmtr_reach = f64::INFINITY;
         c.beta_power = 1.0; c.temperature_sub = 1.0; c.temperature_indel = 1.0;
         c.record_trace = true;
+        c.record_state_keys = true;
         let out = run_mcmc_native(&fixture_history(), &q, &pi, c);
         // The reference's `leafMap` is A→0, B→1, C→2, i.e. leaf NODES 0, 1, 3.
         let leaf_order: Vec<(Node, usize)> = vec![(0, 0), (1, 1), (3, 2)];
@@ -1087,9 +1081,51 @@ mod mh_vs_exact_tests {
             *counts.entry(alignment_key(&History::from_data(&d), &leaf_order)).or_insert(0) += 1;
             n += 1;
         }
+        // ⛔ The topology half MUST be constant — alignSubtree realigns, it does not regraft. Assert it
+        //    rather than assume it: if it ever moved, stripping the prefix would silently merge two
+        //    different topologies' alignment cells into one.
+        let mut topo: Option<String> = None;
+        let accepted_keys: Vec<String> = out.state_key_trace.iter().map(|k| {
+            let (t, a) = k.split_once("::").unwrap_or_else(|| panic!("state key has no '::': {k:?}"));
+            match &topo {
+                None => topo = Some(t.to_string()),
+                Some(t0) => assert_eq!(t0, t, "alignSubtree changed the TOPOLOGY"),
+            }
+            a.to_string()
+        }).collect();
         let [acc, prop] = *out.acceptance.builtin.get("alignSubtree").unwrap_or(&[0, 0]);
-        (counts, n, acc, prop)
+        (counts, n, accepted_keys, acc, prop)
     }
+
+}
+
+/// ★★★ **W5-53 — `_stat_alignsubtree_mh_vs_exact`: the alignSubtree chain against the EXACT
+/// enumerated alignment posterior.**
+///
+/// The register calls this *"the strongest single-fixture correctness check we have"*, and the
+/// reason is the one thing a flux/DB gate structurally cannot do: a chain can be perfectly
+/// reversible with respect to the WRONG law, and every `_stat_db_*` cell in this estate would still
+/// pass (W5-33 measured exactly that — tempering the accept to `π^1.08` left all sixteen flux cells
+/// green). Here the comparison is against a target computed by a DIFFERENT PROGRAM — Machine Boss's
+/// exact enumeration of all 101 alignments of the 3-leaf `01v10v1` fixture, frozen on disk — so a
+/// self-consistently wrong target has nowhere to hide.
+///
+/// ⚠ **The port target is the EXPERIMENT SCRIPT**, `ts/experiments/stat-alignsubtree-mh-vs-exact.ts`;
+/// the jest file is an `execFileSync('npx', ['tsx', …])` wrapper holding no chain code.
+///
+/// ⛔ **It must live inside `rust/src/`, not `rust/tests/`** (the register row said the latter and is
+/// corrected): the lumping takes a `&History`, and `History` is `pub(crate)`.
+#[cfg(test)]
+mod mh_vs_exact_tests {
+    use super::oracle_fixture_support::*;
+    use rustc_hash::FxHashMap;
+
+    // The reference's own chain settings, transcribed. (The fixture, params and oracle live in
+    // `oracle_fixture_support`, shared with W5-54's sibling cell.)
+    const ITERS: usize = 100_000;
+    const BURN: usize = 5_000;
+    const THIN: usize = 10;
+    const SEED: u32 = 20_260_524;
 
     // ★★ THE REFERENCE'S OWN RUN, 2026-12-09, at these exact settings:
     //    `StatResult: TV=0.0569, maxDev=0.0412, samples=9500, cells=21, accept=52.1%, runtime=396s`.
@@ -1159,7 +1195,7 @@ mod mh_vs_exact_tests {
     #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_chain_matches_the_exactly_enumerated_alignment_posterior() {
         let target = exact_target();
-        let (counts, n, acc, prop) = empirical();
+        let (counts, n, _keys, acc, prop) = empirical_with_flux(SEED, ITERS, BURN, THIN);
         assert!(n > 0, "no thinned samples");
 
         let emp: FxHashMap<String, f64> =
@@ -1220,3 +1256,186 @@ mod mh_vs_exact_tests {
         );
     }
 }
+
+/// ★★★ **W5-54 — `_ultrastat_chain_vs_oracle_3leaf`: the TOP-CELL RATIO and the ACCEPTED FLUX, the
+/// two statistics W5-53 measured the aggregate TV to be blind to.**
+///
+/// Same fixture and same frozen Machine-Boss oracle as [`mh_vs_exact_tests`], and deliberately so:
+/// what this cell adds is not another TV but the two LOCAL statistics —
+///
+/// 1. the **top-cell ratio** `π̂(A)/π̂(B)` against the exact `π(A)/π(B)`, the tightest finite-N check
+///    this fixture supports; and
+/// 2. the **accepted-flux symmetry** `N(A→B) / N(B→A)` on the lumped chain, which is a detailed-balance
+///    statement and needs no oracle at all.
+///
+/// ⇒ together they cover exactly the gap W5-53 measured: tempering the accept moved `tv` by 0.001 and
+/// the per-cell deviation by 0.014, while a RATIO between two dominant cells is the thing a tempered
+/// law actually distorts.
+///
+/// # ⛔⛔ THE CONSTRUCTION DIFFERS FROM THE REFERENCE'S, DELIBERATELY, AND THE BOUNDS ARE RE-DERIVED
+///
+/// The reference is a HAND-ROLLED chain (`SampleSubtree` → `AlignSubtree` → an explicit
+/// `Math.log(rng()) < logHR`), written that way to avoid `runMCMC`'s per-iteration `selectMove` draw.
+/// A Rust twin of that composition is NOT available cheaply and would not be bit-identical anyway:
+/// `align_subtree_move` draws its accept from the FORKED CHILD rng while the reference draws it from
+/// the PARENT, and building its `MoveCtx` by hand would be a second copy of a 60-line selection
+/// assembly whose own comments document how easy it is to get wrong (the `prop_q`-vs-`scorer_q` trap).
+/// ⇒ this cell drives the PRODUCTION path, `run_mcmc_native`, and therefore **re-derives its bounds**
+/// rather than inheriting the reference's 5 % / 5 % / 0.10 — the obligation the register row records.
+///
+/// ⚠ The reference's header warns that `runMCMC` at its seed *"gets stuck in cell B (5 of 24 cells)"*.
+/// ✔ MEASURED STALE: W5-53's production chain on this same fixture reaches **21 of 24** cells. That
+/// observation is from 2026-05 and predates the kernel work since.
+#[cfg(test)]
+mod chain_vs_oracle_tests {
+    use super::*;
+    use super::oracle_fixture_support::*;
+    use rustc_hash::FxHashMap;
+
+    const ITERS: usize = 200_000;
+    const BURN: usize = 10_000;
+    const THIN: usize = 10;
+    const SEED: u32 = 20_260_522;
+
+    // ★★ THE REFERENCE'S OWN RUN, 2026-12-09, at 200 000 iterations / burn 10 000 / thin 10:
+    //    `Acceptance 103771/107816 = 96.2% · reference cells 24, empirical 23 · TV 0.0527 ·
+    //     top-cell ratio target 1.3421 emp 1.3629 (relErr 1.5%) · DB at top pair 9355/9319 = 1.004`.
+    //    ✔ It PASSES, in 217 s.
+    //
+    // ⚠ THE ACCEPTANCE DENOMINATORS DIFFER AND THE TWO FIGURES RECONCILE EXACTLY. The reference
+    //    counts 96.2 % of its 107 816 NON-SKIPPED proposals (it `continue`s before proposing whenever
+    //    SampleSubtree returns fewer than two usable leaves — 46 % of iterations here), while the
+    //    production path counts every iteration, so W5-53 reads 52.1 % of 100 000. ✔ 0.521 / 0.54 ≈
+    //    0.965: same kernel, same accept rate, different denominator — not a divergence.
+    const TS_TV: f64 = 0.0527;
+    const TS_RATIO_REL_ERR: f64 = 0.015;
+    const TS_FLUX_REL_ERR: f64 = 0.0039; // 9355 / 9319
+    const TS_ACCEPTS: usize = 103_771;
+
+    // ★★ THE BOUNDS ARE DERIVED, NOT INHERITED — the construction differs (see the module header), so
+    //    the reference's 5 % / 5 % / 0.10 carry no authority here. ✔ MEASURED, four seeds:
+    //      ratio relErr  0.0220 / 0.0167 / 0.0036 / 0.0178   (max 0.0220)
+    //      flux  relErr  0.0020 / 0.0051 / 0.0015 / 0.0010   (max 0.0051)
+    //      tv            0.0530 / 0.0526 / 0.0567 / 0.0524   (max 0.0567)
+    //      cells             24 /     23 /     22 /     24
+    /// Measured baseline max 0.0220; the perturbed value at `π^1.5` is 0.0508. 2.3× the baseline, and
+    /// it FIRES on the defect. (Coincides with the reference's own 0.05 — arrived at independently.)
+    const RATIO_BOUND: f64 = 0.05;
+    /// ⚠ TIGHTENED from the reference's 0.05 to **4× the measured baseline max (0.0051)**: flux
+    /// symmetry is a far quieter statistic than the ratio, so 0.05 left it ~10× slack.
+    const FLUX_BOUND: f64 = 0.02;
+    /// Loose BY MEASUREMENT, not by habit — see the declared non-assertion below.
+    const TV_BOUND: f64 = 0.10;
+
+    /// ★★★ **The two LOCAL statistics: the top-cell ratio against the exact posterior, and the
+    /// accepted-flux symmetry on the lumped chain.**
+    ///
+    /// # ⛔⛔ DECLARED NON-ASSERTIONS — two of the three statistics are measured BLIND, each for its
+    /// own reason
+    ///
+    /// ✔ MEASURED by tempering the alignSubtree accept to `π^k` (seed 20 260 522, the reference's):
+    ///
+    /// | `k` | accepts | **ratio relErr** | flux relErr | tv | cells |
+    /// |---|---|---|---|---|---|
+    /// | 1.00 | 104 057 | 0.0220 | 0.0020 | 0.0530 | 24 |
+    /// | 1.08 | 103 859 | 0.0325 | 0.0016 | 0.0528 | 24 |
+    /// | 1.50 | 102 934 | **0.0508** → FAILS | 0.0017 | 0.0522 | 24 |
+    /// | 3.00 | 100 956 | **0.0682** → FAILS | 0.0020 | 0.0505 | 24 |
+    ///
+    /// **(1) `tv` is blind, and moves the WRONG WAY** — 0.0530 → 0.0505 as the defect grows, never
+    /// leaving 0.050-0.053 against a bound of 0.10. Second independent confirmation of W5-53's
+    /// finding, now at a different chain length. ⛔ Do not tighten it; it is not a direction a
+    /// threshold can separate.
+    ///
+    /// **(2) The FLUX ratio is blind TO THIS DEFECT BY CONSTRUCTION, and that is correct rather than
+    /// a gap.** A chain tempered to `π^k` is still perfectly detailed-balanced — with respect to the
+    /// TEMPERED law — so its accepted flux stays symmetric: 0.0016-0.0020 at every `k`. ★ This is
+    /// W5-33's lemma observed from the other side, and it is exactly why the oracle-comparing half of
+    /// this cell exists. What the flux half DOES see is an ASYMMETRIC kernel (a Hastings term wrong in
+    /// one direction only), which the ratio half would absorb into a shifted stationary law.
+    ///
+    /// **(3) ⇒ the TOP-CELL RATIO is the statistic with power here**, and it responds MONOTONICALLY.
+    /// ⚠ Its RESOLUTION FLOOR is stated rather than implied: `k = 1.5` breaches the bound by only
+    /// 1.6 % (0.0508 vs 0.05) and `k = 1.08` passes outright at 0.0325. ⇒ like W5-53, this cell
+    /// resolves a GROSS target error, and the bound is where it is because it sits between the
+    /// measured baseline (max 0.0220 over four seeds) and the measured broken value — not because
+    /// 0.05 was convenient. That it coincides with the reference's own 0.05 is a check, not an
+    /// inheritance.
+    ///
+    /// ⚠ **And the CELL COUNT — W5-53's sharpest pin — has NO power at this length.** It reads 24 at
+    /// every `k`, because 200 k iterations saturate the 24-cell support; at W5-53's 100 k it moved
+    /// 21 → 22 → 23. ⇒ it is asserted only as a non-vacuity FLOOR here, not as an exact pin.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_top_cell_ratio_and_the_accepted_flux_match_the_exact_posterior() {
+        let target = exact_target();
+        let (counts, n, keys, acc, prop) = empirical_with_flux(SEED, ITERS, BURN, THIN);
+        assert!(n > 0, "no thinned samples");
+        let emp: FxHashMap<String, f64> =
+            counts.iter().map(|(k, &c)| (k.clone(), c as f64 / n as f64)).collect();
+
+        // The two highest-mass EXACT cells. ⛔ Chosen from the ORACLE, never from the chain: picking
+        //    them from the empirical law would let a biased chain nominate the cells it happens to fit.
+        let mut by_mass: Vec<(&String, &f64)> = target.iter().collect();
+        by_mass.sort_by(|a, b| b.1.partial_cmp(a.1).unwrap().then(a.0.cmp(b.0)));
+        let (ka, pa) = (by_mass[0].0.clone(), *by_mass[0].1);
+        let (kb, pb) = (by_mass[1].0.clone(), *by_mass[1].1);
+        let (ea, eb) = (emp.get(&ka).copied().unwrap_or(0.0), emp.get(&kb).copied().unwrap_or(0.0));
+        let ratio_rel_err = ((ea / eb.max(1e-9)) / (pa / pb) - 1.0).abs();
+
+        let (mut n_ab, mut n_ba) = (0usize, 0usize);
+        for w in keys.windows(2) {
+            if w[0] == ka && w[1] == kb { n_ab += 1; }
+            if w[0] == kb && w[1] == ka { n_ba += 1; }
+        }
+        let flux_rel_err = (n_ab as f64 / (n_ba.max(1) as f64) - 1.0).abs();
+
+        let mut all: std::collections::BTreeSet<&str> = Default::default();
+        for k in target.keys() { all.insert(k); }
+        for k in emp.keys() { all.insert(k); }
+        let tv: f64 = 0.5 * all.iter()
+            .map(|k| (emp.get(*k).copied().unwrap_or(0.0) - target.get(*k).copied().unwrap_or(0.0)).abs())
+            .sum::<f64>();
+
+        eprintln!(
+            "chain-vs-oracle: ratio target={:.4} emp={:.4} relErr={ratio_rel_err:.4} (TS {TS_RATIO_REL_ERR:.4})\n\
+             chain-vs-oracle: flux A->B={n_ab} B->A={n_ba} relErr={flux_rel_err:.4} (TS {TS_FLUX_REL_ERR:.4})\n\
+             chain-vs-oracle: tv={tv:.4} (TS {TS_TV:.4})  cells={}  accepts={acc}/{prop} (TS {TS_ACCEPTS})",
+            pa / pb, ea / eb.max(1e-9), emp.len()
+        );
+
+        // ⛔ NON-VACUITY FIRST. A flux ratio of exactly 1.000 is what a chain with ZERO transitions
+        //    between the two cells reports, and a ratio statistic over two unvisited cells is 0/0.
+        assert!(acc > 0 && acc < prop, "alignSubtree accepted {acc} of {prop}");
+        assert!(emp.len() >= 20, "chain reached only {} lumped cells of 24", emp.len());
+        assert!(ea > 0.0 && eb > 0.0, "a top-two cell was never visited");
+        assert!(
+            n_ab >= 1_000 && n_ba >= 1_000,
+            "only {n_ab}/{n_ba} accepted transitions between the top pair — the flux ratio is noise"
+        );
+        assert!(target.values().sum::<f64>() > 0.999, "the oracle does not normalise");
+
+        // ★ The two statistics with their DERIVED bounds, plus the loose-and-declared TV.
+        assert!(
+            ratio_rel_err < RATIO_BOUND,
+            "top-cell ratio relative error {ratio_rel_err:.4} (bound {RATIO_BOUND}); \
+             emp {:.4} vs exact {:.4}. ⛔ This is the statistic with POWER on this fixture — a breach \
+             means the chain's stationary law is distorted, not that the run was short.",
+            ea / eb.max(1e-9), pa / pb
+        );
+        assert!(
+            flux_rel_err < FLUX_BOUND,
+            "accepted-flux asymmetry {flux_rel_err:.4} between the top pair ({n_ab} vs {n_ba}), \
+             bound {FLUX_BOUND} — detailed balance is broken in ONE direction."
+        );
+        assert!(tv < TV_BOUND, "TV = {tv:.4}, bound {TV_BOUND}");
+
+        // ★★ CROSS-TIER: the reference's own three statistics, reproduced.
+        assert!((tv - TS_TV).abs() < 0.01, "tv {tv:.4} vs reference {TS_TV:.4}");
+        assert!(
+            (acc as f64 / TS_ACCEPTS as f64 - 1.0).abs() < 0.02,
+            "accepts {acc} vs reference {TS_ACCEPTS}"
+        );
+    }
+}
+

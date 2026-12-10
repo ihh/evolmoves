@@ -350,7 +350,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 71,
+  ported: 72,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -369,11 +369,11 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 18,
+  fixtureTranscribed: 19,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 12,
-  thresholdDerived: 37,
+  thresholdDerived: 38,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
@@ -399,7 +399,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 6,
+  portableAndOwed: 5,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1949,11 +1949,14 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     asserts: 'exact-enumeration',
     referenceTier: 'ts-only',
     reference: 'A COMMITTED frozen JSON oracle: experiments/oracle/fixtures/cases/marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json — 101 per-alignment log_p entries with log_z_exact = −9.619516084976244, bucketed into 24 partial-order cells by tokensToMultiLeafPartialOrder + multiLeafMatchKey (experiments/oracle/boss-dp.ts:374/:395). Three assertions: the top-two-cell probability ratio within 5%, the accepted-flux ratio N(A→B)/N(B→A) within 5%, and TV < 0.10 (loose, because the moderate cells are under-visited at 200k)',
-    successor: 'An #[ignore]d heavy cargo lane. The oracle NUMBERS are frozen data and move with the fixture unchanged — nothing to port there. What is TS and must be ported is the CELL SPACE on both sides: multiLeafMatchKey + tokensToMultiLeafPartialOrder (boss-dp.ts) for the reference buckets, and historyToPartialOrderKey (the BuildMSA-driven key assembly) for the sampled side. Rust build_msa already exists at engine/history.rs:328. This is exactly W5-2',
+    successor: '✔ SHIPPED 2026-12-09 as `rust/src/analysis/state_lumping.rs::chain_vs_oracle_tests`, sharing `oracle_fixture_support` with W5-53. The CELL SPACE is ported on both sides (W5-52 the token half, W5-2 the history half, both now rendering through ONE multi_leaf_match_key). ⛔ PLAN CORRECTION on the DRIVER: it drives `run_mcmc_native`, NOT a hand-rolled `align_subtree_move` composition — that composition is not cheaply available (its MoveCtx is a 60-line selection assembly) and would not be bit-identical anyway, because `align_subtree_move` draws its accept from the FORKED CHILD rng where the reference draws from the PARENT. ⇒ the bounds are RE-DERIVED, as this row required. The accepted flux comes from `state_key_trace` (pushed on every accept), with the constant topology prefix stripped and its constancy asserted.',
     size: 'M',
     blockers:
-      'nothing. ✔ 2026-12-09: W5-52 ported the FIXTURE-TOKEN -> key direction of the lumping (parseColumnToken / tokensToMultiLeafPartialOrder, boss-dp.ts) into rust/src/analysis/state_lumping.rs, which W5-2 did NOT cover — it ported the HISTORY -> key direction only, and both now render through ONE multi_leaf_match_key.  ⚠ A STALE-BLOCKER CORRECTION, 2026-12-09: this row previously named W5-2 (and in some cases asserted that a grep for the lumping returns NOTHING).  ✔ MEASURED: topology_key / alignment_key / state_key are at rust/src/analysis/state_lumping.rs:55/118/151 and were USED by W5-50; the SBC harness (draw_tree_prior_truth_snis, snis_resample, normalised_rank, histogram_ranks, chi_squared_uniformity, caterpillar_tree) is in rust/src/stat_harness.rs; simulate_history is at analysis/simulator.rs:294.  ⇒ that clause is dead.  ⇒ the W5-2 clause is dead; this is the narrowed, real precondition, and it is SHARED with _stat_alignsubtree_always_accept / _stat_alignsubtree_mh_vs_exact / _stat_atomic_alignnodes_gibbs / _ultrastat_db_3leaf_Kinf, so one small port serves five rows.  ⚠ The row\'s porting hazard still binds: the suite uses a DIRECT chain because runMCMC\'s extra selectMove draw shifts the rng trajectory (at this seed runMCMC reaches 5 of 24 cells, the direct chain 8).  A port through EngineState::step() inherits that draw, so it must call align_subtree_move directly or re-derive the 5%/5%/0.10 tolerances rather than inherit them.',
-    ported: 'no',
+      'nothing. ✔ 2026-12-09: W5-52 ported the FIXTURE-TOKEN -> key direction of the lumping (parseColumnToken / tokensToMultiLeafPartialOrder, boss-dp.ts) into rust/src/analysis/state_lumping.rs, which W5-2 did NOT cover — it ported the HISTORY -> key direction only, and both now render through ONE multi_leaf_match_key.  ⚠ A STALE-BLOCKER CORRECTION, 2026-12-09: this row previously named W5-2 (and in some cases asserted that a grep for the lumping returns NOTHING).  ✔ MEASURED: topology_key / alignment_key / state_key are at rust/src/analysis/state_lumping.rs:55/118/151 and were USED by W5-50; the SBC harness (draw_tree_prior_truth_snis, snis_resample, normalised_rank, histogram_ranks, chi_squared_uniformity, caterpillar_tree) is in rust/src/stat_harness.rs; simulate_history is at analysis/simulator.rs:294.  ⇒ that clause is dead.  ⇒ the W5-2 clause is dead; this is the narrowed, real precondition, and it is SHARED with _stat_alignsubtree_always_accept / _stat_alignsubtree_mh_vs_exact / _stat_atomic_alignnodes_gibbs / _ultrastat_db_3leaf_Kinf, so one small port serves five rows.  ⚠ The row\'s porting hazard still binds: the suite uses a DIRECT chain because runMCMC\'s extra selectMove draw shifts the rng trajectory (at this seed runMCMC reaches 5 of 24 cells, the direct chain 8).  A port through EngineState::step() inherits that draw, so it must call align_subtree_move directly or re-derive the 5%/5%/0.10 tolerances rather than inherit them. ✔ RESOLVED by re-deriving. ⚠ AND THE HAZARD\'S PREMISE IS MEASURED STALE: the header\'s "runMCMC reaches 5 of 24 cells" is from 2026-05; the production chain reaches 24 of 24 at 200k and 21 of 24 at 100k.',
+    fixture: 'transcribed',
+    threshold: 'derived',
+    provenanceWhy: 'FIXTURE transcribed whole (the committed oracle JSON + a start history dumped from the live TypeScript parseTreeAndMSA, shared with W5-53). THRESHOLDS re-derived, because the DRIVER differs from the reference\'s hand-rolled chain: measured baseline over four seeds is ratio relErr 0.0036-0.0220, flux relErr 0.0010-0.0051, tv 0.0524-0.0567, and the perturbed values at pi^1.5 are ratio 0.0508 / flux 0.0017 / tv 0.0522. ⇒ the ratio bound sits between baseline and broken (0.05, which coincides with the reference\'s own number, arrived at independently); the flux bound is TIGHTENED 0.05 -> 0.02 (4x the measured baseline max, where the reference left ~10x slack); the TV bound stays 0.10 and is DECLARED BLIND. ⛔⛔ MEASURED NON-ASSERTIONS, in the cell: tv moves the WRONG WAY under tempering (0.0530 -> 0.0505 as the defect grows); the FLUX ratio is blind to tempering BY CONSTRUCTION (a pi^k chain is still detailed-balanced w.r.t. the tempered law — W5-33\'s lemma from the other side) and sees an ASYMMETRIC kernel instead; and the CELL COUNT, W5-53\'s sharpest pin at 100k, has NO power at 200k because the chain saturates the 24-cell support. The TOP-CELL RATIO is the statistic with power, responds monotonically (0.0220 / 0.0325 / 0.0508 / 0.0682 at k = 1.00 / 1.08 / 1.50 / 3.00), and its resolution floor is k ~ 1.5.',
+    ported: 'rust/src/analysis/state_lumping.rs::the_top_cell_ratio_and_the_accepted_flux_match_the_exact_posterior',
   },
   {
     suite: '_ultrastat_db_3leaf_Kinf.test.ts',

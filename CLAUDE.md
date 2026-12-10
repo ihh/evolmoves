@@ -143,9 +143,9 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 71 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 36 owed, and 6 of those portable
-today** (W5-52 freed four at once by porting the lumping's FIXTURE-TOKEN half; W5-53 took the first).  ⚠ Read `portableToday` (77) as *"is this row blocked?"*, NEVER as the work queue: it
+TypeScript never committed to.  **W5 is 72 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 35 owed, and 5 of those portable
+today** (W5-52 freed four at once by porting the lumping's FIXTURE-TOKEN half; W5-53 and W5-54 took two).  ⚠ Read `portableToday` (77) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
 
@@ -632,6 +632,69 @@ harness in `stat_harness.rs` (`draw_tree_prior_truth_snis` · `caterpillar_tree`
   `stat-successor-register` 12/12 after `ported 65→66`, `fixtureTranscribed 12→13`,
   `thresholdInherited 7→8`, `portableAndOwed 6→5` · the tier census 4/4.  ⛔ **TEST-ONLY** — purely
   additive, 0 deletions in engine source; the perturbed `state.rs` was restored **byte-exact**.
+
+### ★★ W5-54 — `_ultrastat_chain_vs_oracle_3leaf`: the TOP-CELL RATIO is the statistic with power, and the FLUX is blind BY CONSTRUCTION (2026-12-09)
+**W5 is 72 of 114.**  Same fixture and oracle as W5-53, deliberately — what it adds is the two LOCAL
+statistics W5-53 measured the aggregate TV to be blind to.
+`rust/src/analysis/state_lumping.rs::chain_vs_oracle_tests`, sharing a new `oracle_fixture_support`
+module with its sibling so both cells bucket into ONE cell space by construction.
+- **★★ THE REFERENCE WAS RUN FIRST and PASSES in 217 s** — `TV 0.0527 · top-cell ratio target 1.3421
+  emp 1.3629 (relErr 1.5 %) · DB flux 9355/9319 = 1.004 · 23 of 24 cells · acceptance 96.2 %`.  The
+  port reproduces every one: `tv 0.0530 · ratio 1.3717 (relErr 0.0220) · flux 9368/9349 (0.0020) ·
+  24 cells · 104 057 accepts vs 103 771`, in **8.8 s**.
+- **⚠ THE ACCEPTANCE FIGURES RECONCILE EXACTLY, and the apparent 96 % vs 52 % gap is a DENOMINATOR.**
+  The reference `continue`s before proposing whenever `SampleSubtree` returns fewer than two usable
+  leaves — ✔ 46 % of iterations here — so it reports 96.2 % of 107 816 NON-SKIPPED proposals, while
+  the production path counts every iteration and W5-53 reads 52.1 % of 100 000.  `0.521 / 0.54 ≈
+  0.965`.  Same kernel, same rate, different base.
+- **⛔⛔ THE BOUNDS ARE RE-DERIVED, NOT INHERITED, and the reason is the DRIVER.**  The reference is a
+  HAND-ROLLED chain (`SampleSubtree` → `AlignSubtree` → an explicit `log(rng()) < logHR`), written to
+  dodge `runMCMC`'s selectMove draw.  A Rust twin is not cheaply available AND would not be
+  bit-identical anyway: **`align_subtree_move` draws its accept from the FORKED CHILD rng where the
+  reference draws from the PARENT**, and hand-building its `MoveCtx` would be a second copy of a
+  60-line selection assembly whose own comments document the `prop_q`-vs-`scorer_q` trap.  ⇒ the cell
+  drives the PRODUCTION path and re-derives — the obligation W5-52 recorded in the row.
+- **★★★ THE MEASUREMENT, tempering the accept to `π^k` at the reference's own seed:**
+  ```text
+    k=1.00  104057 accepts   ratio 0.0220   flux 0.0020   tv 0.0530   cells 24
+    k=1.08  103859           ratio 0.0325   flux 0.0016   tv 0.0528   cells 24
+    k=1.50  102934           ratio 0.0508 ✗ flux 0.0017   tv 0.0522   cells 24
+    k=3.00  100956           ratio 0.0682 ✗ flux 0.0020   tv 0.0505   cells 24
+  ```
+  **(1) `tv` is blind AND MOVES THE WRONG WAY** — 0.0530 → 0.0505 as the defect grows.  Second
+  independent confirmation of W5-53's finding, now at a different chain length.
+  **(2) The FLUX ratio is blind TO THIS DEFECT BY CONSTRUCTION, and that is CORRECT rather than a
+  gap:** a chain tempered to `π^k` is still perfectly detailed-balanced — with respect to the TEMPERED
+  law — so its accepted flux stays symmetric at 0.0016-0.0020 for every `k`.  ★ That is **W5-33's
+  lemma observed from the other side**, and it is precisely why the oracle-comparing half of the cell
+  has to exist.  What the flux half DOES see is an ASYMMETRIC kernel, which the ratio half would
+  absorb into a shifted stationary law.  ⇒ the two halves are complementary, not redundant.
+  **(3) ⇒ the TOP-CELL RATIO is the statistic with power**, and it responds MONOTONICALLY.
+- **⚠ AND W5-53's SHARPEST PIN HAS NO POWER HERE.**  The CELL COUNT reads 24 at every `k`, because
+  200 k iterations saturate the 24-cell support; at W5-53's 100 k it moved 21 → 22 → 23.  ⇒ asserted
+  as a non-vacuity FLOOR, not an exact pin.  *The same statistic can be the discriminating one at one
+  chain length and inert at another.*
+- **★ THE BOUNDS, each read off a measurement.**  Baseline over FOUR seeds: ratio relErr
+  `0.0036/0.0167/0.0178/0.0220`, flux `0.0010/0.0015/0.0020/0.0051`, tv `0.0524-0.0567`, cells 22-24.
+  Ratio bound **0.05** — between the measured baseline max (0.0220) and the measured broken value
+  (0.0508); it coincides with the reference's own 0.05, arrived at independently.  Flux bound
+  **TIGHTENED 0.05 → 0.02** (4× the measured baseline max; the reference left ~10× slack).  TV stays
+  0.10 and is declared blind.  ⚠ RESOLUTION FLOOR stated: `k = 1.5` breaches by only 1.6 % and
+  `k = 1.08` passes outright — a GROSS target error, like W5-53.
+- **⚠ A stale premise retired by measurement:** the reference's header warns that *"runMCMC gets stuck
+  in cell B (5 of 24 cells)"* at this seed.  ✔ The production chain reaches **24 of 24** at 200 k and
+  21 of 24 at 100 k.  That observation is from 2026-05 and predates the kernel work since.
+- **★ The accepted flux comes from `state_key_trace`** (pushed on iteration 0 and after every accept),
+  whose keys are `topology_key :: alignment_key`.  The topology prefix is stripped — and its
+  CONSTANCY is asserted, which is itself a check that alignSubtree realigns without regrafting.
+- **GATES:** cargo FAST **844/0** unchanged (the cell is `#[ignore]`d) · cargo STAT **62 passed / 0
+  failed** (+1, 8.8 s) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1 **370/370
+  suites, 3271/3271 tests** · all three clippy seam-gates 0 · typecheck 0 ·
+  `stat-successor-register` 12/12 after `ported 71→72`, `fixtureTranscribed 18→19`,
+  `thresholdDerived 37→38`, `portableAndOwed 6→5` · the tier census 4/4 after declaring the module
+  (33 → 34).  ⛔ **TEST-ONLY** — one additive `#[cfg(test)]` module plus a behaviour-neutral extraction
+  of W5-53's fixture helpers into `oracle_fixture_support` (its cell re-run unchanged);
+  `engine/align/moves.rs` restored **byte-exact** after three perturbations.
 
 ### ★★★ W5-53 — `_stat_alignsubtree_mh_vs_exact`, and the measured fact that its AGGREGATE TV CANNOT FAIL (2026-12-09)
 **W5 is 71 of 114.**  The alignSubtree chain against an EXACTLY ENUMERATED alignment posterior —
