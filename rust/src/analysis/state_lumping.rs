@@ -954,3 +954,269 @@ mod token_lumping_tests {
         );
     }
 }
+
+/// ★★★ **W5-53 — `_stat_alignsubtree_mh_vs_exact`: the alignSubtree chain against the EXACT
+/// enumerated alignment posterior.**
+///
+/// The register calls this *"the strongest single-fixture correctness check we have"*, and the
+/// reason is the one thing a flux/DB gate structurally cannot do: a chain can be perfectly
+/// reversible with respect to the WRONG law, and every `_stat_db_*` cell in this estate would still
+/// pass (W5-33 measured exactly that — tempering the accept to `π^1.08` left all sixteen flux cells
+/// green). Here the comparison is against a target computed by a DIFFERENT PROGRAM — Machine Boss's
+/// exact enumeration of all 101 alignments of the 3-leaf `01v10v1` fixture, frozen on disk — so a
+/// self-consistently wrong target has nowhere to hide.
+///
+/// ⚠ **The port target is the EXPERIMENT SCRIPT**, `ts/experiments/stat-alignsubtree-mh-vs-exact.ts`;
+/// the jest file is an `execFileSync('npx', ['tsx', …])` wrapper holding no chain code.
+///
+/// ⛔ **It must live inside `rust/src/`, not `rust/tests/`** (the register row said the latter and is
+/// corrected): the lumping takes a `&History`, and `History` is `pub(crate)`.
+#[cfg(test)]
+mod mh_vs_exact_tests {
+    use super::*;
+    use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
+    use rustc_hash::FxHashMap;
+
+    // The reference's own fixture and chain settings, transcribed. Node ids follow the Newick TOKEN
+    // STREAM of `((A:0.25,B:0.55)P:0.12,C:0.80)R;` ⇒ A=0, B=1, P=2, C=3, R=4.
+    const LAM: f64 = 0.08;
+    const MU: f64 = 0.11;
+    const R_FRAG: f64 = 0.37;
+    const EXPANSION: f64 = 0.6;
+    const ITERS: usize = 100_000;
+    const BURN: usize = 5_000;
+    const THIN: usize = 10;
+    const SEED: u32 = 20_260_524;
+    const FIXTURE: &str =
+        "marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json";
+
+    /// ⚠ The reference also passes `logScaleBound: 0.5`. ✔ MEASURED INERT: its only consumer is
+    /// `TreeScaling` (`ts/moves/core-moves.ts:361`), whose weight is 0 in this chain — so there is no
+    /// Rust field to set and nothing is dropped by not setting one.
+    ///
+    /// ★ The START state is `parseTreeAndMSA` over the fixture's sequences PADDED to the longest
+    /// (`A=01`, `B=10`, `C=1-`) with `'*'` internal rows, DUMPED FROM THE LIVE TYPESCRIPT rather than
+    /// derived by hand: `seqLen {A:2,B:2,C:1,P:2,R:2}`, `seqs {A:[0,1], B:[1,0], C:[1]}`, pairwise
+    /// `A-P`/`B-P`/`P-R` the 2-column identity and `C-R` the single pair `[0,0]` (C's gap in column 1).
+    /// ⛔ P and R carry a LENGTH but NO `seqs` entry — that IS the `'*'` placeholder, and going through
+    /// `parse_tree_and_msa` with a literal `'*'` instead would set `uses_extended` and drag the IUPAC
+    /// obs table into a binary-alphabet chain.
+    fn fixture_history() -> HistoryData {
+        HistoryData {
+            edges: vec![[0, 2], [1, 2], [2, 4], [3, 4]],
+            branch_length: vec![(0, 2, 0.25), (1, 2, 0.55), (2, 4, 0.12), (3, 4, 0.80)],
+            seq_len: vec![(0, 2), (1, 2), (2, 2), (3, 1), (4, 2)],
+            seqs: vec![(0, vec![0, 1]), (1, vec![1, 0]), (3, vec![1])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 1, hi: 2, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 2, hi: 4, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 3, hi: 4, pairs: vec![[0, 0]] },
+            ],
+        }
+    }
+
+    fn lse(xs: &[f64]) -> f64 {
+        let m = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if !m.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        m + xs.iter().map(|x| (x - m).exp()).sum::<f64>().ln()
+    }
+
+    /// ★★ The EXACT target, read off the committed fixture and bucketed with W5-52's TOKEN → key
+    /// direction — the same `multi_leaf_match_key` the chain side is lumped through, so the two land
+    /// in one cell space by construction.
+    fn exact_target() -> FxHashMap<String, f64> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../experiments/oracle/fixtures/cases")
+            .join(FIXTURE);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let v: serde_json::Value = serde_json::from_str(&text).expect("fixture is JSON");
+        let log_z = v["log_z"].as_f64().expect("log_z");
+        let shape = TreeShape::pair(
+            TreeShape::pair(TreeShape::Leaf(0), TreeShape::Leaf(1)),
+            TreeShape::Leaf(2),
+        );
+        let mut buckets: FxHashMap<String, Vec<f64>> = FxHashMap::default();
+        for e in v["per_alignment"].as_array().expect("per_alignment") {
+            let toks: Vec<String> = e["alignment"].as_array().expect("alignment").iter()
+                .map(|t| t.as_str().expect("token").to_string()).collect();
+            let m = tokens_to_multi_leaf_partial_order(&toks, &shape)
+                .unwrap_or_else(|err| panic!("{toks:?}: {err}"));
+            buckets.entry(multi_leaf_match_key(&m)).or_default()
+                .push(e["log_p"].as_f64().expect("log_p"));
+        }
+        buckets.into_iter().map(|(k, lps)| (k, (lse(&lps) - log_z).exp())).collect()
+    }
+
+    /// The chain's lumped empirical law, keyed exactly as the reference keys it.
+    fn empirical() -> (FxHashMap<String, usize>, usize, u32, u32) {
+        // Binary alphabet, every off-diagonal rate 1/k = 0.5, uniform π — the reference's `dnaParams`.
+        let q = vec![-0.5, 0.5, 0.5, -0.5];
+        let pi = vec![0.5f64, 0.5];
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = LAM; c.mu = MU; c.r = R_FRAG;
+        c.seed = SEED; c.n = ITERS; c.thinning = THIN; c.burn_in = BURN;
+        c.w_align_subtree = 1.0;
+        c.subtree_expansion_prob = EXPANSION;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.max_internal_seq_len_ratio = 1e9;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0; c.temperature_sub = 1.0; c.temperature_indel = 1.0;
+        c.record_trace = true;
+        let out = run_mcmc_native(&fixture_history(), &q, &pi, c);
+        // The reference's `leafMap` is A→0, B→1, C→2, i.e. leaf NODES 0, 1, 3.
+        let leaf_order: Vec<(Node, usize)> = vec![(0, 0), (1, 1), (3, 2)];
+        let mut counts: FxHashMap<String, usize> = FxHashMap::default();
+        let mut n = 0usize;
+        for hr in &out.sampled_histories {
+            let d = HistoryData {
+                edges: hr.edges.clone(),
+                branch_length: hr.branch_length.clone(),
+                seq_len: hr.seq_len.clone(),
+                seqs: hr.seqs.clone(),
+                pairwise: hr.pairwise.iter()
+                    .map(|(lo, hi, pairs)| PairwiseData { lo: *lo, hi: *hi, pairs: pairs.clone() })
+                    .collect(),
+            };
+            *counts.entry(alignment_key(&History::from_data(&d), &leaf_order)).or_insert(0) += 1;
+            n += 1;
+        }
+        let [acc, prop] = *out.acceptance.builtin.get("alignSubtree").unwrap_or(&[0, 0]);
+        (counts, n, acc, prop)
+    }
+
+    // ★★ THE REFERENCE'S OWN RUN, 2026-12-09, at these exact settings:
+    //    `StatResult: TV=0.0569, maxDev=0.0412, samples=9500, cells=21, accept=52.1%, runtime=396s`.
+    //    ⚠ It PASSES, and `maxDev` sits at 0.0412 against its own 0.045 bound — a 9 % margin. The
+    //    reference's header explains why: the per-cell floor is ~0.030, is ESS-limited rather than
+    //    n-limited (100k → 0.0303, 300k → 0.0300), and its 8-draw observed max was 0.0413. So 0.045
+    //    is a measured-floor bound with deliberately thin headroom, NOT a slack one.
+    const TS_TV: f64 = 0.0569;
+    const TS_MAX_DEV: f64 = 0.0412;
+    const TS_CELLS: usize = 21;
+    const TS_RELIABLE_CELLS: usize = 5;
+    const TS_ACCEPT_RATE: f64 = 0.521;
+    // The reference's two gates, inherited — legitimately, because the GROUND they were measured on
+    // travels with them: the fixture, the params, the seed, the chain length, the burn-in, the
+    // thinning, the expansion probability and the move set are all transcribed, and the port drives
+    // `run_mcmc_native`, which carries the same per-iteration selectMove draw `runMCMC` does.
+    // [[port-the-fixture-not-just-the-statistic]]
+    const TV_BOUND: f64 = 0.10;
+    const MAX_DEV_BOUND: f64 = 0.045;
+    /// A cell counts as "reliable" when the EXACT law gives it ≥ 1 %: below that the empirical count
+    /// is a handful of samples and the deviation is dominated by its own Poisson noise.
+    const RELIABLE: f64 = 0.01;
+
+    /// ★★★ **The assertion: the alignSubtree chain's lumped law matches an EXACTLY ENUMERATED
+    /// posterior computed by a different program.**
+    ///
+    /// # Why this is not another flux cell
+    ///
+    /// Every `_stat_db_*` gate compares the chain to ITSELF (forward flux vs reverse flux), so a
+    /// chain that is detailed-balanced with respect to the WRONG law passes them all — ✔ W5-33
+    /// measured it: tempering this very move's accept to `π^1.08` left **all sixteen** flux cells
+    /// green. The oracle here shares no code with the engine: Machine Boss enumerated all 101
+    /// alignments of this fixture offline and the result is frozen on disk with its own `log_z`.
+    ///
+    /// # ⛔⛔ DECLARED NON-ASSERTION: the AGGREGATE TV bound CANNOT FAIL on this fixture
+    ///
+    /// ✔ MEASURED, by tempering this move's accept to `π^k` — a gross, demonstrably-applied defect
+    /// (the accept count moves every time), against a clean `tv 0.0570 / maxDev 0.0373 / cells 21`:
+    ///
+    /// | `k` | accepts | `tv` | `maxDev` | cells | verdict |
+    /// |---|---|---|---|---|---|
+    /// | 1.00 | 52 067 | 0.0570 | 0.0373 | 21 | clean |
+    /// | 1.08 | 51 957 | 0.0570 | 0.0393 | 21 | **PASSES** — W5-33's defect is below this fixture's floor |
+    /// | 1.50 | 51 540 | 0.0575 | 0.0463 | 22 | FAILS (`maxDev`, then the cell count) |
+    /// | 3.00 | 50 600 | 0.0561 | 0.0510 | 23 | FAILS (same two) |
+    ///
+    /// ⇒ **`tv` never leaves `0.056–0.058` against a bound of `0.10`** — at `k = 3` it is CLOSER to the
+    /// reference's 0.0569 than the clean run is. On a 21-cell posterior this flat, tempering
+    /// redistributes mass inside the noise floor and the dominant cells stay dominant. The reference's
+    /// own header half-says this (*"the aggregate TV passes comfortably"*); what was never measured is
+    /// that it passes comfortably while the sampler is badly wrong.
+    /// ⛔ So do NOT read a green `tv` as evidence, and do NOT "strengthen" this cell by tightening the
+    /// TV bound — 0.0570 vs 0.0561 is not a direction a threshold can separate.
+    ///
+    /// ★ **The two statistics WITH power are the per-cell `maxDev` and the CELL COUNT**, and both are
+    /// asserted: `maxDev` is the reference's own gate and it is what fires first at `k = 1.5`, while
+    /// `emp.len() == 21` is exact and moves at every `k > 1`. Same shape as W5-50's finding one
+    /// increment earlier — the aggregate statistic is the blind one, the count is what has teeth.
+    ///
+    /// # What neither can see
+    ///
+    /// ⚠ The per-cell statistic has a MEASURED noise floor of ~0.030 that does NOT shrink with
+    /// iterations (the reference tried 3×: 0.0303 → 0.0300), and `k = 1.08` sits under it. ⇒ this cell
+    /// resolves a gross target error, not a sub-noise one, and raising `ITERS` is the wrong lever if it
+    /// ever reads marginal.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_chain_matches_the_exactly_enumerated_alignment_posterior() {
+        let target = exact_target();
+        let (counts, n, acc, prop) = empirical();
+        assert!(n > 0, "no thinned samples");
+
+        let emp: FxHashMap<String, f64> =
+            counts.iter().map(|(k, &c)| (k.clone(), c as f64 / n as f64)).collect();
+
+        let mut keys: std::collections::BTreeSet<&str> = Default::default();
+        for k in target.keys() { keys.insert(k); }
+        for k in emp.keys() { keys.insert(k); }
+
+        let mut tv = 0.0f64;
+        let mut max_dev = 0.0f64;
+        let mut worst = String::new();
+        for k in &keys {
+            let rv = target.get(*k).copied().unwrap_or(0.0);
+            let ev = emp.get(*k).copied().unwrap_or(0.0);
+            tv += (ev - rv).abs();
+            if rv >= RELIABLE && (ev - rv).abs() > max_dev {
+                max_dev = (ev - rv).abs();
+                worst = (*k).to_string();
+            }
+        }
+        tv *= 0.5;
+        let reliable = target.values().filter(|&&v| v >= RELIABLE).count();
+        let accept_rate = acc as f64 / ITERS as f64;
+
+        eprintln!(
+            "MH-vs-exact: tv={tv:.4} (TS {TS_TV:.4})  maxDev={max_dev:.4} (TS {TS_MAX_DEV:.4}) on {worst:?}\n\
+             MH-vs-exact: cells={} (TS {TS_CELLS})  reliable={reliable} (TS {TS_RELIABLE_CELLS})  \
+             samples={n}  accept={accept_rate:.3} ({acc}/{prop}, TS {TS_ACCEPT_RATE:.3})",
+            emp.len()
+        );
+
+        // ⛔ NON-VACUITY FIRST. A chain that never moved would sit in one cell, and `tv` would then be
+        //    ~1 (loud) — but a chain whose SAMPLES were all dropped, or whose lumping collapsed, would
+        //    read tv ≈ 0 against an empty comparison. Pin the shape before the statistic.
+        assert_eq!(n, 9_500, "thinned sample count");
+        assert!(acc > 0 && acc < prop, "alignSubtree accepted {acc} of {prop} — a dead or always-accepting move");
+        assert!(emp.len() >= 10, "chain reached only {} lumped cells", emp.len());
+        assert_eq!(reliable, TS_RELIABLE_CELLS, "the reference's reliable-cell count");
+
+        // ★ The two gates the reference makes.
+        assert!(tv < TV_BOUND, "TV(empirical, exact) = {tv:.4}, bound {TV_BOUND}");
+        assert!(
+            max_dev < MAX_DEV_BOUND,
+            "max |emp − exact| on reliable cells = {max_dev:.4} at {worst:?}, bound {MAX_DEV_BOUND}. \
+             ⛔ Do NOT raise this bound or ITERS: the floor is ESS-limited, so a genuine breach means \
+             the chain is sampling a different law, not that the run was too short."
+        );
+
+        // ★★ AND THE CROSS-TIER PIN, which is what gives the cell teeth a loose TV bound would not:
+        //    a mis-ported fixture, a wrong lumping key or a wrong move set moves these; the bounds
+        //    above are wide enough to absorb all three.
+        assert_eq!(emp.len(), TS_CELLS, "cells visited differs from the reference");
+        assert!((tv - TS_TV).abs() < 0.02, "tv {tv:.4} vs reference {TS_TV:.4}");
+        assert!(
+            (accept_rate - TS_ACCEPT_RATE).abs() < 0.02,
+            "accept rate {accept_rate:.3} vs reference {TS_ACCEPT_RATE:.3}"
+        );
+    }
+}

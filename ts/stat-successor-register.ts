@@ -350,7 +350,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 70,
+  ported: 71,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -369,10 +369,10 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 17,
+  fixtureTranscribed: 18,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
-  thresholdInherited: 11,
+  thresholdInherited: 12,
   thresholdDerived: 37,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
@@ -399,7 +399,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 7,
+  portableAndOwed: 6,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -501,10 +501,13 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     asserts: 'exact-enumeration',
     referenceTier: 'ts-only',
     reference: 'The FROZEN Machine-Boss EXACT alignment posterior `experiments/oracle/fixtures/cases/marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json`: `per_alignment[].log_p` logSumExp-summed per lumped cell and normalised by the file\'s baked `log_z`. The file is generated OFFLINE by `experiments/oracle/_emit_marginal_3leaf.py` + Machine Boss (`experiments/oracle/regenerate.sh`), so the NUMBERS are neither TS nor Rust. Assertions: `tv < 0.10` and `maxDevOnReliable < 0.045`.',
-    successor: 'Needs W5-2 plus the boss COLUMN-TOKEN parser; then an `#[ignore]`d `rust/tests/stat_mh_vs_exact.rs` driving `run_mcmc_native` with only `w_align_subtree` nonzero and reading the committed fixture JSON via serde. The reference VALUES need no port (frozen, in-repo, readable from Rust) — the TS-only part is `parseColumnToken` (`boss-dp.ts:345`) + `tokensToMultiLeafPartialOrder` (`:374`) + `multiLeafMatchKey` (`:395`), ~60 lines. Given its stated power this should be an EARLY W5-5 batch.',
+    successor: '✔ SHIPPED 2026-12-09 as `rust/src/analysis/state_lumping.rs::mh_vs_exact_tests`, driving `run_mcmc_native` with only `w_align_subtree` nonzero and reading the committed fixture JSON via serde_json. ⛔ PLAN CORRECTION: it CANNOT live in `rust/tests/stat_mh_vs_exact.rs` as this row said — the lumping takes a `&History` and `History` is `pub(crate)`, so an integration test cannot build one. The reference VALUES needed no port (frozen, in-repo); the TS-only part was W5-52. Runs in 4.0 s against the reference\'s 396 s.',
     size: 'M',
-    blockers: 'nothing. ✔ 2026-12-09: W5-52 ported the TOKEN -> key direction into `rust/src/analysis/state_lumping.rs` (`TreeShape` / `count_leaves` / `find_top_colon` / `parse_child` / `parse_top_pair` / `parse_column_token` / `tokens_to_multi_leaf_partial_order` / `multi_leaf_match_key`), with the reference suite\'s 7-shape parser table and this fixture\'s 24 cells frozen cross-tier. ⚠ ONE porting hazard, not a blocker: the reference\'s `tv < 0.10` / `maxDevOnReliable < 0.045` were measured on a chain driven through `runMCMC`, whose per-iteration selectMove draw shifts the rng trajectory. A port that drives `run_mcmc_native` inherits that draw and so reproduces the reference\'s construction; a port that calls `align_subtree_move` directly does NOT, and must re-derive both bounds rather than inherit them.',
-    ported: 'no',
+    blockers: 'nothing — PORTED. ✔ 2026-12-09: W5-52 ported the TOKEN -> key direction into `rust/src/analysis/state_lumping.rs` (`TreeShape` / `count_leaves` / `find_top_colon` / `parse_child` / `parse_top_pair` / `parse_column_token` / `tokens_to_multi_leaf_partial_order` / `multi_leaf_match_key`), with the reference suite\'s 7-shape parser table and this fixture\'s 24 cells frozen cross-tier. ⚠ ONE porting hazard, not a blocker: the reference\'s `tv < 0.10` / `maxDevOnReliable < 0.045` were measured on a chain driven through `runMCMC`, whose per-iteration selectMove draw shifts the rng trajectory. A port that drives `run_mcmc_native` inherits that draw and so reproduces the reference\'s construction; a port that calls `align_subtree_move` directly does NOT, and must re-derive both bounds rather than inherit them. ✔ The shipped cell drives `run_mcmc_native`, so the bounds ARE inherited on their own ground.',
+    fixture: 'transcribed',
+    threshold: 'inherited',
+    provenanceWhy: 'The FIXTURE is transcribed whole: the committed oracle JSON supplies the sequences, params and tree; the start history was DUMPED FROM THE LIVE TypeScript `parseTreeAndMSA` (padded A=01 / B=10 / C=1-, `*` internal rows) rather than derived by hand; and the seed, chain length, burn-in, thinning, expansion probability and move set are the reference\'s. ⇒ the ground the reference measured `tv < 0.10` and `maxDevOnReliable < 0.045` on travels with them, which is the one condition under which `inherited` is legitimate. ⛔⛔ BUT MEASURED AND DECLARED IN THE CELL: the aggregate TV bound CANNOT FAIL on this fixture — tempering the accept to pi^1.5 and pi^3.0 leaves tv at 0.0575 / 0.0561 against a clean 0.0570 and a bound of 0.10, while the per-cell maxDev (0.0373 -> 0.0463 -> 0.0510) and the cell count (21 -> 22 -> 23) both bite. The reference\'s own per-cell gate is therefore the one with power, and the exact cross-tier cell-count pin is what this port ADDS.',
+    ported: 'rust/src/analysis/state_lumping.rs::the_chain_matches_the_exactly_enumerated_alignment_posterior',
   },
   {
     suite: '_stat_atomic_alignnodes_gibbs.test.ts',

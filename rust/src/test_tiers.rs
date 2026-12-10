@@ -54,7 +54,7 @@ const TIERS: [&str; 2] = ["stat-tier", "perf-probe"];
 /// ⚠ Hand-written ON PURPOSE, and compared to the source as a SET in both directions below.  A list
 /// derived from the source would always agree with itself: the point is that moving a cell between
 /// tiers has to be a visible edit here, next to the number that justifies it.
-const STAT_TIER_MODULES: [(&str, f64); 32] = [
+const STAT_TIER_MODULES: [(&str, f64); 33] = [
     ("engine::submodels::site_classes::mutsel_fitness_recovery_tests", 363.7),
     ("engine::submodels::site_classes::mutsel_sites_db_tests", 253.0),
     // ⚠ 219.6 s was the figure before W5-41 added TWO cells on the reference's adjacent-ins/del
@@ -79,6 +79,9 @@ const STAT_TIER_MODULES: [(&str, f64); 32] = [
     ("engine::timetree::densities::masco_sbc_tests", 132.0),
     ("engine::align::moves::align_subtree_sbc_tests", 7.0),
     ("analysis::state_lumping::envelope_consistency_tests", 21.0),
+    // W5-53 — the alignSubtree chain vs the exact enumerated posterior.  100k iterations in 4.0 s
+    // against the reference's 396 s.
+    ("analysis::state_lumping::mh_vs_exact_tests", 4.0),
     ("engine::timetree::densities::epiinf_growth_db_tests", 27.2),
     // ⚠ The module path is the INNER module: its sibling (the 0.07 s prior-only transcription pin)
     //   stays in the FAST lane, which is why the chain cell lives one level down.

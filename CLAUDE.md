@@ -143,9 +143,9 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 70 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 37 owed, and 7 of those portable
-today** (W5-52 freed four at once by porting the lumping's FIXTURE-TOKEN half).  ⚠ Read `portableToday` (77) as *"is this row blocked?"*, NEVER as the work queue: it
+TypeScript never committed to.  **W5 is 71 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
+family, omitted from the port by standing owner directive) ⇒ 36 owed, and 6 of those portable
+today** (W5-52 freed four at once by porting the lumping's FIXTURE-TOKEN half; W5-53 took the first).  ⚠ Read `portableToday` (77) as *"is this row blocked?"*, NEVER as the work queue: it
 counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
 both are CHECKED literals.
 
@@ -632,6 +632,69 @@ harness in `stat_harness.rs` (`draw_tree_prior_truth_snis` · `caterpillar_tree`
   `stat-successor-register` 12/12 after `ported 65→66`, `fixtureTranscribed 12→13`,
   `thresholdInherited 7→8`, `portableAndOwed 6→5` · the tier census 4/4.  ⛔ **TEST-ONLY** — purely
   additive, 0 deletions in engine source; the perturbed `state.rs` was restored **byte-exact**.
+
+### ★★★ W5-53 — `_stat_alignsubtree_mh_vs_exact`, and the measured fact that its AGGREGATE TV CANNOT FAIL (2026-12-09)
+**W5 is 71 of 114.**  The alignSubtree chain against an EXACTLY ENUMERATED alignment posterior —
+the register calls it *"the strongest single-fixture correctness check we have"*.
+`rust/src/analysis/state_lumping.rs::mh_vs_exact_tests`, the first consumer of W5-52's token half.
+- **★ WHY IT IS NOT ANOTHER FLUX CELL, and the measurement that says so is already in this file.**
+  Every `_stat_db_*` gate compares the chain to ITSELF (forward flux vs reverse flux), so a chain
+  that is detailed-balanced w.r.t. the WRONG law passes them all — ✔ W5-33 measured exactly that:
+  tempering this very move's accept to `π^1.08` left **all sixteen** flux cells green.  Here the
+  oracle shares no code with the engine: Machine Boss enumerated all 101 alignments of the 3-leaf
+  `01v10v1` fixture offline and the answer is frozen on disk with its own `log_z`.
+- **★★ THE REFERENCE WAS RUN FIRST and PASSES in 396 s** — `TV=0.0569, maxDev=0.0412, samples=9500,
+  cells=21, accept=52.1%` — and the port reproduces **all four**: `tv 0.0570 · cells 21 · reliable 5
+  · accept 0.521 (52 067/100 000)`, in **4.0 s**.  ⚠ `maxDev` is 0.0373 against the reference's
+  0.0412: the two chains share the seed and the move sequence but their thinning GRIDS are offset by
+  9 iterations (Rust records at `(iter+1)%thin==0`, TS filters `(iter−burn)%thin==0`), so they draw
+  different 9 500-sample subsets of the same trajectory.  `tv` agreeing to **1e-4** is the tell that
+  the underlying chain is the same one.
+- **⛔⛔ THE FINDING: THE AGGREGATE TV BOUND CANNOT FAIL ON THIS FIXTURE.**  ✔ MEASURED by tempering
+  the accept to `π^k` — a gross, demonstrably-applied defect (the accept count moves every time):
+  ```text
+    k=1.00  52067 accepts   tv 0.0570   maxDev 0.0373   cells 21   clean
+    k=1.08  51957           tv 0.0570   maxDev 0.0393   cells 21   PASSES
+    k=1.50  51540           tv 0.0575   maxDev 0.0463   cells 22   FAILS
+    k=3.00  50600           tv 0.0561   maxDev 0.0510   cells 23   FAILS
+  ```
+  **`tv` never leaves 0.056-0.058 against a bound of 0.10** — at `k = 3` it is CLOSER to the
+  reference's 0.0569 than the clean run is.  On a 21-cell posterior this flat, tempering
+  redistributes mass inside the noise floor and the dominant cells stay dominant.  ⛔ So do NOT read
+  a green `tv` as evidence, and do NOT "strengthen" the cell by tightening that bound — 0.0570 vs
+  0.0561 is not a direction a threshold can separate.  ★ The statistics WITH power are the
+  reference's own per-cell `maxDev` (which fires first at `k = 1.5`) and the CELL COUNT, pinned
+  exactly at 21 — **the same shape as W5-50 one increment earlier: the aggregate statistic is the
+  blind one, the count is what has teeth.**
+- **⚠ And `π^1.08` — W5-33's defect — PASSES here.**  Stated rather than glossed: the per-cell floor
+  is ~0.030 and ESS-limited (the reference measured 100k → 0.0303, 300k → 0.0300), so this cell
+  resolves a GROSS target error, not a sub-noise one, and raising `ITERS` is the wrong lever if it
+  ever reads marginal.  ⇒ it is strictly stronger than the flux family on a big defect and no
+  stronger on a small one.
+- **★ The THRESHOLD is legitimately INHERITED, and the condition is checked rather than asserted:**
+  the fixture, params, tree, seed, chain length, burn-in, thinning, expansion probability and move
+  set are all the reference's, and the port drives `run_mcmc_native`, which carries the same
+  per-iteration selectMove draw `runMCMC` does — so the ground the bounds were measured on travels
+  with them [[port-the-fixture-not-just-the-statistic]].  ⚠ A port that called `align_subtree_move`
+  DIRECTLY would not inherit that draw and would owe a re-derivation; the register row says so.
+- **★ The START HISTORY was DUMPED FROM THE LIVE TYPESCRIPT, not derived by hand** — `parseTreeAndMSA`
+  over the padded `A=01 / B=10 / C=1-` rows with `'*'` internals gives `seqLen {A:2,B:2,C:1,P:2,R:2}`,
+  `seqs {A:[0,1], B:[1,0], C:[1]}` and pairwise `A-P`/`B-P`/`P-R` identity with `C-R` the single pair
+  `[0,0]`.  ⛔ Going through Rust's `parse_tree_and_msa` with a literal `'*'` instead would set
+  `uses_extended` and drag the IUPAC obs table into a binary-alphabet chain, so P and R carry a
+  LENGTH but no `seqs` entry — the W5-50 idiom.
+- **⚠ PLAN CORRECTION: it CANNOT live in `rust/tests/`**, which is where the row routed it.  The
+  lumping takes a `&History` and `History` is `pub(crate)`, so an integration test cannot build one.
+  Inside `rust/src/`, next to its sibling.  ⚠ Also measured inert: the reference passes
+  `logScaleBound: 0.5`, whose ONLY consumer is `TreeScaling` (weight 0 here) — so there is no Rust
+  field to set and nothing is dropped by not setting one.
+- **GATES:** cargo FAST **844/0** unchanged (the cell is `#[ignore]`d) · cargo STAT **61 passed / 0
+  failed** (+1, 4.0 s) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · tier-1
+  **370/370 suites, 3271/3271 tests** · all three clippy seam-gates 0 · typecheck 0 ·
+  `stat-successor-register` 12/12 after `ported 70→71`, `fixtureTranscribed 17→18`,
+  `thresholdInherited 11→12`, `portableAndOwed 7→6` · the tier census 4/4 after declaring the module
+  (32 → 33).  ⛔ **TEST-ONLY** — one additive `#[cfg(test)]` module; `engine/align/moves.rs` restored
+  **byte-exact** after three perturbations.
 
 ### W5-52 — the FIXTURE-TOKEN → key half of the lumping: one S port that FREED FOUR ROWS (2026-12-09)
 **W5 is still 70 of 114 — this ports no suite. It ports the PRECONDITION five suites shared**, which is
