@@ -321,6 +321,65 @@ jobs:
       - name: Rust tests — STAT tier
         run: cargo test --release --manifest-path rust/Cargo.toml --features cli -- --ignored
 
+  # ── Perf: the instruction-count regression gate (nightly).
+  #
+  # ⛔ WHY NIGHTLY RATHER THAN BLOCKING (owner's call, 2026-12-10).  The instrument itself is
+  # noise-free — callgrind instruction counts are deterministic to ~1e-7 on the in-memory probe, so a
+  # blocking job would NOT be flaky.  What makes it nightly is COST and SCOPE: ~30 s of valgrind plus a
+  # release build per run, to catch a class (an engine that quietly got slower) that is cumulative
+  # rather than urgent.  A 0.3 % creep does not need to block a merge the hour it lands; it needs to be
+  # noticed within a day, which is what this is.
+  #
+  # ⛔ THIS IS THE ONE JOB THAT PINS THE TOOLCHAIN, and it must.  Every other job here floats on the
+  # runner's default rustc deliberately — they are CORRECTNESS jobs and should see whatever the
+  # toolchain does.  This one compares INSTRUCTION COUNTS, which are only comparable within a single
+  # rustc/LLVM; on a floating toolchain the gate would report TOOLCHAIN CHANGED (exit 4) every night,
+  # which is a correct verdict and useless as a signal.
+  #
+  # ⚠ The version is READ FROM THE BASELINE, never written here.  A second copy of the toolchain
+  # version in this file is the hand-maintained-list drift class this estate keeps being bitten by —
+  # and it would drift in the one direction that silently makes the gate vacuous.  Re-baselining with
+  # `--update --reason` therefore moves CI with it, in the same commit, by construction.
+  perf:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Pin rustc to the baseline's toolchain
+        run: |
+          RUSTC_VER=$(jq -r '.toolchain.rustc' scripts/perf/instr-baseline.json)
+          if [ -z "$RUSTC_VER" ] || [ "$RUSTC_VER" = "null" ]; then
+            echo "instr-baseline.json carries no toolchain.rustc — cannot pin." >&2
+            exit 1
+          fi
+          echo "Baseline was minted under rustc $RUSTC_VER"
+          rustup toolchain install "$RUSTC_VER" --profile minimal
+          rustup default "$RUSTC_VER"
+          rustc -vV
+
+      - name: Install valgrind
+        run: sudo apt-get update && sudo apt-get install -y valgrind
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: cargo-perf-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'scripts/perf/instr-baseline.json') }}
+          restore-keys: cargo-perf-${{ runner.os }}-
+
+      # ⛔ No `npm ci` — the gate is Node-builtins only and builds the probe itself.  Installing the
+      #    dependency tree would add minutes and a failure mode that has nothing to do with perf.
+      - name: Instruction-count gate
+        run: node scripts/perf/instr-gate.mjs --annotate
+
   backstop:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

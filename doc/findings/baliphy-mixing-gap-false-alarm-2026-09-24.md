@@ -105,11 +105,57 @@ record.
    (`baliphy-movesec-timing-2026-07-14.md` method).
 5. Report both numbers, attempts/s and change-per-attempt, with commit hashes, and link the result here.
 
-## Open item (the check that would settle it completely)
-We have not yet computed BAli-Phy's per-attempt topology-change rate from the dist ≥ 1 bin, because the
-forked-BAli-Phy MoveStats dump is not on this machine. Recomputing it on BB12029 and globins (instrumented
-fork `github.com/ihh/BAli-Phy`, branch `move-instrumentation`, `$BALIPHY_MOVE_STATS`) and appending the
-numbers here would close the question for good. Until then, the parity rests on the algorithm identity
-above and on the per-attempt figures we do have: BAli-Phy NNI 2.6% (BB12029) against our 1.1–1.4% NNI and
-1.3–3.6% for all topology moves (globins). These are different families, so this is indicative, not
-proof. Nothing we have measured supports a multiple-fold per-attempt gap.
+## Open item — CLOSED 2026-12-10, and the answer is the one above
+
+The check this section said "would settle it completely" has been run. ✔ The instrumented fork IS on
+this machine after all (`~/baliphy/inst/bin/bali-phy`, VERSION 4.2, `HEAD -> move-instrumentation`,
+commit 3033caf), `$BALIPHY_MOVE_STATS` dumps correctly, and the dump is PERIODIC, so a `timeout` kill —
+the usual way a fixed-wall benchmark ends — still leaves a current file. The sentence above
+("not on this machine") was the only thing keeping the question open.
+
+**Measurement.** BB12029 (12 sequences, 5339 residues), 600 s per sampler, LG08 on BOTH sides, idle box,
+`scripts/aws/balibase/baliphy-bench.sh`. Both tiers' trees scored by BAli-Phy's OWN `trees-distances`.
+
+| | EvolMoves | BAli-Phy | ratio |
+|---|---|---|---|
+| topology attempts | 3943 (6.55/s) | 64726 (107.9/s) | **16.5x theirs** |
+| accepted topology changes | 22 | 59 | 2.7x theirs |
+| accepted change per attempt | 0.56 % | 0.091 % | **6.1x OURS** |
+| RF/s, whole chain | 0.093 | 0.330 | 3.5x theirs |
+| all move attempts | 5715 (9.5/s) | 146000 (243/s) | 26x theirs |
+
+**⇒ The verdict in this document is CONFIRMED by direct measurement, not merely argued from algorithm
+identity. The entire per-second gap is ATTEMPT THROUGHPUT. Per attempt our move is about SIX TIMES
+better.** Mechanism 3 in its purest form: stopping at "BAli-Phy made 59 topology changes to our 22"
+yields a mixing-gap conclusion that the decomposition destroys.
+
+**★ A move-MIX fact that is ours to act on, not a BAli-Phy advantage.** 53550 of BAli-Phy's 64726
+topology attempts (83 %) are NNI — its cheapest topology move. Our benchmark mix sets
+`--weight-nni 0` and runs the REALIGNING `nniAlign` instead, so we spend every attempt on an expensive
+move. Part of the 16.5x is therefore a weighting choice we control, not engine speed. Re-running with
+`--weight-nni > 0` is the obvious next measurement and has NOT been done.
+
+**⚠ Two limits on the table, stated rather than buried.** (1) The denominators are not symmetric: our
+3943 counts every topology attempt INCLUDING proposals that do not change the topology, while BAli-Phy's
+X2 is already filtered to `dist >= 1`. So 0.56 % is a LOWER bound on our per-topology-proposal rate and
+the 6.1x advantage is, if anything, understated. Closing this needs the `topoChanges` counter that T4.2
+deferred. (2) The indel models still differ (TKF92 at fixed rates vs RS07 with sampled per-branch
+rates), so this remains a joint sampler+model comparison.
+
+**★ A SEPARATE result, independent of BAli-Phy, and the one worth acting on.** Four EvolMoves chains from
+the SAME warm start (seeds 1-4, 300-600 s) ended on FOUR DIFFERENT topologies, pairwise RF 4-12 (by
+`trees-distances matrix`; a 12-taxon tree has 9 internal bipartitions). Seed 1 made its last topology
+change 38 % through and then held one topology for ~370 s while its logL sat flat at about -12810.
+⛔ The flat logL reads like convergence and is not: four chains cannot be converged to four topologies.
+This is slow topology mixing with long dwell times, measured on our own sampler with no reference to
+BAli-Phy, and it is not evidence about the per-attempt comparison above.
+
+**Bin semantics, decoded from source so nobody has to guess again** (this file's rule, re-derived
+independently and found to agree): `SPR_stats` in `src/mcmc/sample-topology-SPR.cc` builds a Result of
+`2+bins` slots - `counts[0]` is X0, EVERY attempt, with "success" counting a move that STAYED PUT;
+`counts[1+i]` is X(1+i), the `dist == i` bin, and `dist` is only ever 0 or 1. So **X1 = topology
+unchanged, X2 = topology changed**. The dump writes `accept_rate = totals[i]/counts[i]` and
+`trials = counts[i]` (`src/mcmc/result.cc`).
+⚠ **NNI uses a DIFFERENT convention and must not be read the same way**: `sample-topology-NNI.cc` builds
+`Result(2)` whose `totals[1]` is the mean BRANCH LENGTH before accepted swaps, so NNI's X1 is a length,
+not a bin. Read NNI from X0 and never sum it into an SPR distance total.

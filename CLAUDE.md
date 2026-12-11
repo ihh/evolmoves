@@ -7235,7 +7235,26 @@ Krishna's (blizzard-labs) bug reports, all reproduced then fixed with regression
   after a column-changing realign (#43); `--samples` records `#=GF param.<slot>` per draw and
   `posterior-predictive` simulates from each draw's parameters (#46, `ts/postproc/sample-params.ts`).
 
-### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
+### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — MEASURED, do NOT re-open (2026-09-24; its open item CLOSED 2026-12-10)
+★★ **CLOSED BY DIRECT MEASUREMENT 2026-12-10, and the verdict is CONFIRMED rather than merely argued.**
+The finding's own "open item" said the instrumented-fork MoveStats dump was *"not on this machine"*; ✔ it
+IS (`~/baliphy/inst/bin/bali-phy`, `HEAD -> move-instrumentation` commit 3033caf), and that sentence was
+the only thing keeping the question open.  BB12029, **600 s per sampler, LG08 on BOTH sides, idle box**:
+**topology attempts 3943 (6.55/s) ours vs 64726 (107.9/s) theirs — 16.5× — while accepted change PER
+ATTEMPT is 0.56 % ours vs 0.091 % theirs, i.e. ~6× in OUR favour**; net 22 vs 59 changes, RF/s 0.093 vs
+0.330.  ⇒ **the entire per-second gap is ATTEMPT THROUGHPUT.**  ⛔ Mechanism 3 in its purest form:
+stopping at *"59 topology changes against our 22"* yields a mixing-gap conclusion the decomposition
+destroys.  ★ And **83 % of BAli-Phy's topology attempts are plain NNI** — its cheapest move — while our
+bench mix sets `--weight-nni 0` and spends every attempt on the REALIGNING `nniAlign`, so part of the
+16.5× is a weighting choice we control; re-running with `--weight-nni > 0` is the named next measurement.
+⚠ Two limits: our denominator counts no-op proposals where BAli-Phy's X2 is already `dist≥1`-filtered (so
+6× is a LOWER bound, and closing it needs T4.2's deferred `topoChanges` counter), and the indel models
+still differ (TKF92 fixed vs RS07 sampled).  ⛔ **A SEPARATE, independent result worth acting on: four
+EvolMoves chains from the SAME warm start ended on FOUR DIFFERENT topologies (pairwise RF 4-12), seed 1
+holding one topology for ~370 s with logL flat at ≈ −12810 — a flat logL that reads like convergence and
+is not.**  Harness `scripts/aws/balibase/baliphy-bench.sh` (rewritten: it drove the retiring TS CLI
+through a now-missing micromamba env and `--diagnostics-json`, which the native refuses) +
+`scripts/aws/balibase/rf-per-sec.sh`.
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
   and BAli-Phy turn out to run the **same algorithm** (Gibbs-∝-likelihood SPR, scored by the same full-tree
   substitution likelihood, alignment marginalized at accept) with **comparable per-attempt topology-change rates**.
