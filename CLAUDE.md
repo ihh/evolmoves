@@ -7247,6 +7247,22 @@ stopping at *"59 topology changes against our 22"* yields a mixing-gap conclusio
 destroys.  ★ And **83 % of BAli-Phy's topology attempts are plain NNI** — its cheapest move — while our
 bench mix sets `--weight-nni 0` and spends every attempt on the REALIGNING `nniAlign`, so part of the
 16.5× is a weighting choice we control; re-running with `--weight-nni > 0` is the named next measurement.
+⛔⛔ **CORRECTED 2026-12-11 — the 16.5× is NOT an engine-speed gap, and the TWO sentences above are the
+part that is wrong.**  Ian asked whether this was measured *"with matched kernel weights … the same type of
+prune-graft-reattach move with the same hyperparams concerning number of pendant branch lengths"*.  ✔ It was
+NOT, on three axes; matched numbers in `doc/findings/baliphy-per-move-cost-decomposition-2026-12-11.md`.
+**(a)** BAli-Phy's 2-way NNI calls `sample_A5_multi` — it **REALIGNS** over a 5-node neighbourhood — so the
+"cheapest move" reading above is false and their NNI is comparable to our `nniAlign`.  **(b)** ✔ MEASURED in
+isolation, our `reattachMtm` costs **33.3 ms/attempt at K=1+uniform against 312.5 ms at the DEFAULT
+K=4+likelihood** — a **9.4× multiplier we impose on ourselves**, and at 25.7 % of the bench mix that is
+~73 % of total wall clock.  Mechanism (`moves.rs:316`/`:391`): K=4 is **4 forward + 3 REVERSE realigns =
+SEVEN** (Liu-Liang-Wong balance) at ~29.7 ms each, where BAli-Phy calls `sample_tri_multi` **ONCE** per SPR
+attempt and serves its attachment scan from **cached per-branch CLVs** (`P.cache_likelihood_branches()`).
+⇒ at matched hyperparameters the residual is **~2-6×, not 16×** — an ESTIMATE, since BAli-Phy exposes no
+per-move timing.  ⚠ `k_star` confounds the K=1/K=4 pair IN OUR FAVOUR (K=4 gets `use_edge_peel` +
+`use_fast_logsub`, K=1 does not), so 9.4× is a LOWER bound.  ⛔ And it is NOT yet an argument to lower K:
+that needs **RFdist/sec**, not moves/sec ([[minimal-envelope-topology-mixing-loss]]) —
+`scripts/aws/balibase/reattach-cost-benefit.sh` is written for it and UNRUN.
 ⚠ Two limits: our denominator counts no-op proposals where BAli-Phy's X2 is already `dist≥1`-filtered (so
 6× is a LOWER bound, and closing it needs T4.2's deferred `topoChanges` counter), and the indel models
 still differ (TKF92 fixed vs RS07 sampled).  ⛔ **A SEPARATE, independent result worth acting on: four
