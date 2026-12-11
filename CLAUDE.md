@@ -633,6 +633,72 @@ harness in `stat_harness.rs` (`draw_tree_prior_truth_snis` · `caterpillar_tree`
   `thresholdInherited 7→8`, `portableAndOwed 6→5` · the tier census 4/4.  ⛔ **TEST-ONLY** — purely
   additive, 0 deletions in engine source; the perturbed `state.rs` was restored **byte-exact**.
 
+### ★★★ THE PERF GATE — an instruction COUNTER, because every correctness gate here is blind to cost (2026-12-10)
+Ian: *"any instrumentation or observability enhancements we add to the engine don't slow it down … perhaps
+we should build in performance checks earlier."*  ⛔ **The gap is structural, not an oversight: every
+correctness gate in this estate is a BYTE-IDENTITY gate, and a byte-identical chain that runs twice as slow
+is byte-identical.**  `scripts/perf/instr-gate.mjs` + `rust/examples/perf_probe.rs` +
+`scripts/perf/instr-baseline.json`; `npm run test:perf`.
+- **⛔ THE TOOL EXISTED AND THE GATE DID NOT, and the bench says so in its own header.**
+  `rust/benches/engine_chain.rs` measures the right thing and is explicitly *"NOT a CI gate (shared-runner
+  timing is too noisy for an absolute-threshold gate)"* — correct, and it leaves a measurement TOOL with
+  nothing enforcing it.  ⚠ Its baselines also live in **gitignored `rust/target/criterion/`**, so they are
+  machine-local and die on `cargo clean` — which is how its `p2-pre` figure drifted **~2×** (dna4 54 → 40.25
+  ms, protein8 840 → 416.80) with no signal at all.
+- **★★ THE INSTRUMENT IS A COUNTER, NOT A CLOCK, and that is what makes it gateable unattended.**
+  callgrind counts retired instructions, which for a deterministic program is a deterministic number.
+  ✔ MEASURED on the in-memory probe, four runs on a LOADED box: **spread 380 Ir in 4,157,460,618 = 9.1e-8**.
+  ⇒ no CPU isolation ([[timed-ab-needs-cpu-isolation]]), no quiet machine, no tolerance fitted to noise.
+- **⚠ The determinism is a property of the PROBE, not of callgrind — which is why the probe exists rather
+  than reusing the binary.**  ✔ The same count taken over the native CLI spreads by **0.087 % / 0.138 %**:
+  the nondeterminism is in the I/O, parse and allocator paths, NOT the engine.  A gate pointed at the CLI
+  would need a ~1 % band; this one does not.
+- **★★ THE MEASURED ANSWER TO THE QUESTION THAT PROMPTED IT.**  W5-57's proposal recorder sits in
+  `align_subtree_move`'s hot path and I argued it was *"inert when off"* — a reading of the code, not a
+  number.  ✔ MEASURED: `record_proposal` costs **2,656 Ir over a whole 150-iteration chain = 6.4 parts per
+  million**, ~16 instructions per call (a TLS borrow, a bool test, a return).
+- **★ PROVEN TO BITE ON EXACTLY THE FEARED DEFECT.**  Planting the realistic instrumentation mistake —
+  building the two state keys BEFORE testing the armed flag — gives **+1.047 %, exit 1**, and the
+  per-function delta report names **`_int_free` +463,972 · `memcpy` +266,177 · `malloc` +234,756 ·
+  `realloc` +29,304**: the signature of allocating two discarded `String`s per call.
+- **★ THE DELTA REPORT IS THE POINT, and the first version did not have it.**  `--annotate` initially
+  printed the most EXPENSIVE functions — the same list whether or not anything regressed, i.e. it named the
+  hot path, not the change.  ⇒ the baseline carries a **40-function profile** (3 kB) and the report sorts by
+  **|delta|**, flagging a function absent from the baseline as `[NEW]`.
+- **★★ A SECOND METRIC, because one counter is blind to LOCALITY.**  Ir cannot see a change that grows a
+  struct or adds an indirection.  ✔ MEASURED: `--cache-sim=yes` is **BIT-IDENTICAL run to run (all nine
+  counters)** for +45 % harness runtime ⇒ the blind spot is CLOSEABLE, not merely nameable.  The gate also
+  tracks **last-level data misses** (DLmr+DLmw) on a wider band (2 %), since that population is ~1000×
+  smaller than Ir and a legitimate change moves it proportionally more.
+- **⛔ FOUR DISTINCT VERDICTS, because the right response to each differs** (the `cli/golden.rs` shape):
+  **ok** 0 · **REGRESSED** 1 · **FIXTURE STALE** 3 (the probe's trajectory DIGEST moved — comparing the cost
+  of two chains that did DIFFERENT WORK is not a measurement, so it is reported, never costed) ·
+  **TOOLCHAIN CHANGED** 4 (a different rustc legitimately emits a different count; that is not a
+  regression).  All four verified to fire.
+- **⛔⛔ THE GATE BUILDS THE PROBE, and that rule was bought with a poisoned baseline.**  While writing it I
+  reverted a planted regression in the SOURCE, re-baselined, and froze the **PERTURBED binary's** count —
+  because the restore never rebuilt.  Nothing in a measurement of a stale binary says it is stale, and a
+  wrong baseline is worse than none: it certifies the regression as the new normal.  ⇒ `buildProbe()` runs
+  cargo first, every time (incremental ⇒ ~free when up to date).
+- **★ THE BENCH AND THE PROBE SHARE ONE SOURCE, so drift is UNREPRESENTABLE rather than tested.**
+  `rust/benches/shared/fixtures.rs` is `include!`d by both, so the two instruments measure the same work by
+  construction — the [[hand-maintained-list-drift-class]] closed structurally.  ⚠ It lives in a SUBDIRECTORY
+  because cargo auto-discovers `benches/*.rs` as bench targets; and it uses `std::hint::black_box`, not
+  criterion's, because the example has no criterion dependency.
+- **⚠ THE BAND IS A JUDGEMENT, NOT A STATISTIC, and says so in the header rather than implying otherwise.**
+  At 9.1e-8 measured noise ANY band from 1e-6 up is "huge compared to the noise"; 0.5 % is a decision about
+  what is worth failing a PR for.  ⇒ the delta is **PRINTED ON A PASS TOO**, so sub-threshold creep is
+  visible — a 0.3 % regression every increment is how an engine gets slow with no single change to blame.
+- **⚠ NAMED LIMITS, not glossed:** the probe measures the library-DEFAULT **Audit** ExecMode (the native CLI
+  runs Throughput, and a probe measuring it would conflate a numerics-tier switch with a cost regression);
+  it costs ~23 s (protein) + ~6 s (dna) per run; and a missing valgrind is a **hard refusal**, with even the
+  `--skip-if-absent` opt-out printing that NOTHING WAS MEASURED ([[a-silent-gate-is-not-a-passing-gate]] —
+  this estate has already shipped a GPU tier where 8 of 13 scripts SKIPped at exit 0).
+- **GATES:** `npm run test:perf` **ok on both configs at +0.000 %** on both metrics · cargo FAST **847/0
+  unchanged** · all four verdicts verified to fire · the planted regression restored **byte-exact**.
+  ⛔ **ADDITIVE AND TEST-ONLY** — a new example, a new script, a new baseline, plus a pure extraction from a
+  bench that is in no test tier; no engine source moved, so no wasm rebuild and no backstop are owed.
+
 ### ★★★ W5-57 — `_stat_db_report`: the PROPOSAL-level channel (port-debt H-9 CLOSED), and the report's own z-score measured to be the WRONG STATISTIC (2026-12-10)
 **W5 is 75 of 114.**  The register calls this row *"NOT a kernel gate"* — a 34-line wrapper that spawns
 a 356-line generator and asserts `fs.existsSync` plus three heading regexes.  What made it worth an
