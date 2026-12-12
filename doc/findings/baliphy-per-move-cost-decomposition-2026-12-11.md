@@ -133,5 +133,9 @@ never moves/sec — the exact error the minimal-envelope A/B made
 ([[minimal-envelope-topology-mixing-loss]]: a 1.14× win on ms/iter was 0.34× on RFdist/sec).
 `scripts/aws/balibase/reattach-cost-benefit.sh` is written for this and has NOT been run.
 
-⚠ Also unrecorded: `K = 4` is a bare default (`ts/mcmc-runner.ts:4212`, `config.pendantTries ?? 4`)
-with no derivation anywhere in the repo.
+⛔ **CORRECTED 2026-12-11 — "`K = 4` is a bare default with no derivation" was WRONG.**  The STRATEGY is
+documented and MEASURED: `doc/archive/proposals/regraft-offset-resample.md` (task #103) drives the real
+`pruneGraftAlignForward` on BB12029 and re-optimises branch-length subsets — random split −21.7,
+offset-only −20.4 (**+1.3**, *"the offset is NOT the lever"*), **+ pendant ⇒ +11.0 (+31)**.  So "pick one
+branch by carried likelihood, then sample split positions and pendant lengths" is a VALIDATED choice.
+⚠ What is NOT recorded is a sweep fixing the VALUE 4 — a far narrower claim than the one I made.
