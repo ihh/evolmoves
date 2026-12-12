@@ -38,8 +38,23 @@ topology attempts and 40.9M spreads it evenly over all 320.
 
 | | BAli-Phy | EvolMoves | ratio |
 |---|---|---|---|
-| peel Ir per branch-column | 938 | ~1,341 | **1.4x** |
-| branch-column peels per move attempt | 2,290 | ~80,600 | **~35x** |
+| branch-columns per move attempt | 2,290 | **72,451** | **31.6x VOLUME** |
+| Ir per branch-column | 938 | **1,492** | **1.59x PER-UNIT** |
+| ⇒ peel Ir per attempt | 2.15M | 108.12M | **50x** |
+
+✔ **CONFIRMED 2026-12-11 (this was the one open inference):** `src/substitution/ops.H:228`
+`propagate_toward_root_fixed<N>(double* R, int n_models, int& scale, const RVector& transition_P,
+const double* S)` maps `r_all(R, n_models * N)` — ONE column's CLV — and loops `r_vec = Q * s_vec` over
+models.  ⇒ **one call = one (column, branch) propagation.**  And ✔ the run is `subst rates = constant`
+⇒ **n_models = 1**, so one call is exactly one 20x20 matvec.  The 31.6x rests on nothing inferred now.
+
+⚠ Denominators MEASURED, not assumed: our warm-start MSA has **14.20 of 22 nodes present per column**
+(gaps), giving **9,171 branch-columns per full peel**, not 695x21.  `log_sub_history` runs **7.9x per
+attempt** ⇒ 72,451 branch-columns.  Theirs: 732,951 per sweep / 320 move attempts = 2,290.
+
+★ **Neither side's problem is the matvec.**  Their matvec CORE is **124 Ir** (400 MACs ⇒ 0.31 Ir/MAC,
+Eigen AVX-vectorized) against **938 Ir** per branch-column all-in — i.e. **87 % of their peel is
+enclosing loop/bookkeeping overhead too.**
 
 Ours: `log_sub_history` (the full-tree peel entry) is called **7.9 times per topology attempt**, each over
 695 columns x 21 branches.  Theirs: `propagate_toward_root_fixed<20>` runs 732,951 times per sweep, i.e.
@@ -49,9 +64,9 @@ Ours: `log_sub_history` (the full-tree peel entry) is called **7.9 times per top
 `P.cache_likelihood_branches()` (`sample-topology-SPR.cc:470`) amortizes their CLVs across moves and we
 rebuild from scratch every attempt.
 
-⚠ **ONE INFERENCE REMAINS:** that `propagate_toward_root_fixed<20>` is one branch-column.  The count is
-consistent with caching (0.16 full peels per move is what a dirty-bit cache should look like) but its
-semantics were NOT confirmed from their source.  The 35x rests on it.
+★ The caching signature is unambiguous: 732,951 / 9,171 = **79.9 full-peel-equivalents per sweep**, i.e.
+**0.25 per move attempt**, against our **7.9 per attempt** — a **32x** difference in how often the tree
+is re-peeled.
 
 ## 4. ⛔ Three of my own claims this measurement KILLED
 
@@ -104,7 +119,7 @@ indel likelihood (the lossy-round-trip class that has bitten this repo three tim
 
 ## 7. Next
 
-1. Confirm `propagate_toward_root_fixed<20>`'s semantics from their source — the 35x rests on it.
+1. ✔ DONE — `propagate_toward_root_fixed<20>` confirmed as one branch-column, `n_models = 1`.
 2. **Cache the peel.**  It need NOT start as Phase-3 dirty-bit CLVs: `log_sub_history` runs 7.9x per
    attempt and ~97 % of attempts are REJECTED (after which `*history` is never assigned, so the history is
    byte-identical), so memoizing the full-peel result on an unchanged history is a BIT-IDENTICAL first cut
