@@ -268,3 +268,73 @@ the DP gap is removable by a band (at a mixing cost) or by a move redesign (at n
 
 ⇒ revised ranking: **(1) localise the likelihood update (CLV cache, 5.6x available, dominant in
 both regimes); (2) the A5-style move redesign, which buys the DP without the F2.10 mixing loss.**
+
+---
+
+# 10. Ian: *"that's precisely what our minimal alignment envelope does: constrain the outer alignment"*
+
+**Right about the idea; MEASURED, our implementation of it gives back 60% of the saving and
+constrains strictly more than A5 does.**
+
+## 10.1 The cost measurement
+
+`nniAlign` alone, band=Infinity, 12 attempts, same seed, with and without
+`--minimal-realign-envelope`:
+
+| per attempt | full env | minimal env | change |
+|---|---|---|---|
+| alignment DP | 91.0M | **52.0M** | **-43%** |
+| substitution peel | 70.0M | 70.0M | -0% |
+| **TOTAL** | **199.3M** | **193.6M** | **-3%** |
+| vs their 23.2M | 8.6x | 8.3x | |
+
+⇒ the DP really does get much cheaper, and **almost none of it reaches the bottom line.**
+
+## 10.2 Where the saving goes — function-by-function diff
+
+| per attempt, minenv MINUS full | |
+|---|---|
+| `build_probspace_forward_matrix` | **-61.7M** |
+| `build_probspace_forward_matrix_enveloped` | **+22.6M** |
+| **`visits`** (envelope membership machinery) | **+14.6M** |
+| `prune_graft_align_forward` | +5.3M |
+| `log_split_and_align_prob` | +4.9M |
+| `build_msa` (computing the pin set) | +3.4M |
+| allocator churn (malloc/free/realloc/grow) | +3.2M |
+| **net** | **-5.6M** |
+
+The DP kernel itself is **2.7x cheaper** (61.7M -> 22.6M).  The **envelope's own bookkeeping costs
+23M/attempt** and cancels it.
+
+★ **A5 pays none of this overhead because its "envelope" IS the existing alignment**: the DP walks
+real columns (`DParrayConstrained(a1234.size(), ...)`, 1,573 per-column steps/attempt), so there is
+no separate membership structure to build or consult.  Our enveloped DP carries a `visits`
+structure that costs **more than half of what the enveloped DP kernel itself costs**.
+
+⇒ effective enveloped DP = 22.6M + 14.6M = **37.2M vs their 8.6M = 4.3x** — better than the
+unbanded 10.6x, far from parity, and the gap is now BOOKKEEPING, not arithmetic.
+
+## 10.3 ⚠ Our pin is STRICTLY MORE RESTRICTIVE than A5's
+
+`cross_topology_persistent_pin_columns` (`engine/topology/regraft.rs:48`) pins a column only when
+**all five** of `{j, x, e, i, k}` carry a residue — and **`x` is the MOVING subtree root**:
+
+```rust
+!(col_has(col,j) && col_has(col,x) && col_has(col,e) && col_has(col,i) && col_has(col,k))
+```
+
+A5 fixes the four OUTER nodes' mutual alignment (`a1234`) and leaves the fifth node's placement
+**free to be resampled through every column**.  **Ours pins the moving node as well.**
+
+⇒ a candidate mechanism for the F2.10 mixing loss that is testable and fixable: pin the outer
+columns, let `x` float.  Not yet measured.
+
+## 10.4 ⚠ And the F2.10 loss may not apply to NNI at all
+
+[[minimal-envelope-topology-mixing-loss]]'s measured mechanism is that the pin **blocks BIG
+regrafts** — `RF/accept` collapses to the NNI-scale **2.00** on every dataset.  **An NNI's
+RF/accept IS 2.00 by construction**, so for `nniAlign` the pin has nothing larger to block.
+
+⇒ the 3x loss was measured on SPR-scale moves and should not transfer to NNI.  **Measurement in
+flight** (nniAlign-only, 3 seeds x 60 s, full vs minimal env, proposed/accepted); this file does
+not claim the result in advance.
