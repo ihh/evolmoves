@@ -194,8 +194,11 @@ residue-presence mask (`allowed_states_for_mask`); ours builds a **2-D pairwise 
 over the envelope.  Theirs is O(L); ours is O(L^2).
 
 ★ This is the "LOCALITY" conclusion of `baliphy-per-move-parity-table-2026-12-11.md` quantified at
-the per-call level, and it explains why **banding did not help** (measured there: band 5 cut the DP
-80% and the gap only moved 9.1x -> 6.3x).  A band shrinks a 2-D DP; it does not make it 1-D.
+the per-call level.
+
+⛔ **The sentence that stood here -- "a band shrinks a 2-D DP; it does not make it 1-D" -- is FALSE
+and is corrected in §9.**  A width-k band is O(L·k), the same complexity class as their 1-D DP, and
+measured it brings our DP to within 1.6x of theirs.
 
 ## 8.3 What a CLV cache is still worth
 
@@ -215,3 +218,53 @@ that is a hypothesis, not a measurement.
 2. **Peel CLV cache, 5.6x available / ~57M excess recoverable** -- a restructuring (their loop
    nesting is *per dirty branch, all columns*; ours is *per column, all branches*).
 3. **Everything else, 28.0M** -- malloc/memset/memcpy alone is 16.1M/attempt against their 1.1M.
+
+---
+
+# 9. ⛔ CORRECTION to §8.2: "a band does not make it 1-D" is FALSE (Ian, 2026-12-11)
+
+Ian: *"A narrow band is effectively 1D"*.  **Correct, and §8.2's explanation was wrong.**  A band
+of width k makes a 2-D DP **O(L·k)** — for fixed small k that is linear in L, the SAME complexity
+class as their per-column DP.  So dimensionality cannot be why banding failed to close the gap.
+
+✔ **MEASURED (already recorded in `baliphy-per-move-parity-table-2026-12-11.md` §3b; §8.2 was a
+regression from it):**
+
+| `nniAlign` | band inf | band 5 |
+|---|---|---|
+| realign DP | 69.00M | **13.88M (-80%)** |
+| full-tree peel | 68.48M | **68.48M (UNCHANGED)** |
+| total Ir/attempt | 210.95M | 145.28M |
+| our DP vs their DP (8.6M) | 10.6x | **1.6x** |
+
+⇒ **banding very nearly closes the DP gap on its own.**  The DP was never a complexity-class
+problem; it is that our DEFAULT is the full envelope.
+
+## 9.1 The actual distinction: exactness, not dimensionality
+
+Their 1-D DP is **EXACT for the move they make** — `sample_A5_multi` holds the four outer nodes'
+alignment FIXED and resamples only the fifth node's placement through the existing columns, so
+O(L·S) is the true cost of that move, not a restriction of a larger one.
+
+Our band is an **APPROXIMATION of a larger move** (`SplitAndAlign` over the whole neighbourhood),
+and it is paid for in mixing: F2.10 measured a restricted realign at **1.18x cheaper per move but
+RFdist/sec 0.34x — a 3x mixing LOSS** ([[minimal-envelope-topology-mixing-loss]]), which is why it
+is default-OFF.
+
+⇒ **the DP fix is a MOVE REDESIGN (an A5-style fixed-outer-alignment resample), not an envelope
+setting.**  Same cost as banding, without the mixing penalty, because nothing is restricted.
+
+## 9.2 ⇒ the ranking in §8.4 is regime-dependent; the PEEL is the robust lever
+
+| | band inf | band 5 |
+|---|---|---|
+| peel share of our attempt | 35% | **47%** |
+| peel vs theirs | 16.5x | **14.2x** |
+| DP vs theirs | 10.6x | **1.6x** |
+
+**The peel is 14-16x theirs under BOTH regimes and grows to half the move under a band**, while
+the DP gap is removable by a band (at a mixing cost) or by a move redesign (at no mixing cost).
+★ At band 5, **our peel ALONE is 2.95x their ENTIRE NNI move**.
+
+⇒ revised ranking: **(1) localise the likelihood update (CLV cache, 5.6x available, dominant in
+both regimes); (2) the A5-style move redesign, which buys the DP without the F2.10 mixing loss.**
