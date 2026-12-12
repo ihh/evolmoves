@@ -38,9 +38,28 @@ topology attempts and 40.9M spreads it evenly over all 320.
 
 | | BAli-Phy | EvolMoves | ratio |
 |---|---|---|---|
-| branch-columns per move attempt | 2,290 | **72,451** | **31.6x VOLUME** |
-| Ir per branch-column | 938 | **1,492** | **1.59x PER-UNIT** |
+| branch-columns per move attempt | 2,290 | **42,319** | **18.5x VOLUME** (⚠ confounded, see below) |
+| Ir per branch-column | 938 | **2,555** | **2.72x PER-UNIT** (clean) |
 | ⇒ peel Ir per attempt | 2.15M | 108.12M | **50x** |
+
+⛔⛔ **CORRECTED 2026-12-11 (second pass) — the first split of this 50x was WRONG, and by the SAME
+substring-matching error a THIRD time.**  I read "`log_sub_history` is called 7.9x per attempt" off a
+SUBSTRING match, which summed ONE call chain at three dispatch levels:
+`reattach_mtm_move -> log_sub_history_space` (1.8) + `prune_graft_align_forward -> log_sub_history_space`
+(0.9) = **2.7 top-level peels**, then `_space -> _mix` (2.6) and `_mix -> log_sub_history` (2.6) are the
+SAME calls counted again.  ⇒ the committed **31.6x / 1.59x** was wrong; the measured split is
+**18.5x / 2.72x**.  The PRODUCT (50x) is invariant because it is fixed by the totals, which is exactly why
+the error survived a sanity check.  ✔ Settled by explicit caller->callee EDGES, not substring matches:
+`prune_column_probspace_into` has exactly TWO callers —
+`log_sub_history -> column_log_prob_probspace` (1,995/att) and
+`log_history_root_pswm -> column_log_profile_probspace_into` (1,211/att) = **3,206 column peels/attempt**,
+x 13.20 propagations/column (14.20 present nodes - 1) = **42,319 branch-columns**.
+
+⛔ **The VOLUME half is CONFOUNDED and must not be quoted as a parity number:** their 2,290 is averaged
+over 320 move attempts per sweep INCLUDING cheap parameter moves, while ours is one topology+realign
+attempt.  **The PER-UNIT 2.72x is the clean comparison** — the same operation on both sides — and it is
+the real kernel-parity defect: **6.4 Ir/MAC against their 2.3**, with our SIMD path LIVE (the profile was
+taken in Throughput, not `--reproducible`).  Worth ~23 % of an attempt.
 
 ✔ **CONFIRMED 2026-12-11 (this was the one open inference):** `src/substitution/ops.H:228`
 `propagate_toward_root_fixed<N>(double* R, int n_models, int& scale, const RVector& transition_P,
@@ -120,7 +139,10 @@ indel likelihood (the lossy-round-trip class that has bitten this repo three tim
 ## 7. Next
 
 1. ✔ DONE — `propagate_toward_root_fixed<20>` confirmed as one branch-column, `n_models = 1`.
-2. **Cache the peel.**  It need NOT start as Phase-3 dirty-bit CLVs: `log_sub_history` runs 7.9x per
+2. ★ **The LARGEST single lever is the PER-UNIT peel gap (2.72x, ~23 % of an attempt)** — a straight
+   kernel optimisation of `prune_column_probspace_into` with NO cache-invalidation semantics to reason
+   about.  Bigger than both of 2026-12-11's shipped wins combined.
+3. **Cache the peel.**  It need NOT start as Phase-3 dirty-bit CLVs: `log_sub_history` runs 7.9x per
    attempt and ~97 % of attempts are REJECTED (after which `*history` is never assigned, so the history is
    byte-identical), so memoizing the full-peel result on an unchanged history is a BIT-IDENTICAL first cut
    at the same win.

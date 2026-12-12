@@ -183,6 +183,21 @@ pub struct EngineState {
     /// (`temp_indel`) + the pure-indel realign primitives (`sample_paths`/`log_sampled_paths_prob`).
     pub(crate) t_sub: f64,
     pub(crate) t_indel: f64,
+    /// ★ PARITY: memo for `history_weight_target(history, …)` — the ONE full-tree peel in a topology
+    /// attempt that is a pure function of the RESIDENT state (history + the target space + indel factor
+    /// + trait), so after a REJECTED move it recomputes a BIT-IDENTICAL number.
+    ///
+    /// ⛔ INVALIDATION IS CONSERVATIVE AND LIVES IN ONE PLACE: `step()` clears it whenever a move is
+    /// ACCEPTED.  Every path that can change the history or the substitution/indel/trait parameters goes
+    /// through an accepted move, and a REJECTED move mutates nothing (`reattach_mtm_move` only assigns
+    /// `*history` inside `if accepted`).  ⇒ reuse is bit-identical BY CONSTRUCTION, not by tolerance.
+    ///
+    /// ✔ MEASURED (BB12029, reattachMtm K=1/uniform): `prune_column_probspace_into` runs 3,206 column
+    /// peels per attempt, of which ~665 are this one base-history peel (~20.7 % of peel work, ~7.5 % of
+    /// the attempt).  The other two consumers are NOT cacheable — `log_history_root_pswm` is called only
+    /// from `prune_graft_align_forward`/`log_align_nodes_prob`, i.e. on the PROPOSAL (`h_m`), and
+    /// `base_llh_rev` peels `h_prime`.
+    pub(crate) base_memo: Option<f64>,
     pub(crate) log_scale_bound: f64,
     pub(crate) w_tree_scale: f64,
     pub(crate) w_branch_slide: f64,
@@ -753,6 +768,7 @@ impl EngineState {
         };
         let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
         EngineState {
+            base_memo: None, // ★ PARITY: starts cold; filled by the first reattachMtm, cleared by `step()` on accept
             history,
             rng,
             q: q_res,
@@ -1580,6 +1596,12 @@ impl EngineState {
         let adapt_mixed = self.adapt.as_ref().map(|a| a.objective == 1).unwrap_or(false);
         let adapt_pre_tree: Option<Tree> = if adapt_mixed { Some(self.history.tree.clone()) } else { None };
         let out = self.run_move();
+        // ★ PARITY: the base-history peel memo is valid only while the resident state is UNCHANGED.  An
+        // ACCEPTED move is the only way the history or the substitution/indel/trait parameters move, so
+        // clearing it here is the single, conservative invalidation point (see `EngineState::base_memo`).
+        if out.2 {
+            self.base_memo = None;
+        }
         // Accumulate the per-axis acceptance window (κ=2, rate=3, r=4 ⇒ index 0/1/2).
         if out.0 == 2 || out.0 == 3 || out.0 == 4 {
             let ax = (out.0 - 2) as usize;
@@ -2045,7 +2067,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     pub(crate) fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, final_target, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_state_keys: _, record_proposals: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, beta_power, t_sub: _, t_indel,
+            history, rng, q, pi, scorer_q, scorer_pi, final_target, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_state_keys: _, record_proposals: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, beta_power, t_sub: _, t_indel, base_memo,
         } = self;
         let caps = *caps;
         let bp = *beta_power; // F4.4 betaPower exponent (1.0 ⇒ temper no-op ⇒ byte-identical)
@@ -2886,7 +2908,7 @@ impl EngineState {
         if sel < acc_w {
             let mut child = rng.fork();
             return reattach_mtm_move(history, cur_ll, &mut child, &ctx, reattach_k, pendant_sigma, minimal_realign_envelope, minimal_env_flank_erode, mutsel.as_ref(), raser.as_ref(),
-                if *ancestral_onhp { Some(&mut *ancestral_resident) } else { None });
+                if *ancestral_onhp { Some(&mut *ancestral_resident) } else { None }, base_memo);
         }
         // BMTR batchReattach (wBMTR, MT=116) — selectMove order places it AFTER reattachMtm (wSPM) and
         // BEFORE the dated movers (wTVSM/wTVS), matching TS selectMove (:4336).  Mode-1 only (dated BMTR is

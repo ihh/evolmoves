@@ -194,7 +194,12 @@ pub(crate) fn reattach_mtm_move(
     // residues on the SELECTED candidate h_prime (the TS `applyHistoryProposedHooks` fire at
     // mcmc-runner.ts:3600 — after logZR's finite check, before the accept draw; logHR 0), adopt on accept.
     // `None` ⇒ no draw ⇒ byte-identical.
-    ancestral_hook: Option<&mut Option<FxHashMap<Node, Vec<u32>>>>) -> (u8, f64, bool) {
+    ancestral_hook: Option<&mut Option<FxHashMap<Node, Vec<u32>>>>,
+    // ★ PARITY: see `EngineState::base_memo`.  `Some(v)` ⇒ the resident state is UNCHANGED since `v` was
+    // computed (the previous move was REJECTED), so the base-history peel is skipped and `v` reused —
+    // BIT-IDENTICAL by construction: the same function on the same unchanged inputs.  `step()` clears it
+    // on any ACCEPTED move, which is the only way the history or the sub/indel/trait params can move.
+    base_memo: &mut Option<f64>) -> (u8, f64, bool) {
     let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, spaces, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     const MT: u8 = 9; // reattachMtm move-type code
@@ -310,7 +315,19 @@ pub(crate) fn reattach_mtm_move(
     // INC-O2b: the base-history weight target is invariant across the K tries → hoist it (one whole-tree
     // peel instead of K).  INC-O2d: ditto the fwd-split + reverse-density edge-peel SWEEPS (the ~80% cost) —
     // ONE cell pair for the whole forward loop (the sweeps depend only on the fixed base + prune, not u).
-    let base_llh_fwd = history_weight_target(history, spaces.target(), indel_factor, trait_ref);
+    // ★ PARITY: ~97 % of topology attempts are REJECTED, and a rejected attempt leaves `*history`
+    // byte-identical (it is assigned only inside `if accepted`), so this full-tree peel would recompute a
+    // bit-identical number.  ✔ MEASURED: ~665 of the 3,206 column peels per attempt (~7.5 % of an attempt).
+    // ⚠ Only reattachMtm is wired; `time_valid_slide_move`'s identical line (below) is Mode-2 and is left
+    // alone deliberately — it would need its own invalidation reasoning about the dated state.
+    let base_llh_fwd = match *base_memo {
+        Some(v) => v,
+        None => {
+            let v = history_weight_target(history, spaces.target(), indel_factor, trait_ref);
+            *base_memo = Some(v);
+            v
+        }
+    };
     let (mut rfwd_pc0, mut rfwd_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
     let mut fwd: Vec<(f64, f64, PgaBreakdown)> = Vec::with_capacity(k_tries);
     for _ in 0..k_tries {
