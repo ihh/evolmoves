@@ -20,8 +20,11 @@
 //! log-space transitions, block-packed `log_sub`, `log_ins`/`log_del`, x/y log
 //! profiles, `alphabet_size`, `block_size`.  These are the FULL-envelope kernels:
 //! the DP loops plain integer bounds (`i>0`, `j>0`) with NO per-cell
-//! `envelope.visits()` call.  A genuinely banded envelope is the band-compact
-//! path (it loops the contiguous `xbegin[j]..xend[j]` band directly).
+//! `envelope.visits()` call.  A genuinely banded envelope goes to
+//! `build_probspace_forward_matrix_enveloped`, whose §X4 arm TRANSPOSES the band's per-`j`
+//! `[begin, end)` x-ranges into per-`i` lists of live `j` and loops those directly — see the
+//! comment on that function for why a per-row hull does not work and for the byte-identity
+//! argument.
 
 use crate::numerics::detm::DetMath;
 use crate::kernels::envelope::{Envelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
@@ -428,53 +431,181 @@ pub fn build_probspace_forward_matrix_enveloped(
     let mut f = vec![0.0f64; (lx + 1) * stride];
     let mut cum_scale = vec![0.0f64; lx + 1];
 
-    for i in 0..=lx {
-        let prev_scale = if i > 0 { cum_scale[i - 1] } else { 0.0 };
-        let start_f = (-prev_scale).dexp();
-        let (iu, mut row_max) = (i as u32, 0.0f64);
-        for j in 0..=ly {
-            let base = (i * (ly + 1) + j) * 3;
-            let ju = j as u32;
-            // Match
-            if i > 0 && j > 0 && env.visits(iu, ju, STATE_M) {
-                let pxo = (i - 1) * a;
-                let pyj = (j - 1) * a;
-                let emit = emit_match_dot(throughput, &p.px_odds[pxo..pxo + a], &p.py[pyj..pyj + a]);
-                let match_emit = emit / (p.exd[i - 1] * p.eyi[j - 1]);
-                let pb = ((i - 1) * (ly + 1) + (j - 1)) * 3;
-                let mut prev = if i == 1 && j == 1 { trans[S][M] * start_f } else { 0.0 };
-                prev += f[pb] * trans[M][M] + f[pb + 1] * trans[I][M] + f[pb + 2] * trans[D][M];
-                f[base] = prev * match_emit;
+    // §X4 BAND-COMPACT ITERATION.  ⛔ The pre-§X4 sweep sized BOTH loops at the full
+    // `(lx+1)×(ly+1)` rectangle and masked each cell with THREE calls to the virtual
+    // `env.visits(i, j, state)` — then paid a 3-way row-max compare and a 3-way rescale multiply on
+    // every one of those cells too.  MEASURED on BB12029 `nniAlign` under the F2.10 minimal-realign
+    // envelope, the band is **3–17 % occupied**, so ~90 % of that work was on cells that are never
+    // written and carry no mass.  ⚠ And a per-row `[jlo, jhi)` hull does NOT fix it: MEASURED, the
+    // hull covers **93–98 %** of the rectangle, because the band is contiguous along `i` PER `j`
+    // (that is the axis `CoordEnvelope` stores) and a sparse scatter along `j` per `i` (1000–1500
+    // non-contiguous lanes per call).  ⇒ the band must be TRANSPOSED, not hulled.
+    //
+    // ✔ BYTE-IDENTICAL by construction, not by measurement: a cell outside the band is never
+    // written either way, so it keeps its `vec![0.0]` init — it cannot raise `row_max` (the test is
+    // a strict `>` from `0.0`) and `0.0 * inv == 0.0` for the finite positive `inv` the guard
+    // admits.  Skipping such a cell and masking it produce the same bits.
+    match env.coord_band() {
+        // A coordinate band (§X1 banded / §X2 minimal-realign): iterate the band itself.
+        Some(cb) => {
+            let n_j = cb.begin.len().min(ly + 1);
+            // Transpose the band into per-`i` lists of live `j` (CSR), ONCE, in O(live) integer
+            // work with NO virtual call.  `j` ascends, so each row's list comes out SORTED — which
+            // the I lane relies on, since it reads `j-1` of the SAME row.
+            //
+            // The set `CoordEnvelope::visits` admits in column `j` is `[begin, end)` (M/I) together
+            // with the §X2 trailing-D staircase `[end, reach)`, so it is contained in
+            // `[min(begin,end), max(end,reach))`.  ⚠ Taking the HULL of the two — rather than
+            // assuming `begin ≤ end ≤ reach` — is load-bearing: §X2's PASS 3 MIN-composes a feeding
+            // row's `begin` and `end` independently, so `begin` CAN end up above `end`.  A hull is a
+            // superset, never a loss; the inlined per-lane predicate below still filters it exactly.
+            //
+            // ⚠ NO occupancy THRESHOLD, deliberately (this repo's no-invisible-clamps rule).  The
+            // CSR costs ~2 integer ops per LIVE cell; the masked sweep costs 3 virtual calls + a
+            // 3-way compare + a 3-way multiply per RECTANGLE cell, and `live ≤ rect` always, so the
+            // transpose is never the slower of the two — even for a band that happens to be full.
+            // Its only cost is `js`, 4 bytes per live cell, bounded by 4·rect (≈1 MB at the sizes
+            // measured here, against the 5.7 MB `f` the same call already allocates).
+            let span = |j: usize| -> (usize, usize) {
+                let b = cb.begin[j] as usize;
+                let e = cb.end[j] as usize;
+                let r = cb.reach[j] as usize;
+                let lo = b.min(e).min(lx + 1);
+                let hi = e.max(r).min(lx + 1);
+                (lo, hi.max(lo))
+            };
+            let mut off = vec![0u32; lx + 2];
+            for j in 0..n_j {
+                let (b, e) = span(j);
+                for c in off.iter_mut().take(e + 1).skip(b + 1) {
+                    *c += 1;
+                }
             }
-            // Insert
-            if j > 0 && env.visits(iu, ju, STATE_I) {
-                let pb = (i * (ly + 1) + (j - 1)) * 3;
-                let mut prev = if i == 0 && j == 1 { trans[S][I] * start_f } else { 0.0 };
-                prev += f[pb] * trans[M][I] + f[pb + 1] * trans[I][I] + f[pb + 2] * trans[D][I];
-                f[base + 1] = prev;
+            for i in 0..=lx {
+                off[i + 1] += off[i];
             }
-            // Delete
-            if i > 0 && env.visits(iu, ju, STATE_D) {
-                let pb = ((i - 1) * (ly + 1) + j) * 3;
-                let mut prev = if i == 1 && j == 0 { trans[S][D] * start_f } else { 0.0 };
-                prev += f[pb] * trans[M][D] + f[pb + 1] * trans[I][D] + f[pb + 2] * trans[D][D];
-                f[base + 2] = prev;
+            let mut js = vec![0u32; off[lx + 1] as usize];
+            let mut fill = off.clone();
+            for j in 0..n_j {
+                let (b, e) = span(j);
+                for i in b..e {
+                    js[fill[i] as usize] = j as u32;
+                    fill[i] += 1;
+                }
             }
-            if f[base] > row_max { row_max = f[base]; }
-            if f[base + 1] > row_max { row_max = f[base + 1]; }
-            if f[base + 2] > row_max { row_max = f[base + 2]; }
+
+            let (begin, end_, reach) = (cb.begin, cb.end, cb.reach);
+            let (d_idx, n_states) = (cb.d_state_index, cb.n_states);
+            for i in 0..=lx {
+                let prev_scale = if i > 0 { cum_scale[i - 1] } else { 0.0 };
+                let start_f = (-prev_scale).dexp();
+                let (iu, mut row_max) = (i as u32, 0.0f64);
+                let (lo, hi) = (off[i] as usize, off[i + 1] as usize);
+                for &jraw in &js[lo..hi] {
+                    let j = jraw as usize;
+                    let base = (i * (ly + 1) + j) * 3;
+                    // `CoordEnvelope::visits` VERBATIM, inlined — plain integer compares.
+                    let (b, e) = (begin[j], end_[j]);
+                    let in_be = iu >= b && iu < e;
+                    let stair = iu >= e && iu < reach[j];
+                    let vis_m = STATE_M < n_states && (in_be || (stair && STATE_M == d_idx));
+                    let vis_i = STATE_I < n_states && (in_be || (stair && STATE_I == d_idx));
+                    let vis_d = STATE_D < n_states && (in_be || (stair && STATE_D == d_idx));
+                    // Match
+                    if i > 0 && j > 0 && vis_m {
+                        let pxo = (i - 1) * a;
+                        let pyj = (j - 1) * a;
+                        let emit = emit_match_dot(throughput, &p.px_odds[pxo..pxo + a], &p.py[pyj..pyj + a]);
+                        let match_emit = emit / (p.exd[i - 1] * p.eyi[j - 1]);
+                        let pb = ((i - 1) * (ly + 1) + (j - 1)) * 3;
+                        let mut prev = if i == 1 && j == 1 { trans[S][M] * start_f } else { 0.0 };
+                        prev += f[pb] * trans[M][M] + f[pb + 1] * trans[I][M] + f[pb + 2] * trans[D][M];
+                        f[base] = prev * match_emit;
+                    }
+                    // Insert
+                    if j > 0 && vis_i {
+                        let pb = (i * (ly + 1) + (j - 1)) * 3;
+                        let mut prev = if i == 0 && j == 1 { trans[S][I] * start_f } else { 0.0 };
+                        prev += f[pb] * trans[M][I] + f[pb + 1] * trans[I][I] + f[pb + 2] * trans[D][I];
+                        f[base + 1] = prev;
+                    }
+                    // Delete
+                    if i > 0 && vis_d {
+                        let pb = ((i - 1) * (ly + 1) + j) * 3;
+                        let mut prev = if i == 1 && j == 0 { trans[S][D] * start_f } else { 0.0 };
+                        prev += f[pb] * trans[M][D] + f[pb + 1] * trans[I][D] + f[pb + 2] * trans[D][D];
+                        f[base + 2] = prev;
+                    }
+                    if f[base] > row_max { row_max = f[base]; }
+                    if f[base + 1] > row_max { row_max = f[base + 1]; }
+                    if f[base + 2] > row_max { row_max = f[base + 2]; }
+                }
+                if row_max > 0.0 && row_max.is_finite() {
+                    let inv = 1.0 / row_max;
+                    for &jraw in &js[lo..hi] {
+                        let base = (i * (ly + 1) + jraw as usize) * 3;
+                        f[base] *= inv;
+                        f[base + 1] *= inv;
+                        f[base + 2] *= inv;
+                    }
+                    cum_scale[i] = prev_scale + row_max.dln();
+                } else {
+                    cum_scale[i] = prev_scale;
+                }
+            }
         }
-        if row_max > 0.0 && row_max.is_finite() {
-            let inv = 1.0 / row_max;
-            for j in 0..=ly {
-                let base = (i * (ly + 1) + j) * 3;
-                f[base] *= inv;
-                f[base + 1] *= inv;
-                f[base + 2] *= inv;
+        // Not a coordinate band (§X3 local = banded inner + MPSP outer, or any future envelope):
+        // the pre-§X4 masked full-rectangle sweep, VERBATIM.  Correct, just not accelerated.
+        None => {
+            for i in 0..=lx {
+                let prev_scale = if i > 0 { cum_scale[i - 1] } else { 0.0 };
+                let start_f = (-prev_scale).dexp();
+                let (iu, mut row_max) = (i as u32, 0.0f64);
+                for j in 0..=ly {
+                    let base = (i * (ly + 1) + j) * 3;
+                    let ju = j as u32;
+                    // Match
+                    if i > 0 && j > 0 && env.visits(iu, ju, STATE_M) {
+                        let pxo = (i - 1) * a;
+                        let pyj = (j - 1) * a;
+                        let emit = emit_match_dot(throughput, &p.px_odds[pxo..pxo + a], &p.py[pyj..pyj + a]);
+                        let match_emit = emit / (p.exd[i - 1] * p.eyi[j - 1]);
+                        let pb = ((i - 1) * (ly + 1) + (j - 1)) * 3;
+                        let mut prev = if i == 1 && j == 1 { trans[S][M] * start_f } else { 0.0 };
+                        prev += f[pb] * trans[M][M] + f[pb + 1] * trans[I][M] + f[pb + 2] * trans[D][M];
+                        f[base] = prev * match_emit;
+                    }
+                    // Insert
+                    if j > 0 && env.visits(iu, ju, STATE_I) {
+                        let pb = (i * (ly + 1) + (j - 1)) * 3;
+                        let mut prev = if i == 0 && j == 1 { trans[S][I] * start_f } else { 0.0 };
+                        prev += f[pb] * trans[M][I] + f[pb + 1] * trans[I][I] + f[pb + 2] * trans[D][I];
+                        f[base + 1] = prev;
+                    }
+                    // Delete
+                    if i > 0 && env.visits(iu, ju, STATE_D) {
+                        let pb = ((i - 1) * (ly + 1) + j) * 3;
+                        let mut prev = if i == 1 && j == 0 { trans[S][D] * start_f } else { 0.0 };
+                        prev += f[pb] * trans[M][D] + f[pb + 1] * trans[I][D] + f[pb + 2] * trans[D][D];
+                        f[base + 2] = prev;
+                    }
+                    if f[base] > row_max { row_max = f[base]; }
+                    if f[base + 1] > row_max { row_max = f[base + 1]; }
+                    if f[base + 2] > row_max { row_max = f[base + 2]; }
+                }
+                if row_max > 0.0 && row_max.is_finite() {
+                    let inv = 1.0 / row_max;
+                    for j in 0..=ly {
+                        let base = (i * (ly + 1) + j) * 3;
+                        f[base] *= inv;
+                        f[base + 1] *= inv;
+                        f[base + 2] *= inv;
+                    }
+                    cum_scale[i] = prev_scale + row_max.dln();
+                } else {
+                    cum_scale[i] = prev_scale;
+                }
             }
-            cum_scale[i] = prev_scale + row_max.dln();
-        } else {
-            cum_scale[i] = prev_scale;
         }
     }
 
@@ -765,6 +896,127 @@ mod tests {
             }
         }
         println!("probspace enveloped (banded) vs SmideForwardMatrix max|Δ|: {max_d:.3e}");
+    }
+
+    /// §X4 — the band-compact arm is BIT-IDENTICAL to the per-cell masked sweep.
+    ///
+    /// ⛔ This is the gate the §X4 byte-identity CLAIM rests on, and it is deliberately NOT a
+    /// tolerance against an independent oracle (that is its sibling
+    /// `probspace_enveloped_matches_smide_matrix_banded`): it runs the SAME inputs through BOTH arms
+    /// of `build_probspace_forward_matrix_enveloped` and compares the WHOLE retained state —
+    /// every `f` cell, every `cum_scale` entry and `log_forward_internal` — by `to_bits()`.  A
+    /// wrong span, a mis-transcribed lane predicate or a dropped staircase cell all move a bit.
+    ///
+    /// `MaskOnly` is a transparent wrapper whose ONLY effect is to not expose `coord_band()`, which
+    /// is what forces the generic arm.
+    #[test]
+    fn probspace_band_compact_is_bit_identical_to_the_masked_sweep() {
+        use crate::kernels::envelope::make_minimal_realign_band;
+
+        struct MaskOnly<'a>(&'a dyn Envelope);
+        impl Envelope for MaskOnly<'_> {
+            fn visits(&self, i: u32, j: u32, state: u8) -> bool {
+                self.0.visits(i, j, state)
+            }
+            fn lx(&self) -> u32 {
+                self.0.lx()
+            }
+            fn ly(&self) -> u32 {
+                self.0.ly()
+            }
+            // `coord_band` deliberately left at the default `None`.
+        }
+
+        let mut confining_cases = 0usize;
+        let mut checked = 0usize;
+        for a in [4usize, 20usize] {
+            for (idx, &(lx, ly)) in [(20usize, 18usize), (40, 40), (30, 44), (1, 7), (7, 1), (0, 5), (5, 0)]
+                .iter()
+                .enumerate()
+            {
+                let n = lx.min(ly) as u32;
+                let pxs: Vec<u32> = (0..n).collect();
+                let pys: Vec<u32> = (0..n).collect();
+
+                // Four band shapes: a genuine band, a WIDE (effectively full) band, and the §X2
+                // minimal-realign band both with and without a finite width.
+                let mut envs: Vec<Box<dyn Envelope>> = vec![
+                    Box::new(make_alignment_banded_envelope(lx as u32, ly as u32, 5, STATE_D, &pxs, &pys, 4)),
+                    Box::new(make_alignment_banded_envelope(lx as u32, ly as u32, 5, STATE_D, &pxs, &pys, 10_000)),
+                ];
+                let pins: Vec<[u32; 2]> = if lx >= 6 && ly >= 6 {
+                    vec![[1, 1], [3, 3], [(lx as u32) - 2, (ly as u32) - 2]]
+                } else {
+                    Vec::new()
+                };
+                let guide: Vec<[u32; 2]> = pxs.iter().zip(pys.iter()).map(|(&x, &y)| [x, y]).collect();
+                for bw in [f64::INFINITY, 6.0] {
+                    if let Some(c) = make_minimal_realign_band(
+                        lx as u32, ly as u32, 5, STATE_D, Some(&guide), bw, &pins,
+                    ) {
+                        envs.push(Box::new(c));
+                    }
+                }
+
+                for (k, env) in envs.iter().enumerate() {
+                    let mut rng = Lcg(0x5F4_0000u64.wrapping_add((a as u64) * 131 + (idx as u64) * 17 + k as u64));
+                    let trans = rand_trans(&mut rng);
+                    let (log_sub, log_ins, log_del) = rand_sub_ins_del(a, &mut rng);
+                    let x = rand_profile(lx, a, &mut rng);
+                    let y = rand_profile(ly, a, &mut rng);
+
+                    let band = build_probspace_forward_matrix_enveloped(
+                        &trans, &log_sub, &log_ins, &log_del, &x, &y, a, a, env.as_ref(),
+                    );
+                    let masked_env = MaskOnly(env.as_ref());
+                    let masked = build_probspace_forward_matrix_enveloped(
+                        &trans, &log_sub, &log_ins, &log_del, &x, &y, a, a, &masked_env,
+                    );
+
+                    assert!(env.coord_band().is_some(), "fixture must be a coordinate band");
+                    assert!(masked_env.coord_band().is_none(), "MaskOnly must force the generic arm");
+                    assert_eq!(band.f.len(), masked.f.len());
+                    for (c, (bv, mv)) in band.f.iter().zip(masked.f.iter()).enumerate() {
+                        assert_eq!(
+                            bv.to_bits(), mv.to_bits(),
+                            "f[{c}] differs (a={a} {lx}x{ly} env#{k}): band={bv:?} masked={mv:?}"
+                        );
+                    }
+                    for (i, (bv, mv)) in band.cum_scale.iter().zip(masked.cum_scale.iter()).enumerate() {
+                        assert_eq!(bv.to_bits(), mv.to_bits(), "cum_scale[{i}] differs (a={a} {lx}x{ly} env#{k})");
+                    }
+                    assert_eq!(
+                        band.log_forward_internal.to_bits(), masked.log_forward_internal.to_bits(),
+                        "log_forward_internal differs (a={a} {lx}x{ly} env#{k})"
+                    );
+                    checked += 1;
+
+                    // NON-VACUITY: at least some fixtures must genuinely CONFINE, else this test is
+                    // comparing two full sweeps and would pass against a band-compact arm that
+                    // silently iterated the whole rectangle.
+                    let rect = (lx + 1) * (ly + 1) * 3;
+                    let mut live = 0usize;
+                    for i in 0..=lx {
+                        for j in 0..=ly {
+                            for st in [STATE_M, STATE_I, STATE_D] {
+                                if env.visits(i as u32, j as u32, st) {
+                                    live += 1;
+                                }
+                            }
+                        }
+                    }
+                    if live * 2 < rect {
+                        confining_cases += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked >= 40, "too few cases checked: {checked}");
+        assert!(
+            confining_cases >= 8,
+            "non-vacuity: only {confining_cases} fixtures confined to under half the rectangle"
+        );
+        println!("§X4 band-compact == masked sweep, bitwise: {checked} cases, {confining_cases} genuinely confining");
     }
 
     #[test]

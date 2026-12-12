@@ -287,6 +287,91 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★★ §X4 — the alignment envelope was MASKED per cell, never ITERATED (2026-12-12)
+Ian: *"visits?  The alignment envelopes are designed so as to be fast to iterate over.  They
+shouldn't need to be calling visits all the time."*  Correct, and the code said so in its own
+comments.  `doc/findings/envelope-iteration-not-membership-2026-12-12.md`.
+- **⛔ `build_probspace_forward_matrix_enveloped` sized BOTH loops at the full `(lx+1)×(ly+1)`
+  rectangle** and masked each cell with THREE calls to the VIRTUAL `env.visits(i, j, state)`
+  (`&dyn Envelope` ⇒ non-inlinable), then paid a 3-way row-max compare and a 3-way rescale multiply
+  on every one of those cells too.  ✔ MEASURED on BB12029 `nniAlign`: the band is **3-17 %
+  occupied**, so 83-97 % of the iterations were on cells that are never written.
+- **★ THE ACCESSOR ALREADY EXISTED ON BOTH TIERS, WITH NO CONSUMER.**  `ts/envelope.ts` carries
+  `coordBounds {xbegin, xend, xreach}` saying it is exposed *"to the band-compact / accelerated
+  Forward"*; ✔ its ONLY reader is `requireFullEnvelope`, an assertion.  The Rust port dropped the
+  field from the trait, and the kernel header asserted *"a genuinely banded envelope is the
+  band-compact path (it loops the contiguous `xbegin[j]..xend[j]` band directly)"* — ✔ `grep`:
+  NOTHING outside `envelope.rs` read those bounds.  **Pattern 8**, in the one place a reader checking
+  for an accelerated path would stop looking.
+- **⛔⛔ MY FIRST FIX WAS REFUTED BY MEASUREMENT, and that is the reusable part.**  The obvious
+  repair — bound each row by its first and last live column — ✔ covers **93-98 %** of the rectangle.
+  `CoordEnvelope` stores per-`y` ranges over `x`, so the band is contiguous along **i per j** (the
+  axis the DP has on the OUTSIDE) and a sparse scatter along **j per i** (1000-1500 non-contiguous
+  lanes per call).  ⇒ the band must be **TRANSPOSED, not hulled**.
+- **SHIPPED:** `Envelope::coord_band() -> Option<CoordBandRef>` (default `None`; only `CoordEnvelope`
+  returns `Some`, so `TransposedEnvelope`/`LocalAlignmentEnvelope`/`StatePathEnvelope` correctly keep
+  the masked arm).  The enveloped Forward transposes the band into a per-`i` CSR of live `j` ONCE, in
+  O(live) integer work with no virtual call, and iterates it — compute, row-max and rescale alike;
+  the per-lane predicate is `CoordEnvelope::visits` inlined verbatim as integer compares.
+  ⚠ **NO occupancy threshold, deliberately** (the no-invisible-clamps rule): the CSR costs ~2 integer
+  ops per LIVE cell against 3 virtual calls per RECTANGLE cell and `live ≤ rect` always, so the
+  transpose is never the slower of the two.
+- ⚠ **The span is the HULL of `[begin,end)` and `[end,reach)`, not `[begin, max(end,reach))`** —
+  load-bearing, because §X2's PASS 3 MIN-composes a feeding row's `begin` and `end` INDEPENDENTLY,
+  so `begin` can end up ABOVE `end`.
+- **✔ MEASURED (callgrind, Ir — deterministic, no CPU isolation needed):**
+  ```text
+    minimal-realign envelope      HEAD             X4          ratio
+      Envelope::visits         110,349,460        46,044       2396×
+      enveloped Forward (self) 187,257,339    74,097,083        2.53×
+      whole process          2,586,005,977 2,363,057,807      −8.62 %
+    --band-width 20            82,111,973        32,828       2501×  (visits)
+                            2,281,335,720 2,164,635,426      −5.12 %  (process)
+  ```
+  ★ `visits` does NOT go to zero and the residual is the right SHAPE: ~46 K is the §X1 reverse-path
+  membership guard, which tests a PATH not a grid.  A zero there would have meant the guard was lost.
+  ⚠ **18.6 M Ir off a ~193.6 M minimal-envelope `nniAlign` attempt — about 9.6 %.**  Real, not
+  transformative: the DP's remaining gap to BAli-Phy is arithmetic on the LIVE cells.
+- **★★ AND IT CHANGES WHAT THE F2.10 PIN IS WORTH BY 257×, which matters more than the speedup.**
+  ✔ MEASURED, four cells, `nniAlign`-only, pin OFF (full envelope) vs pin ON:
+  ```text
+                full envelope     minimal envelope      the pin saves
+      HEAD      2,586,483,133       2,585,614,478          0.034 %
+      FIXED     2,586,063,641       2,363,252,374          8.616 %
+  ```
+  ⛔⛔ **At HEAD the pin saved NOTHING (0.034 %)** — the earlier −3 % was the full move mix; isolated
+  to the move the pin governs it is ~zero.  ⇒ the pre-§X4 position was not "a cost win offset by a
+  mixing loss", it was a **3× RFdist/sec LOSS for nothing measurable**.  ★ The full-envelope column
+  is the CONTROL and behaves: 0.016 % between binaries on a path the change does not touch.
+  ⚠ **THE F2.10 VERDICT DOES NOT FLIP** — 8.6 % against 0.34× RFdist/sec is still a bad trade, and a
+  move-proposal change is judged on RFdist/sec never on cost ([[minimal-envelope-topology-mixing-loss]]).
+  What changed is that the cost side is now REAL, so a DISCRIMINATING-PIN variant that recovers most
+  of the mixing could be a net win where before it could not have been.
+- ⚠ **SCOPE, stated rather than implied: the DEFAULT chain is UNAFFECTED.**  `band_env` returns
+  `None` at `band_width = Infinity` with no pins, so a default run takes
+  `build_probspace_forward_matrix` and never called `visits` at all.  This helps
+  `--minimal-realign-envelope` and a finite `--band-width` only.  ⚠ Two sibling full-rectangle
+  sweeps are NAMED, not fixed, because ✔ measured they have no native caller (`wasm_api.rs` + tests
+  only): the log-space `SmideForwardMatrix` (already GENERIC over the envelope, so its predicate at
+  least inlines) and the linear-space traceback's `scan_lane`, which pays 3 × O(rect) virtual
+  `visits` at ctx-build time.
+- **★ THE GATE IS A DIRECT TWO-ARM BITWISE COMPARISON, not a tolerance against an oracle:**
+  `probspace_band_compact_is_bit_identical_to_the_masked_sweep` runs the SAME inputs through BOTH
+  arms and compares the WHOLE retained state — every `f` cell, every `cum_scale`, `log_forward_internal`
+  — by `to_bits()`, over 48 fixtures (2 alphabets × 7 sizes incl. `lx=0`/`ly=0` × up to 4 band shapes
+  incl. the §X2 minimal band).  A test-only `MaskOnly` wrapper, whose sole effect is not to expose
+  `coord_band()`, forces the generic arm.  ⚠ It carries its OWN non-vacuity floor (≥ 8 fixtures must
+  confine to under half the rectangle) so it cannot pass by comparing two full sweeps.
+- **GATES:** cargo FAST **848 passed / 0 failed** (+1 = the new bitwise gate) · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 ·
+  **byte-identity HEAD-vs-§X4 on 8 configurations** (default / minenv / band20 / band20+minenv /
+  band8 / localenv / localenv+band20 / nniAlign-only+minenv), `-o` AND the full `--trace --thinning 1`,
+  all non-vacuous (12-13 distinct `logL`).  ⛔ **ENGINE SOURCE MOVED** (`rust/src/kernels/`, and
+  `wasm_api.rs` calls the changed fn), so this owes — and carries — a **wasm rebuild +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit**, with `npm run test:wasm-tier`
+  **4 of 4 digest-bearing cells** verified against the frozen values (`base-dna 3596ac42a66ac461`…),
+  0 failures — the strongest available cross-tier proof the transpose moved no bit.
+
 ### W6.A-22 — a `.` or `~` gap character PANICKED the release binary (2026-11-25, found by W6.A-5's review)
 Found by the W6.A-5 adversarial review (5 lenses → 43 candidates → 3 refute-by-default verifiers each,
 117 agents) and verified independently before fixing.  ⛔ **`.` is the STANDARD Stockholm/Pfam

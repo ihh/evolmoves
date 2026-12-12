@@ -1,7 +1,8 @@
 //! Alignment envelopes, mirroring `ts/envelope.ts`.
 //!
-//! The Pair-HMM Forward DP queries `envelope.visits(i, j, state)` per
-//! cell.  We provide:
+//! The Pair-HMM Forward DP iterates a COORDINATE BAND directly via
+//! `Envelope::coord_band()` where one is available (§X4), and falls back to
+//! a per-cell `envelope.visits(i, j, state)` test otherwise.  We provide:
 //!
 //! - `FullEnvelope`: every cell allowed (used for unbanded DP).
 //! - `CoordEnvelope`: per-row `[begin, end)` range, with an extension
@@ -37,6 +38,32 @@ pub trait Envelope: Sync {
     fn visits(&self, i: u32, j: u32, state: u8) -> bool;
     fn lx(&self) -> u32;
     fn ly(&self) -> u32;
+    /// §X4: the per-row band, when this envelope IS a coordinate band.  `None` (the default) means
+    /// the caller must fall back to per-cell `visits()`.
+    ///
+    /// ⛔ This is the accessor `ts/envelope.ts`'s `coordBounds` was introduced for — its own comment
+    /// says it is exposed "so the `coordBounds` (start,end,reach) is exposed to the band-compact /
+    /// accelerated Forward".  No such Forward existed on either tier: every enveloped DP masked the
+    /// FULL `(lx+1)×(ly+1)` rectangle with a per-cell virtual `visits()`.  MEASURED on BB12029
+    /// `nniAlign`, the band these envelopes describe is **3-17 % occupied**, so ~90 % of that work
+    /// was on cells that carry no mass.
+    fn coord_band(&self) -> Option<CoordBandRef<'_>> {
+        None
+    }
+}
+
+/// §X4: the per-row (`y`) contiguous `x`-ranges of a COORDINATE band, borrowed from the envelope so
+/// the Forward DP can iterate the band DIRECTLY instead of testing every cell.
+///
+/// The per-lane `x`-ranges this describes reproduce [`CoordEnvelope::visits`] EXACTLY:
+///   - `M` / `I`: `[begin[y], end[y])`
+///   - `D`      : `[begin[y], max(end[y], reach[y]))` — the §X2 trailing-D staircase.
+pub struct CoordBandRef<'a> {
+    pub begin: &'a [u32],
+    pub end: &'a [u32],
+    pub reach: &'a [u32],
+    pub d_state_index: u8,
+    pub n_states: u8,
 }
 
 /// Full envelope: every cell in `[0, Lx] × [0, Ly]` for every state is
@@ -156,6 +183,16 @@ impl Envelope for CoordEnvelope {
     }
     fn ly(&self) -> u32 {
         self.ly
+    }
+    /// §X4: a `CoordEnvelope` IS the band — hand out its per-row ranges.
+    fn coord_band(&self) -> Option<CoordBandRef<'_>> {
+        Some(CoordBandRef {
+            begin: &self.params_begin,
+            end: &self.params_end,
+            reach: &self.reach,
+            d_state_index: self.d_state_index,
+            n_states: self.n_states,
+        })
     }
 }
 
