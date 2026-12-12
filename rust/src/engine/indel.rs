@@ -8,16 +8,57 @@ use crate::engine::*;
 /// `log` probability of `i` deletions + `j` insertions between pair-HMM states
 /// `xs → ys`, summed over indel orderings — port of `ts/hmm.ts logGapProb`.
 /// `logt` is the 5×5 SMIDE log-transition; `i_st`/`d_st` the insert/delete states.
+/// Per-matrix precomputation for [`log_gap_prob`] — the 9 `exp` + 9 `ln` that function performed on
+/// EVERY call, hoisted out of the per-pair loop in [`log_pair_align_gap_prob`].
+///
+/// ⛔ **`lrt` is the ROUND-TRIPPED log `ln(exp(logt))`, NOT `logt`.**  Those differ by up to 1 ULP, and
+/// the round trip is what the shipped code computes (`l_t` logs the LINEAR value whenever it is normal,
+/// falling back to `logt` only on underflow).  Reproducing the round trip is precisely what makes this
+/// hoist BIT-IDENTICAL; substituting `logt` would silently re-baseline every indel likelihood — the
+/// lossy-round-trip class this repo has been bitten by three times (the `sqrt(pi)` peel, the MixDom
+/// `exch` seed, the `+I` zero generator).
+///
+/// ✔ MEASURED (callgrind, BB12029, reattachMtm K=1): `log_gap_prob` was called ~27,300 times per
+/// topology attempt and performed ~491,600 `libm` calls doing nothing but changing representation —
+/// 91 % of ALL transcendental cost and ~10 % of the whole attempt.  In a gapless stretch of matches the
+/// `i == 0 && j == 0` early return uses exactly ONE of the 18 values it computed.
+#[derive(Clone, Copy)]
+pub(crate) struct GapTables {
+    lin: [[f64; 5]; 5],
+    lrt: [[f64; 5]; 5],
+}
+
+impl GapTables {
+    pub(crate) fn new(logt: &[[f64; 5]; 5]) -> Self {
+        let mut lin = [[0.0f64; 5]; 5];
+        let mut lrt = [[0.0f64; 5]; 5];
+        for u in 0..5 {
+            for v in 0..5 {
+                let x = logt[u][v].dexp();
+                lin[u][v] = x;
+                lrt[u][v] = if x > 0.0 { x.dln() } else { logt[u][v] };
+            }
+        }
+        Self { lin, lrt }
+    }
+}
+
+/// Thin wrapper preserving the pre-hoist signature (the wasm validation entry + the unit tests call
+/// this).  Builds a one-shot table, so it is bit-identical to the old body by construction.
 pub(crate) fn log_gap_prob(logt: &[[f64; 5]; 5], xs: usize, ys: usize, i_st: usize, d_st: usize, i: usize, j: usize) -> f64 {
-    let a = logt[xs][ys].dexp();
-    let b = logt[xs][i_st].dexp();
-    let c = logt[xs][d_st].dexp();
-    let f = logt[i_st][ys].dexp();
-    let g = logt[i_st][i_st].dexp();
-    let h = logt[i_st][d_st].dexp();
-    let p = logt[d_st][ys].dexp();
-    let q = logt[d_st][i_st].dexp();
-    let r = logt[d_st][d_st].dexp();
+    log_gap_prob_tab(&GapTables::new(logt), xs, ys, i_st, d_st, i, j)
+}
+
+pub(crate) fn log_gap_prob_tab(tab: &GapTables, xs: usize, ys: usize, i_st: usize, d_st: usize, i: usize, j: usize) -> f64 {
+    let a = tab.lin[xs][ys];
+    let b = tab.lin[xs][i_st];
+    let c = tab.lin[xs][d_st];
+    let f = tab.lin[i_st][ys];
+    let g = tab.lin[i_st][i_st];
+    let h = tab.lin[i_st][d_st];
+    let p = tab.lin[d_st][ys];
+    let q = tab.lin[d_st][i_st];
+    let r = tab.lin[d_st][d_st];
     let gr = g * r;
     let z = if gr > 0.0 { h * q / gr } else { 0.0 };
     // Underflow guard (issue #48 / PR #61), ported bit-identically from ts/hmm.ts logGapProb.  The
@@ -28,16 +69,16 @@ pub(crate) fn log_gap_prob(logt: &[[f64; 5]; 5], xs: usize, ys: usize, i_st: usi
     // every non-degenerate input); otherwise assembled as the left-to-right sum of its factors' logs,
     // read from the log matrix wherever the linear value underflowed.  f64::MIN_POSITIVE == the TS
     // MIN_NORMAL_DOUBLE 2.2250738585072014e-308 — subnormal products take the log-sum path too.
-    let l_t = |u: usize, v: usize, lin: f64| -> f64 { if lin > 0.0 { lin.dln() } else { logt[u][v] } };
-    let la = l_t(xs, ys, a);
-    let lb = l_t(xs, i_st, b);
-    let lc = l_t(xs, d_st, c);
-    let lf = l_t(i_st, ys, f);
-    let lg = l_t(i_st, i_st, g);
-    let lh = l_t(i_st, d_st, h);
-    let lp = l_t(d_st, ys, p);
-    let lq = l_t(d_st, i_st, q);
-    let lr = l_t(d_st, d_st, r);
+    // `l_t` is now precomputed in `GapTables::lrt` (identical values, computed once per matrix).
+    let la = tab.lrt[xs][ys];
+    let lb = tab.lrt[xs][i_st];
+    let lc = tab.lrt[xs][d_st];
+    let lf = tab.lrt[i_st][ys];
+    let lg = tab.lrt[i_st][i_st];
+    let lh = tab.lrt[i_st][d_st];
+    let lp = tab.lrt[d_st][ys];
+    let lq = tab.lrt[d_st][i_st];
+    let lr = tab.lrt[d_st][d_st];
     // Each product P: ln(P) while P >= MIN_POSITIVE, else the sum of its factor logs (left-to-right).
     let log_prod = |prod: f64, logs: &[f64]| -> f64 {
         if prod >= f64::MIN_POSITIVE { prod.dln() } else { logs.iter().sum() }
@@ -90,6 +131,8 @@ pub(crate) fn log_pair_align_gap_prob(logt: &[[f64; 5]; 5], pairs: &[[usize; 2]]
     const ST_I: usize = 2;
     const ST_D: usize = 3;
     const ST_E: usize = 4;
+    // ★ PARITY: build the exp/ln tables ONCE per branch alignment, not once per residue pair.
+    let tab = GapTables::new(logt);
     let mut log_prob = 0.0f64;
     let mut prev_x: i64 = -1;
     let mut prev_y: i64 = -1;
@@ -98,14 +141,14 @@ pub(crate) fn log_pair_align_gap_prob(logt: &[[f64; 5]; 5], pairs: &[[usize; 2]]
         let (x, y) = (pr[0] as i64, pr[1] as i64);
         let gap_x = (x - (prev_x + 1)) as usize;
         let gap_y = (y - (prev_y + 1)) as usize;
-        log_prob += log_gap_prob(logt, prev_state, ST_M, ST_I, ST_D, gap_x, gap_y);
+        log_prob += log_gap_prob_tab(&tab, prev_state, ST_M, ST_I, ST_D, gap_x, gap_y);
         prev_x = x;
         prev_y = y;
         prev_state = ST_M;
     }
     let fgx = (len_x as i64 - (prev_x + 1)) as usize;
     let fgy = (len_y as i64 - (prev_y + 1)) as usize;
-    log_prob += log_gap_prob(logt, prev_state, ST_E, ST_I, ST_D, fgx, fgy);
+    log_prob += log_gap_prob_tab(&tab, prev_state, ST_E, ST_I, ST_D, fgx, fgy);
     log_prob
 }
 
