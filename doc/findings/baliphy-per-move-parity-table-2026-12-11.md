@@ -60,6 +60,43 @@ ALGORITHMIC difference, not a tuning one.
 a whole-tree regraft costs.**  Two independent fixes, both NNI-shaped: a constrained/local realign DP,
 and a local (cached) likelihood update.
 
+
+## 3b. ★★ IS IT THE ENVELOPE?  NO — MEASURED.  (Ian: *"their NNI uses some kind of alignment envelope…
+don't we have a setting for that too?"*)
+
+**What theirs actually does** (`src/mcmc/sample-A5.cc:68,89-94`) is NOT a band:
+```cpp
+new DParrayConstrained(a1234.size(), m12345)   // positions = columns of the CURRENT alignment
+for(int c2=0; c2<Matrices->size()-1; c2++)
+    Matrices->states(c2+1) = allowed_states_for_mask[mask];   // mask = which outer seqs have a residue
+```
+⇒ the DP walks the EXISTING alignment column by column with the states restricted to that column's
+residue-presence mask.  **The alignment of the four OUTER nodes is held FIXED; only the fifth node's
+placement is resampled.**  That is O(L·S) in ONE dimension — a different MOVE (the Redelings-Suchard A5
+formulation), not a truncated version of ours.  Our `nniAlign` does a free 2-D `SplitAndAlign`.
+
+**We do have envelope settings, and they work — on the wrong term.**  ✔ MEASURED, `nniAlign` alone:
+
+| | band ∞ | band 20 | band 5 |
+|---|---|---|---|
+| total Ir/attempt | 210.95M | 168.39M | **145.28M** |
+| realign DP | 69.00M | — | **13.88M (−80 %)** |
+| **full-tree peel** | **68.48M** | — | **68.48M (UNCHANGED)** |
+| vs theirs (23.2M) | 9.1x | 7.3x | **6.3x** |
+
+⇒ **Banding does exactly what it should and it is not enough.**  It cuts the DP by 80 %; the peel is not
+a function of the envelope and does not move.  At band 5 the peel is **47 % of the move**, is **14.2x
+their peel (4.81M)**, and **our peel ALONE is 2.95x their ENTIRE NNI move**.
+
+⛔ **So banding is the WRONG LEVER here, and an expensive one:** F2.10 measured a restricted realign at
+1.18x cheaper per move but **RFdist/sec 0.34x** — a 3x MIXING LOSS
+([[minimal-envelope-topology-mixing-loss]]), which is why it is default-OFF.  We would be paying that to
+fix 31 % of a problem whose other 47 % it cannot touch.
+
+⇒ **The NNI fix is LOCALISING THE LIKELIHOOD UPDATE, not restricting the realign.**  An NNI perturbs 5
+nodes; their peel costs 4.81M because cached CLVs make the update local, ours costs 68.48M because we
+re-peel the whole tree regardless of how local the move is.
+
 ## 4. ⛔ Corrections to earlier claims of mine
 
 - *"K = 4 is a bare default with no derivation anywhere in the repo"* (committed in `3c663835` and in
