@@ -86,3 +86,67 @@ Scaling theirs by its measured in-situ 1.78x combine overhead puts the isolated 
 - **Where our 2.61x per-branch-column goes.**  A gamma fit earlier gave 2,848 Ir fixed + 7.45
   Ir/MAC, i.e. 93% MAC-scaling, but that was fitted with the same era of instrument and should be
   re-derived.
+
+---
+
+# 7. The 13.3x VOLUME gap, decomposed by measurement (2026-12-11)
+
+Ian: *"Keep measuring."*  The volume factor is the dominant one, so it was measured next.
+
+## 7.1 Their peel call structure, prologue-true, per NNI attempt
+
+| function | entries / attempt |
+|---|---|
+| `peel_branch_toward_root` | **3.2** |
+| `calc_prob_at_root` | 3.2 |
+| `propagate_toward_root_fixed<20>` | 1,538.8 |
+| `DParrayConstrained::forward` (the A5 DP) | 2.6 |
+| `Likelihood_Cache_Branch` accessor | **14,745.9** |
+
+1,538.8 / 3.2 = **481 propagations per branch peel** = their alignment width in columns.
+
+⇒ **They recompute 3.2 BRANCHES per NNI attempt**, of ~21 in a 12-taxon tree.  Their 3-way NNI
+evaluates three topologies, so that is **~1 dirty branch per topology evaluated** — and the cache
+accessor runs 14,746 times per attempt, i.e. the branches they do NOT recompute are read back.
+
+## 7.2 Ours
+
+`prune_column_probspace_into`: 1,572 column peels per attempt x 13 propagations (the mean present
+node count) = 20,434.  Our warm-start MSA is **695 columns**, so **2.26 passes over the alignment
+per attempt** (forward realign, reverse density, target recompute).
+
+## 7.3 The decomposition
+
+Normalised per column of alignment, per attempt:
+
+| | BAli-Phy | EvolMoves | ratio |
+|---|---|---|---|
+| branch propagations per column | 3.2 | 29.4 | **9.2x** |
+
+= **4.1x** (we recompute all 13 present nodes; they recompute ~3.2 dirty branches)
+x **2.26x** (our peel passes per attempt vs their 1).
+
+A further **1.45x** comes from alignment width (ours 695 columns vs theirs 481) — a state
+difference, not an algorithmic one — giving the 13.3x total.
+
+## 7.4 ✔ MEASURED: our peel has NO CLV reuse
+
+`prune_column_probspace_into` **zeroes the whole CLV array at the top of every call**
+(`for v in scratch.clv.iter_mut() { *v = 0.0 }`) and walks the full postorder.  Our only CLV
+cache, `CarriedClvScorer::clv_x_cache` (`engine/topology/carried_clv.rs:837,964`), serves
+ATTACHMENT SELECTION, not the likelihood peel.
+
+⇒ **Per-branch CLV caching is the single largest lever available: 4.1x on peel volume.**  It is
+the answer to the question that opened this thread (*"So we need to cache CLVs? I had thought
+typescript did this already"*) — no, and the peel is where it is missing.
+
+⚠ The two engines nest the loops oppositely: ours is *for each column, peel every branch*; theirs
+is *for each dirty branch, process every column*.  A per-branch cache wants their nesting, so this
+is a restructuring of the peel, not a memo bolted onto the current one.
+
+## 7.5 Not yet measured
+
+- What fraction of branches is genuinely dirty for each of OUR moves (3.2/21 is THEIR number for
+  a 3-way NNI; our `nniAlign` and `reattachMtm` dirty different sets).
+- Whether the 2.26 passes can be reduced (the base-history peel memo shipped earlier this session
+  removed one such pass for `reattachMtm`, worth -9.1%).
