@@ -150,3 +150,68 @@ is a restructuring of the peel, not a memo bolted onto the current one.
   a 3-way NNI; our `nniAlign` and `reattachMtm` dirty different sets).
 - Whether the 2.26 passes can be reduced (the base-history peel memo shipped earlier this session
   removed one such pass for `reattachMtm`, worth -9.1%).
+
+---
+
+# 8. ⛔ CORRECTION: the peel is NOT the largest lever — the ALIGNMENT DP is (2026-12-11)
+
+§7.4 called per-branch CLV caching "the single largest lever".  ✔ MEASURED against the whole
+move, that is **wrong**: the peel is only ~35% of our `nniAlign`, so even a perfect cache buys
+~33% of the gap, not most of it.
+
+⚠ Two instrument faults had to be fixed first, both mine:
+- My raw-file parser **ignores `ob=` lines**, so addresses from different shared objects collide.
+  It reported "50% of nniAlign is unknown address 0x4879580" -- an address 76 MB outside our
+  `.text` (0x13ef50..0x809794), i.e. a libc function merged into our address space.
+  ⇒ **use `callgrind_annotate` for self cost**; it resolves objects correctly.
+- `forward` is TWO functions in their binary: `DParrayConstrained::forward(int)` (the per-column
+  step, 1,573 entries/attempt) and `DParrayConstrained::forward()` (the driver, 2.6/attempt).
+  Matching on `forward` alone conflates them by a factor of 370.
+
+## 8.1 Component breakdown per NNI attempt
+
+| component | BAli-Phy | EvolMoves | ratio | excess | share of gap |
+|---|---|---|---|---|---|
+| **alignment DP** | 8.6M | 91.0M | **10.6x** | **82.4M** | **47%** |
+| substitution peel | 4.25M | 70.0M | 16.5x | 65.8M | 37% |
+| everything else | 10.3M | 38.3M | 3.7x | 28.0M | 16% |
+| **total** | **23.2M** | **199.3M** | **8.6x** | 176.1M | |
+
+⇒ **two levers of comparable size.**  The peel has the worse RATIO; the DP has the larger
+ABSOLUTE excess and is the bigger component on both sides (~45% of each engine's attempt).
+
+## 8.2 The structural difference in the DP, from the call structure
+
+| | BAli-Phy | EvolMoves |
+|---|---|---|
+| entry point | `DParrayConstrained::forward(int)` | `build_probspace_forward_matrix` |
+| calls / attempt | **1,573** (= ~481 columns x 3 topologies) | **1.2** |
+| Ir / call | 3,697 | **52,887,188** |
+
+⇒ their NNI realignment is a **1-D DP that walks the EXISTING alignment column by column**, with
+the outer four nodes' alignment held FIXED and the per-column state set restricted by the
+residue-presence mask (`allowed_states_for_mask`); ours builds a **2-D pairwise forward matrix**
+over the envelope.  Theirs is O(L); ours is O(L^2).
+
+★ This is the "LOCALITY" conclusion of `baliphy-per-move-parity-table-2026-12-11.md` quantified at
+the per-call level, and it explains why **banding did not help** (measured there: band 5 cut the DP
+80% and the gap only moved 9.1x -> 6.3x).  A band shrinks a 2-D DP; it does not make it 1-D.
+
+## 8.3 What a CLV cache is still worth
+
+✔ MEASURED on OUR warm-start tree (12 taxa, 22 nodes, 21 branches): an NNI dirties the path from
+the interchange edge to the root, **mean 3.78 of 21 branches (18%)** over the 9 NNI-able internal
+edges (min 2, max 6).  ⇒ a per-branch CLV cache offers **5.6x on peel volume**, i.e. 70.0M ->
+~12.5M per attempt, **~33% of the total gap**.
+
+⚠ Their 3.2 branch peels per attempt covers THREE topologies (~1.07 each) -- better than our 3.78
+per topology.  Not investigated; re-rooting the peel at the changed edge would explain it, and
+that is a hypothesis, not a measurement.
+
+## 8.4 Ranked, measured
+
+1. **Alignment DP, 10.6x / 82.4M excess** -- needs a 1-D column-walking realignment DP, not a
+   narrower 2-D one.  Largest absolute lever; also the largest redesign.
+2. **Peel CLV cache, 5.6x available / ~57M excess recoverable** -- a restructuring (their loop
+   nesting is *per dirty branch, all columns*; ours is *per column, all branches*).
+3. **Everything else, 28.0M** -- malloc/memset/memcpy alone is 16.1M/attempt against their 1.1M.
