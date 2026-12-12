@@ -1,3 +1,12 @@
+> ⛔ **SUPERSEDED IN PART (2026-12-11) — see `baliphy-peel-isolation-2026-12-11.md`.**
+> Every per-call figure taken from BAli-Phy's toggled profile in this file is **inflated 8.8x**:
+> callgrind's `calls=` under `--toggle-collect` is not the entry count (their gemv claims
+> 3,667,612 calls; its prologue executes 417,008 times).  The claim that **work volume is equal
+> (2.41 vs 2.34 full peels/attempt) is RETRACTED** — corrected, they peel **13.3x less** tree per
+> NNI attempt (1,539 vs 20,434 branch-columns), and their kernel costs **1,239 Ir per
+> branch-column** against our 3,235 (**2.61x**, not the 1.59x stated here).  Totals per attempt,
+> which need no per-call denominator, are unaffected.
+
 # Per-kernel parity vs BAli-Phy — MEASURED: our peel kernel is at parity, we just run it ~35x more
 
 **2026-12-11.**  Ian: *"There is no reason at all why ANY PART of our kernel should be slower than the
