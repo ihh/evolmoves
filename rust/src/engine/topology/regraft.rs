@@ -522,8 +522,20 @@ pub(crate) fn prune_graft_align_forward(
     } else {
         (None, Vec::new())
     };
+    // §X2 DB: the reverse density MUST be scored under the REVERSE KERNEL's own pin set, not the
+    // forward's.  `pin_cols` is derived from `a_jx(history)` (the pendant alignment the realign
+    // RESAMPLES), so the old path satisfies it BY CONSTRUCTION and the membership guard can never
+    // fire — while the kernel actually invoked from `h_prime` would pin any match the forward just
+    // CREATED and could not un-make it, i.e. q(H'->H) = 0 against a finite computed density.
+    // Mirrored attachment: j is pruned from (l,n) and grafted onto (i,k), so i'=l, k'=n, l'=i, n'=k.
+    // Empty when the pin machinery is off ⇒ identical to the pre-fix call.
+    let pin_cols_rev: Vec<Vec<(Node, usize)>> = if minimal_realign_envelope {
+        cross_topology_persistent_pin_columns(&h_prime, l, j, n, i, k, x, flank_erode)
+    } else {
+        Vec::new()
+    };
     let (_log_prob_split_prime, log_prob_mid_rev, log_prob_align_rev) =
-        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, spaces.proposal().sub(), lambda, mu, r_frag, use_edge_peel, relay_rev, &guide_msa_rev, band_width, &pin_cols, None, rev_peel_cache);
+        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, spaces.proposal().sub(), lambda, mu, r_frag, use_edge_peel, relay_rev, &guide_msa_rev, band_width, &pin_cols_rev, None, rev_peel_cache);
 
     // Reverse SamplePaths density over {(l,m),(m,n),(m,x),(i,k)} rooted l, oriented anc→desc.
     let dir_l = directed_topology(&h_prime.tree, l);
@@ -906,5 +918,116 @@ mod weight_assembly_tests {
             &h, space, &IndelFactor::Rates { lambda: 0.05, mu: 0.06, r: 0.4, temp_indel: 1.0 }, None,
         );
         assert!((rates - got).abs() > 1e-6, "the TKF92 indel owner contributes nothing on this fixture");
+    }
+}
+
+#[cfg(test)]
+mod minimal_envelope_reverse_pin_tests {
+    //! F2.10 minimal realign envelope — the REVERSE kernel pins a match the FORWARD created.
+    //!
+    //! `prune_graft_align_forward` builds ONE pin set from the BASE history (`:489`) and threads it
+    //! into BOTH the forward `split_and_align` and the reverse `log_split_and_align_prob`.  Per-frame
+    //! re-resolution makes the two FRAMES agree inside one call; it says nothing about the two
+    //! KERNELS.  Pins are a subset of the EXISTING matches of `a_jx(H)` (`pendant persistence` reads
+    //! the pendant pair), so an x-residue unmatched in H is unpinned forward — the realign may match
+    //! it — while in H' that same residue IS a `(m,x)` match and can satisfy the reverse predicate.
+    //!
+    //! The fixture is CONSTRUCTED from that proof, not searched for:
+    //!   * x = A carries ONE inserted residue (MSA column 2 holds A and nothing else), so in H it is
+    //!     unmatched to its parent P and lies in a column reaching no node outside x's subtree;
+    //!   * every other column is fully occupied, so in H' the merged column contains `{P,A,l,n,e'}`
+    //!     and is reverse-pinnable.
+    //! `SampleMidpoint` preserves `a_ln` (sigma-invariance), so the `(l,n)` match columns are the same
+    //! in both frames — which is what lets the realign land the new match in a full column.
+    use super::*;
+    use crate::io::parse_tree_and_msa;
+
+    fn alpha() -> Vec<String> { "acgt".chars().map(|c| c.to_string()).collect() }
+
+    fn build(newick: &str, rows: &[(&str, &str)]) -> (History, Vec<String>) {
+        let rows: Vec<(String, String)> =
+            rows.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let p = parse_tree_and_msa(newick, &rows, &alpha(), '-').expect("parse");
+        (History::from_data(&p.history), p.node_names)
+    }
+    fn node(names: &[String], want: &str) -> Node {
+        names.iter().position(|s| s == want).expect("name") as Node
+    }
+    /// x-residue indices that share an MSA column with `j`.
+    fn matched_x(h: &History, j: Node, x: Node) -> Vec<usize> {
+        let root = canonical_root(&h.tree);
+        let dir = directed_topology(&h.tree, root);
+        let post = postorder(&h.tree, root);
+        build_msa(h, root, &dir, &post).iter()
+            .filter(|col| col.iter().any(|&(nn, _)| nn == j))
+            .filter_map(|col| col.iter().find(|&&(nn, _)| nn == x).map(|&(_, p)| p))
+            .collect()
+    }
+    fn pinned_x(pins: &[Vec<(Node, usize)>], x: Node) -> Vec<usize> {
+        pins.iter().filter_map(|c| c.iter().find(|&&(nn, _)| nn == x).map(|&(_, p)| p)).collect()
+    }
+
+    /// The reverse density must be scored under the REVERSE kernel's pin set.  A source guard,
+    /// because the defect is a single argument at one call site: passing `&pin_cols` there is
+    /// silently wrong (it is derived from `a_jx(history)`, which the old path satisfies by
+    /// construction), and no value-level assertion on a non-pathological fixture would notice.
+    #[test]
+    fn the_reverse_density_uses_the_reverse_kernels_own_pin_set() {
+        const SRC: &str = include_str!("regraft.rs");
+        let body = SRC.split("fn prune_graft_align_forward").nth(1).expect("fn present");
+        let rev_call = body
+            .lines()
+            .find(|l| l.contains("log_split_and_align_prob(i, j, k, x, history,"))
+            .expect("reverse call present");
+        assert!(rev_call.contains("&pin_cols_rev"),
+            "the reverse density must take `pin_cols_rev` (built from h_prime), got: {rev_call}");
+        assert!(!rev_call.contains("&pin_cols,"),
+            "the reverse density must NOT take the FORWARD pin set: {rev_call}");
+        assert!(body.contains("cross_topology_persistent_pin_columns(&h_prime, l, j, n, i, k, x, flank_erode)"),
+            "`pin_cols_rev` must come from h_prime with the MIRRORED attachment (i'=l, k'=n, l'=i, n'=k)");
+    }
+
+    #[test]
+    fn the_reverse_kernel_pins_a_match_the_forward_created() {
+        // H: P sits between B and U, pendant A.  Column 2 holds A ALONE (an insertion on (P,A)).
+        let (h, nm) = build(
+            "(((A:0.4,B:0.4)P:0.3,C:0.5)U:0.2,((D:0.4,E:0.4)Q:0.3,F:0.5)V:0.2)R;",
+            &[("A", "acgt"), ("B", "ac-t"), ("C", "ac-t"), ("D", "ac-t"), ("E", "ac-t"),
+              ("F", "ac-t"), ("P", "ac-t"), ("Q", "ac-t"), ("U", "ac-t"), ("V", "ac-t"), ("R", "ac-t")]);
+        // H': P regrafted onto (Q,V); the realign has MATCHED A's residue 2, so every column is full.
+        let (hp, nmp) = build(
+            "((B:0.4,C:0.5)U:0.2,(((D:0.4,E:0.4)Q:0.3,A:0.4)P:0.3,F:0.5)V:0.2)R;",
+            &[("A", "acgt"), ("B", "acgt"), ("C", "acgt"), ("D", "acgt"), ("E", "acgt"),
+              ("F", "acgt"), ("P", "acgt"), ("Q", "acgt"), ("U", "acgt"), ("V", "acgt"), ("R", "acgt")]);
+
+        let (j, x) = (node(&nm, "P"), node(&nm, "A"));
+        let (i, k, l, n) = (node(&nm, "B"), node(&nm, "U"), node(&nm, "Q"), node(&nm, "V"));
+        let (jp, xp) = (node(&nmp, "P"), node(&nmp, "A"));
+        let (ip, kp, lp, np_) = (node(&nmp, "Q"), node(&nmp, "V"), node(&nmp, "B"), node(&nmp, "U"));
+
+        // (1) In H, x-residue 2 is NOT matched to j.
+        let m_h = matched_x(&h, j, x);
+        assert!(!m_h.contains(&2), "fixture: x-residue 2 must be unmatched in H, got {m_h:?}");
+        // (2) In H', it IS matched (the realign created it).
+        let m_hp = matched_x(&hp, jp, xp);
+        assert!(m_hp.contains(&2), "fixture: x-residue 2 must be matched in H', got {m_hp:?}");
+
+        // (3) The FORWARD pin set does not pin it (pins come from existing matches of a_jx(H)).
+        let p_fwd = cross_topology_persistent_pin_columns(&h, i, j, k, l, n, x, 0);
+        let fwd = pinned_x(&p_fwd, x);
+        assert!(!fwd.contains(&2), "forward must not pin an unmatched residue, got {fwd:?}");
+
+        // (4) The REVERSE kernel (prune j from (l,n), graft onto (i,k)) DOES pin it.
+        let p_rev = cross_topology_persistent_pin_columns(&hp, ip, jp, kp, lp, np_, xp, 0);
+        let rev = pinned_x(&p_rev, xp);
+        println!("forward pins x-residues {fwd:?};  reverse pins {rev:?};  matched in H {m_h:?}");
+        assert!(rev.contains(&2),
+            "REVERSE must pin x-residue 2 (the match the forward created), got {rev:?}");
+
+        // (5) Therefore the reverse kernel forces a match H does not have: q(H'->H) = 0,
+        //     while the code scores the reverse density under the FORWARD pin set, which permits it.
+        for p in &rev { assert!(m_hp.contains(p)); }
+        assert!(rev.iter().any(|p| !m_h.contains(p)),
+            "the reverse pins at least one residue H lacks -- the DB failure");
     }
 }
