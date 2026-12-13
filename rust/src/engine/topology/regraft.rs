@@ -37,27 +37,43 @@ pub(crate) fn aligned_pos(msa: &[Vec<(Node, usize)>], m: Node, n: Node, i_m: usi
     None
 }
 
-/// Port of `ts/mcmc-runner.ts crossTopologyPersistentPinColumns` (L213-257): the ORDERED set of invariant
-/// anchor MSA columns pinned by the F2.10 minimal-realign envelope, from the base `history` + the invariant
-/// attachment `{i,j,k,l,n,x}`.  A column is PINNABLE iff it contains ALL of `{j, x, e, i, k}` (e = the fwd
-/// relay = `near_far_endpoints(x,l,n).0`) — conservative so it re-resolves in BOTH the fwd frame (relay e)
-/// and the rev frame (relay ∈ {i,k}).  `flank_erode > 0` releases a pinnable column if a non-persistent
-/// column lies within ±N (the discriminating-pin erosion).  Returns the kept columns sorted ascending by
-/// x's position, or empty (⇒ the caller falls back to full/banded ⇒ byte-identical) when none survive.
-#[allow(clippy::too_many_arguments)]
+/// The ORDERED set of anchor MSA columns pinned by the F2.10 minimal-realign envelope, read off the
+/// MSA of the state the direction being scored proposes FROM: forward `P(history)` over the target
+/// edge `(l,n)`, reverse `P(h_prime)` over `(i,k)` (`\secref{minimalrealignenvelope}`, amended
+/// 2026-12-12 — the pin set is STATE-dependent, because the realign re-samples `a_mx` and so
+/// `h_prime` can carry a match `history` does not).
+///
+/// ★ **THE PREDICATE: the column must be ungapped in `x` AND in the target edge's FAR endpoint.**
+/// Two lemmas make that exactly "the topology move does not disturb this homology":
+///   1. A `build_msa` column is a MATCH-CONNECTED component, so if two nodes are in it, every node
+///      on the tree path between them is in it.  With `x` and the far endpoint `g` present, the whole
+///      path `x — j — e — ... — f — g` is present, so BOTH endpoints of the target edge are.
+///   2. `SampleMidpoint` is sigma-invariant (`a_lm . a_mn = a_ln`), so an `(l,n)` match necessarily
+///      factors through an `m` residue.  A column holding both endpoints is therefore GUARANTEED to
+///      hold the fresh midpoint `m`.
+/// ⇒ the pin survives the split by construction, rather than by a proxy for it.
+///
+/// ⛔ It was previously the FIVE-WAY conjunction `{j, x, e, i, k}` with `e` the NEAR endpoint, which
+/// achieves neither bound: too strong in demanding BOTH `i` and `k` (that is the condition for the
+/// pin to be invariant in BOTH directions, which is only needed if one declines to recompute the
+/// reverse), and too WEAK in demanding the near endpoint, since lemma 2 needs both endpoints and
+/// `f` alone gives one.  ✔ MEASURED on BB12029 it pinned 406 of ~500 columns (~80 % frozen); the
+/// bare `{j,x}` pendant match froze 100 % (a DB cell saw 1 distinct alignment state).
+///
+/// `flank_erode > 0` releases a pinnable column if a non-pinnable column lies within ±N (the
+/// discriminating-pin erosion).  Returns the kept columns sorted ascending by x's position, or empty
+/// (⇒ the caller falls back to full/banded ⇒ byte-identical) when none survive.
 pub(crate) fn cross_topology_persistent_pin_columns(
-    history: &History, i: Node, j: Node, k: Node, l: Node, n: Node, x: Node, flank_erode: usize,
+    history: &History, x: Node, tgt_a: Node, tgt_b: Node, flank_erode: usize,
 ) -> Vec<Vec<(Node, usize)>> {
-    let e = near_far_endpoints(&history.tree, x, l, n).0;
+    // The FAR endpoint of the target edge, i.e. the one NOT reachable from `x` without crossing it.
+    let far = near_far_endpoints(&history.tree, x, tgt_a, tgt_b).1;
     let root = canonical_root(&history.tree);
     let dir = directed_topology(&history.tree, root);
     let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(history, root, &dir, &post);
-    // nonPin[p] = NOT (all five of {j,x,e,i,k} present in column p).
-    let non_pin: Vec<bool> = msa
-        .iter()
-        .map(|col| !(col_has(col, j) && col_has(col, x) && col_has(col, e) && col_has(col, i) && col_has(col, k)))
-        .collect();
+    // nonPin[p] = NOT (the column is ungapped in BOTH x and the target edge's FAR endpoint).
+    let non_pin: Vec<bool> = msa.iter().map(|col| !(col_has(col, x) && col_has(col, far))).collect();
     if non_pin.iter().all(|&np| np) {
         return Vec::new(); // pinnableCount == 0
     }
@@ -124,7 +140,24 @@ pub(crate) fn reattach_weight(
         - bd.log_prob_mid_rev - log_q_tilde;
     (
         if w.is_finite() { w } else { NEG_INF },
-        if w_home.is_finite() { w_home } else { NEG_INF },
+        // ⛔⛔ `w_home` must preserve `+inf`, and the distinction is a DETAILED-BALANCE one.
+        // `w_home` carries the REVERSE density in its DENOMINATOR (`- log_prob_align_rev`), so a
+        // reverse density of `-inf` — the envelope-membership guard firing, i.e. the reverse kernel
+        // CANNOT produce this state — sends `w_home` to `+inf`: an infinitely favourable home trial,
+        // which must make `log_zr` infinite and the move REJECT.  Mapping it to `NEG_INF` says the
+        // opposite (weight ZERO), and `log_sum_exp` then DROPS it, leaving `log_zr` finite and the
+        // move ACCEPTABLE against a true `q(H'->H) = 0`.
+        //
+        // ⚠ At K=1 both spellings reject (`log_zr` is `-inf` or `+inf`, either way non-finite), which
+        // is why this survived: it is reachable ONLY through a K>1 multiple-try reference set, i.e.
+        // `reattach_mtm_move` at its DEFAULT `--pendant-tries 4`.  ✔ MEASURED on BB12029 under
+        // `--minimal-realign-envelope`: 721 of 5148 reattachMtm proposals accepted against 31 of 5172
+        // with the full envelope — a 23x over-acceptance — and the chain fell ~160 nats below a
+        // high-posterior start and stayed there.
+        //
+        // Only NaN is mapped away now: `-inf - -inf` (an impossible history AND a zero reverse
+        // density) is genuinely ambiguous, and dropping the trial is the pre-existing behaviour.
+        if w_home.is_nan() { NEG_INF } else { w_home },
     )
 }
 
@@ -486,7 +519,7 @@ pub(crate) fn prune_graft_align_forward(
     // + the invariant attachment {i,j=m,k,l,n,x}, then resolved PER FRAME inside split_and_align (fwd, h_m)
     // and log_split_and_align_prob (rev, history).  Empty ⇒ pins=None ⇒ byte-identical §X1 banded/full.
     let pin_cols: Vec<Vec<(Node, usize)>> = if minimal_realign_envelope {
-        cross_topology_persistent_pin_columns(history, i, j, k, l, n, x, flank_erode)
+        cross_topology_persistent_pin_columns(history, x, l, n, flank_erode)
     } else {
         Vec::new()
     };
@@ -530,7 +563,7 @@ pub(crate) fn prune_graft_align_forward(
     // Mirrored attachment: j is pruned from (l,n) and grafted onto (i,k), so i'=l, k'=n, l'=i, n'=k.
     // Empty when the pin machinery is off ⇒ identical to the pre-fix call.
     let pin_cols_rev: Vec<Vec<(Node, usize)>> = if minimal_realign_envelope {
-        cross_topology_persistent_pin_columns(&h_prime, l, j, n, i, k, x, flank_erode)
+        cross_topology_persistent_pin_columns(&h_prime, x, i, k, flank_erode)
     } else {
         Vec::new()
     };
@@ -967,6 +1000,51 @@ mod minimal_envelope_reverse_pin_tests {
         pins.iter().filter_map(|c| c.iter().find(|&&(nn, _)| nn == x).map(|&(_, p)| p)).collect()
     }
 
+    /// ⛔⛔ A ZERO reverse density must make the move REJECT, at EVERY K — not drop out of the
+    /// multiple-try reference sum.
+    ///
+    /// `w_home` carries the reverse density in its DENOMINATOR, so when the envelope-membership guard
+    /// fires (`log_prob_align_rev = -inf`, i.e. the reverse kernel cannot produce this state) the home
+    /// weight is `+inf` and `log_zr` must be non-finite, which is what `reattach_mtm_move` tests to
+    /// reject.  Mapping `+inf` to `NEG_INF` instead asserts the OPPOSITE — weight zero — and
+    /// `log_sum_exp` then DROPS the entry, leaving `log_zr` finite and the move acceptable against a
+    /// true `q(H'->H) = 0`.
+    ///
+    /// ⚠ A FLUX GATE IS THE WRONG INSTRUMENT HERE and this test exists because of that: the defect is
+    /// reachable only through a K>1 reference set and only for the class the minimal envelope creates,
+    /// which on a small fixture may never clear `assert_flux_balanced`'s `min_pairs` floor.  This is a
+    /// deterministic arithmetic assertion with no chain, no seed and no threshold.
+    #[test]
+    fn a_zero_reverse_density_forces_a_reject_at_every_k() {
+        let (h, _) = build("((A:0.1,B:0.1)P:0.1,(C:0.1,D:0.1)Q:0.1)R;",
+            &[("A", "ac"), ("B", "ac"), ("C", "ac"), ("D", "ac")]);
+        let bd = |align_rev: f64| PgaBreakdown {
+            h_prime: h.clone(), log_prob_sampled_paths: -1.0, log_prob_sampled_paths_prime: -1.0,
+            log_prob_mid_fwd: -1.0, log_prob_mid_rev: -1.0, log_lh_prime: -10.0, log_lh_history: -10.0,
+            valid: true, len_ln: 0.2, len_ik: 0.2, log_prob_align_fwd: -1.0,
+            log_prob_align_rev: align_rev, dest_lift_sum: -1.0, src_lift_sum: -1.0,
+        };
+        // CONTROL: an ordinary finite reverse density gives a finite home weight.
+        let (_, w_home_ok) = reattach_weight(&bd(-1.0), -1.0, -1.0, -1.0, -1.0);
+        assert!(w_home_ok.is_finite(), "control: a finite reverse density must give a finite home weight, got {w_home_ok}");
+
+        // THE DEFECT: guard fires ⇒ home weight is +inf, NOT -inf.
+        let (_, w_home) = reattach_weight(&bd(NEG_INF), -1.0, -1.0, -1.0, -1.0);
+        assert_eq!(w_home, f64::INFINITY,
+            "a -inf reverse density must give an INFINITE home weight (the reverse kernel cannot \
+             produce this state); got {w_home}, which as -inf would mean weight ZERO and be DROPPED \
+             from the multiple-try reference sum");
+
+        // And it must survive the reference sum at K=4, so `!log_zr.is_finite()` rejects.
+        let k4 = [w_home, -2.0, -2.5, -3.0];
+        let log_zr = crate::numerics::math::log_sum_exp(&k4);
+        assert!(!log_zr.is_finite(),
+            "log_zr over a K=4 reference set containing the +inf home weight must be non-finite so \
+             `reattach_mtm_move` rejects; got {log_zr}");
+        // K=1 rejects either way — which is exactly why this survived in the K=1 movers.
+        assert!(!crate::numerics::math::log_sum_exp(&[w_home]).is_finite());
+    }
+
     /// The reverse density must be scored under the REVERSE kernel's pin set.  A source guard,
     /// because the defect is a single argument at one call site: passing `&pin_cols` there is
     /// silently wrong (it is derived from `a_jx(history)`, which the old path satisfies by
@@ -983,8 +1061,8 @@ mod minimal_envelope_reverse_pin_tests {
             "the reverse density must take `pin_cols_rev` (built from h_prime), got: {rev_call}");
         assert!(!rev_call.contains("&pin_cols,"),
             "the reverse density must NOT take the FORWARD pin set: {rev_call}");
-        assert!(body.contains("cross_topology_persistent_pin_columns(&h_prime, l, j, n, i, k, x, flank_erode)"),
-            "`pin_cols_rev` must come from h_prime with the MIRRORED attachment (i'=l, k'=n, l'=i, n'=k)");
+        assert!(body.contains("cross_topology_persistent_pin_columns(&h_prime, x, i, k, flank_erode)"),
+            "`pin_cols_rev` must be read off h_prime's OWN MSA — the pin set is state-dependent");
     }
 
     #[test]
@@ -1001,9 +1079,9 @@ mod minimal_envelope_reverse_pin_tests {
               ("F", "acgt"), ("P", "acgt"), ("Q", "acgt"), ("U", "acgt"), ("V", "acgt"), ("R", "acgt")]);
 
         let (j, x) = (node(&nm, "P"), node(&nm, "A"));
-        let (i, k, l, n) = (node(&nm, "B"), node(&nm, "U"), node(&nm, "Q"), node(&nm, "V"));
+        let (l, n) = (node(&nm, "Q"), node(&nm, "V"));      // H: target edge (l,n)
         let (jp, xp) = (node(&nmp, "P"), node(&nmp, "A"));
-        let (ip, kp, lp, np_) = (node(&nmp, "Q"), node(&nmp, "V"), node(&nmp, "B"), node(&nmp, "U"));
+        let (ip, kp) = (node(&nmp, "B"), node(&nmp, "U"));  // H': reverse target edge (i,k)
 
         // (1) In H, x-residue 2 is NOT matched to j.
         let m_h = matched_x(&h, j, x);
@@ -1013,12 +1091,12 @@ mod minimal_envelope_reverse_pin_tests {
         assert!(m_hp.contains(&2), "fixture: x-residue 2 must be matched in H', got {m_hp:?}");
 
         // (3) The FORWARD pin set does not pin it (pins come from existing matches of a_jx(H)).
-        let p_fwd = cross_topology_persistent_pin_columns(&h, i, j, k, l, n, x, 0);
+        let p_fwd = cross_topology_persistent_pin_columns(&h, x, l, n, 0);
         let fwd = pinned_x(&p_fwd, x);
         assert!(!fwd.contains(&2), "forward must not pin an unmatched residue, got {fwd:?}");
 
         // (4) The REVERSE kernel (prune j from (l,n), graft onto (i,k)) DOES pin it.
-        let p_rev = cross_topology_persistent_pin_columns(&hp, ip, jp, kp, lp, np_, xp, 0);
+        let p_rev = cross_topology_persistent_pin_columns(&hp, xp, ip, kp, 0);
         let rev = pinned_x(&p_rev, xp);
         println!("forward pins x-residues {fwd:?};  reverse pins {rev:?};  matched in H {m_h:?}");
         assert!(rev.contains(&2),

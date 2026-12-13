@@ -2609,10 +2609,24 @@ export async function pruneGraftAlignForward(
   // booked its density into logProbSampledPaths above), replacing the old
   // standalone AlignTraceback whose density was discarded.
   const phi_ln = sampledPaths.get(l, n)!;
-  // F2.10 (\secref{minimalrealignenvelope}): the SAME MSA-level pin set feeds BOTH the forward
-  // SplitAndAlign (resolved in h_m's m-frame) and the reverse logSplitAndAlignProbDecomposed
-  // (resolved in history_0's m-frame) below — direction-symmetric per-frame resolution.  Built
-  // from THIS call's (history, {i,j,k,l,n,x}); absent ⇒ null ⇒ bit-identical to the pre-F2.10 realign.
+  /* ⛔⛔ BUG — FIXED IN RUST, NOT HERE (2026-12-13; deliberate tier divergence, the TS is being
+   * retired).  Rust: `prune_graft_align_forward` builds a SECOND set, `pin_cols_rev`, from `h_prime`.
+   * Spec: \secref{minimalrealignenvelope} (amended 2026-12-12) + \algoref{pincolumns}.
+   *
+   * ONE pin set is built here and threaded into BOTH the forward SplitAndAlign and the reverse
+   * logSplitAndAlignProbDecomposed.  That is wrong: the realign RE-SAMPLES a_mx, so H' can carry an
+   * (m,x) match that H does not, and the reverse kernel sited at H' would PIN that match and be
+   * unable to un-make it — q(H'->H) = 0 — while this code scores a FINITE reverse density.  The pin
+   * set is a function of the state the direction being scored proposes FROM, not of the invariant
+   * attachment, so the forward must use P(H) and the reverse P(H').
+   *
+   * ⚠ Scoring the reverse under the FORWARD set cannot even fail loudly: P(H) is a subset of the
+   * existing matches of a_jx(H), which the old path satisfies BY CONSTRUCTION, so
+   * logAlignNodesProb's membership guard can never fire on it.
+   *
+   * ⛔ The pin PREDICATE in `crossTopologyPersistentPinColumns` is independently wrong too — see the
+   * banner on that function.  Built from THIS call's (history, {i,j,k,l,n,x}); absent ⇒ null ⇒
+   * bit-identical to the pre-F2.10 realign. */
   const envcoords: EnvelopeCoordinates = buildMinimalEnv ? buildMinimalEnv(history, { i, j, k, l, n, x }) : null;
   // F2.10 on-path relay (\makepairguide): forward uses the endpoint of (l,n) on x's side
   // computed on the ORIGINAL tree (where (l,n) is an edge and x is present).

@@ -191,6 +191,23 @@ function pendantPersistence(
  * frame (`history_0`) through {@link MakePairGuide}'s relay proxy — this per-frame
  * re-resolution (NOT a numerically-fixed cell) is the load-bearing detailed-balance symmetry.
  *
+ * ⛔⛔ SUPERSEDED — BOTH THIS PREDICATE AND THE RATIONALE BELOW ARE WRONG.  Retained UNCHANGED as a
+ * deliberate tier divergence (fixed in Rust, not here; see doc/plans/rust-endgame.md).  Read
+ * `\secref{minimalrealignenvelope}` + `\algoref{pincolumns}` in doc/tex/main.tex, which are canonical.
+ * Two independent errors:
+ *   1. The premise that one pin set can serve BOTH directions is FALSE.  The realign re-samples
+ *      `a_mx`, so H' can carry a match H does not; that column is pinnable in reverse and absent
+ *      forward.  Each direction must compute its own pin set from its own state.  Every sentence
+ *      below about resolving "IDENTICALLY forward and reverse" / "never pinned in only one
+ *      direction" is an instance of that premise.
+ *   2. The relay conjunct takes the NEAR endpoint.  A pin is guaranteed to survive the split only
+ *      if the column is ungapped at the FAR endpoint: match-connectivity then puts the whole path
+ *      (hence BOTH endpoints of the split edge) in the column, and sigma-invariance forces the
+ *      midpoint.  The near endpoint supplies one endpoint and establishes neither property.
+ * ⇒ the correct predicate is `{x, FarEndpoint(x, l, n)}`; `{i,j,k,e,x}` is simultaneously too
+ *   strong (both of i,k) and too weak (near instead of far).  ✔ MEASURED on BB12029: this
+ *   predicate pins 406 of ~500 columns, freezing ~80% of the alignment.
+ *
  * A column qualifies iff it contains, in addition to the implicit `{j, x}` (it is a `j↔x`
  * match):
  *   - the FORWARD carry endpoint `e = nearFarEndpoints(H, x, l, n)[0]` (= relayFwd): x's
@@ -3321,9 +3338,29 @@ export async function reattachMTMProposal(
             + bd.destLiftSum - bd.logProbMidFwd - cand.logQ;
         const wHome = tgtHome + priorOf(base, baseExtra)
             + bd.srcLiftSum - bd.logProbMidRev - cand.logQTilde;
+        /* ⛔⛔ BUG — FIXED IN RUST, NOT HERE (2026-12-13; deliberate tier divergence, the TS is being
+         * retired).  Rust: `reattach_weight` in rust/src/engine/topology/regraft.rs.
+         * Spec: \secref{minimalrealignenvelope}, the MULTIPLE-TRY paragraph; \algoref{prunegraftalign}.
+         *
+         * `wHome` carries the REVERSE density in its DENOMINATOR (`- bd.logProbAlignRev`).  When the
+         * envelope-membership guard fires — i.e. the reverse kernel CANNOT produce this state, so
+         * q(H'->H) = 0 exactly — `logProbAlignRev` is -Infinity and `wHome` is `+Infinity`: an
+         * infinitely favourable home trial, which must make the reference sum infinite and the move
+         * REJECT.  `Number.isFinite(wHome) ? wHome : -Infinity` records the OPPOSITE (weight ZERO);
+         * logSumExp then DROPS the home stratum, the reference sum stays finite, and the move is
+         * ACCEPTED against a reverse probability of zero.  A detailed-balance break, over-accepting.
+         *
+         * ⚠ Reachable only at K>1 (at K=1 the reference set is the home stratum alone, so either
+         * spelling is non-finite and rejects) AND only when an envelope can exclude a path — i.e.
+         * under the minimal realign envelope, or a finite band width.  ✔ MEASURED in Rust on BB12029
+         * under --minimal-realign-envelope at the default --pendant-tries 4: 721/5148 reattachMtm
+         * accepts against 31/5172 with the full envelope (23x), and the chain fell ~160 nats below a
+         * high-posterior start and stayed there.
+         *
+         * THE FIX (Rust): map only NaN away, so +Infinity survives into the reference sum. */
         return {
             logW: Number.isFinite(w) ? w : -Infinity,
-            logWHome: Number.isFinite(wHome) ? wHome : -Infinity,
+            logWHome: Number.isFinite(wHome) ? wHome : -Infinity,   // ⛔ see the BUG note above
             bd,
         };
     };
@@ -3491,6 +3528,10 @@ export async function reattachMTMProposal(
                 if (!tgtByRow.has(idx)) { fwd.push({ logW: -Infinity, logWHome: -Infinity, bd, bi, extra: cand.extra }); continue; }
                 const w = tgtByRow.get(idx)! + bPriorOf(bd!.h_prime, cand.extra) + bd!.destLiftSum - bd!.logProbMidFwd - cand.logQ;
                 const wHome = homeDw + bPriorOf(history, currentExtra) + bd!.srcLiftSum - bd!.logProbMidRev - cand.logQTilde;
+                // ⛔⛔ BUG — FIXED IN RUST, NOT HERE.  SECOND instance of the `logWHome` sign
+                // inversion documented at the `reattachWeight` return above (this is the BMTR
+                // deferred-pendant path).  `+Infinity` (a zero reverse density ⇒ q(H'->H) = 0 ⇒ the
+                // move must reject) is recorded as weight ZERO and dropped from the reference sum.
                 fwd.push({ logW: (Number.isFinite(w) ? w : -Infinity) - gFold, logWHome: Number.isFinite(wHome) ? wHome : -Infinity, bd, bi, extra: cand.extra });
             }
         } else for (const bi of trialIdx) {

@@ -149,6 +149,8 @@
 \newcommand\localalignmentenvelope{{\tt LocalAlignmentEnvelope}}
 \newcommand\minimalrealignenvelope{{\tt MinimalRealignEnvelope}}
 \newcommand\nearendpoint{{\tt NearEndpoint}}
+\newcommand\farendpoint{{\tt FarEndpoint}}
+\newcommand\pincolumns{{\tt PinColumns}}
 \newcommand\gaptraceback{{\tt GapTraceback}}
 \newcommand\aligntraceback{{\tt AlignTraceback}}
 \newcommand\tkfprobabilities{{\tt TKFprobabilities}}
@@ -1528,27 +1530,57 @@ $x$-residue.)  For efficiency a row need not store past one beyond the previous 
 $\xend(j)\le\xreach(j-1)+1$, since further cells are reachable only via the row's own
 staircase.
 
-The pin set $P$ must be a deterministic function of the move's INVARIANT structure: each pin
-is an anchor column matched across the realigned branch (the attaching node's residue matched
-to $x$'s) and present in BOTH $\buildmsa(\history)$ and $\buildmsa(\history')$ --- a column the
-realign neither creates nor destroys.  Such a column is RE-RESOLVED PER FRAME into its
-$(m,x)$ cell via $\alignedpos$ over that frame's MSA: the $x$-coordinate is invariant ($x$ is
-untouched), while the $m$-coordinate is that frame's index of the anchor column and need
-\emph{not} be numerically equal across frames (the $m$-frame is re-sampled by
-$\samplemidpoint$).  A column failing the validity test in either frame is demoted to the
-free band, symmetrically.
+The pin set is a deterministic function of the STATE THE DIRECTION BEING SCORED PROPOSES
+FROM, not of the move's invariant attachment alone.  The forward sampler, proposing from
+$\history$, pins $P(\history)$; the reverse density, which must score the path the kernel
+sited at $\history'$ would have produced, pins $P(\history')$.  Each pin is an anchor column
+matched across the realigned branch (the attaching node's residue matched to $x$'s) in that
+direction's own $\buildmsa$.  The two sets need \emph{not} coincide: the realign re-samples
+$a_{mx}$, so $\history'$ may carry an $(m,x)$ match that $\history$ does not, and such a
+column is pinnable in the reverse direction while being absent --- hence unpinnable --- in
+the forward one.  Each pin is RE-RESOLVED PER FRAME into its $(m,x)$ cell via $\alignedpos$
+over that frame's MSA: the $x$-coordinate is invariant ($x$ is untouched), while the
+$m$-coordinate is that frame's index of the anchor column and need \emph{not} be numerically
+equal across frames (the $m$-frame is re-sampled by $\samplemidpoint$).  A column failing the
+validity test in its own frame is demoted to the free band.
 
-Detailed balance therefore requires PER-FRAME SELF-CONSISTENCY plus the membership guard,
-NOT numeric envelope-cell equality across frames.  The forward realign samples in $h_m$'s
-$m$-frame and the reverse density scores the old path in $\history_0$'s $m$-frame; the
-matched-reverse involution pairs them, and each path is scored against \emph{its own} frame's
-envelope, built --- corners and the inter-pin band alike, the band re-interpolated per frame
---- from the same invariant pin columns.  A reverse path that un-pins a match passes through
-an excluded (unreachable) cell and is scored zero by the envelope-membership guard of
-\algoref{alignnodesprob}, matching the forward sampler, which cannot produce it.  Because each
-frame re-resolves the \emph{same} invariant columns, the construction is direction-invariant
-even though the numeric cells differ --- which is why the local envelope (the two-pin case)
-is detailed-balance-correct with no extra Hastings factor.
+Detailed balance holds under direction-dependent pin sets, and requires neither numeric
+envelope-cell equality across frames nor one shared set.  The matched-reverse involution is
+UNAFFECTED by the envelopes: it is a structural map on auxiliary trajectories (transposition
+and composition of state paths) that consults no envelope, so it remains an involution
+whichever pin sets the two directions use.  The envelopes enter only the densities.
+
+An ASYMMETRIC support is therefore not a defect but the mechanism.  Suppose the forward
+realign creates an $(m,x)$ match that $P(\history')$ pins and the reverse kernel cannot
+un-make.  The old path then passes through a cell excluded by $\history'$'s envelope and is
+scored zero by the envelope-membership guard of \algoref{alignnodesprob}, so
+$q(\history' \to \history)=0$, the Hastings ratio is zero, and the move self-rejects.  The
+flux across that pair is zero in BOTH directions --- $\pi(\history)q(\history \to \history')
+\cdot \min(1,0)$ forward and $\pi(\history')\cdot 0$ reverse --- so balance holds for it.
+Symmetrically, the forward sampler cannot produce a path excluded by $P(\history)$.
+
+What the construction DOES require is that each direction's density be normalised within the
+very envelope its path was scored against: the path probability and the Forward partition
+function must come from one envelope.  Scoring a path under one envelope and dividing by
+another's partition function would break detailed balance even with the guard in place.
+Scoring the reverse density under the FORWARD pin set is incorrect for a separate reason:
+$P(\history)$ is a subset of the existing matches of $a_{jx}(\history)$, which the old path
+satisfies by construction, so the guard can never fire, and a move whose true
+$q(\history' \to \history)$ is zero is accepted against a finite computed density.
+
+In a MULTIPLE-TRY kernel the zero must be carried into the reference sum rather than dropped
+from it.  The home trial's weight has the reverse density in its DENOMINATOR, so
+$q(\history' \to \history)=0$ sends that weight to $+\infty$ and the reference sum with it,
+giving acceptance zero.  Recording the zero as a vanishing weight instead removes the home
+trial from the sum, leaves the sum finite, and lets the move be accepted against a reverse
+probability of zero.  At $K=1$ the two spellings coincide, so a single-try kernel cannot
+exhibit the difference.
+
+Reconstructing $P(\history')$ is nonetheless avoidable in the common case: when the realign
+creates and destroys no pinnable column the two sets coincide, the reverse envelope equals the
+forward's, and it may be reused.  This is an OPTIMISATION and not a correctness requirement,
+and the equality must be CHECKED rather than assumed --- assuming it in general is exactly the
+error this section previously made.
 
 \subsection{Pair HMM alignment algorithms}
 
@@ -2828,15 +2860,47 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \end{itemize}
 
 \begin{algorithm}
-\caption{$\makepairguide(l,m,n,x,\history,\guidemsa,\tree_0,\envcoords)$}
+\caption{$\pincolumns(\history,x,p,q)$}
+\alglabel{pincolumns}
+\index{\pincolumns}
+\algrequire{A history; the pendant node $x$; the two endpoints $p,q$ of the edge about to be split}
+\algensure{The ordered list of anchor columns pinned by the minimal realign envelope (\secref{minimalrealignenvelope}), or the empty list}
+\begin{algorithmic}[1]
+\State $g \gets \farendpoint(\tree, x, p, q)$
+  \Comment{the endpoint of $(p,q)$ \emph{not} reachable from $x$ without crossing $(p,q)$}
+\State $\msa \gets \buildmsa(\history)$
+\State $C \gets$ the columns of $\msa$ that are ungapped at BOTH $x$ and $g$, in $\msa$ order
+\State (optionally) release from $C$ any column lying within $N$ columns of one not in $C$
+  \Comment{flank erosion: a discriminating-pin refinement, $N=0$ to disable}
+\State sort $C$ ascending by $x$'s position
+\\
+\Return $C$
+\end{algorithmic}
+\end{algorithm}
+
+The predicate is the \emph{far} endpoint, and that is what makes a pinned column
+cross-topology-persistent rather than merely a plausible anchor.  Two properties combine.
+First, an MSA column is a match-connected set, so if $x$ and $g$ both lie in it then so does
+every node on the tree path $x \to g$ --- in particular the attaching node, and the near
+endpoint of $(p,q)$.  The column is therefore ungapped at BOTH endpoints of the edge being
+split.  Second, $\samplemidpoint$ is $\sigmainvariance$-preserving, so a $(p,q)$ match
+necessarily factors through a residue of the fresh midpoint.  Hence every column $\pincolumns$
+returns is GUARANTEED to survive the split and to contain the midpoint, in the direction it was
+computed for.  Requiring the \emph{near} endpoint instead would supply only one endpoint of
+$(p,q)$ and establish neither property; requiring additionally the endpoints of the \emph{other}
+edge is the (strictly smaller) invariant set of \secref{minimalrealignenvelope}, needed only if
+one declines to recompute the reverse pin set.
+
+\begin{algorithm}
+\caption{$\makepairguide(l,m,n,x,\history,\guidemsa,\tree_0,\envcoords,P)$}
 \alglabel{makepairguide}
 \index{Local envelope coordinates ($\envcoords$)}
-\algrequire{A tree $\tree=(\nodeset,\ldots)$ to be attached by node $m \in \nodeset$ to $x \notin \nodeset$, and a guide MSA that is stale with respect to $m$ (but not w.r.t. $l,n \in \nodeset$ or $x$); the pre-split tree $\tree_0$ in which $(l,n)$ is an edge and $x$ is present (used to pick the relay endpoint on $x$'s side --- $\nearendpoint(\tree_0,x,l,n)$, the endpoint of $(l,n)$ reached first walking from $x$ without crossing $(l,n)$; a topology property, identical in the forward and matched-reverse directions); also, optionally, local envelope start and end coordinates (node-to-position mappings) $\envcoords=[a_1,a_2]$ where each $a:\nodeset \to \naturals$ is a node-to-coordinate map for an alignment column from $\guidemsa$ that must include coordinates for nodes $l$, $n$, and $x$}
-\algensure{A pairwise alignment $\alpha^{(mx)}$ that can be used for the $m$-to-$x$ envelope, along with (if $\envcoords$ was supplied) a list $\envcoords^{(mx)}$ containing two ($m$-position,$x$-position) coordinate-pairs for the start and end positions of the local envelope}
+\algrequire{A tree $\tree=(\nodeset,\ldots)$ to be attached by node $m \in \nodeset$ to $x \notin \nodeset$, and a guide MSA that is stale with respect to $m$ (but not w.r.t. $l,n \in \nodeset$ or $x$); the pre-split tree $\tree_0$ in which $(l,n)$ is an edge and $x$ is present (used to pick the relay endpoint on $x$'s side --- $\nearendpoint(\tree_0,x,l,n)$, the endpoint of $(l,n)$ reached first walking from $x$ without crossing $(l,n)$; a topology property of the edge being split, hence the same in the forward sampler and in the matched-reverse density OF THAT SAME SPLIT, both of which take $\tree_0$ and $(l,n)$.  \ensuremath{\blacksquare} It is NOT shared between the two directions of a regraft move: the reverse there splits $(i,k)$ instead and has its own relay, as it has its own pin set); also, optionally, local envelope start and end coordinates (node-to-position mappings) $\envcoords=[a_1,a_2]$ where each $a:\nodeset \to \naturals$ is a node-to-coordinate map for an alignment column from $\guidemsa$ that must include coordinates for nodes $l$, $n$, and $x$}
+\algensure{A pairwise alignment $\alpha^{(mx)}$ that can be used for the $m$-to-$x$ envelope, along with (if $\envcoords$ was supplied) a list $\envcoords^{(mx)}$ containing two ($m$-position,$x$-position) coordinate-pairs for the start and end positions of the local envelope, and (if $P$ was supplied) the pin list $P^{(mx)}$ resolved into ($m$-position,$x$-position) match cells}
 \begin{algorithmic}[1]
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\msa \gets \buildmsa(\history)$
-\State $k \gets \nearendpoint(\tree_0, x, l, n)$ \Comment{the endpoint of $(l,n)$ on $x$'s side (NOT the branch-length-closer one): by the connected-present-set property of homology columns, $k$ lies in every column linking $x$ to the $(l,n)$ region, so the relay $\getpair_{mk}\compose\getpair_{kx}$ recovers exactly the invariant $m$-to-$x$ homology set, direction-invariantly}
+\State $k \gets \nearendpoint(\tree_0, x, l, n)$ \Comment{the endpoint of $(l,n)$ on $x$'s side (NOT the branch-length-closer one): by the connected-present-set property of homology columns, $k$ lies in every column linking $x$ to the $(l,n)$ region, so the relay $\getpair_{mk}\compose\getpair_{kx}$ recovers exactly the $m$-to-$x$ homology set implied by the guide, identically in the forward sampler and the matched-reverse density of this split --- but see the precondition: that is invariance WITHIN one split, not across a regraft's two directions}
 \State $\alpha^{(mx)} \gets \getpair_{mk}(\msa) \compose \getpair_{kx}(\guidemsa)$
 \State \If{$\envcoords$ is nonempty}
   \State $a_1, a_2 \gets \envcoords$
@@ -2846,8 +2910,10 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \Else
   \State $\envcoords^{(mx)} \gets []$
 \EndIf
+\State $P^{(mx)} \gets [\ (\alignedpos_{km}(c(k),\msa),\ c(x))\ :\ c \in P,\ \alignedpos_{km}(c(k),\msa) \mbox{ is defined}\ ]$
+  \Comment{resolved PER FRAME through the same relay $k$ as $\envcoords$; a column whose relay fails to resolve in THIS frame is dropped, which is the demotion of \secref{minimalrealignenvelope}}
 \\
-\Return $\alpha^{(mx)}, \envcoords^{(mx)}$
+\Return $\alpha^{(mx)}, \envcoords^{(mx)}, P^{(mx)}$
 \end{algorithmic}
 \end{algorithm}
 
@@ -3051,7 +3117,7 @@ The pseudocode is shown in \algoref{alignnodes}.
 A separate subroutine for calculating the proposal likelihood is given in \algoref{alignnodesprob}.
 
 \begin{algorithm}
-\caption{$\alignnodes(m,x,\history^{(m)},\history^{(x)},\ell,\guidepair,K,\envcoords,\params)$}
+\caption{$\alignnodes(m,x,\history^{(m)},\history^{(x)},\ell,\guidepair,K,\envcoords,P,\params)$}
 \index{\alignnodes}
 \alglabel{alignnodes}
 \algrequire{Two history subtrees to be aligned, plus a pairwise guide alignment and related parameters}
@@ -3059,10 +3125,11 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \begin{algorithmic}[1]
 \State $\seqm \gets \rootprofile(\history^{(m)},m,\submat)$
 \State $\seqx \gets \rootprofile(\history^{(x)},x,\submat)$
-\State $V \gets \makeenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K,\envcoords)$
+\State $V \gets \makeenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K,\envcoords,P)$
 \State $M \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
 \State $F \gets \forwardmatrix(\seqm,\seqx,V,M)$
 \State $\statepath, h \gets \forwardtraceback(M,F)$
+  \Comment{the traceback admits only cells with nonzero $F$, so the sampler's support is exactly $V$}
   \Comment{$h = \prob{\statepath|\ancseq_m,\ancseq_x}$}
 \State $a \gets \statepathtopairalign(\statepath)$
 \State $\history^{(mx)} \gets \addbranch(m, x, \history^{(m)}, \history^{(x)}, \ell, a)$
@@ -3073,7 +3140,7 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 
 
 \begin{algorithm}
-\caption{$\alignnodesprob(m,x,\history,\statepath^{(mx)},\guidepair,K,\envcoords,\params)$}
+\caption{$\alignnodesprob(m,x,\history,\statepath^{(mx)},\guidepair,K,\envcoords,P,\params)$}
 \alglabel{alignnodesprob}
 \index{\alignnodesprob}
 \algrequire{A history, a designated branch, a state path, a pairwise guide alignment and related parameters}
@@ -3084,7 +3151,11 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \State $\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)} \gets \history^{(x)}$
 \State $\seqm \gets \rootprofile(\history^{(m)},m,\submat)$
 \State $\seqx \gets \rootprofile(\history^{(x)},x,\submat)$
-\State $V \gets \makeenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K,\envcoords)$
+\State $V \gets \makeenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K,\envcoords,P)$
+\State \If{$\statepath^{(mx)}$ visits any cell excluded by $V$}
+  \State \Return $0$
+  \Comment{\bf the envelope-membership guard.  The sampler cannot produce this path, so its reverse probability is exactly zero; returning a nonzero $h_1/h_2$ here is what breaks detailed balance (\secref{minimalrealignenvelope})}
+\EndIf
 \State $M \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
 \State $F \gets \forwardmatrix(\seqm,\seqx,V,M)$
 \State $h_1 \gets \pathprob(\statepath^{(mx)},\seqm,\seqx,M)$
@@ -3138,15 +3209,15 @@ The pseudocode is shown in \algoref{splitalign}.
 A separate subroutine for calculating the proposal likelihood is given in \algoref{splitalignprob}.
 
 \begin{algorithm}
-\caption{$\splitandalign(l,m,n,x,\history^{(ln)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$}
+\caption{$\splitandalign(l,m,n,x,\history^{(ln)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,P,\params)$}
 \alglabel{splitalign}
 \index{\splitandalign}
 \algrequire{Two histories to be attached, plus a guide MSA and related parameters}
 \algensure{Joined history, state paths, and Hastings ratio-like term}
 \begin{algorithmic}[1]
 \State $\statepath^{(lm)}, \statepath^{(mn)}, \history^{(m)}, h_1 \gets \samplemidpoint(l,m,n,\history^{(ln)},\statepath^{(ln)},\ell_{lm},\params)$
-\State $\guidepair, \envcoords^{(mx)} \gets \makepairguide(l,m,n,x,\history^{(m)},\guidemsa,\envcoords)$
-\State $\statepath^{(mx)}, \history^{(mx)}, h_2 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)},\ell_{mx},\guidepair,K,\envcoords^{(mx)},\params)$
+\State $\guidepair, \envcoords^{(mx)}, P^{(mx)} \gets \makepairguide(l,m,n,x,\history^{(m)},\guidemsa,\envcoords,P)$
+\State $\statepath^{(mx)}, \history^{(mx)}, h_2 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)},\ell_{mx},\guidepair,K,\envcoords^{(mx)},P^{(mx)},\params)$
 \State $h \gets h_1 h_2$ \Comment{$\prob{\statepath^{(lm)},\statepath^{(mn)},\statepath^{(mx)}|\ancseq_l,\ancseq_n,\ancseq_x,\statepath^{(ln)}}$}
 \\
 \Return $\statepath^{(lm)}$, $\statepath^{(mn)}$, $\statepath^{(mx)}$, $\history^{(mx)}$, $h$
@@ -3155,16 +3226,16 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 
 
 \begin{algorithm}
-\caption{$\splitandalignprob(l,m,n,x,\history,\pathset,\guidemsa,K,\envcoords,\params)$}
+\caption{$\splitandalignprob(l,m,n,x,\history,\pathset,\guidemsa,K,\envcoords,P,\params)$}
 \alglabel{splitalignprob}
 \index{\splitandalignprob}
 \algrequire{A history; the specification of a split-and-align move; a path set $\pathset$ containing the move's $(l,m), (m,n), (m,x)$ entries plus the composed $(l,n)$ entry}
 \algensure{The probability of the split-and-align move}
 \begin{algorithmic}[1]
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\guidepair, \envcoords^{(mx)} \gets \makepairguide(l,m,n,x,\history,\guidemsa,\envcoords)$
+\State $\guidepair, \envcoords^{(mx)}, P^{(mx)} \gets \makepairguide(l,m,n,x,\history,\guidemsa,\envcoords,P)$
 \State $h_1 \gets \samplemidpointpathprob(l,m,n,\history,\pathset,\params)$
-\State $h_2 \gets \alignnodesprob(m,x,\history,\pathset_{mx},\guidepair,K,\envcoords^{(mx)},\params)$
+\State $h_2 \gets \alignnodesprob(m,x,\history,\pathset_{mx},\guidepair,K,\envcoords^{(mx)},P^{(mx)},\params)$
 \State $h \gets h_1 h_2$ \Comment{$\prob{\pathset_{lm},\pathset_{mn},\pathset_{mx}|\ancseq_l,\ancseq_n,\ancseq_x,\pathset_{ln}}$}
 \\
 \Return $h$
@@ -3527,9 +3598,11 @@ each with its forward and reverse-home proposal densities); flag \texttt{realign
   \State $(\ell_{lm}^k,\ell_{mx}^k,\ell_{mn}^k,\ell_{ik}^k),q_k,\widetilde q\sim\proposal_{\rm att}$ \Comment{\undated: offset $u^k$, $q$; \dated: node age $+$ clock rates}
   \State $W_k,\history'_k,\widetilde W^{(\rm home)}_k\gets\reattachweight(j,x,l,n,\history,(\ell_{lm}^k,\ell_{mx}^k,\ell_{mn}^k,\ell_{ik}^k),q_k,\widetilde q,\params;\mathtt{realign})$
 \EndFor
+  \Comment{within \reattachweight: the forward realign uses $P_{\rm fwd}=\pincolumns(\history,x,l,n)$, and the reverse density that supplies $\widetilde W^{(\rm home)}_k$ uses $P_{\rm rev}=\pincolumns(\history'_k,x,i,k)$ --- each direction's OWN pin set, re-derived from its own state (\secref{minimalrealignenvelope})}
 \State select $k^\star$ with probability $W_{k^\star}/\sum_k W_k$
 \State reference set at $\history'_{k^\star}$: the home stratum $\widetilde W^{(\rm home)}_{k^\star}$ (present $\history$, its own $u_r,\ell_{jx}$), plus $K-1$ fresh reverse trials (\reattachweight\ from $\history'_{k^\star}$, grafting $x$ on $\canonical{ik}$)
 \State accept with $A=\min\bigl(1,\ \sum_k W_k\,/\,\sum_k\widetilde W_k\bigr)\cdot\proposal_{\rm att}(\text{rev})/\proposal_{\rm att}(\text{fwd})$; on acceptance instantiate $a_{mx}$ at $k^\star$ (realign) or as carried (non-realign)
+  \Comment{if $\alignnodesprob$'s membership guard fires, $\widetilde W^{(\rm home)}_{k^\star}=\infty$ and $\sum_k\widetilde W_k=\infty$, so $A=0$.  ⛔ The zero MUST enter the reference sum as an infinite weight; recording it as a vanishing one drops the home stratum, leaves $\sum_k\widetilde W_k$ finite, and accepts against a reverse probability of zero.  At $K=1$ the two spellings coincide}
 \\
 \Return $\history'_{k^\star}$ (accept) or $\history$ (reject)
 \end{algorithmic}

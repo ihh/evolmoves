@@ -2362,6 +2362,157 @@ mod flux_balance_tests {
         assert_flux_balanced("pruneGraftAlign", &keys(c), 30, 2, 16, 0.5);
     }
 
+    /// Distinct ALIGNMENT halves of the lumped `topology_key :: alignment_key` trace.
+    ///
+    /// ⛔ The vacuity floor the envelope cells need and `min_pairs` CANNOT supply: `min_pairs` counts
+    /// transitions between lumped states and is blind to WHICH half of the key moved, so a chain whose
+    /// TOPOLOGY churns while the realign never changes a column satisfies the flux bound while
+    /// exercising nothing the envelope governs.
+    fn distinct_alignment_keys(keys: &[String]) -> usize {
+        keys.iter()
+            .map(|k| k.split("::").nth(1).unwrap_or(""))
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    }
+
+    /// ⛔ **THE ALL-COLUMN-PROFILES FIXTURE: one column per CONNECTED node subset.**
+    ///
+    /// A pin is a column ungapped at BOTH `x` and the target edge's FAR endpoint `g`
+    /// (`\algoref{pincolumns}`).  A fixture can therefore exercise the minimal envelope only if its
+    /// columns realise profiles of all four kinds w.r.t. `(x present?, g present?)` — otherwise the
+    /// predicate is all-or-nothing and the cell is vacuous whichever way it falls.  ✔ Both earlier
+    /// attempts failed exactly here: `data()` (dense, 4 taxa) and `data_adjacent_insdel()` (a 3-leaf
+    /// star) have columns that span essentially the whole tree, so EVERY column is pinned and the
+    /// realign is frozen — correctly, since nothing in them is disturbed.
+    ///
+    /// The only constraint on a column's node set is CONNECTEDNESS (a column is a match-connected
+    /// component, so if two nodes are in it every node on the path between them is).  So emitting one
+    /// column per connected subset realises every attainable profile, and for ANY attachment the move
+    /// picks there are columns holding both `x` and `g`, either alone, and neither.  No search, no
+    /// measurement: the property is true by construction.
+    ///
+    /// Tree `((A,B)P,(C,D)Q,E)R` — 5 leaves and a TRIFURCATING root, so the topology movers have
+    /// somewhere to go (the degree-2-root structural zero this module has hit twice).
+    fn data_all_column_profiles() -> HistoryData {
+        // Newick TOKEN-STREAM ids: A=0 B=1 P=2 C=3 D=4 Q=5 E=6 R=7.
+        let edges: Vec<[u32; 2]> = vec![[0, 2], [1, 2], [2, 7], [3, 5], [4, 5], [5, 7], [6, 7]];
+        let n_nodes = 8usize;
+        let connected = |mask: u32| -> bool {
+            let first = (0..n_nodes).find(|&v| mask >> v & 1 == 1);
+            let Some(first) = first else { return false };
+            let (mut seen, mut stack) = (1u32 << first, vec![first]);
+            while let Some(v) = stack.pop() {
+                for e in &edges {
+                    let (e0, e1) = (e[0] as usize, e[1] as usize);
+                    let w = if e0 == v { e1 } else if e1 == v { e0 } else { continue };
+                    if mask >> w & 1 == 1 && seen >> w & 1 == 0 { seen |= 1 << w; stack.push(w); }
+                }
+            }
+            seen == mask
+        };
+        // One column per connected subset, ascending by mask ⇒ deterministic column order.
+        let cols: Vec<u32> = (1..(1u32 << n_nodes)).filter(|&m| connected(m)).collect();
+        let mut next = vec![0usize; n_nodes];
+        let mut pos: Vec<Vec<Option<usize>>> = vec![Vec::new(); n_nodes];
+        for &m in &cols {
+            for v in 0..n_nodes {
+                if m >> v & 1 == 1 { pos[v].push(Some(next[v])); next[v] += 1; } else { pos[v].push(None); }
+            }
+        }
+        let seq_len: Vec<(u32, usize)> = (0..n_nodes).map(|v| (v as u32, next[v])).collect();
+        // Leaf residues: deterministic, and VARIED across leaves so the column likelihoods differ.
+        let seqs: Vec<(u32, Vec<u32>)> = [0usize, 1, 3, 4, 6].iter().map(|&v| {
+            (v as u32, (0..next[v]).map(|i| ((i * 3 + v * 2 + i / 5) % 4) as u32).collect())
+        }).collect();
+        let pairwise: Vec<PairwiseData> = edges.iter().map(|e| {
+            let (lo, hi) = (e[0].min(e[1]), e[0].max(e[1]));
+            let pairs: Vec<[usize; 2]> = (0..cols.len())
+                .filter_map(|c| match (pos[lo as usize][c], pos[hi as usize][c]) {
+                    (Some(a), Some(b)) => Some([a, b]),
+                    _ => None,
+                }).collect();
+            PairwiseData { lo, hi, pairs }
+        }).collect();
+        let branch_length = edges.iter().enumerate()
+            .map(|(i, e)| (e[0], e[1], 0.25 + 0.05 * i as f64)).collect::<Vec<(u32, u32, f64)>>();
+        HistoryData { edges, branch_length, seq_len, seqs, pairwise }
+    }
+
+    /// ⛔⛔ **THE F2.10 MINIMAL-REALIGN-ENVELOPE DB GATE — the Rust side had NONE.**
+    ///
+    /// The only flux gate for this path was the TypeScript `_stat_db_minimal_envelope`, and ✔ MEASURED
+    /// its fixture is fully matched and UNGAPPED ⇒ **0 of 738** moves on it create a pendant match, so it
+    /// is blind to the reverse-pin class BY CONSTRUCTION.
+    ///
+    /// ⚠ **The fixture is the ADJACENT-INS/DEL one, not the flux fixture, and that is load-bearing.**
+    /// The pin predicate selects columns carrying the `(j,x)` match; on a DENSE alignment that is nearly
+    /// every column.  ✔ MEASURED on BB12029 under the old five-way predicate it pinned **406 of ~500**
+    /// columns and a cell on `data()` went VACUOUS at 5 distinct alignment states.  At λ=0.25 / μ=0.30 /
+    /// r=0.5 with divergent length-5 sequences the alignments carry real gaps, so the pin set stays
+    /// sparse and the envelope engages without freezing.
+    ///
+    /// ⚠ **`realign_only_when_necessary` is forced FALSE in BOTH arms.** At its default (`true`) the
+    /// Part-1 downgrade converts an attempt whose pendant homology is fully persistent into the
+    /// NON-realigning SPR, so the envelope never engages and the cell measures `pruneGraft` instead.
+    ///
+    /// ⛔ **TWO floors, because each catches a different way of being green and worthless:** the arms'
+    /// traces must DIFFER (else the flag is inert and this is the control run twice), and the minimal
+    /// arm must reach ≥8 distinct alignment states (else the pins froze the realign).
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_minimal_realign_envelope_is_detailed_balanced() {
+        let mk = |minenv: bool| {
+            let mut c = base(20_261_216, 240_000);
+            c.w_prune_graft_align = 1.0;
+            c.realign_only_when_necessary = false;
+            c.minimal_realign_envelope = minenv;
+            keys_for(&data_all_column_profiles(), c)
+        };
+        let (k_full, k_min) = (mk(false), mk(true));
+        assert_ne!(k_full, k_min, "ENVELOPE INERT: --minimal-realign-envelope changed no trajectory, so \
+             this cell is the full-envelope control run twice and asserts nothing about the envelope");
+        let da = distinct_alignment_keys(&k_min);
+        println!(
+            "pruneGraftAlign engagement: {} of {} recorded states differ full-vs-minimal; \
+             distinct alignment states full {} / minimal {}",
+            k_full.iter().zip(&k_min).filter(|(a, b)| a != b).count(),
+            k_full.len(), distinct_alignment_keys(&k_full), da,
+        );
+        assert!(da >= 8, "VACUOUS: only {da} distinct alignment states under the minimal envelope — the \
+             pins froze the realign, so the flux bound below would be measuring a frozen alignment");
+        assert_flux_balanced("pruneGraftAlign (FULL envelope, control)", &k_full, 30, 2, 16, 0.5);
+        assert_flux_balanced("pruneGraftAlign (MINIMAL envelope)", &k_min, 30, 2, 16, 0.5);
+    }
+
+    /// The same matched pair on **`reattachMtm`** — the PRODUCTION default topology mover, and a K=4
+    /// multiple-try kernel, so it additionally exercises the reverse-trial path that the single-try
+    /// `pruneGraftAlign` cell above does not.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_minimal_realign_envelope_is_detailed_balanced_under_reattach_mtm() {
+        let mk = |minenv: bool| {
+            let mut c = base(20_261_217, 240_000);
+            c.w_reattach_mtm = 1.0;
+            c.pendant_tries = 4;
+            c.pendant_sigma = 1.0;
+            c.realign_only_when_necessary = false;
+            c.minimal_realign_envelope = minenv;
+            keys_for(&data_all_column_profiles(), c)
+        };
+        let (k_full, k_min) = (mk(false), mk(true));
+        assert_ne!(k_full, k_min, "ENVELOPE INERT under reattachMtm");
+        let da = distinct_alignment_keys(&k_min);
+        println!(
+            "reattachMtm K=4 engagement: {} of {} recorded states differ full-vs-minimal; \
+             distinct alignment states full {} / minimal {}",
+            k_full.iter().zip(&k_min).filter(|(a, b)| a != b).count(),
+            k_full.len(), distinct_alignment_keys(&k_full), da,
+        );
+        assert!(da >= 8, "VACUOUS: only {da} distinct alignment states under the minimal envelope");
+        assert_flux_balanced("reattachMtm K=4 (FULL envelope, control)", &k_full, 30, 2, 16, 0.5);
+        assert_flux_balanced("reattachMtm K=4 (MINIMAL envelope)", &k_min, 30, 2, 16, 0.5);
+    }
+
     /// `_stat_db_prunegraftalign`'s ADJACENT-INS/DEL describe — SPR with realignment on the fixture
     /// the reference built so that the restored path-lift terms are `< 1` most of the time.
     ///
@@ -2404,7 +2555,7 @@ mod flux_balance_tests {
         c.w_prune_graft_align = 1.0;
         assert_flux_balanced(
             "pruneGraftAlign adjacent-ins/del",
-            &keys_for(&data_adjacent_insdel(), c),
+            &keys_for(&data_all_column_profiles(), c),
             30, 2, 16, 0.5,
         );
     }
