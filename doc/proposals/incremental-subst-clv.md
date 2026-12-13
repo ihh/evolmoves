@@ -215,6 +215,32 @@ through a currently-pure function) and should follow Phases 0–2, which already
 the up-down decomposition (a stateless-friendly form that fits our pure-History architecture better than a
 dirty-bit store).
 
+## 4.5 ★ SCOPE CONSTRAINT for Phase 3 (measured 2026-12-12)
+
+⛔ **The MSA root and the PEEL root must be DECOUPLED — do not move both.**
+
+`log_sub_history` (`rust/src/engine/likelihood.rs:883`) picks ONE `canonical_root` and uses it for
+FIVE things: `directed_topology`, `postorder_from_dir`, `build_msa`, `build_felsenstein_params_*`
+and `peel_columns_sum`.  The naive Phase-3 edit — "root near the attachment" — moves all five.
+
+✔ That would be WRONG.  `build_msa`'s column order is CANONICAL by construction
+(`history.rs:313`: *"in canonical (`canonical_root` = max node id → `directed_topology` →
+`postorder`) column order"*), and canonical enumeration is a LEDGER-REPRODUCIBILITY requirement,
+not a stylistic one ([[canonical-enumeration-ledger-reproducibility]]).  Re-rooting `build_msa`
+re-orders columns, which moves every downstream float AND breaks the content-addressed ledger.
+
+⇒ **Phase 3 keeps `build_msa` at `canonical_root` and gives the PEEL its own root.**  The peel is
+root-INDEPENDENT in value (`\columnprob` holds "for any root in r"), so this is a float-association
+change on the peel only, confined behind the optional cache argument: absent ⇒ `canonical_root` ⇒
+BIT-IDENTICAL.
+
+⚠ **AND: local rooting ALONE buys ZERO performance.**  `prune_column_probspace_into` zeroes the whole
+CLV array and walks the FULL postorder on every call, so the peel's cost does not depend on its root.
+Re-rooting without the cache is a re-baseline of the goldens and every parity gate in exchange for
+nothing.  The two MUST land together: the cache supplies the saving, the local root is what makes its
+dirty set O(1) instead of O(depth).  Sequencing them apart is the one way to pay the whole cost and
+collect none of the benefit.
+
 ## 5. Rooting decision, restated
 
 - Pendant `X`: root at `x` (compute `x`'s CLV once). Already done; keep.
