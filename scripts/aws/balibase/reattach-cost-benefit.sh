@@ -7,6 +7,16 @@
 #   The split: ~178 ms for the 3 extra pendant tries (each a full realign), ~101 ms for the
 #   all-candidate attach scan.
 #
+# ⛔⛔ THE METRIC IS RF AT A MATCHED *TIME* SEPARATION, NEVER LAG-1 (Ian, 2026-12-11:
+#   "obviously you need a lag if the acceptance rate is ~1%").  ✔ MEASURED why: at the DEFAULT
+#   K=4+likelihood the topology acceptance is ~1 %, so CONSECUTIVE post-burn-in samples are IDENTICAL and
+#   lag-1 RF reads exactly 0.000 — the first version of this script reported RF/sec = 0.0000 for that arm
+#   and would have reported it for any arm that mixes slowly, i.e. precisely the arms under test.
+#   ⇒ read RF at a lag whose WALL-CLOCK separation is matched across arms (the arms differ in moves/sec,
+#   so a matched SAMPLE lag would compare different time spans), and in the PRE-SATURATION regime:
+#   ✔ measured, RF saturates by ~30 s on this fixture (K4_uni max 1.087 at lag 75 = 29.9 s; K1_uni max
+#   0.736 at lag 221 = 29.9 s), so report the curve at several T and refuse to quote a saturated point.
+#
 # ⛔⛔ THAT IS NOT BY ITSELF AN ARGUMENT TO LOWER K.  The expensive configuration presumably
 #   buys mixing per attempt; the question is whether it buys MORE than 9.4x, because that is
 #   what it costs.  Answering it with moves/sec would repeat the exact error the
@@ -36,7 +46,7 @@ fi
 mkdir -p "$OUT"
 # The bench move mix, with reattachMtm's two cost knobs varied.
 BASE="--weight-align 2 --weight-branch 3 --weight-node 1 --weight-spra 1 --weight-nnia 1 --weight-nni 0 --weight-spra-pendant-mtm 3 --weight-slide-node-align 3 --slide-reach 3 --weight-scale 1 --weight-slide 2 --weight-slice-branch 2"
-printf "%-26s %9s %9s %9s %11s %10s\n" config iters reattach accepted lag1RF RF/sec
+printf "%-20s %7s %8s %7s  %8s %8s %8s %8s\n" config iters reattach acc "RF/s@5s" "@10s" "@20s" "@30s"
 for cfg in "K4_lik:--pendant-tries 4 --reattach-attach likelihood" \
            "K1_lik:--pendant-tries 1 --reattach-attach likelihood" \
            "K4_uni:--pendant-tries 4 --reattach-attach uniform" \
@@ -53,11 +63,23 @@ for cfg in "K4_lik:--pendant-tries 4 --reattach-attach likelihood" \
   start=$(awk -v n="$n" 'BEGIN{printf "%d", n*0.5+1}')
   tail -n +"$start" "$OUT/$name.trees" > "$OUT/$name.post"
   k=$(grep -c . "$OUT/$name.post")
-  lag1=$("$BP_BIN/trees-distances" autocorrelation --metric topology "$OUT/$name.post" 2>/dev/null | awk '$1==1{print $2; exit}')
+  # Post-burn-in samples span HALF the wall clock, so seconds-per-sample = (WALL/2)/k.  For each target
+  # separation T, the sample lag is L = round(T / spp); RF/sec = RF(L) / T.  ⚠ A point whose RF is within
+  # 10 % of the arm's MAXIMUM is SATURATED and is printed with a `*` — do not quote it as a rate.
+  "$BP_BIN/trees-distances" autocorrelation --metric topology "$OUT/$name.post" > "$OUT/$name.ac" 2>/dev/null
   read -r it rt ra < <(awk -F'\t' 'NR>1{if($1=="iterations")i=$3; if($1=="reattachMtm"){t=$3;a=$2}} END{print i, t, a}' "$OUT/$name.tsv")
-  awk -v n="$name" -v i="$it" -v t="$rt" -v a="$ra" -v l="$lag1" -v k="$k" -v w="$WALL" \
-    'BEGIN{printf "%-26s %9d %9d %9d %11s %10.4f\n", n, i, t, a, (l==""?"-":l), (l==""?0:l*(k-1)/w)}'
+  awk -v n="$name" -v i="$it" -v t="$rt" -v a="$ra" -v k="$k" -v w="$WALL" -v acf="$OUT/$name.ac" '
+    BEGIN{
+      spp=(w/2)/k; mx=0
+      while((getline line < acf)>0){ split(line,f," "); rf[f[1]+0]=f[2]+0; if(f[2]+0>mx)mx=f[2]+0 }
+      printf "%-20s %7d %8d %7d  ", n, i, t, a
+      split("5 10 20 30", TS, " ")
+      for(q=1;q<=4;q++){ T=TS[q]+0; L=int(T/spp+0.5); if(L<1)L=1
+        v=(L in rf)?rf[L]:0
+        printf "%8.4f%s", (T>0? v/T : 0), (mx>0 && v>0.9*mx ? "*" : " ") }
+      printf "   (spp %.3fs, maxRF %.3f)\n", spp, mx
+    }'
 done
 echo
-echo "⇒ Compare the RF/sec column, NOT iters.  If K4_lik's RF/sec is not ~9.4x K1_uni's,"
-echo "  the default is paying 9.4x the wall clock for less than 9.4x the mixing."
+echo "⇒ Compare RF/sec at a MATCHED, UNSATURATED separation (a trailing * = saturated, not a rate)."
+echo "  If K4_lik's RF/sec is not ~9.4x K1_uni's, the default pays 9.4x the cycles for less mixing."
