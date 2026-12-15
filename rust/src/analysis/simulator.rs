@@ -651,4 +651,195 @@ mod simulator_tests {
         // ⛔ NON-VACUITY: the draw must VARY, or a constant equal to the mean would pass.
         assert!(distinct.len() > 5, "only {} distinct root lengths over {N} draws", distinct.len());
     }
+
+    // ========================================================================
+    // ★★ W5 port of `ts/__tests__/_stat_simulator.test.ts` (2026-12-15).
+    //
+    // ⛔ The register listed this row as blocked on "a Rust `is_valid_history`, which does NOT
+    // exist (`grep -rn "fn is_valid_history" rust/src` is EMPTY)".  ✔ Re-measured: it is at
+    // `engine/history.rs:456`.  The claim was stale; the row is ported here.
+    //
+    // ✔ The TypeScript original was RUN FIRST and is GREEN (15/15, ~125 s), so these are
+    // transcriptions of a passing reference, not re-derivations.  Fixtures, seeds, draw counts
+    // and thresholds are the reference's.
+    //
+    // ★ The load-bearing cell is the UNARY-ALPHABET EXACTNESS block: the simulator's empirical
+    // P(|Y| | |X|=Lx) against the joint-pair-HMM Forward marginal.  That reference shares no
+    // code with `forward_sample_branch` — it is the Forward DP over the same transition matrix —
+    // so it can see a sampler that draws from the wrong law while reporting the right density.
+    // ========================================================================
+
+    /// `dnaParams` of the reference: JC69 over 4 states with the given indel triple.
+    fn dna_exp(bl: f64) -> (DMatrix<f64>, Vec<f64>) {
+        let (q, pi) = jc();
+        let qm = DMatrix::from_row_slice(4, 4, &q);
+        (crate::numerics::matexp::ReversibleExp::new(&qm, &pi).exp_at(bl), pi)
+    }
+
+    #[test]
+    fn sample_root_length_respects_the_kappa_cutoff() {
+        // P(L=0) = 1 - lambda/mu.  Reference: lambda .05 / mu .10 / r .5, N=20000, bound 0.014
+        // (a binomial standard error of ~0.0035, i.e. 4 sigma).
+        let (lambda, mu, r) = (0.05, 0.10, 0.5);
+        let mut rng = MersenneTwister::new(42);
+        const N: usize = 20_000;
+        let zero = (0..N).filter(|_| sample_root_length(&mut rng, lambda, mu, r) == 0).count();
+        let emp = zero as f64 / N as f64;
+        let want = 1.0 - lambda / mu;
+        assert!((emp - want).abs() < 0.014, "P(L=0) empirical {emp} vs analytic {want}");
+    }
+
+    #[test]
+    fn sample_root_length_matches_the_geometric_tail_mean() {
+        // P(L=k | L>0) = nu^{k-1}(1-nu)  =>  E[L | L>0] = 1/(1-nu).
+        let (lambda, mu, r) = (0.05, 0.06, 0.5);
+        let mut rng = MersenneTwister::new(123);
+        const N: usize = 20_000;
+        let (mut sum, mut count) = (0usize, 0usize);
+        for _ in 0..N {
+            let l = sample_root_length(&mut rng, lambda, mu, r);
+            if l > 0 { sum += l; count += 1; }
+        }
+        let nu = r + (1.0 - r) * (lambda / mu);
+        let want = 1.0 / (1.0 - nu);
+        let emp = sum as f64 / count as f64;
+        assert!(count > 0, "every draw was zero-length; the tail was never exercised");
+        assert!((emp - want).abs() < 1.0, "E[L|L>0] empirical {emp} vs analytic {want}");
+    }
+
+    // The admissible region is asserted at the SOURCE, so each violation is its own
+    // `should_panic` and the MESSAGE is pinned -- an exit code cannot say which guard fired.
+    #[test]
+    #[should_panic(expected = "TKF92 requires 0 < lambda < mu")]
+    fn sample_root_length_refuses_lambda_ge_mu() {
+        sample_root_length(&mut MersenneTwister::new(1), 0.1, 0.1, 0.5);
+    }
+    #[test]
+    #[should_panic(expected = "TKF92 requires 0 <= r < 1")]
+    fn sample_root_length_refuses_r_at_one() {
+        sample_root_length(&mut MersenneTwister::new(1), 0.05, 0.10, 1.0);
+    }
+    #[test]
+    #[should_panic(expected = "TKF92 requires 0 <= r < 1")]
+    fn sample_root_length_refuses_negative_r() {
+        sample_root_length(&mut MersenneTwister::new(1), 0.05, 0.10, -0.1);
+    }
+
+    #[test]
+    fn the_equilibrium_draw_converges_to_the_equilibrium() {
+        // The reference's `SampleEqmSequence` is `sample_categorical(rng, pi)` per residue here.
+        let eqm = [0.4, 0.3, 0.2, 0.1];
+        let mut rng = MersenneTwister::new(99);
+        const N: usize = 50_000;
+        let mut counts = [0usize; 4];
+        for _ in 0..N { counts[sample_categorical(&mut rng, &eqm)] += 1; }
+        for i in 0..4 {
+            let emp = counts[i] as f64 / N as f64;
+            assert!((emp - eqm[i]).abs() < 0.01, "state {i}: empirical {emp} vs eqm {}", eqm[i]);
+        }
+    }
+
+    #[test]
+    fn forward_sample_branch_is_the_identity_at_zero_length_with_r_zero() {
+        // At bl=0 exp(Qt)=I; with r=0 the only path consuming the ancestor is S M^Lx E.
+        let (exp_rows, pi) = dna_exp(0.0);
+        let ancestor: Vec<u32> = vec![0, 1, 2, 3, 0, 1];
+        let mut rng = MersenneTwister::new(12345);
+        let (path, desc) =
+            forward_sample_branch(&mut rng, 0.05, 0.06, 0.0, 0.0, &ancestor, &exp_rows, &pi);
+        assert_eq!(desc, ancestor, "a zero-length branch must copy the ancestor exactly");
+        assert_eq!(path[0], S);
+        assert_eq!(*path.last().unwrap(), E);
+        assert!(path[1..path.len() - 1].iter().all(|&s| s == M), "path is not all M: {path:?}");
+        assert_eq!(path.len() - 2, ancestor.len(), "wrong number of M states");
+    }
+
+    #[test]
+    fn forward_sample_branch_descendant_length_is_the_m_plus_i_count() {
+        let (exp_rows, pi) = dna_exp(0.5);
+        let mut rng = MersenneTwister::new(2025);
+        let ancestor: Vec<u32> = (0..25).map(|_| sample_categorical(&mut rng, &pi) as u32).collect();
+        let mut saw_indel = false;
+        for trial in 0..50 {
+            let (path, desc) =
+                forward_sample_branch(&mut rng, 0.02, 0.04, 0.5, 0.5, &ancestor, &exp_rows, &pi);
+            let c = |st: u8| path.iter().filter(|&&s| s == st).count();
+            let (m, i, d) = (c(M), c(I), c(D));
+            assert_eq!(desc.len(), m + i, "trial {trial}: |Y| != M+I");
+            assert_eq!(m + d, ancestor.len(), "trial {trial}: M+D != |X|");
+            if i + d > 0 { saw_indel = true; }
+        }
+        // ⛔ NON-VACUITY: with no indel at all the identity M-path satisfies both equalities.
+        assert!(saw_indel, "50 trials produced no insert or delete; the test is vacuous");
+    }
+
+    /// The INDEPENDENT reference: the joint pair HMM's Forward over a UNARY alphabet, where
+    /// exp(Qt) = [[1]] so every emission is log 1 = 0 and the Forward marginal is a pure
+    /// function of the transition matrix.  Shares no code with `forward_sample_branch`.
+    fn unary_joint_log_prob(lambda: f64, mu: f64, r: f64, t: f64, lx: usize, ly: usize) -> f64 {
+        use crate::kernels::envelope::FullEnvelope;
+        use crate::kernels::hmm::LogProfile;
+        use crate::kernels::smide::SmideForwardMatrix;
+        let log_trans = tkf92_joint_log_transition(lambda, mu, r, t, 1.0);
+        let prof_x: LogProfile = vec![vec![0.0]; lx];
+        let prof_y: LogProfile = vec![vec![0.0]; ly];
+        let env = FullEnvelope::new(lx as u32, ly as u32, 5);
+        SmideForwardMatrix::new(log_trans, &[0.0], &[0.0], &[0.0], &prof_x, &prof_y, &env, 1)
+            .get_log_forward()
+    }
+
+    #[test]
+    fn forward_sample_branch_matches_the_joint_pair_hmm_forward_marginal() {
+        // ★ The exactness cell.  Reference cells, thresholds and draw count are the TS suite's.
+        //
+        // ⛔ PROVEN TO BITE, AND ITS RESOLUTION IS MEASURED RATHER THAN ASSUMED.  Driving
+        // `forward_sample_branch` at `2 * branch_length` fails EXACTLY this test (TV 0.0984 against
+        // the 0.02 bound) while the other 13 stay green -- i.e. the structural cells (|Y| = M+I,
+        // M+D = |X|, the ell=0 identity) are BLIND to a sampler drawing from the wrong law, which
+        // is why this cell exists.
+        //
+        // ⚠ The FLOOR, measured on the reference distributions themselves (TV between theory at `t`
+        // and theory at `k*t`, so it is a property of the fixture, not of the sampler):
+        //     cell                k=1.05   k=1.5    k=2.0    k=5.0
+        //     t=0.3 Lx=2 r=0.5    0.0053   0.0507   0.0973   0.3102
+        //     t=0.5 Lx=3 r=0.5    0.0091   0.0843   0.1558   0.4181
+        //     t=0.1 Lx=2 r=0.9    0.0009   0.0085   0.0168   0.0651
+        // => this cell resolves a branch-length error of ~50% (cells 1-2); a 5% error is BELOW its
+        // resolution and a green run does NOT exclude one.  At these rates lambda*t ~ 0.03, so the
+        // length law is dominated by "no indel" and small shifts in `t` barely move it.
+        // ⚠ Cell 3 is the WEAKEST discriminator (it needs k > 2 to breach 0.02) and is also the most
+        // expensive -- it alone costs the TypeScript suite 99.8 s of its 125 s.
+        let cells = [
+            (0.1f64, 0.12f64, 0.5f64, 0.3f64, 2usize),
+            (0.1, 0.12, 0.5, 0.5, 3),
+            (0.05, 0.07, 0.9, 0.1, 2),
+        ];
+        for (lambda, mu, r, t, lx) in cells {
+            let max_ly = lx + 30;
+            let mut theory: Vec<f64> =
+                (0..=max_ly).map(|j| unary_joint_log_prob(lambda, mu, r, t, lx, j).exp()).collect();
+            let z: f64 = theory.iter().sum();
+            assert!(z > 0.0 && z.is_finite(), "degenerate reference mass {z}");
+            for v in theory.iter_mut() { *v /= z; }
+
+            // Unary alphabet: one state, exp(Qt) = [[1]], pi = [1].
+            let exp_rows = DMatrix::from_row_slice(1, 1, &[1.0]);
+            let pi = vec![1.0f64];
+            let ancestor: Vec<u32> = vec![0; lx];
+            const N: usize = 30_000;
+            let mut emp = vec![0f64; max_ly + 1];
+            let mut rng = MersenneTwister::new(20_260_510 + lx as u32);
+            for _ in 0..N {
+                let (_p, desc) =
+                    forward_sample_branch(&mut rng, lambda, mu, r, t, &ancestor, &exp_rows, &pi);
+                if desc.len() <= max_ly { emp[desc.len()] += 1.0; }
+            }
+            let tv: f64 = (0..=max_ly).map(|j| (emp[j] / N as f64 - theory[j]).abs()).sum::<f64>() * 0.5;
+            assert!(
+                tv < 0.02,
+                "lambda={lambda} mu={mu} r={r} t={t} Lx={lx}: TV {tv} between the sampler and \
+                 the joint-pair-HMM Forward marginal exceeds 0.02"
+            );
+        }
+    }
 }

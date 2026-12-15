@@ -386,7 +386,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 75,
+  ported: 76,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -405,10 +405,10 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 22,
+  fixtureTranscribed: 23,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
-  thresholdInherited: 12,
+  thresholdInherited: 13,
   thresholdDerived: 41,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
@@ -435,7 +435,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 4,
+  portableAndOwed: 3,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1842,7 +1842,23 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: '★ the test must live INSIDE `rust/src/analysis/simulator.rs`\'s own `#[cfg(test)]` module, because `sample_root_length` (:38) and `forward_sample_branch` (:111) are PRIVATE `fn` — only `simulate_history`/`simulate_history_capped` are `pub`, so a `rust/tests/` integration test cannot reach the two functions sub-tests (a) and (b) are entirely about. The alternative is widening them to `pub(crate)` and hosting it in `rust/tests/`.',
     size: 'M',
     blockers: 'nothing. ⛔ CORRECTED 2026-12-15 — this row claimed the (c) sub-test needs a Rust `is_valid_history` "which does NOT exist (`grep -rn \\"fn is_valid_history\\" rust/src` is EMPTY)". ✔ Re-running that EXACT grep returns ONE hit: `rust/src/engine/history.rs:456 pub(crate) fn is_valid_history(h, require_binary_tree) -> Result<(), HistoryFault>`, with its own `#[cfg(test)]` block. The claim was STALE, so this row is PORTABLE TODAY. Everything else was already unblocked: `tkf92_joint_log_transition` (rust/src/kernels/tkf92.rs:265), the SMIDE forward (`get_log_forward`, rust/src/kernels/smide.rs:241) and the full envelope are Rust-side, and the simulator itself is a validated port gated by `engine-simulator-parity`.',
-    ported: 'no',
+    ported: 'rust/src/analysis/simulator.rs::sample_root_length_respects_the_kappa_cutoff,sample_root_length_matches_the_geometric_tail_mean,sample_root_length_refuses_lambda_ge_mu,sample_root_length_refuses_r_at_one,sample_root_length_refuses_negative_r,the_equilibrium_draw_converges_to_the_equilibrium,forward_sample_branch_is_the_identity_at_zero_length_with_r_zero,forward_sample_branch_descendant_length_is_the_m_plus_i_count,forward_sample_branch_matches_the_joint_pair_hmm_forward_marginal',
+    fixture: 'transcribed',
+    threshold: 'inherited',
+    provenanceWhy:
+      "The reference's OWN fixtures, seeds, draw counts and bounds, transcribed verbatim after " +
+      "RUNNING the TypeScript original first (15/15 green, ~125 s), so the ground the bounds were " +
+      "measured on travels with them. ★ PROVEN TO BITE, and the resolution is MEASURED not assumed: " +
+      "driving `forward_sample_branch` at 2x the branch length fails EXACTLY the exactness cell " +
+      "(TV 0.0984 vs the 0.02 bound) while the other 13 stay green — i.e. the structural cells are " +
+      "BLIND to a wrong-law sampler. ⚠ A 5% branch-length error is BELOW the floor (true TV between " +
+      "theory at t and at 1.05t is 0.0053/0.0091/0.0009 against a 0.02 bound), so a green run does NOT " +
+      "exclude a small error; the per-cell table is in the test. ⚠ Cell 3 (t=0.1, r=0.9) needs k>2 to " +
+      "breach and alone costs the TS suite 99.8 of its 125 s — the weakest discriminator is the " +
+      "dearest. ★ TWO non-vacuity assertions were ADDED over the reference: the geometric-tail cell " +
+      "requires count>0, and the M+I cell requires >=1 insert or delete across its 50 trials (with no " +
+      "indel the identity path satisfies both equalities trivially). The 3 admissible-region cells are " +
+      "`should_panic` pinned on the MESSAGE — an exit code cannot say which guard fired.",
   },
   {
     suite: '_stat_slice_branch.test.ts',
