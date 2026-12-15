@@ -1037,7 +1037,7 @@ export function validateTreePriorOwnership(terms: LogTargetTerm[]): void {
     if (owners.length > 1) {
         throw new Error(
             `validateTreePriorOwnership failed: multiple terms own the tree prior (${owners.join(', ')}) — ` +
-            `at most one genealogy prior (coalescent / Yule / birth-death / FBD / MASCO).  Register only one.`,
+            `at most one term may supply the prior over trees and branch lengths -- either ONE genealogy \n            prior (coalescent / Yule / birth-death / FBD / MASCO / ...), or the iid-exponential \n            branch-length prior (--bl-prior-rate), never both.  In a dated (Mode 2) run branch lengths \n            are DERIVED from node times x clock rates, so --bl-prior-rate would double-count them.`,
         );
     }
 }
@@ -1315,6 +1315,14 @@ export function exponentialBranchLengthPrior(rate: Real): LogTargetTerm {
         name: 'exponentialBranchLengthPrior',
         stateSchema: [],
         requiredConstraints: {},
+        // ⛔ This term SUPPLIES the prior over branch lengths (`\secref{treeprior}`), so it is a
+        // tree-prior owner and `validateTreePriorOwnership` must refuse it alongside a genealogy
+        // prior.  In Mode 2 branch lengths are DERIVED (`B = rho * dur`), so an iid Exp prior on
+        // them triple-counts against the tree prior on durations and the clock prior on rates --
+        // MEASURED: `--time-tree --bl-prior-rate 10` ran on BOTH tiers, exit 0, no warning.
+        // The spec already says the Mode-2 tree prior applies "instead" (`main.tex:4679`); nothing
+        // enforced it because this term never declared ownership.
+        ownsTreePrior: true,
         logProb: (state: ChainState): Real => {
             let s = 0;
             // Sum in CANONICAL sorted-BranchKey order (packed BranchKey is a number; ascending sort is

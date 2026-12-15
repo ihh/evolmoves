@@ -287,6 +287,62 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ OWNERSHIP WAS DECLARED IN TWO PLACES, SO EACH VALIDATOR SAW HALF (2026-12-15)
+`--time-tree --bl-prior-rate 10` ran on BOTH tiers, exit 0, stderr EMPTY — scoring an iid
+Exp prior on branch lengths that are DERIVED (`B = ρ·dur`), on top of the coalescent prior
+on durations and the UCLN prior on rates: a TRIPLE-COUNT of the same quantity.
+- **⛔ THE ROOT CAUSE IS NOT A MISSING GUARD — the guard exists and is wired.**
+  `validateTreePriorOwnership` (`priors.ts:1035`, called from `mcmc-runner.ts:2148` on the
+  live path) throws on >1 `ownsTreePrior`.  What was missing is the DECLARATION, and the
+  reason it was missing is structural: **ownership is declared on two DIFFERENT objects
+  depending on which resource it is.**
+  | fact | declared on | so it is visible to |
+  |---|---|---|
+  | `ownsSubstitution`, `ownsIndel` | `FactorPluginDescriptor` (the REGISTRY) | `checkFactorExclusivity` (reads descriptors, at CLI time) |
+  | `ownsTreePrior` | `LogTargetTerm` (the RUNTIME OBJECT) | `validateTreePriorOwnership` (reads terms, at runner start) |
+  | who supplies the BRANCH-LENGTH prior | **nowhere** | **nothing** |
+  ⇒ the CLI-time check cannot see the tree prior, the runtime check cannot see the factors,
+  and neither could see this.  ★ Ian's framing is the fix: *"plugins currently register CLI
+  arguments, so they also should be able to register ownership"* — one `claims` field on the
+  descriptor, `build()` stamps `term.claims`, both checks read the SAME field.  Designed in
+  `doc/proposals/centralized-ownership-registry.md`; DEFERRED to Rust-only, because the TS is
+  being retired and a new TS abstraction would be built for the attic.
+- **★★ AND THE FIRST FIX DID NOT WORK, which is the reusable half.**  Declaring
+  `ownsTreePrior` on `exponentialBranchLengthPrior` left the CLI still at exit 0.  The
+  validator was fine — ✔ handed both terms directly it throws.  Instrumenting the live path
+  (`OWNERS-PROBE`) showed the Mode-2 term the CLI registers is **`constantCoalescentFixedNe`**,
+  and only `constantCoalescentTerm` declared ownership.  ✔ MEASURED across all 13 tree-prior
+  modules: **EVERY `*Fixed*` variant omitted it** — `yuleTermFixedLambda`, `birthDeathTermFixed`,
+  `fbdTermFixed`, `bdskyTermFixed`, `bdsirTermFixed`, `phydynTermFixed`, `seirPhydynTermFixed`,
+  `epiinfTermFixed`, `bdmmTermFixed`, both `growthCoalescent*TermFixed`.  Their docs call them
+  "for DB tests", but `constantCoalescentFixedNe` is what the PRODUCTION CLI uses when Ne is
+  seeded from the coalescent MLE ⇒ the validator had been blind to the DEFAULT Mode-2 prior all
+  along, and two genuine genealogy priors in their fixed forms would not have clashed either.
+  **⇒ a factory VARIANT silently omitting a declaration its sibling carries is invisible to
+  every gate, because the gate exercises the sibling.**
+- **FIXED:** 12 declarations.  ✔ The defect now exits 1 naming BOTH owners; ✔ Mode-1
+  `--bl-prior-rate` alone and Mode-2 `--time-tree` alone both still exit 0.
+- **GATES:** tree-prior tier-1 **33 suites / 350 tests** · the 4 `native-cli` suites that
+  mention both flags **107 tests** · typecheck 0.  ⛔ TS-only — no `rust/src/` change, so no
+  wasm rebuild and no backstop are owed (a consequence of the change surface, not a skipped step).
+- **⛔⛔ AND A CORRECTION TO THE λ≥μ LANDMARK BELOW: `doc/tex/` STILL DOES NOT BUILD, and the
+  reason recorded there was right.**  I claimed twice that it builds and once that the
+  `algpseudocodex.sty` note described "a different state".  ✔ MEASURED: run with stdin
+  attached, `pdflatex` BLOCKS on its interactive `?` prompt — **2 s of CPU over 10136 s
+  elapsed**, `main.pdf` a truncated partial write `pdfinfo` cannot page-count.  Run
+  `-interaction=nonstopmode </dev/null`, the FIRST error is `algpseudocodex.sty' not found`,
+  exactly as recorded.  That error is RECOVERABLE (LaTeX prompts; EOF pushes past it), so the
+  run reaches l.2887 and dies on a SECOND, genuinely fatal error — which is what I mistook for
+  the blocker.  ⇒ **always build the spec `-interaction=nonstopmode </dev/null`; a detached
+  build hangs instead of failing, and a partial `main.pdf` reads as success.**
+- **★ The second error WAS real and is FIXED:** `\sigmainvariance` is defined at `:233` as
+  `{$\sigma$-invariance}` — it carries its OWN math delimiters — and `:2887` wrapped it again
+  as `$\sigmainvariance$` ⇒ `$$\sigma$-invariance$`.  Exactly ONE site was wrapped (`:3320`
+  is correctly bare).  ✔ VERIFIED IN ISOLATION, independent of the missing package: the old
+  form fails `! Missing $ inserted.` rc=1, the fixed form compiles rc=0 and renders
+  `σ-invariance-preserving`.  ⚠ The `\indelhyper` amendment and this fix remain
+  BUILD-UNVERIFIED until the package is installed (`tlmgr` cannot: `verify_checksum: -5`).
+
 ### ★★★ THE λ≥μ CLAMP, AND THE NON-TERMINATING TRIAD LOOP IT HID (2026-12-15)
 A `--minimal-realign-envelope` A/B measured at ~22 min ran for 18+ hours.  The chain had not
 slowed down — it had STOPPED, in a loop whose only exit is a draw that can never be taken.

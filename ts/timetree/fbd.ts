@@ -773,6 +773,10 @@ export function fbdTermFixed(
     const saWeight = opts.sampledAncestorWeight ?? 0;
     return {
         name: 'fbdFixed',
+        // ⛔ A tree-prior variant must declare ownership like its non-fixed sibling: the CLI
+        // registers THIS one (constantCoalescentFixedNe et al.) when the hyperparameter is seeded,
+        // so `validateTreePriorOwnership` was blind to the default Mode-2 prior without it.
+        ownsTreePrior: true,
         stateSchema: r < 1 ? [{ slotName: SAMPLED_ANCESTOR_SLOT, kind: 'IntegerArray' }] : [],
         requiredConstraints: {},
         providesTimeCalibration: true,

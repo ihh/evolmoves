@@ -327,6 +327,10 @@ export function seirPhydynTermFixed(
     const nSub = opts.nSub ?? 16;
     return {
         name: 'seirPhydynFixed',
+        // ⛔ A tree-prior variant must declare ownership like its non-fixed sibling: the CLI
+        // registers THIS one (constantCoalescentFixedNe et al.) when the hyperparameter is seeded,
+        // so `validateTreePriorOwnership` was blind to the default Mode-2 prior without it.
+        ownsTreePrior: true,
         stateSchema: [],
         requiredConstraints: {},
         providesTimeCalibration: true,

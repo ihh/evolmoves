@@ -359,6 +359,7 @@
 \newcommand\oneminus[1]{\overline{#1}}
 \newcommand\hyperparam{\Upsilon}
 \newcommand\treehyper{\hyperparam_{\tree}}
+\newcommand\indelhyper{\hyperparam_{\insrate}}
 \newcommand\priorterms{\mathcal{T}}
 % F3 time-tree representation (\secref{timetree}): node ages, branch durations,
 % per-branch clock rates, effective size.  \clockrate is varrho (NOT r=\fragext).
@@ -2883,7 +2884,7 @@ cross-topology-persistent rather than merely a plausible anchor.  Two properties
 First, an MSA column is a match-connected set, so if $x$ and $g$ both lie in it then so does
 every node on the tree path $x \to g$ --- in particular the attaching node, and the near
 endpoint of $(p,q)$.  The column is therefore ungapped at BOTH endpoints of the edge being
-split.  Second, $\samplemidpoint$ is $\sigmainvariance$-preserving, so a $(p,q)$ match
+split.  Second, $\samplemidpoint$ is \sigmainvariance{}-preserving, so a $(p,q)$ match
 necessarily factors through a residue of the fresh midpoint.  Hence every column $\pincolumns$
 returns is GUARANTEED to survive the split and to contain the midpoint, in the direction it was
 computed for.  Requiring the \emph{near} endpoint instead would supply only one endpoint of
@@ -3826,7 +3827,8 @@ Assuming a uniform distribution over unrooted binary trees
 \prob{\branch \in d\branch|\tree,\treehyper} & = & \treehyper^{2\nseqs-3} \exp\left(-\treehyper \sum_{b\in \tree} \branch_b \right) d\branch
 \end{eqnarray*}
 where $\treehyper>0$ is a hyperparameter controlling the branch length distribution
-and $\nseqs=|\leafset|$ is the number of leaves.
+and $\nseqs=|\leafset|$ is the number of leaves.  It is independent of the
+indel-rate hyperparameter $\indelhyper$ of \secref{paramprior}.
 
 \subsubsection{Priors on parameters}
 \seclabel{paramprior}
@@ -3864,10 +3866,18 @@ parameters from it (\secref{subparam}) reproduces it exactly.
 
 The indel parameters are given priors
 \begin{eqnarray*}
-    \insrate & \sim & \mbox{Exp}(\treehyper) \\
+    \insrate & \sim & \mbox{Exp}(\indelhyper) \\
     \insrate / \delrate & \sim & \uniform(0,1) \\
     \fragext & \sim & \uniform(0,1)
 \end{eqnarray*}
+where $\indelhyper>0$ is a hyperparameter controlling the insertion-rate
+distribution, independent of the branch-length hyperparameter $\treehyper$ of
+\secref{treeprior}.  The two govern quantities in different units ---
+$\treehyper^{-1}$ is an expected number of substitutions per site, $\indelhyper^{-1}$
+an indel rate per unit branch length --- so tying them would make one prior's scale an
+artifact of the other's.  Both are intended to be weak.  The $\uniform(0,1)$ prior on
+$\insrate/\delrate$ carries the support constraint $\insrate<\delrate$ required for the
+equilibrium length distribution of \secref{tkfeqmlen} to be proper.
 
 The support $\insrate < \delrate$ is a condition for the TKF equilibrium length
 distribution of \secref{tkfeqmlen} to be proper: at $\insrate \geq \delrate$ the

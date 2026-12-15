@@ -413,6 +413,10 @@ export function growthCoalescentExpTermFixed(Ne0: Real, g: Real): LogTargetTerm 
     if (!Number.isFinite(g)) throw new Error(`growthCoalescentExpTermFixed: g must be finite, got ${g}`);
     return {
         name: 'growthCoalescentExpFixed',
+        // ⛔ A tree-prior variant must declare ownership like its non-fixed sibling: the CLI
+        // registers THIS one (constantCoalescentFixedNe et al.) when the hyperparameter is seeded,
+        // so `validateTreePriorOwnership` was blind to the default Mode-2 prior without it.
+        ownsTreePrior: true,
         stateSchema: [],
         requiredConstraints: {},
         providesTimeCalibration: true,
@@ -493,6 +497,10 @@ export function growthCoalescentLogisticTermFixed(N0: Real, K: Real, g: Real): L
     if (!Number.isFinite(g)) throw new Error(`growthCoalescentLogisticTermFixed: g must be finite, got ${g}`);
     return {
         name: 'growthCoalescentLogisticFixed',
+        // ⛔ A tree-prior variant must declare ownership like its non-fixed sibling: the CLI
+        // registers THIS one (constantCoalescentFixedNe et al.) when the hyperparameter is seeded,
+        // so `validateTreePriorOwnership` was blind to the default Mode-2 prior without it.
+        ownsTreePrior: true,
         stateSchema: [],
         requiredConstraints: {},
         providesTimeCalibration: true,
