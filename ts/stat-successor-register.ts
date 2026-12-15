@@ -386,7 +386,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 76,
+  ported: 77,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -405,10 +405,10 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 23,
+  fixtureTranscribed: 24,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
-  thresholdInherited: 13,
+  thresholdInherited: 14,
   thresholdDerived: 41,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
@@ -435,7 +435,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 3,
+  portableAndOwed: 2,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -754,7 +754,25 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'in-crate #[ignore]d lane driving `tkfdp_reassign_sweep` (rust/src/engine/submodels/tkfdp.rs:513, term-op code 109 at rust/src/engine/state.rs:5277) against the enumerated posterior, scored with `tkfdp_sub_logl` (tkfdp.rs:364) + `crp_log_density` (cat.rs:39) + `tkfdp_block_sizes` (:741) + `tkfdp_block_cluster_id` (:498).',
     size: 'M',
     blockers: "nothing. ⛔ CORRECTED 2026-12-15 — this row claimed \"✔ MEASURED: grep for `enumerate_cap2_partitions`/`partition_summary`/`cap2_key` across rust/src returns NOTHING, so this is the one row in my batch whose REFERENCE is genuinely TS-only code\". ✔ ALL FOUR named items exist in `rust/src/engine/submodels/cap2_crp.rs`: `partition_summary:46`, `crp_cap2_log_density:58`, `enumerate_cap2_partitions:218`, `cap2_key:252`. ⇒ the reference is NOT TS-only and this row is PORTABLE TODAY. The enumerator is small (26 partitions at M=5) and is the reference's whole backbone.",
-    ported: 'no',
+    ported: 'rust/src/engine/submodels/tkfdp.rs::the_reassign_sweep_reproduces_the_exact_cap2_posterior,the_cluster_likelihood_is_partition_invariant_at_zero_coupling,the_reassign_sweep_reproduces_the_crp_prior_at_zero_coupling',
+    fixture: 'transcribed',
+    threshold: 'inherited',
+    provenanceWhy:
+      "The reference's OWN fixture (the 5-column gapless DNA MSA, the two-class blocky base, H_GOLD, " +
+      "alphaZ=1.4), seeds, sweep counts and BOUNDS -- 0.015 on both sweep arms and 1e-9 on the " +
+      "invariance arm, transcribed verbatim. ⚠ The subject is NOT the 51-line jest file, which is a " +
+      "wrapper that shells out; it is ts/experiments/stat-column-crp-gibbs-invariance.ts. ★ PROVEN TO " +
+      "BITE: zeroing the Potts coupling INSIDE the production `tkfdp_reassign_sweep` fails EXACTLY the " +
+      "gold arm (maxDev 0.2199 vs 0.015, ~15x) while the two H=0 arms correctly stay green -- they " +
+      "cannot see a change to something already zero. So the three arms are COMPLEMENTARY, not three " +
+      "spellings of one check. ★ THREE non-vacuity floors added over the reference: each sweep arm " +
+      "requires >=10 distinct partitions visited (a chain pinned to one partition shows small " +
+      "deviations on the 25 it never visits), and the invariance arm requires H_GOLD to actually move " +
+      "the likelihood, else proving invariance at H=0 proves nothing. ⚠ I first wrote 0.01, TIGHTER " +
+      "than the reference, with no measured margin -- corrected to the reference's 0.015. " +
+      "★ The normalisation trap resolves BY CONSTRUCTION: TS's `reversibleDNA` does not unit-rate " +
+      "normalise, and `class_qs()` returns `class_q_raw` verbatim, so `normalize` is never consulted " +
+      "and the two tiers' generators agree. STAT-TIER: 72.91 s for the module (measured).",
   },
   {
     suite: '_stat_db_batch_reattach.test.ts',

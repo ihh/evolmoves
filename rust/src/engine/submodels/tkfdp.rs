@@ -1494,6 +1494,7 @@ mod cluster_codec_tests {
 #[cfg(test)]
 mod cluster_moves_stat_tests {
     use super::*;
+    use crate::engine::submodels::cap2_crp::{cap2_key, crp_cap2_log_density, enumerate_cap2_partitions, partition_summary};
     use crate::engine::{run_mcmc_native, HistoryData, NativeRunConfig, PairwiseData};
 
     /// The reference's α_z fixture: 4 DNA leaves on `((A,B)X,(C,D)Y)Z`, 5 ungapped columns.
@@ -1830,5 +1831,245 @@ mod cluster_moves_stat_tests {
                 "no `{want}` in the scalar channel; it carries {:?}", out.scalar_param_names
             ));
         out.sampled_scalar_params.iter().map(|row| row[idx]).collect()
+    }
+
+    // ========================================================================
+    // ★★ W5 port of `_stat_column_crp_gibbs_invariance.test.ts` (2026-12-15).
+    //
+    // ⛔ The register listed this row as blocked on "✔ MEASURED: grep for
+    // `enumerate_cap2_partitions`/`partition_summary`/`cap2_key` across rust/src returns NOTHING,
+    // so this is the one row in my batch whose REFERENCE is genuinely TS-only".  ✔ All four named
+    // items (including the hedged `crpCap2LogDensity`) are in `cap2_crp.rs` at :46/:58/:218/:252.
+    //
+    // ⚠ The row's blocker was also INCOMPLETE in the other direction: the TS experiment additionally
+    // uses `buildClusterContext`/`colHash`, `partnerOf` and `makePottsCap2Model`, none of which it
+    // mentions.  ✔ But Rust needs none of that machinery -- `tkfdp_reassign_sweep` computes its own
+    // `column_coords_key` (the colHash twin) and keys the partition as `FxHashMap<String,String>`,
+    // the same shape.  Only the `partner_of` inverse was missing, and it is four lines below.
+    //
+    // ★ The subject is NOT the 51-line jest file -- that is a thin wrapper that shells out.  It is
+    // `ts/experiments/stat-column-crp-gibbs-invariance.ts`, whose three claims are ported here.
+    // ========================================================================
+
+    /// The reference's 5-column gapless DNA fixture: `((A:0.2,B:0.3)X:0.15,(C:0.25,D:0.35)Y:0.2)Z`
+    /// over A=ACGTA B=ACGAA C=ACGTT D=AGGTA, encoded a=0 c=1 g=2 t=3.  Node ids follow the Newick
+    /// TOKEN STREAM (A=0 B=1 X=2 C=3 D=4 Y=5 Z=6), which is what `parse_newick` produces.
+    fn crp_invariance_fixture() -> HistoryData {
+        let ung: Vec<[usize; 2]> = (0..5).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 2], [1, 2], [3, 5], [4, 5], [2, 6], [5, 6]],
+            branch_length: vec![(0, 2, 0.2), (1, 2, 0.3), (3, 5, 0.25), (4, 5, 0.35), (2, 6, 0.15), (5, 6, 0.2)],
+            seq_len: vec![(0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5), (6, 5)],
+            seqs: vec![
+                (0, vec![0, 1, 2, 3, 0]), // A ACGTA
+                (1, vec![0, 1, 2, 0, 0]), // B ACGAA
+                (3, vec![0, 1, 2, 3, 3]), // C ACGTT
+                (4, vec![0, 2, 2, 3, 0]), // D AGGTA
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 2, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        }
+    }
+
+    /// `reversibleDNA(pi, rho)`: `Q_ij = rho_ij * pi_j` off-diagonal, negative diagonal.  ⚠ The
+    /// reference does NOT unit-rate-normalise, and neither does this -- the Q is handed to the
+    /// resident as `class_q_raw`, which `class_qs()` returns VERBATIM, so `normalize` is never
+    /// consulted on this path and the two tiers' generators agree by construction.
+    fn reversible_dna(pi: &[f64; 4], rho: &[[f64; 4]; 4]) -> Vec<f64> {
+        let mut q = vec![0.0f64; 16];
+        for i in 0..4 {
+            let mut off = 0.0;
+            for j in 0..4 {
+                if i != j { q[i * 4 + j] = rho[i][j] * pi[j]; off += q[i * 4 + j]; }
+            }
+            q[i * 4 + i] = -off;
+        }
+        q
+    }
+
+    /// The reference's TWO-class blocky base: Q0 at weight 0.4, Q1 at weight 0.6.
+    fn two_class_cmix_dna() -> CMixtureResident {
+        let pi0 = [0.15, 0.30, 0.35, 0.20];
+        let rho0 = [[0.0, 2.5, 0.6, 0.9], [2.5, 0.0, 1.1, 4.0], [0.6, 1.1, 0.0, 0.7], [0.9, 4.0, 0.7, 0.0]];
+        let pi1 = [0.30, 0.20, 0.25, 0.25];
+        let rho1 = [[0.0, 1.0, 3.0, 0.5], [1.0, 0.0, 0.8, 2.2], [3.0, 0.8, 0.0, 1.4], [0.5, 2.2, 1.4, 0.0]];
+        let w = CMixtureWire {
+            weights: vec![0.4, 0.6],
+            frequencies: vec![pi0.to_vec(), pi1.to_vec()],
+            exchangeabilities: vec![],
+            normalize: true, a: 4, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
+            w_weight: 0.0, w_profile: 0.0, w_exch: 0.0, profile_k: 4, profile_s: 80.0, exch_k: 8,
+            class_q: vec![reversible_dna(&pi0, &rho0), reversible_dna(&pi1, &rho1)],
+        };
+        w.to_resident()
+    }
+
+    /// The reference's 4x4 cap-2 Potts H, packed into the slot the sweep reads: the UPPER TRIANGLE
+    /// INCLUDING the diagonal, row-major, in `tkfdp_slot_to_potts`'s own `for i { for j in i.. }` order.
+    fn potts_slot_4x4(h: &[[f64; 4]; 4]) -> Vec<f64> {
+        let mut slot = Vec::with_capacity(10);
+        for i in 0..4 { for j in i..4 { slot.push(h[i][j]); } }
+        slot
+    }
+
+    /// The `partnerOf` inverse the TS context supplies and Rust does not: a partner array over the M
+    /// column keys -> the `colKey -> clusterId` map the sweep and `tkfdp_sub_logl` consume.
+    fn partner_to_partition(partner: &[usize], keys: &[String]) -> FxHashMap<String, String> {
+        let mut m = FxHashMap::default();
+        for (i, &j) in partner.iter().enumerate() {
+            if j > i {
+                let cid = pair_cluster_id(&keys[i], &keys[j]);
+                m.insert(keys[i].clone(), cid.clone());
+                m.insert(keys[j].clone(), cid);
+            }
+        }
+        m
+    }
+
+    /// The inverse direction: the sweep's partition map -> a partner array, for `cap2_key`.
+    fn partition_to_partner(pm: &FxHashMap<String, String>, keys: &[String]) -> Vec<usize> {
+        let idx: FxHashMap<&str, usize> = keys.iter().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
+        let mut partner: Vec<usize> = (0..keys.len()).collect();
+        for (i, k) in keys.iter().enumerate() {
+            if let Some(cid) = pm.get(k) {
+                // `pair_cluster_id` is symmetric in its two keys, so the partner is whichever OTHER
+                // key maps to the same cluster id.
+                if let Some((j, _)) = keys.iter().enumerate().find(|(j, k2)| *j != i && pm.get(*k2) == Some(cid)) {
+                    partner[i] = idx[keys[j].as_str()];
+                }
+            }
+        }
+        partner
+    }
+
+    fn renorm(log_w: &[f64]) -> Vec<f64> {
+        let mx = log_w.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let w: Vec<f64> = log_w.iter().map(|l| (l - mx).exp()).collect();
+        let z: f64 = w.iter().sum();
+        w.into_iter().map(|x| x / z).collect()
+    }
+
+    /// The reference's GOLD coupling matrix (H != 0) and its concentration.
+    const H_GOLD: [[f64; 4]; 4] = [
+        [0.0, -1.5, 0.4, 0.0], [-1.5, 0.0, 0.0, 0.9], [0.4, 0.0, 0.0, -0.7], [0.0, 0.9, -0.7, 0.0],
+    ];
+    const ALPHA_Z: f64 = 1.4;
+
+    /// The EXACT enumerable cap-2 posterior: for every partition, the Ewens cap-2 prior times the
+    /// cluster-aware substitution likelihood, renormalised over the 26 partitions of M=5.
+    fn exact_posterior(h_slot: &[f64], keys: &[String], hist: &History, rs: &CMixtureResident)
+        -> FxHashMap<String, f64>
+    {
+        let parts = enumerate_cap2_partitions(keys.len());
+        let log_w: Vec<f64> = parts.iter().map(|p| {
+            crp_cap2_log_density(&partition_summary(p), ALPHA_Z)
+                + tkfdp_sub_logl(hist, rs, &partner_to_partition(p, keys), h_slot, None)
+        }).collect();
+        let probs = renorm(&log_w);
+        parts.iter().zip(probs).map(|(p, pr)| (cap2_key(p), pr)).collect()
+    }
+
+    /// N sweeps of the production reassign kernel, counting the partition it occupies.
+    fn run_sweeps(h_slot: &[f64], keys: &[String], hist: &History, rs: &CMixtureResident,
+                  n: usize, seed: u32) -> FxHashMap<String, usize>
+    {
+        let mut rng = MersenneTwister::new(seed);
+        let mut partition: FxHashMap<String, String> = FxHashMap::default();
+        let mut count: FxHashMap<String, usize> = FxHashMap::default();
+        for _ in 0..n {
+            tkfdp_reassign_sweep(hist, rs, &mut partition, h_slot, ALPHA_Z, None, 1.0, &mut rng);
+            *count.entry(cap2_key(&partition_to_partner(&partition, keys))).or_insert(0) += 1;
+        }
+        count
+    }
+
+    /// max |empirical - exact| over the exact support, plus any key the chain visited that the
+    /// enumeration does NOT contain -- a non-cap-2 state would be a kernel defect, not a deviation.
+    fn max_dev(exact: &FxHashMap<String, f64>, count: &FxHashMap<String, usize>, n: usize) -> (f64, usize) {
+        let invalid = count.keys().filter(|k| !exact.contains_key(*k)).count();
+        let md = exact.iter().fold(0.0f64, |acc, (k, p)| {
+            acc.max(((*count.get(k).unwrap_or(&0) as f64) / n as f64 - p).abs())
+        });
+        (md, invalid)
+    }
+
+    /// ★ DP-3, the gold arm: repeated sweeps reproduce the EXACTLY ENUMERATED cap-2 posterior.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_reassign_sweep_reproduces_the_exact_cap2_posterior() {
+        let d = crp_invariance_fixture();
+        let hist = History::from_data(&d);
+        let rs = two_class_cmix_dna();
+        let keys = crate::engine::coord_keys::column_coords_keys_from_data(&d, None);
+        assert_eq!(keys.len(), 5, "the fixture must present 5 columns, got {}", keys.len());
+        let slot = potts_slot_4x4(&H_GOLD);
+
+        let exact = exact_posterior(&slot, &keys, &hist, &rs);
+        assert_eq!(exact.len(), 26, "M=5 has 26 cap-2 partitions, enumerated {}", exact.len());
+        const N: usize = 80_000;
+        let count = run_sweeps(&slot, &keys, &hist, &rs, N, 20_260_625);
+        let (md, invalid) = max_dev(&exact, &count, N);
+        assert_eq!(invalid, 0, "the chain visited {invalid} partition(s) outside the cap-2 enumeration");
+        assert!(md < 0.015, "max |empirical - exact| = {md} over the 26 cap-2 partitions");
+        // ⛔ NON-VACUITY: a chain pinned to one partition would also show a small deviation on the
+        // 25 it never visits.  The posterior must actually be explored.
+        assert!(count.len() >= 10, "only {} distinct partitions visited in {N} sweeps", count.len());
+    }
+
+    /// ★ The INVARIANCE arm: at H == 0 the cluster-aware likelihood cannot depend on the partition.
+    /// This is an EXACT identity (no tolerance is owed), and it is what makes the prior arm below a
+    /// test of the CRP sampler rather than of the likelihood.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_cluster_likelihood_is_partition_invariant_at_zero_coupling() {
+        let d = crp_invariance_fixture();
+        let hist = History::from_data(&d);
+        let rs = two_class_cmix_dna();
+        let keys = crate::engine::coord_keys::column_coords_keys_from_data(&d, None);
+        let zeros = vec![0.0f64; 10];
+        let all_singletons = tkfdp_sub_logl(&hist, &rs, &FxHashMap::default(), &zeros, None);
+        for partner in [[1usize, 0, 2, 3, 4], [1, 0, 3, 2, 4]] {
+            let v = tkfdp_sub_logl(&hist, &rs, &partner_to_partition(&partner, &keys), &zeros, None);
+            assert!(
+                (v - all_singletons).abs() < 1e-9,
+                "at H=0 the partition {partner:?} scores {v}, the all-singleton state {all_singletons}"
+            );
+        }
+        // ⛔ NON-VACUITY: the fixture must be one where coupling CAN matter, or invariance is empty.
+        let coupled = tkfdp_sub_logl(&hist, &rs, &partner_to_partition(&[1, 0, 2, 3, 4], &keys),
+                                     &potts_slot_4x4(&H_GOLD), None);
+        assert!((coupled - all_singletons).abs() > 1e-6,
+                "H_GOLD moves the likelihood by only {}; the invariance test is vacuous",
+                (coupled - all_singletons).abs());
+    }
+
+    /// ★ The PRIOR arm: with the likelihood partition-invariant (above), the sweep must reproduce the
+    /// pure cap-2 CRP prior -- isolating the sampler from the substitution model entirely.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_reassign_sweep_reproduces_the_crp_prior_at_zero_coupling() {
+        let d = crp_invariance_fixture();
+        let hist = History::from_data(&d);
+        let rs = two_class_cmix_dna();
+        let keys = crate::engine::coord_keys::column_coords_keys_from_data(&d, None);
+        let zeros = vec![0.0f64; 10];
+        let parts = enumerate_cap2_partitions(keys.len());
+        let prior: FxHashMap<String, f64> = {
+            let lw: Vec<f64> = parts.iter()
+                .map(|p| crp_cap2_log_density(&partition_summary(p), ALPHA_Z)).collect();
+            parts.iter().zip(renorm(&lw)).map(|(p, pr)| (cap2_key(p), pr)).collect()
+        };
+        const N: usize = 60_000;
+        let count = run_sweeps(&zeros, &keys, &hist, &rs, N, 4242);
+        let (md, invalid) = max_dev(&prior, &count, N);
+        assert_eq!(invalid, 0, "the chain visited {invalid} partition(s) outside the enumeration");
+        assert!(md < 0.015, "max |empirical - CRP prior| = {md}");
+        assert!(count.len() >= 10, "only {} distinct partitions visited in {N} sweeps", count.len());
     }
 }
