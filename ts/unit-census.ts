@@ -308,12 +308,12 @@ export const TRUNCATED_PROSE_UNRECOVERABLE: readonly string[] = [
 
 export const STATED_COUNTS = {
   /** Every candidate suite on disk (the test asserts set equality with the filesystem separately). */
-  rows: 336,
+  rows: 337,
   byPopulation: {
     'kernel-plugin-unit': 220,
     'tooling-or-io': 90,
     'wasm-parity': 15,
-    'golden-or-fixture': 7,
+    'golden-or-fixture': 8,
     other: 3,
     'web-or-app': 1,
   },
@@ -2366,6 +2366,17 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     ported: 'rust/tests/resume_invariance.rs::tree_scale_is_resume_invariant,branch_slide_is_resume_invariant,align_branch_is_resume_invariant,align_node_is_resume_invariant,align_subtree_is_resume_invariant,prune_graft_is_resume_invariant,nni_is_resume_invariant,reattach_mtm_is_resume_invariant,the_per_move_cells_are_not_all_the_same_chain,a_resume_must_restore_the_indel_slide_adaptation_state',
   },
   {
+    suite: 'indel-rate-domain.test.ts',
+    population: 'golden-or-fixture',
+    subject: "the nine shipped model files (ts/__tests__/__data__/{lg,ecm-rest,lg-c10..c60,prot1-4}.json) + ts/evolbrew/build-run.ts's indelDomainRefusal/DEFAULT_MU_RATIO: every file must DECLARE insrate < delrate (\secref{paramprior} — at insrate >= delrate the TKF equilibrium length law is improper, so the file specifies no target), the declared delrate must be BIT-IDENTICAL to the f64 0.01*1.1 the retired lambda>=mu clamp used to produce, and the refusal must name both rates and the reason",
+    assertKinds: ['golden-byte-pin', 'invariant', 'refusal-or-validation'],
+    rustCounterpart: 'exists',
+    destination: "a #[cfg(test)] module in rust/src/io/mod.rs: validate_indel_domain (:677), indel_domain_refusal (:690) and DEFAULT_MU_RATIO (:670) are the ported counterparts of all three assertions, so the REFUSAL half is a direct transcription. ★ The BIT-IDENTITY half is the load-bearing one and must keep its exact form: assert the parsed delrate equals 0.01*1.1 BY BITS (0x3f86872b020c49bb), because the decimal 0.011 is one ULP away and would silently re-baseline every chain that loads these files — a tolerance here defeats the test's whole purpose.",
+    size: 'S',
+    blockers: "nothing for the refusal half. ⚠ The FIXTURE half carries the standard travel obligation: the nine model files live under ts/__tests__/__data__/, the directory W10-2 deletes, and only three are content-addressed under rust/tests/golden/inputs/ today — so they must travel (§4.4) before the Rust test can read them, or the test must read the addressed copies and DECLARE the narrowed corpus rather than silently assert over fewer files.",
+    ported: 'no',
+  },
+  {
     suite: 'mcmc-runner.test.ts',
     population: 'kernel-plugin-unit',
     subject: 'ts/mcmc-runner.ts:runMCMC — trace projection (totalSeqLength/maxSeqLength/wallClockByMoveType/errorCounts), per-move counters, thinning, burn-in slicing, the maxInternalSeqLenRatio cap, forwardMemoryBudget, the autopilot targetESS/essMetric stop — plus mixedAdaptScores, ts/mcmc.ts:TreeScaling/BranchSliding, and ts/history.ts:isValidHistory',
@@ -2373,7 +2384,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     rustCounterpart: 'partial',
     destination: 'SPLIT FOUR WAYS; naming one home would misrepresent it. (a) The TreeScaling / BranchSliding invariant describes (one scale factor for every branch; total path length conserved to 10 dp; logHR === 0 exactly) → a NEW `mod tests` in rust/src/engine/basic_moves.rs (tree_scale :126, branch_slide :14 — the file has no tests). (b) mixedAdaptScores\' two closed-form blocks (share-balancing 0.90+0.0 / 0.05+0.6 / 0.05+0.4, and the 1/ESS bottleneck tilt 0.9/30 / 0.05/30+0.6/3 / …, incl. tESS=Infinity ⇒ no topology budget) → rust/src/analysis/trace_diag.rs\'s `mod tests`, co-located with mixed_adapt_scores (:391). (c) The trace-projection / counter / thinning (20/5 ⇒ 4) / burn-in (burnIn 10 ⇒ 10 records, 20 proposed) / cap (lengthCapRejections; ratio<1 refusal; large ratio is a bit-for-bit no-op) / autopilot-ESS (stoppedReason=targetESS, essMetric alignment|topology|mixed) blocks → rust/src/engine/tests.rs beside trace_diagnostics_tree_height_and_total_length (:33) and engine_move_chain_runs_natively (:265); the config fields all exist (run.rs:401-407, :1197; CapCfg::from_initial state.rs:738; length_cap_rejections run.rs:1217; total_seq_length/max_seq_length topology/moves.rs:1466-1473). (d) NOT tests: the 4-block forwardMemoryBudget describe is a W6.B PORT row — commands/mcmc.rs:2221-2223 REFUSES a finite --forward-memory-budget by name ("the native engine\'s realign path is full-matrix only (the linear-strip traceback\'s RNG order is not reproduced) — deferred-by-name"), so it tests a capability the native tier does not have; and the Extension-F `op.adapt` block ⇒ DROPPED-BECAUSE it pins a JavaScript `this`-binding hazard (the runner used to call a detached `const adaptFn = op.adapt`) that Rust\'s `&mut self` makes unrepresentable.',
     size: 'XL',
-    blockers: '★ PORT `is_valid_history` FIRST — it has ZERO occurrences anywhere under rust/ (verified `grep -rni \'valid_history|validhistory|validate_history\' rust/` ⇒ empty) and ~10 of these blocks assert it after every move family. See notes: it is load-bearing in TS PRODUCTION, not just in tests. Secondary: wall_clock_by_move_type and error_counts do not exist in MoveChainOut (only a scalar wall_clock_ms; --move-stats gives accepted/proposed, not the sumMs/sumMsSq this suite derives mean+stddev from) ⇒ add them or drop those 3 blocks with a reason. Plus W6.B for --forward-memory-budget.',
+    blockers: "⛔ CORRECTED 2026-12-15 — the ★ \"PORT `is_valid_history` FIRST, it has ZERO occurrences anywhere under rust/ (verified `grep -rni 'valid_history|validhistory|validate_history' rust/` ⇒ empty)\" instruction was STALE: ✔ that exact grep returns 23 hits and `rust/src/engine/history.rs:456` defines `pub(crate) fn is_valid_history`. The ~10 blocks that assert structural validity after a move family are UNBLOCKED on that count. REMAINING (re-verified, these HOLD): `wall_clock_by_move_type` and `error_counts` do not exist in MoveChainOut (only a scalar `wall_clock_ms`; `--move-stats` gives accepted/proposed, not the sumMs/sumMsSq this suite derives mean+stddev from) ⇒ add them or drop those 3 blocks with a reason. Plus W6.B for `--forward-memory-budget`.",
     ported: 'no',
   },
   {
