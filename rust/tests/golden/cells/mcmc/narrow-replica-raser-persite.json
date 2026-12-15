@@ -28,12 +28,12 @@
       },
       {
         "token": "lg",
-        "file": "inputs/9293e049bc16b475/lg.json",
-        "sha256": "9293e049bc16b47555056090f394860532d65e299be12d5ba7ceec5e983f79ae"
+        "file": "inputs/cd3ecd72ca4320a3/lg.json",
+        "sha256": "cd3ecd72ca4320a3c7b4e5ce0fc8d6cdaeb87793a7ba2cfd7cae8057a5b62949"
       }
     ],
     "expect_exit": 1,
-    "input_digest": "f903e8404837ffb9bd00c3ecde544ca1e903530d608c0008077342e61aa0b4b0"
+    "input_digest": "08010a92a7f8d122ef2d92f4332244ed20deaf071d9135ade807644078ea0e7b"
   },
   "artifacts": [
     {
@@ -58,9 +58,9 @@
   },
   "non_vacuity": [],
   "minted": {
-    "date": "2026-11-24",
+    "date": "2026-12-15",
     "oracle": "ts-cli",
-    "git_sha": "9b8d3f649023c0975afd51a5d22d67890e0d2b70",
+    "git_sha": "060cc19f07f438effa9587943419abd5a246fcda",
     "gate_at_mint": "ts/__tests__/native-cli-latent-state-refusals.test.ts :: \"--replica × --sample-raser-persite: refused BY NAME (state not carried across a block boundary)\"",
     "cross_checks": [
       "ts-only",

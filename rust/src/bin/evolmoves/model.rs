@@ -91,7 +91,7 @@ pub(crate) fn resolve_model_with_rates(name: &str) -> Result<(Vec<String>, Vec<f
                 // diverging from the TS CLI (the native-vs-TS codon reattachMtm/branch-length bit-identity bug).
                 if v.get("mixture").is_none() && (v.get("subrate").is_some() || v.get("submat").is_some()) {
                     let (a, q, pi) = load_codon_model_file(name)?;
-                    return Ok((a, q, pi, Some(read_model_indel_fields(&v))));
+                    return Ok((a, q, pi, Some(read_model_indel_fields(&v)?)));
                 }
                 // A C-MIXTURE model file (has a `mixture` array) ALSO carries its own TKF92 indel rates
                 // (`insrate`/`delrate`/`insextprob`/`delextprob`) — TS `build-run.ts loadModel` reads them for
@@ -101,7 +101,7 @@ pub(crate) fn resolve_model_with_rates(name: &str) -> Result<(Vec<String>, Vec<f
                 // not the modelless default (the lg-c10 default-vs-model gap was a ~0.95-nat logIndel divergence).
                 if v.get("mixture").map(|m| m.is_array()).unwrap_or(false) {
                     let (a, q, pi) = model_spec(name)?;
-                    return Ok((a, q, pi, Some(read_model_indel_fields(&v))));
+                    return Ok((a, q, pi, Some(read_model_indel_fields(&v)?)));
                 }
             }
         }
@@ -110,19 +110,27 @@ pub(crate) fn resolve_model_with_rates(name: &str) -> Result<(Vec<String>, Vec<f
     Ok((a, q, pi, None))
 }
 
-/// Port of TS `build-run.ts loadModel`'s indel-rate parse (lines 179–192): `λ=insrate??0.01`,
-/// `μ=delrate??λ·1.1`, `r=insextprob??delextprob??0.5`, then the strict-`λ<μ` guard (`λ≥μ ⇒ μ=λ·1.1`).
-pub(crate) fn read_model_indel_fields(v: &serde_json::Value) -> (f64, f64, f64) {
+/// Port of TS `build-run.ts loadModel`'s indel-rate parse: `λ=insrate??0.01`,
+/// `μ=delrate??λ·DEFAULT_MU_RATIO`, `r=insextprob??delextprob??0.5`.
+///
+/// ⛔ A SUPPLIED `λ ≥ μ` is REFUSED, never repaired (`\secref{paramprior}`): at `λ ≥ μ` the
+/// TKF equilibrium length law `∝ (λ/μ)^n` is improper, so such a configuration specifies no
+/// target distribution at all.  Rewriting it to `λ·1.1` would silently run a DIFFERENT model
+/// than the file declares.  An ABSENT `delrate` still defaults to `λ·DEFAULT_MU_RATIO` — that is
+/// a default for a field nobody supplied, not a rewrite of one that was.
+pub(crate) fn read_model_indel_fields(v: &serde_json::Value) -> Result<(f64, f64, f64), String> {
     let lambda = v.get("insrate").and_then(|x| x.as_f64()).unwrap_or(0.01);
-    let mut mu = v.get("delrate").and_then(|x| x.as_f64()).unwrap_or(lambda * 1.1);
+    let mu = v.get("delrate").and_then(|x| x.as_f64()).unwrap_or(lambda * evolmoves::io::DEFAULT_MU_RATIO);
     let r = v.get("insextprob").and_then(|x| x.as_f64())
         .or_else(|| v.get("delextprob").and_then(|x| x.as_f64()))
         .unwrap_or(0.5);
     if lambda >= mu {
-        mu = lambda * 1.1;
+        return Err(evolmoves::io::indel_domain_refusal(lambda, mu));
     }
-    (lambda, mu, r)
+    Ok((lambda, mu, r))
 }
+
+
 
 // ─── A3: the modelless `--alphabet` path (port of TS `buildModellessParams`, build-run.ts:225) ──────────
 // Synthesize a proposal (alphabet, Q, π) + the modelless TKF92 indel defaults {0.01,0.011,0.5} from an

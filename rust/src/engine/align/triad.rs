@@ -200,10 +200,12 @@ pub(crate) fn triad_traceback<R: FnMut() -> f64>(
             prev += 1;
         }
         log_prob += p_incoming[prev].dln();
-        path.insert(0, prev as u8);
+        // push + one `reverse` below (was `insert(0, …)`, O(n) per step ⇒ O(n²) overall)
+        path.push(prev as u8);
         state = prev;
         pos = prev_pos;
     }
+    path.reverse();
     (path, log_prob)
 }
 
@@ -234,15 +236,47 @@ pub(crate) fn triad_restore_null_state<R: FnMut() -> f64>(
             let log_pk0 = if log_p_direct == NEG_INF { NEG_INF } else { log_p_direct - log_norm };
             let log_pk1 = if log_p_indirect == NEG_INF { NEG_INF } else { log_p_indirect - log_norm };
             let pk0 = log_pk0.dexp();
+            // ⛔ THIS LOOP EXITS ONLY ON THE DIRECT STEP (`k == i` below), so it does not
+            // terminate unless `pk0` can be drawn.  Two states make that impossible, and BOTH
+            // spin forever rather than failing:
+            //   (1) `pk0` is NaN — `rng() < NaN` is FALSE in IEEE-754, so the via-ID branch is
+            //       taken every single time and `k` is always `TRIAD_ID`.  Reached when the triad
+            //       transition matrix itself goes non-finite, which a chain on an IMPROPER target
+            //       (no branch-length prior, see `\secref{paramprior}`) does once its branch
+            //       lengths run away.
+            //   (2) neither branch carries mass, so there is nothing to draw at all.
+            // A non-finite transition is an engine failure, not a sampling outcome: fail loudly
+            // with the cause instead of hanging.  (No trip-count bound is used — the number of
+            // re-inserted null states is legitimately geometric and unbounded, so any ceiling
+            // would be an arbitrary constant rejecting valid draws.)
+            if !pk0.is_finite() {
+                panic!(
+                    "triad_restore_null_state: non-finite transition probability (pk0={pk0}) \
+                     from state {i} to {k}; the triad transition matrix is not finite.  This is \
+                     the measured producer is a NEGATIVE branch length reaching \
+                     compute_tkf_indel_logs (any t < 0 makes 41 of the 169 entries NaN), which \
+                     asserts at its own entry point; this is the backstop for any other source."
+                );
+            }
+            if log_pk0 == NEG_INF && log_pk1 == NEG_INF {
+                panic!(
+                    "triad_restore_null_state: no outgoing mass from state {i} to {k} (both the \
+                     direct and via-ID transitions are impossible); the restore loop cannot \
+                     terminate."
+                );
+            }
             let idx = if rng() < pk0 { 0 } else { 1 };
             k = if idx == 0 { i } else { TRIAD_ID };
             log_prob += if idx == 0 { log_pk0 } else { log_pk1 };
-            restored.insert(0, k as u8);
+            // Built back-to-front with `push` + ONE `reverse` below.  `insert(0, …)` memmoves the
+            // whole buffer on every step, so this loop was O(n²) in the restored path length.
+            restored.push(k as u8);
             if k == i {
                 break;
             }
         }
     }
+    restored.reverse();
     (restored, log_prob)
 }
 

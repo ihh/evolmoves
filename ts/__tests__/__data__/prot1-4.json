@@ -1792,6 +1792,6 @@
       }
    ],
    "delextprob" : 0.66,
-   "delrate" : 0.01,
+   "delrate" : 0.011000000000000001,
    "alphabet" : "arndcqeghilkmfpstwyv"
 }

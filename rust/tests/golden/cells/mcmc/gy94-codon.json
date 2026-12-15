@@ -33,11 +33,11 @@
       },
       {
         "token": "ecm",
-        "file": "inputs/f91d6ccdd8b23063/ecm-rest.json",
-        "sha256": "f91d6ccdd8b230635075d8be3d2ab56c63de8b84af3c4176d5ff548bd993b1c6"
+        "file": "inputs/3712ac6ab8471ec8/ecm-rest.json",
+        "sha256": "3712ac6ab8471ec8428f625ad7714b8c40f8ab3a05cf3956275b2f87e7aff12c"
       }
     ],
-    "input_digest": "9a69f4b7b9c3cbfd6cc07622bceddb2503dc273b40d6e2651bcebcb02430b858"
+    "input_digest": "ae91a18614e92037c8c364e4b743712bc96d32ac81a75c45b05e434f42386de8"
   },
   "artifacts": [
     {
@@ -185,9 +185,9 @@
     }
   ],
   "minted": {
-    "date": "2026-11-20",
+    "date": "2026-12-15",
     "oracle": "ts-cli",
-    "git_sha": "e852b798181450a444b0a18888349592b90cb326",
+    "git_sha": "060cc19f07f438effa9587943419abd5a246fcda",
     "gate_at_mint": "ts/__tests__/native-cli-default-weights-parity.test.ts :: \"--sample-gy-omega (DEFAULT weights => reattachMtm live) @ DEFAULT weights: native == TS byte-for-byte\"",
     "cross_checks": [
       "ts-only",

@@ -516,6 +516,9 @@ pub(crate) fn smide_traceback<R: FnMut() -> f64, F: Fn(usize, usize, u8) -> f64>
             }
         }
         if cand.is_empty() {
+            // `path` is built back-to-front (push + reverse at the normal exit), so this early
+            // exit must reverse too or it returns a DIFFERENT Vec than it did before that change.
+            path.reverse();
             return (path, f64::NEG_INFINITY); // NoTracebackPathError ⇒ caller rejects
         }
         let log_probs: Vec<f64> = cand.iter().map(|c| c.3 + c.4).collect();
@@ -534,8 +537,10 @@ pub(crate) fn smide_traceback<R: FnMut() -> f64, F: Fn(usize, usize, u8) -> f64>
         i += cand[chosen].1;
         j += cand[chosen].2;
         k = cand[chosen].0;
-        path.insert(0, k);
+        // push + one `reverse` below (was `insert(0, …)`, O(n) per step ⇒ O(n²) overall)
+        path.push(k);
     }
+    path.reverse();
     (path, log_path_prob)
 }
 
@@ -880,8 +885,10 @@ pub(crate) fn gap_traceback<R: FnMut() -> f64>(
             j -= 1;
         }
         current = prev;
-        path.insert(0, prev);
+        // push + one `reverse` below (was `insert(0, …)`, O(n) per step ⇒ O(n²) overall)
+        path.push(prev);
     }
+    path.reverse();
     path
 }
 

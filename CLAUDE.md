@@ -287,6 +287,106 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★★ THE λ≥μ CLAMP, AND THE NON-TERMINATING TRIAD LOOP IT HID (2026-12-15)
+A `--minimal-realign-envelope` A/B measured at ~22 min ran for 18+ hours.  The chain had not
+slowed down — it had STOPPED, in a loop whose only exit is a draw that can never be taken.
+- **⛔⛔ THE DEFECT: `rng() < NaN` is FALSE in IEEE-754, so a NaN probability silently selects
+  the `else` branch EVERY time.**  `triad_restore_null_state` (`engine/align/triad.rs`) re-inserts
+  geometric null states until the DIRECT step is drawn (`if k == i { break }`).  With `pk0 = NaN`
+  the via-null branch is taken forever, and each trip did `restored.insert(0, …)` ⇒ **O(n²)** on a
+  buffer growing by one.  ✔ MEASURED at the hang: `trip=1000000, i=0, k=7`, the buffer reading
+  `'\a' <repeats 200 times>` (0x07 = `TRIAD_ID`) — ~1.86 MILLION consecutive null states.
+- **✔ The cliff is ONE proposal.**  Bisection by exact measurement: n=23600 → 1118 s, n=23800 →
+  HUNG; then from the 23600 checkpoint `+150→6 s, +157→6 s, +158→TIMEOUT` ⇒ **iteration 23758**.
+  `--checkpoint` writes `rng_hex` (the MT19937 stream position), so `--resume +1` reproduces it
+  exactly — that is what made a one-proposal bisection possible at all.
+- **⛔⛔ THE CAUSE IS A NEGATIVE BRANCH LENGTH, *not* branch magnitude — and my first attribution
+  was WRONG.**  I recorded "the triad matrix evaluates to NaN at that magnitude".  ✔ MEASURED: the
+  matrix is FINITE at every `(ell_y, ell_z)` to **1e34**, including the exact hang state.  What
+  produces NaN is `t < 0`:
+  ```text
+    t_mn       #NaN of 169
+     0.000e0        0        zero is fine
+    -1.000e-12     41        ANY negative value, however tiny
+    -1.000e2       68
+  ```
+  `sample_midpoint_core` computes `t_mn = t_ln − t_lm`; once the stored split exceeds its branch,
+  `t_mn < 0`.  ⇒ the guard belongs at the SOURCE: `compute_tkf_indel_logs` now asserts `t >= 0`,
+  naming the offending length.  ✔ Iteration 23758 now fails in **0 s, exit 101**, printing
+  `negative branch length t=-0.6284143230575485`, where it used to run forever.
+- **★★ AND `t_ln = 0` COMES FROM A MISSING MAP ENTRY, not from a float cancellation.**  I first
+  wrote this up as "a tree-scale sum re-derives `t_ln`" — a hypothesis stated as a finding.  The
+  real mechanism is one line in `split_and_align`:
+  `None => *h_ln.branch_length.get(&make_branch_key(l, n)).unwrap_or(&0.0)` — **an ABSENT branch
+  silently defaults to length 0**, so `t_mn = 0 − t_lm = −t_lm`.
+  ★ The discriminator was in the evidence and I read past it: `|t_mn|` and `t_lm` are the **same
+  f64 to the bit** (`3fe41bf85abbd844`).  A cancellation lands on exactly `−t_lm` by coincidence;
+  a missing-key default produces it BY CONSTRUCTION.  Consistent: the gdb frame is
+  `split_and_align(l=9, m=15, n=12, …)` and the snapshot has **no (9,12) branch at all**.
+  ⚠ **INFERRED, NOT YET INSTRUMENTED** — and the open question is bigger than the default: *why is
+  the rewind splitting a branch that is not in the history?*  That is a structural defect in
+  `align_subtree_rewind_splits`; the `unwrap_or` only converted it into a silent `t_mn < 0`.  The
+  assertion makes it LOUD; it does not explain it.
+- **⛔ THE ENABLING CONDITION: `--bl-prior-rate` defaults to 0 on BOTH tiers**, which
+  `doc/tex/main.tex` itself calls *improper-uniform*.  The likelihood saturates past a few
+  substitutions, so nothing restrains branch length: ✔ lengths ran **1.3e6 → 3.3e22 → 6.3e32**
+  with `logL` FLAT at ≈−5670 and the alignment unchanged at ~578-780 columns.
+- **✔ HYPOTHESES REFUTED BY MEASUREMENT — do not re-open:** memory leak (RSS **+0.00 MB over 90 s**);
+  a growing per-iteration scan (the incremental cost per iteration DECLINES 56.0→55.2→54.5 — a
+  quadratic would rise); blocked on I/O (`cpu/elapsed` = 1.00-1.01 on all six); DP size
+  (`--max-seq-length 450` did NOT fix it); **branch length per se** (the 3.3e22 state measures
+  **9.33 G Ir, 47.2 ms/iter** — *faster* than healthy, which refuted my own causal claim); ₂F₁ series
+  convergence; Padé squarings.  ★ Ian's own wager ("a branch-length or sliding move") was refuted
+  by the stack: it is `align_subtree_rewind_splits`.
+- **THE λ≥μ CLAMP (the condition that let the chain reach that state).**  `if lambda >= mu { mu =
+  lambda * 1.1 }` — an ad-hoc silent rewrite with a magic constant, at 4 sites, 2 per tier.
+  ✔ **All NINE shipped model files declare `insrate: 0.01, delrate: 0.01`**, so the clamp fired on
+  EVERY one and `delrate` was a **dead field across the entire fixture corpus**.
+  ⛔ Ian (2026-12-15): *"it is safest to have the parser reject if lambda>=mu even if the caller is
+  not seeking lambda or mu"* ⇒ the refusal is **UNCONDITIONAL, in the parser**, not at the binding
+  call sites.  A file declaring `λ ≥ μ` is not a valid model file, and whether a given caller reads
+  the field does not change that.  (I first shipped the per-call-site design, measuring that 7 of 12
+  callers discard the rates; Ian overruled it — correctly: a per-caller obligation is exactly the
+  drift class this repo keeps paying for.)
+- **★ BYTE-NEUTRAL BY CONSTRUCTION, and MEASURED:** `0.01 * 1.1` has bits `3f86872b020c49bb`, and
+  the JSON literal `0.011000000000000001` parses to EXACTLY those bits (`0.011` is one ULP off).
+  So the nine files now DECLARE what the clamp was producing ⇒ **6/6 configs byte-identical** to the
+  pre-change binary on `-o` AND the full `--trace --thinning 1`.
+- **⛔ CORRECTION — TS WARNED; the NATIVE dropped it.**  I reported the rewrite as silent on both
+  tiers.  ✔ TS prints *"Warning: insrate (0.01) >= delrate (0.01); adjusted delrate to 0.011000"*;
+  the native's stderr is **0 bytes**.  That dropped warning is a separate port-faithfulness defect.
+- **★★ THE GOLDEN RE-BASELINE — 34 cells, and EVERY frozen answer bit-unchanged.**  Ian approved it
+  explicitly.  The golden tree keeps CONTENT-ADDRESSED copies of its inputs, three of which declared
+  `λ == μ`, so the new refusal rejected them: **14 cells FIXTURE STALE** (10 kernel + 4 mcmc).
+  ⚠ **The generator HARDCODES those paths**, and its sha256 is recorded in all 30 kernel cells ⇒ the
+  generator-sha guard turned EVERY kernel cell `GOLDEN UNTRUSTED`, widening the re-baseline from 14
+  to 34.  That is the same price W4-1 paid, and it is the guard working.
+  ✔ After re-addressing (`9293e049→cd3ecd72`, `f91d6ccd→3712ac6a`, `0de85233→efa34662`),
+  regenerating all 30 mpmath oracles and re-minting 30 kernel + 4 mcmc cells:
+  **`golden verify` exit 0 `KNOWN DEFECT=3 OK=41`, identical to HEAD**, and **14/14 frozen answers
+  BIT-UNCHANGED** — only `date`, `file`, `git_sha`, `question_digest` moved.  A per-file assertion
+  pins that **`delrate` is the ONLY key that changed** in each input, so "the substitution content is
+  untouched" is checked rather than claimed.
+- **⚠ A FALSE ALARM IN MY OWN INSTRUMENT, worth recording:** the answer-diff first reported "4 mcmc
+  artifacts MOVED".  Every sha and value was identical — the snapshot JSON had round-tripped Python
+  tuples into LISTS, so `("a", None) != ["a", None]`.  Caught only by printing before/after instead
+  of trusting the verdict.  *Normalise both sides through the same round-trip before comparing.*
+- **O(n²) → O(n):** all four `insert(0, …)` prepends (`triad.rs` ×2, `kernels.rs` ×2) are now
+  `push` + ONE `reverse`.  ⚠ `smide_traceback` has an EARLY return (`NoTracebackPathError`) that
+  must reverse too — I nearly shipped it returning a reversed vector.
+- **GATES:** cargo **851 passed / 0 failed** (⚠ a RE-MEASUREMENT: the 848 recorded at §X4 was stale
+  from the intervening commits — ✔ my diff moves ZERO `#[test]` lines, so none of the +3 is mine) ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` · both clippy seam-gates 0 · typecheck 0 · new gate
+  `indel-rate-domain` 3/3, **proven to bite**: substituting the one-ULP-off `0.011` fails ONLY the
+  bit-identity test while `insrate < delrate` stays green — so the weak assertion alone would have
+  passed a silent re-baseline · both tiers refuse `λ==μ` and `λ>μ` at exit 1 on a shared needle.
+  ⛔ **ENGINE SOURCE MOVED**, so this owes — and carries — a wasm rebuild + `WASM-PROVENANCE.json`
+  regenerated in the SAME commit.
+- **⚠ The spec build could NOT be verified**, and that is a limitation not a pass: `pdflatex` fails on
+  a missing `algpseudocodex.sty` at line 8, and ✔ the UNMODIFIED `main.tex` fails identically ⇒ a
+  pre-existing toolchain gap.  Every macro the new paragraph uses is already in use in the file and
+  both `\secref` targets resolve, but that is inspection, not a build.
+
 ### ★★★ §X4 — the alignment envelope was MASKED per cell, never ITERATED (2026-12-12)
 Ian: *"visits?  The alignment envelopes are designed so as to be fast to iterate over.  They
 shouldn't need to be calling visits all the time."*  Correct, and the code said so in its own

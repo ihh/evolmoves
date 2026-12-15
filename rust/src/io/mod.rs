@@ -644,16 +644,55 @@ pub fn load_model_dense_json(text: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f
         set_neg_diag(&mut q);
     }
     let lambda = v.get("insrate").and_then(|x| x.as_f64()).unwrap_or(0.01);
-    let mut mu = v.get("delrate").and_then(|x| x.as_f64()).unwrap_or(lambda * 1.1);
+    let mu = v
+        .get("delrate")
+        .and_then(|x| x.as_f64())
+        .unwrap_or(lambda * DEFAULT_MU_RATIO);
     let r = v
         .get("insextprob")
         .and_then(|x| x.as_f64())
         .or_else(|| v.get("delextprob").and_then(|x| x.as_f64()))
         .unwrap_or(0.5);
-    if lambda >= mu {
-        mu = lambda * 1.1;
-    }
+    // ⛔ THE PARSER REFUSES, unconditionally — even for a caller that discards the indel
+    // triple.  A model file declaring `insrate >= delrate` specifies no target distribution
+    // (`\secref{paramprior}`), so it is not a valid model file, and whether THIS caller happens
+    // to read the rates is irrelevant to that.  Validating at the binding call sites instead
+    // would make the obligation per-caller and so drift-prone, and would let an invalid file
+    // reach a probe silently.
+    validate_indel_domain(lambda, mu)?;
     Ok((alphabet, q, pi, lambda, mu, r))
+}
+
+/// The ratio an ABSENT `delrate` defaults to (TS `build-run.ts`: `μ = delrate ?? λ·1.1`).
+///
+/// ⛔ This is the default for a field nobody supplied — NOT a repair constant.  A model file
+/// that DOES supply `delrate ≤ insrate` is refused by `indel_domain_refusal`, never rewritten.
+pub const DEFAULT_MU_RATIO: f64 = 1.1;
+
+/// The indel-domain check: `insrate < delrate` or a named refusal.
+///
+/// Called by every consumer that BINDS a parsed `(lambda, mu, r)` triple — i.e. every path that
+/// can turn a model file into a chain.  Kept separate from the parse so a caller that wants only
+/// the rate matrix is not rejected for rates it never reads.
+pub fn validate_indel_domain(lambda: f64, mu: f64) -> Result<(), String> {
+    if lambda >= mu {
+        return Err(indel_domain_refusal(lambda, mu));
+    }
+    Ok(())
+}
+
+/// The `λ ≥ μ` refusal, single-sourced so every model-loading path raises it verbatim.
+///
+/// `\secref{paramprior}`: the support `insrate < delrate` is the condition for the TKF
+/// equilibrium length distribution to be proper.  At `insrate ≥ delrate` the length law
+/// `∝ (insrate/delrate)^n` is improper, so the configuration specifies no target distribution
+/// and is refused rather than repaired.
+pub fn indel_domain_refusal(lambda: f64, mu: f64) -> String {
+    format!(
+        "model file: insrate ({lambda}) >= delrate ({mu}).  The TKF equilibrium length \
+         distribution is improper at insrate >= delrate, so this model specifies no target \
+         distribution; it is refused rather than silently adjusted.  Set delrate > insrate."
+    )
 }
 
 /// The detected single-character sequence kind — port of `ts/alphabet-detect.ts DetectedSeqKind`.

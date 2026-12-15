@@ -24,12 +24,12 @@
       },
       {
         "token": "lgc10",
-        "file": "inputs/0de852337a55ee01/lg-c10.json",
-        "sha256": "0de852337a55ee01f6ffe16cd65d273c4623436085840d159fa400901aacaaf8"
+        "file": "inputs/efa34662b2662ed6/lg-c10.json",
+        "sha256": "efa34662b2662ed6f1bd7a5b1422e66811a51bb73bce0e1acc3c4e9eb139a76b"
       }
     ],
     "expect_exit": 1,
-    "input_digest": "97c8e0b42273604e958508ac095c4c4a273e2ba09f91ab6a70374546235673e0"
+    "input_digest": "955e1845bb5751d4098d17dc600189ea753a3ed05f94099356877eda89a71f75"
   },
   "artifacts": [
     {
@@ -54,9 +54,9 @@
   },
   "non_vacuity": [],
   "minted": {
-    "date": "2026-11-24",
+    "date": "2026-12-15",
     "oracle": "ts-cli",
-    "git_sha": "d15ee41b14c63e9b92147fe2d4a229f513d8dcf6",
+    "git_sha": "060cc19f07f438effa9587943419abd5a246fcda",
     "gate_at_mint": "ts/__tests__/native-cli-latent-state-refusals.test.ts :: \"-m <profile-mixture> plain (no owner flag) — was a silent mis-score, exit 0: named refusal\" (the mixCases row with args [], which asserts the native exit 1 + MIX_MSG + Deferred-by-name + the absence of a panic)",
     "cross_checks": [
       "ts-only",

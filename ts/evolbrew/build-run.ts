@@ -241,20 +241,37 @@ export function loadModel(
     }
 
     const lambda = json.insrate ?? 0.01;
-    let mu = json.delrate ?? lambda * 1.1;
+    const mu = json.delrate ?? lambda * DEFAULT_MU_RATIO;
     const r = json.insextprob ?? json.delextprob ?? 0.5;
 
-    // TKF92 requires lambda < mu (strict inequality for finite-length sequences)
+    // The support lambda < mu is the condition for the TKF equilibrium length distribution to be
+    // proper (\secref{paramprior}).  A model file that SUPPLIES delrate <= insrate therefore
+    // specifies no target distribution, and is REFUSED rather than rewritten to lambda*1.1 --
+    // rewriting it would silently run a DIFFERENT model than the file declares.
     if (lambda >= mu) {
-        mu = lambda * 1.1;
-        log(
-            `Warning: insrate (${json.insrate}) >= delrate (${json.delrate}); ` +
-            `adjusted delrate to ${mu.toFixed(6)} (TKF92 requires lambda < mu)\n`
-        );
+        throw new Error(indelDomainRefusal(lambda, mu));
     }
 
     const indel: TKF92IndelParams = { lambda, mu, r };
     return { params: { sub, indel }, alphabet };
+}
+
+/** The ratio an ABSENT `delrate` defaults to.
+ *
+ *  NOT a repair constant: a model file that DOES supply `delrate <= insrate` is refused by
+ *  {@link indelDomainRefusal}, never rewritten.  This is only the default for a field nobody gave. */
+export const DEFAULT_MU_RATIO = 1.1;
+
+/** The `lambda >= mu` refusal message, shared with the Rust port's `io::indel_domain_refusal`
+ *  so both tiers refuse an improper indel domain in the same words.
+ *
+ *  `\secref{paramprior}`: `insrate < delrate` is the condition for the TKF equilibrium length
+ *  distribution to be proper; at `insrate >= delrate` the length law is improper, so the
+ *  configuration specifies no target distribution. */
+export function indelDomainRefusal(lambda: number, mu: number): string {
+    return `model file: insrate (${lambda}) >= delrate (${mu}).  The TKF equilibrium length `
+        + `distribution is improper at insrate >= delrate, so this model specifies no target `
+        + `distribution; it is refused rather than silently adjusted.  Set delrate > insrate.`;
 }
 
 /** Resolve an `--alphabet` spec to an Alphabet: a preset name (dna/rna/protein/codon) or a custom set

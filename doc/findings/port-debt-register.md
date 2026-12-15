@@ -780,3 +780,39 @@ no further engine work; a consumer wanting a different mover must add that arm A
 `align_subtree_move` against `π`, and the flux-balance family covers local balance. M1's unique content
 is the PROPOSAL-level symmetry — neither of those sees it, and neither does the M2a goodness-of-fit
 shipped in W5-44.
+
+### H-10 — `split_and_align` reads an ABSENT branch as length 0, and the rewind can ask for one (2026-12-15)
+
+**What was measured.**  A `--minimal-realign-envelope` A/B hung at iteration 23758.  The exit
+condition of `triad_restore_null_state` is drawing the DIRECT step; with `pk0 = NaN` that draw can
+never be taken (`rng() < NaN` is FALSE in IEEE-754), so the loop ran ~1.86 million trips with an
+O(n²) `insert(0, …)` on top.  ✔ The NaN comes from a NEGATIVE branch length — the triad matrix is
+FINITE at every length to 1e34, while ANY `t < 0` (even −1e-12) makes 41 of its 169 entries NaN.
+
+**The producer.**  `sample_midpoint_core` takes `t_mn = t_ln − t_lm`, and `split_and_align` reads
+
+```rust
+None => *h_ln.branch_length.get(&make_branch_key(l, n)).unwrap_or(&0.0),
+```
+
+so an **ABSENT** `(l,n)` branch is read as length **0**, giving `t_mn = −t_lm`.  ✔ That is exactly
+what was measured: `|t_mn|` and `t_lm` are the same f64 to the bit (`3fe41bf85abbd844`) — a float
+cancellation reaches `−t_lm` only by coincidence, a missing-key default by construction.  The gdb
+frame is `split_and_align(l=9, m=15, n=12, …)` and the snapshot carries **no (9,12) branch**.
+
+**⚠ What is NOT established.**  WHY `align_subtree_rewind_splits` asks to split a branch that is
+not in the history.  That is the real defect; the `unwrap_or(&0.0)` only converts it into a silent
+`t_mn < 0`.  The branch-presence claim is INFERRED from the bit-equality above and from the
+snapshot's branch list — it has **not** been confirmed by instrumentation.
+
+**What was FIXED, and what was not.**  `compute_tkf_indel_logs` now asserts `t >= 0` at the single
+`(λ, μ, t)` entry point, so the failure names the offending length instead of surfacing as a NaN
+three frames later (✔ iteration 23758 now exits 101 in 0 s).  A backstop guard on the non-finite
+`pk0` remains in the restore loop.  The `unwrap_or(&0.0)` is **left in place**: the `use_edge_peel`
+guard immediately below it explicitly contemplates a degenerate frame (`edge absent / t_ln = 0`),
+so changing the default is a design question about the rewind, not a local repair.
+
+**Enabling condition.**  `--bl-prior-rate` defaults to 0, which the spec calls *improper-uniform*;
+✔ lengths ran 1.3e6 → 3.3e22 → 6.3e32 with `logL` flat.  Whether a branch-length prior should be
+the CLI default is an open owner decision, tracked separately.
+

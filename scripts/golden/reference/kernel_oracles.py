@@ -716,8 +716,8 @@ def cells() -> list[dict]:
     (`cli::golden_probes::bound_allowed`); the fixture carries only the oracle-supplied INPUTS to it,
     never a tolerance number — a frozen tolerance would be a magic constant, a recomputed one stays a
     derivation."""
-    LG = "inputs/9293e049bc16b475/lg.json"
-    ECM = "inputs/f91d6ccdd8b23063/ecm-rest.json"
+    LG = "inputs/cd3ecd72ca4320a3/lg.json"
+    ECM = "inputs/3712ac6ab8471ec8/ecm-rest.json"
     # The #189 profile, VERBATIM from `rust/tests/cat_degenerate_profile.rs::MEASURED_PROFILE`
     # (itself lifted from the reported run's checkpoint at iteration 1275).  One component is
     # 3.304483039134377e-61; everything else is an ordinary point of the 20-simplex.

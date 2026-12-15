@@ -3869,6 +3869,13 @@ The indel parameters are given priors
     \fragext & \sim & \uniform(0,1)
 \end{eqnarray*}
 
+The support $\insrate < \delrate$ is a condition for the TKF equilibrium length
+distribution of \secref{tkfeqmlen} to be proper: at $\insrate \geq \delrate$ the
+length law $\propto (\insrate/\delrate)^n$ is improper, so a configuration
+supplying $\insrate \geq \delrate$ specifies no target distribution and is
+refused rather than repaired.  The moves of \secref{indelparam} cannot reach that
+boundary, by the $\kappa \in (0,1)$ construction stated there.
+
 \subsubsection{Resampling indel parameters}
 \seclabel{indelparam}
 

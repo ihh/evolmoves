@@ -1,7 +1,7 @@
 {
  "alphabet": "arndcqeghilkmfpstwyv",
  "insrate": 0.01,
- "delrate": 0.01,
+ "delrate": 0.011000000000000001,
  "insextprob": 0.66,
  "delextprob": 0.66,
  "mixture": [

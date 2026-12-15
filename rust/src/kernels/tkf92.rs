@@ -117,6 +117,20 @@ fn tkf_log_gamma_s(lambda: f64, mu_minus_lam: f64, t: f64) -> f64 {
 }
 
 fn compute_tkf_indel_logs(lambda: f64, mu: f64, t: f64) -> TkfIndelLogs {
+    // ⛔ A branch length is a non-negative TIME; a negative `t` is a support violation, not a
+    // sampling outcome.  It is NOT harmless: `α = e^{−μt}` becomes `e^{+μ|t|}`, and MEASURED, ANY
+    // `t < 0` — even `-1e-12` — turns 41 of the 169 triad transition entries into NaN.  That NaN
+    // then reaches `triad_restore_null_state`, where `rng() < NaN` is FALSE in IEEE-754, so its
+    // loop takes the via-null branch every time and NEVER TERMINATES (an O(n²) prepend per trip).
+    // Failing HERE names the offending length; failing there names only a NaN, three frames away.
+    //
+    // The reachable producer is `sample_midpoint_core`'s `t_mn = t_ln − t_lm` when the stored
+    // split length exceeds its branch.
+    assert!(
+        t >= 0.0,
+        "compute_tkf_indel_logs: negative branch length t={t} (lambda={lambda}, mu={mu}).  \
+         A branch length must be >= 0; a negative one makes the TKF transition matrix NaN."
+    );
     let exp_neg_mu_t = (-mu * t).dexp();
     let exp_neg_lambda_t = (-lambda * t).dexp();
     let kappa = lambda / mu;
