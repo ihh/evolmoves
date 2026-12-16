@@ -1,0 +1,11 @@
+# Expected EvolMoves conversion for j-phydyn-seir.xml
+#
+# Tree prior : phydyn.model.SEIREpidemic -> NOT automatically convertible.
+#
+# ⚠ PhyDyn cannot be detected the way the other arms match.  The importer's `has` helper sees only
+# the spec's LEAF segment, while the reference tests the FULL lowercased spec for a `phydyn.`
+# prefix — so a port routed through `has` compiles, passes, and detects nothing.  This fixture's
+# spec is `phydyn.model.SEIREpidemic`, whose leaf is `SEIREpidemic`, precisely so that mistake is
+# a red test rather than a silent omission.
+#
+# Flags asserted by the test: NOT --phydyn

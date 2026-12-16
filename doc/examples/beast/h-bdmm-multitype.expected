@@ -1,0 +1,16 @@
+# Expected EvolMoves conversion for h-bdmm-multitype.xml
+#
+# Tree prior : bdmm.evolution.speciation.BirthDeathMigrationModel -> --bdmm (implies --time-tree)
+#              a `type` TraitSet is present, so the per-leaf deme sidecar IS emitted
+#
+# ⛔ WHY THIS FIXTURE EXISTS.  ✔ MEASURED 2026-12-16: the native importer pushed `--bdmm` and a
+# warning and returned, never emitting `--bdmm-deme-data` and never recording an `unsupported`
+# entry — although `trait_name` is a parameter right there and the MASCO arm fifty lines below does
+# BOTH.  The descriptor's `requiredOptionKeys` then turned the omission into a refusal, so EVERY
+# BDMM analysis was UNCONVERTIBLE (native exit 1) where the reference exited 0 with a runnable
+# manifest.  A hard capability loss, not a degraded conversion.
+#
+# ⚠ It survived because the corpus was BLIND BY FIXTURE: 0 of the 13 example XMLs carried a bdmm,
+# bdsir or phydyn spec, so the gate could not express the question.
+#
+# Flags asserted by the test: --bdmm --bdmm-deme-data --time-tree

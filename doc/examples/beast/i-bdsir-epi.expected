@@ -1,0 +1,11 @@
+# Expected EvolMoves conversion for i-bdsir-epi.xml
+#
+# Tree prior : bdsir.BDSIR -> NOT automatically convertible.
+#
+# ⛔ The epidemic model must be REPORTED as dropped, not silently replaced.  ✔ MEASURED: both tiers
+# exit 0 and write a runnable manifest, but before this fixture the native emitted ZERO unsupported
+# entries against the reference's one — so a converted BDSIR analysis silently became whatever the
+# fallback tree prior is.  CLAUDE.md's #54 entry claimed the converter "reports unsupported
+# BDSIR/PhyDyn conversion": true of the reference, false of the port.
+#
+# Flags asserted by the test: NOT --bdsir

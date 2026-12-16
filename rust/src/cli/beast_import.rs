@@ -454,9 +454,61 @@ fn map_tree_prior(
         map_bdsky_details(node, flags, warnings);
         return true;
     }
-    // BDMM
-    if has(&|l: &str| l.starts_with("bdmm") || l.starts_with("birthdeathmigration")).is_some() {
+    // ⛔ BDSIR / PhyDyn — RECORD that the epidemic model was DROPPED.
+    //
+    // ✔ MEASURED: both tiers exit 0 and write a runnable manifest, but only the reference says the
+    // epidemic model did not survive — native UNSUPPORTED lines 0, reference 1, on both a BDSIR and
+    // a PhyDyn XML.  The port has no counterpart to the reference's prelude at all, so a converted
+    // BDSIR analysis silently became whatever the fallback tree prior is.  ⚠ CLAUDE.md's #54 entry
+    // claims the converter "reports unsupported BDSIR/PhyDyn conversion": true of the reference,
+    // false of the port until now.
+    //
+    // ⚠ PhyDyn cannot be detected the way the other arms match: `has` sees only the spec's LEAF
+    // segment, while the reference tests the FULL lowercased spec for a `phydyn.` prefix — so this
+    // scans the specs directly rather than going through `has`.
+    {
+        let bdsir = has(&|l: &str| l.starts_with("bdsir"));
+        let phydyn = specs.iter().find(|s| {
+            s.0.attrs.get("spec").map(|v| v.to_lowercase().starts_with("phydyn.")).unwrap_or(false)
+        });
+        if let Some((node, _)) = bdsir {
+            unsupported.push(Unsupported {
+                construct: node.attrs.get("spec").unwrap_or("").to_string(),
+                reason: "Automatic epidemic-model conversion is unsupported; the fallback tree prior does not reproduce this model. Configure --bdsir manually.".into(),
+            });
+        }
+        if let Some(sp) = phydyn {
+            unsupported.push(Unsupported {
+                construct: sp.0.attrs.get("spec").unwrap_or("").to_string(),
+                reason: "Automatic epidemic-model conversion is unsupported; the fallback tree prior does not reproduce this model. Configure --phydyn or --seir-phydyn manually after reviewing the ODE model.".into(),
+            });
+        }
+    }
+
+    // ⛔ BDMM — a HARD CAPABILITY LOSS until now, and its neighbour showed the shape.
+    //
+    // ✔ MEASURED: on a BDMM XML the native exited 1 with "[missing-required-option] plugin
+    // 'bdmm-tree-prior' requires '--bdmm-deme-data <file>'" while the reference exited 0 with a
+    // runnable manifest carrying `bdmmDemeData`.  This arm pushed `--bdmm` and a warning and
+    // returned, never emitting the sidecar and never recording an `unsupported` entry — although
+    // `trait_name` is a parameter right here and the MASCO arm fifty lines below does BOTH.  The
+    // descriptor's `requiredOptionKeys` then turns the omission into a refusal, so EVERY BDMM
+    // analysis was unconvertible rather than degraded.
+    //
+    // ⚠ The two outcomes are not interchangeable: with a type trait the conversion SUCCEEDS, and
+    // without one it must be NAMED as unsupported — silently dropping it is how a converted run
+    // comes to mean something different from the analysis it came from.  Mirrors
+    // `ts/io/beast-import.ts`.
+    if let Some((node, _)) = has(&|l: &str| l.starts_with("bdmm") || l.starts_with("birthdeathmigration")) {
         flags.push(CliFlag { flag: "--bdmm".into(), value: None });
+        if trait_name.is_some() {
+            flags.push(CliFlag { flag: "--bdmm-deme-data".into(), value: Some("trait.tsv".into()) });
+        } else {
+            unsupported.push(Unsupported {
+                construct: format!("BDMM ({}) without a type trait", node.attrs.get("spec").unwrap_or("")),
+                reason: "EvolMoves --bdmm requires per-leaf types via --bdmm-deme-data; no discrete trait TSV could be built from the XML.".into(),
+            });
+        }
         warnings.push("BDMM → --bdmm (multi-type birth-death): per-leaf types must be supplied via --bdmm-deme-data (a leaf→type TSV — use the emitted trait TSV if the BEAST XML carries a type trait). v1 EvolMoves BDMM is density-only (ancestral-type reconstruction + sampled origin-frequency deferred).".into());
         return true;
     }

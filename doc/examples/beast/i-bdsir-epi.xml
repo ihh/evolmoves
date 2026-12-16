@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- (c) Birth-death skyline serial (bdsky package): genomic-epidemiology
+     R_e(t) estimation from serially-sampled (dated) pathogen genomes. -->
+<beast version="2.6" namespace="beast.core:beast.evolution.alignment:beast.evolution.substitutionmodel:beast.evolution.sitemodel:bdsky.evolution.speciation">
+  <data id="alignment" dataType="nucleotide">
+    <sequence taxon="iso1" value="ACGTACGTACGTACGT"/>
+    <sequence taxon="iso2" value="ACGTACGTACGAACGT"/>
+    <sequence taxon="iso3" value="ACGTACCTACGTACGT"/>
+    <sequence taxon="iso4" value="ACGTACGTACGTACGA"/>
+    <sequence taxon="iso5" value="ACGTATGTACGTACGT"/>
+  </data>
+
+  <tree id="Tree" spec="beast.evolution.tree.Tree">
+    <trait id="dateTrait" spec="beast.evolution.tree.TraitSet" traitname="date"
+           value="iso1=2020.10,iso2=2020.25,iso3=2020.40,iso4=2020.55,iso5=2020.70">
+      <taxa id="TaxonSet" spec="TaxonSet" alignment="@alignment"/>
+    </trait>
+  </tree>
+
+  <run spec="MCMC" chainLength="10000000">
+    <distribution id="posterior" spec="util.CompoundDistribution">
+      <distribution id="BirthDeathSkySerial" spec="bdsir.BDSIR" tree="@Tree">
+        <reproductiveNumber id="reproductiveNumber" spec="parameter.RealParameter" dimension="3" value="2.0 1.5 0.8"/>
+        <becomeUninfectiousRate id="becomeUninfectiousRate" spec="parameter.RealParameter" value="36.5"/>
+        <samplingProportion id="samplingProportion" spec="parameter.RealParameter" value="0.05"/>
+        <parameter name="origin" value="0.8"/>
+      </distribution>
+
+      <distribution id="treeLikelihood" spec="TreeLikelihood" data="@alignment" tree="@Tree">
+        <siteModel id="SiteModel" spec="SiteModel">
+          <substModel id="hky" spec="HKY">
+            <parameter name="kappa" value="5.0"/>
+            <frequencies spec="Frequencies" data="@alignment"/>
+          </substModel>
+        </siteModel>
+        <branchRateModel id="StrictClock" spec="StrictClockModel">
+          <parameter name="clock.rate" value="0.001"/>
+        </branchRateModel>
+      </distribution>
+    </distribution>
+  </run>
+</beast>
