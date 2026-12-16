@@ -1107,6 +1107,23 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // differently (`ts/substmodels/raser.ts:159` vs `raser-persite.ts:186`); a single shared guard
     // would put the wrong function name in front of one of them, and a cross-tier gate pinning the
     // message would then have to be weakened to accommodate it.
+    // ⛔ DIRICHLET CONCENTRATIONS: a zero concentration is DEGENERATE, not "off".
+    //
+    // ✔ MEASURED, both at exit 0 with the frozen-chain signature — ONE distinct logL over 20
+    // iterations, a plausible output file, EMPTY stderr — against 15 distinct at the default:
+    //   `--sample-raser-persite --raser-persite-conc 0`
+    //   `--sample-mutsel-sites 2 --mutsel-sites-conc 0`
+    // The reference refuses BOTH at exit 1, and ✔ its guards are REACHABLE (it was RUN, not read:
+    // `raser-persite.ts:188` and `mutsel-sites.ts:178`), so this is a missing check rather than a
+    // reference defect — the distinction that decided the `--rate4site-classes` fix the other way.
+    //
+    // ⚠ Their SIBLINGS were already guarded — `--cat-alpha`, `--raser-alpha`, `--partition-conc`,
+    // `--site-omega-conc` and the empty ν-grid all refuse — which is exactly why these two survived:
+    // a defect surrounded by working guards reads as covered.
+    //
+    // ⚠ NOT a general rule, and the counterexamples are measured: `--pendant-sigma 0` runs
+    // IDENTICALLY on both tiers (4 distinct logL each) and `--bl-prior-rate 0` is the documented OFF
+    // sentinel.  A blanket "every scale must be positive" would delete both.
     if sample_raser && raser_classes < 1 {
         die(format!("raserPrior: gammaK must be >= 1, got {raser_classes} (set via --raser-classes)"));
     }
@@ -1664,15 +1681,44 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // so every proposal rejects and the chain freezes at exit 0 with a plausible output file.
     // ✔ MEASURED: `--sample-cat --cat-alpha 0` gave ONE distinct logL over 300 iterations.
     // Terms, parameters and domains are the reference's, extracted from its own refusal sites.
-    for (term, param, flag, v, dom) in [
-        ("catPoissonPrior", "alphaZ", "--cat-alpha", cat_alpha, D::PosFinite),
-        ("partitionRatePrior", "dirichletConc", "--partition-conc", partition_conc, D::Positive),
-        ("partitionRatePrior", "exchConc", "--partition-exch-conc", partition_exch_conc, D::Positive),
-        ("partitionRatePrior", "freqConc", "--partition-freq-conc", partition_freq_conc, D::Positive),
-        ("codonSiteOmegaPrior", "dirichletConc", "--site-omega-conc", site_omega_conc, D::Positive),
-        ("raserPrior", "gammaAlpha", "--raser-alpha", raser_alpha, D::Positive),
+    // ⛔ EACH ROW IS GATED ON ITS OWNER BEING ACTIVE, and that column is load-bearing.
+    //
+    // ✔ MEASURED: without it the guard NARROWED — `--cat-alpha 0` with NO `--sample-cat` refused at
+    // exit 1 natively while the reference exits 0, because the reference validates inside
+    // `catPoissonPrior` and never CALLS it when the owner is off.  A value that cannot reach a
+    // sampler is inert, and refusing it breaks a command line the reference accepts.
+    //
+    // ⚠ The narrowing was introduced EARLIER IN THIS SAME SESSION, when the owner rows were moved
+    // out of the `if time_tree` block to fix the opposite defect (they sat in a block that had not
+    // run, so `--sample-cat --cat-alpha 0` exited 0 with a frozen chain).  Both failures are the
+    // same mistake about SCOPE: a guard's placement decides which configurations it can see, and
+    // moving it without a predicate trades one wrong answer for another.
+    for (term, param, flag, v, dom, owner_on) in [
+        ("catPoissonPrior", "alphaZ", "--cat-alpha", cat_alpha, D::PosFinite, sample_cat),
+        ("partitionRatePrior", "dirichletConc", "--partition-conc", partition_conc, D::Positive, partition.is_some()),
+        ("partitionRatePrior", "exchConc", "--partition-exch-conc", partition_exch_conc, D::Positive, partition.is_some()),
+        ("partitionRatePrior", "freqConc", "--partition-freq-conc", partition_freq_conc, D::Positive, partition.is_some()),
+        ("codonSiteOmegaPrior", "dirichletConc", "--site-omega-conc", site_omega_conc, D::Positive, sample_site_omega),
+        ("raserPrior", "gammaAlpha", "--raser-alpha", raser_alpha, D::Positive, sample_raser),
+        // Folded in from two standalone `if`s written minutes earlier in this session: the census
+        // scrapes THIS TABLE, so a guard beside it is invisible to the very check that found the
+        // defect.  One mechanism, or the next one hides the same way.
+        ("buildRaserPerSiteConfig", "dirichletConc", "--raser-persite-conc", raser_persite_conc, D::Positive, sample_raser_persite),
+        ("mutSelSitesPrior", "dirichletConc", "--mutsel-sites-conc", mutsel_sites_conc, D::Positive, mss_on),
+        // ✔ MEASURED, all four: native exit 0, reference exit 1.
+        //
+        // ⚠ TWO KINDS of reference failure, and they want different fixes.  `rate4site` and `bdmm`
+        // refuse by NAME, so the native mirrors their wording verbatim.  The two fitness SDs do
+        // NOT — the reference dies downstream with "[runMCMC iter 0 move alignNode] move produced
+        // NaN logHR" and "BranchSliding returned NaN logAccept", messages that name a MOVE for a
+        // defect in a PRIOR SCALE.  There the native is deliberately the better tier: it refuses up
+        // front naming the flag, rather than copying a message that sends the reader to the sampler.
+        ("buildRate4SiteConfig", "gammaAlpha", "--rate4site-alpha", rate4site_alpha, D::PosFinite, rate4site),
+        ("bdmmTerm", "originFreqPriorAlpha", "--bdmm-origin-freq-alpha", bdmm_origin_freq_alpha, D::PosFinite, bdmm && bdmm_origin_freq),
+        ("mutSelPrior", "fitnessPriorSd", "--mutsel-fitness-sd", mutsel_fitness_sd, D::Positive, sample_mutsel),
+        ("mutSelSitesPrior", "fitnessPriorSd", "--mutsel-sites-fitness-sd", mutsel_sites_fitness_sd, D::Positive, mss_on),
     ] {
-        if !dom.holds(v) {
+        if owner_on && !dom.holds(v) {
             die(format!("{term}: {param} must be {}, got {v} (set via {flag})", dom.wording()));
         }
     }
@@ -3562,14 +3608,57 @@ mod fingerprint_tests {
 /// and compared to the table as SETS, so a new flag fails this test until it is dispositioned.
 #[cfg(test)]
 mod rate_guard_census {
-    /// Every `f64` field on `Cmd::Mcmc` whose name mentions a prior, read out of the clap source.
+    /// Every `f64` field on `Cmd::Mcmc` that SCALES A PRIOR, read out of the clap source.
+    ///
+    /// ⛔ WIDENED 2026-12-16, because the old population was NARROWER THAN THE DEFECT CLASS and two
+    /// live defects sat in the gap.  It matched only names containing `prior`; a Dirichlet
+    /// CONCENTRATION is not called a prior, so `--raser-persite-conc 0` and `--mutsel-sites-conc 0`
+    /// were invisible to a census whose own failure message is about a "DEGENERATE prior and a
+    /// silently frozen chain" — which is exactly what they produced (✔ MEASURED: exit 0, ONE
+    /// distinct logL over 20 iterations, empty stderr, against 13 and 15 distinct at the default).
+    ///
+    /// ⚠ Their SIBLINGS were all guarded — `--cat-alpha`, `--raser-alpha`, `--partition-conc`,
+    /// `--site-omega-conc`, the empty ν-grid — which is why these two survived: a defect surrounded
+    /// by working guards reads as covered.
+    ///
+    /// ⚠ `weight_*` is EXCLUDED deliberately, not by oversight: a move weight of zero legally turns
+    /// that move off, so it is a different class with the opposite default.
     fn prior_fields() -> Vec<String> {
         let src = include_str!("../args.rs");
         let mut out: Vec<String> = Vec::new();
+        // ⛔ SCOPED TO THE `Mcmc` VARIANT.  The doc said "on `Cmd::Mcmc`" while the scrape read the
+        // WHOLE file, so fields of OTHER subcommands entered the population: ✔ `mcmc_alpha` is a
+        // `MarginalLikelihood` field (`args.rs:1518` opens that variant, the field is at :1535) and
+        // was reported as an unguarded `mcmc` prior.  A census that names a flag the subcommand does
+        // not have sends the next reader to add a guard for an argument that cannot be passed.
+        let mut in_mcmc = false;
         for line in src.lines() {
+            if line.starts_with("    Mcmc {") {
+                in_mcmc = true;
+                continue;
+            }
+            // Any other variant header at the same indentation ends the `Mcmc` block.
+            if in_mcmc
+                && line.starts_with("    ")
+                && !line.starts_with("     ")
+                && line.trim_end().ends_with('{')
+                && line.trim_start().chars().next().is_some_and(|c| c.is_ascii_uppercase())
+            {
+                break;
+            }
+            if !in_mcmc {
+                continue;
+            }
             let t = line.trim();
             let Some(name) = t.strip_suffix(": f64,") else { continue };
-            if name.contains("prior") && !name.contains(' ') {
+            if name.contains(' ') || name.starts_with("weight_") {
+                continue;
+            }
+            if name.contains("prior")
+                || name.ends_with("_conc")
+                || name.ends_with("_alpha")
+                || name.ends_with("_sd")
+            {
                 out.push(name.to_string());
             }
         }
@@ -3600,7 +3689,14 @@ mod rate_guard_census {
         let src = include_str!("mcmc.rs");
         let mut out = Vec::new();
         let mut rest = src;
-        while let Some(i) = rest.find("for (term, param, flag, v, dom) in [") {
+        // ⛔ The needle OMITS the closing paren ON PURPOSE.  ✔ It used to read
+        // "for (term, param, flag, v, dom) in [" and BROKE THE DAY A COLUMN WAS ADDED — the owner
+        // loop became `(term, param, flag, v, dom, owner_on)`, the scraper matched only the OTHER
+        // loop, and the census reported eight ALREADY-GUARDED flags as unguarded.  That is the
+        // second time this scraper has broken on a shape change, and the comment below already
+        // said so.  Matching the stable PREFIX is what makes "survives adding a column" true
+        // rather than merely intended.
+        while let Some(i) = rest.find("for (term, param, flag, v, dom") {
             let after = &rest[i..];
             let close = after.find("\n    ] {").or_else(|| after.find("\n        ] {")).unwrap_or(after.len());
             for line in after[..close].lines() {
