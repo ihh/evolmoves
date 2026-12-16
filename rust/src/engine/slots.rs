@@ -95,7 +95,57 @@ pub trait SampledSlots {
     fn slot_names(&self) -> Vec<String>;
     /// Current values, in the SAME order as `slot_names`.
     fn sampled_slots(&self) -> SlotList;
+
+    /// How ONE slot renders into trace columns.  Default: the scalar identity.
+    ///
+    /// ⛔ WHY THIS IS PER-SLOT AND THE COLUMNS ARE DERIVED.  The first version of this trait let a
+    /// resident hand-write `trace_columns()` directly, and ✔ MEASURED that gate was BLIND TO COUNT: a
+    /// planted GTR declaring `0..exch.len()-1` — one column short — passed 5/5, because the census
+    /// matched rendered names against the writer's `format!` TEMPLATE and `gtr.exch{i}` is still
+    /// satisfied by `gtr.exch0`.  Catching that with a third assertion would mean re-stating each
+    /// resident's array lengths by hand, i.e. another hand-maintained fact.  Instead the COUNT now
+    /// comes from the slot's own value, so an under- or over-declared length is unrepresentable.
+    fn trace_rendering(&self, _slot: &str) -> TraceRendering {
+        TraceRendering::SameName
+    }
+
+    /// The TRACE COLUMNS these slots render to — DERIVED from `sampled_slots()` + `trace_rendering()`,
+    /// never hand-written.  A resident cannot get the count wrong because it does not supply one.
+    fn trace_columns(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (name, v) in self.sampled_slots() {
+            match self.trace_rendering(&name) {
+                TraceRendering::NotTraced => {}
+                TraceRendering::SameName => out.push(name),
+                TraceRendering::Indexed(prefix) => {
+                    let n = match &v {
+                        SlotValue::RealArray(a) => a.len(),
+                        SlotValue::IntegerArray(a) => a.len(),
+                        SlotValue::RealMap(m) => m.len(),
+                        SlotValue::StringMap(m) => m.len(),
+                    };
+                    out.extend((0..n).map(|i| format!("{prefix}{i}")));
+                }
+            }
+        }
+        out
+    }
 }
+
+/// How a slot is rendered into the scalar trace.  ⚠ Deliberately a CLOSED enum rather than a
+/// free-form name list: each variant is a rendering the writer actually performs, and a new one is a
+/// visible edit here rather than a string somebody invents inside a resident.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TraceRendering {
+    /// Carried in state, never traced.  `gtr.normalize` is the live case — it does not change.
+    NotTraced,
+    /// One column, named by the slot itself (the scalar case: `codon.omega`).
+    SameName,
+    /// Indexed columns `{prefix}{i}`, one per element.  The PREFIX is declared (the writer
+    /// abbreviates `gtr.exchangeabilities` to `gtr.exch`); the COUNT is derived from the value.
+    Indexed(&'static str),
+}
+
 
 /// Collect a resident's slots into an accumulating map, erroring loudly on a duplicate name.
 /// ⛔ A silent overwrite is how two plugins would quietly share a slot name and corrupt each
@@ -128,7 +178,7 @@ pub fn extend_slots(into: &mut SlotList, seen: &mut FxHashMap<String, ()>, from:
 #[cfg(test)]
 mod slot_census {
     use super::*;
-    use crate::engine::{Gy94Model, RaserModel};
+    use crate::engine::{Gy94Model, GtrModel, RaserModel};
 
     /// Every TRACE COLUMN name the scalar-trace writer literally pushes, harvested from the source.
     ///
@@ -170,11 +220,56 @@ mod slot_census {
         out
     }
 
+    /// Does a rendered column name match one of the writer's literal strings?
+    ///
+    /// ⛔ THE WRITER EMITS TWO KINDS OF STRING and the first version of this census conflated them.
+    /// A scalar column is a literal (`push("codon.omega", …)`), but an ARRAY column is a TEMPLATE
+    /// (`push(&format!("gtr.exch{i}"), …)`), so harvesting the source text yields `gtr.exch{i}` — a
+    /// pattern, not a name.  Comparing a resident's RENDERED columns (`gtr.exch0..5`) against that as
+    /// sets is comparing a template to its own expansion, which can never agree.
+    ///
+    /// ⚠ Deliberately NOT fixed by having `trace_columns()` return templates: the declaration must be
+    /// CONCRETE, because its whole purpose is to say which columns this resident's CURRENT state
+    /// produces — `gtr.exch{i}` carries no length, and the length (A(A−1)/2 for exchangeabilities) is
+    /// exactly what a reader needs.  So the TEMPLATE is lowered to a matcher instead.
+    fn column_matches(rendered: &str, writer_literal: &str) -> bool {
+        // `{ident}` stands for a non-negative integer index; everything else is literal text.
+        let mut rest = rendered;
+        let mut lit = writer_literal;
+        while let Some(open) = lit.find('{') {
+            let (pre, after) = lit.split_at(open);
+            if !rest.starts_with(pre) {
+                return false;
+            }
+            rest = &rest[pre.len()..];
+            let close = match after.find('}') {
+                Some(c) => c,
+                None => return false,
+            };
+            lit = &after[close + 1..];
+            let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+            if digits == 0 {
+                return false; // a placeholder must consume at least one digit
+            }
+            rest = &rest[digits..];
+        }
+        rest == lit
+    }
+
     fn gy94() -> Gy94Model {
         Gy94Model {
             omega: 0.3, kappa: 2.0, codon_freqs: vec![1.0 / 61.0; 61], normalize: true,
             w_omega: 1.0, w_kappa: 1.0, sample_kappa: true, sigma: 0.3,
             omega_shape: 1.0, omega_rate: 1.0, kappa_shape: 1.0, kappa_rate: 1.0,
+        }
+    }
+    /// A=4 (DNA): 6 exchangeabilities, 4 frequencies — so the flattening is observable.
+    fn gtr() -> GtrModel {
+        GtrModel {
+            exch: vec![1.0; 6], freq: vec![0.25; 4], normalize: true,
+            w_freq: 1.0, freq_k: 2, freq_s: 8.0, a_pi: 1.0, freq_n_adapt: 0,
+            freq_last_tput: 0.0, freq_k_dir: 1, freq_win: (0, 0),
+            w_exch: 1.0, exch_k: 1, a_rho: 1.0, b_rho: 1.0, exch_win: (0, 0),
         }
     }
     fn raser() -> RaserModel {
@@ -190,12 +285,14 @@ mod slot_census {
     /// subset check would miss the defect that actually occurs here — the writer emitting a slot
     /// the declaration forgot, which is precisely how `--gtr`'s parameters went untraced until a
     /// later increment noticed (`run.rs`'s own comment records it).
-    /// ⛔ The relation that is TRUE: for a resident whose slots are all SCALAR and whose trace prefix is
+    /// ⛔ The relation that is TRUE, and the test is NAMED for it: the declared renderings and the writer's
+    /// strings must ACCOUNT FOR EACH OTHER, both directions — not "be equal", which holds only for a
+    /// resident whose slots are all SCALAR and whose trace prefix is
     /// not abbreviated, each declared slot renders to exactly one identically-named column.  Residents
     /// that violate either condition (GTR flattens arrays; TKF-DP renames the prefix) must declare their
     /// rendering explicitly when they are migrated — they are NOT exceptions to be excluded from the gate.
     #[test]
-    fn each_declared_scalar_slot_renders_to_one_identically_named_trace_column() {
+    fn every_declared_trace_column_and_every_writer_column_account_for_each_other() {
         let emitted = writer_slot_names();
         // ⛔ NON-VACUITY: a harvester that silently matched nothing would pass every set
         // comparison below with two empty sets — this file's own worst failure mode.
@@ -205,25 +302,49 @@ mod slot_census {
             emitted.len()
         );
 
-        for (prefix, declared) in [("codon.", gy94().slot_names()), ("raser.", raser().slot_names())] {
-            let mut from_writer: Vec<String> =
-                emitted.iter().filter(|n| n.starts_with(prefix)).cloned().collect();
-            from_writer.sort();
-            from_writer.dedup();
-            let mut from_decl = declared.clone();
-            from_decl.sort();
-
+        for (prefix, declared) in [
+            ("codon.", gy94().trace_columns()),
+            ("raser.", raser().trace_columns()),
+            ("gtr.", gtr().trace_columns()),
+        ] {
+            let from_writer: Vec<String> = {
+                let mut v: Vec<String> =
+                    emitted.iter().filter(|n| n.starts_with(prefix)).cloned().collect();
+                v.sort();
+                v.dedup();
+                v
+            };
             assert!(
                 !from_writer.is_empty(),
                 "prefix '{prefix}' matched nothing in the writer — the gate would be vacuous"
             );
-            assert_eq!(
-                from_decl, from_writer,
-                "prefix '{prefix}': the resident DECLARES slots {from_decl:?} but the scalar-trace writer \
-                 emits columns {from_writer:?}.  For an all-scalar, unabbreviated resident these must be \
-                 EQUAL.  If this fired because the resident's slots are arrays, or its trace prefix is an \
-                 abbreviation or a rename, the fix is to DECLARE that rendering — not to drop the prefix \
-                 from this gate."
+            assert!(
+                !declared.is_empty(),
+                "prefix '{prefix}' declares no trace columns — the gate would be vacuous"
+            );
+
+            // (a) every DECLARED column is one the writer actually emits (literally, or via a template).
+            let undeclared_by_writer: Vec<&String> = declared
+                .iter()
+                .filter(|c| !from_writer.iter().any(|w| column_matches(c, w)))
+                .collect();
+            assert!(
+                undeclared_by_writer.is_empty(),
+                "prefix '{prefix}': the resident declares trace column(s) {undeclared_by_writer:?} that \
+                 the scalar-trace writer never emits (it emits {from_writer:?}).  The declaration and the \
+                 writer are the same fact; one of them has drifted."
+            );
+            // (b) every string the WRITER emits under this prefix is covered by the declaration — the
+            // direction that catches the real defect, a writer column no resident declares.
+            let unmatched_by_decl: Vec<&String> = from_writer
+                .iter()
+                .filter(|w| !declared.iter().any(|c| column_matches(c, w)))
+                .collect();
+            assert!(
+                unmatched_by_decl.is_empty(),
+                "prefix '{prefix}': the scalar-trace writer emits {unmatched_by_decl:?}, which the \
+                 resident's trace_columns() does not account for.  Declare the rendering — do NOT drop \
+                 the prefix from this gate."
             );
         }
     }
@@ -261,6 +382,31 @@ mod slot_census {
     fn the_declared_names_are_the_typescript_slot_names() {
         assert_eq!(gy94().slot_names(), vec!["codon.omega", "codon.kappa"]);
         assert_eq!(raser().slot_names(), vec!["raser.nu", "raser.gammaAlpha"]);
+        // ★ GTR is the case that proves the two vocabularies are distinct: the SLOTS are the TS names
+        // (`ts/substmodels/gtr-blockgibbs.ts` stateSchema), the COLUMNS are the writer's abbreviated
+        // flattening, and `gtr.normalize` is a slot that is never traced.
+        assert_eq!(
+            gtr().slot_names(),
+            vec!["gtr.exchangeabilities", "gtr.frequencies", "gtr.normalize"]
+        );
+        assert_ne!(gtr().slot_names(), gtr().trace_columns());
+    }
+
+    /// ⛔ The matcher is the gate's INSTRUMENT, so it is tested rather than trusted: a scalar literal
+    /// must match only itself, a template must match its own expansions and reject a foreign prefix,
+    /// and a placeholder must require at least one digit (else `gtr.exch` would match `gtr.exch{i}`
+    /// and the array/scalar distinction would silently collapse).
+    #[test]
+    fn the_column_matcher_distinguishes_a_template_from_a_literal() {
+        assert!(column_matches("codon.omega", "codon.omega"));
+        assert!(!column_matches("codon.omegaX", "codon.omega"));
+        assert!(column_matches("gtr.exch0", "gtr.exch{i}"));
+        assert!(column_matches("gtr.exch12", "gtr.exch{i}"));
+        assert!(!column_matches("gtr.exch", "gtr.exch{i}"), "a placeholder must consume >=1 digit");
+        assert!(!column_matches("gtr.freq0", "gtr.exch{i}"));
+        // multi-placeholder templates occur too (mixdom / partition)
+        assert!(column_matches("mixdom.exch1_7", "mixdom.exch{d}_{i}"));
+        assert!(!column_matches("mixdom.exch1_", "mixdom.exch{d}_{i}"));
     }
 
     /// A duplicate slot name is a NAMED refusal, never a silent overwrite.

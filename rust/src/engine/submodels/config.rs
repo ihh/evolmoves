@@ -135,6 +135,50 @@ pub struct GtrModel {
     pub exch_win: (u32, u32),
 }
 
+/// ⛔ The SAMPLED/FIXED split for GTR, and the case that shows SLOTS and TRACE COLUMNS are different
+/// vocabularies.  Of this struct's 16 fields, the TypeScript stateSchema
+/// (`ts/substmodels/gtr-blockgibbs.ts`) declares THREE: `gtr.exchangeabilities`, `gtr.frequencies` and
+/// `gtr.normalize` — the last seeded as `[normalize ? 1 : 0]`, i.e. CONFIGURATION carried in the slot
+/// map so the term reads it as a field instead of capturing it in a closure (the HARD RULE).
+///
+/// ⛔ The other thirteen are NOT slots, and the reason is the one worth recording.  Eight of them
+/// (`freq_k`, `freq_s`, `freq_n_adapt`, `freq_last_tput`, `freq_k_dir`, `freq_win`, `exch_k`,
+/// `exch_win`) are OPERATOR ADAPTATION STATE.  ✔ MEASURED: `GtrResumeState` captures all ten —
+/// parameters AND adaptation — in ONE struct with no marker, while TS keeps adaptation in a SEPARATE
+/// channel (`Operator.serializeState()`, snapshot-keyed `${termName}.${op.name}`).  That conflation
+/// matters beyond tidiness: a model parameter MAY be shared across families under `--families`, and
+/// adaptation state NEVER may — each family's operator adapts to its own acceptance rate — and today
+/// nothing anywhere records that distinction.  Keeping `SampledSlots` to the TS slot vocabulary keeps
+/// the two channels apart, as the reference does.
+impl crate::engine::slots::SampledSlots for GtrModel {
+    fn slot_names(&self) -> Vec<String> {
+        ["gtr.exchangeabilities", "gtr.frequencies", "gtr.normalize"].iter().map(|s| s.to_string()).collect()
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        vec![
+            ("gtr.exchangeabilities".to_string(), SlotValue::RealArray(self.exch.clone())),
+            ("gtr.frequencies".to_string(), SlotValue::RealArray(self.freq.clone())),
+            // TS: `m.set('gtr.normalize', { kind: 'RealArray', value: [normalize ? 1 : 0] })`.
+            ("gtr.normalize".to_string(), SlotValue::scalar(if self.normalize { 1.0 } else { 0.0 })),
+        ]
+    }
+    /// ⚠ NOT the identity: the writer FLATTENS each array into indexed columns under an ABBREVIATED
+    /// prefix (`gtr.exchangeabilities` -> `gtr.exch{i}`), and does not trace `gtr.normalize` at all.
+    /// Only the PREFIX is declared here — the column COUNT is derived from the slot's own value, so
+    /// an under-declared length (which a hand-written column list made possible, and which a measured
+    /// perturbation showed the census could not catch) cannot be expressed.
+    fn trace_rendering(&self, slot: &str) -> crate::engine::slots::TraceRendering {
+        use crate::engine::slots::TraceRendering as R;
+        match slot {
+            "gtr.exchangeabilities" => R::Indexed("gtr.exch"),
+            "gtr.frequencies" => R::Indexed("gtr.freq"),
+            "gtr.normalize" => R::NotTraced,
+            _ => R::SameName,
+        }
+    }
+}
+
 /// §I3b — the resumable `--gtr` run-state: the DRIFTED exch/freq + the block-Gibbs K/S ADAPTATION state
 /// (`freq_k`/`freq_s`/`freq_n_adapt`/`freq_last_tput`/`freq_k_dir`/`freq_win`, `exch_k`/`exch_win`).  The FIXED
 /// config (`normalize`/`w_freq`/`a_pi`/`w_exch`/`a_rho`/`b_rho`) is NOT carried — it is rebuilt from the run's
