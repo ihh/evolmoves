@@ -7,10 +7,37 @@
 use crate::*;
 
 pub(crate) fn run(cmd: Cmd) {
+    // ⛔ FOUR of the spec's flags have NO field on `NativeRunConfig`, so the engine cannot honour
+    // them from this subcommand: the two dated time-valid movers, the SPRA pendant-MTM weight and
+    // the BMTR deferred-pendant switch.  ✔ Their spec defaults are all 0/false, so accepting the
+    // DEFAULT is faithful; a non-default value is REFUSED BY NAME rather than silently dropped.
+    // ⚠ That distinction is the whole point: a flag quietly ignored looks exactly like a flag
+    // honoured, and this estate has measured that failure repeatedly today.
+    fn refuse_unwired(flag: &str, why: &str) -> ! {
+        die(format!("marginal-likelihood: {flag} is not wired on the native tier ({why}).  The \
+                     reference accepts it; this is a PORT GAP, not a refusal on the merits."))
+    }
     let Cmd::MarginalLikelihood {
         input, model, mcmc_k, mcmc_alpha, iters_per_rung, burnin_per_rung, thinning, seed,
         bootstrap, bootstrap_seed, bl_prior_rate, weight_scale, weight_branch, sample_indel, gamma, invariable, quiet,
+     ml_weight_align, ml_weight_spr, ml_weight_spra, ml_weight_slice_branch,
+        ml_weight_slide_node, ml_weight_slide_node_align, ml_weight_spra_pendant_mtm,
+        ml_weight_batch_reattach, ml_weight_timevalid_slide, ml_weight_timevalid_slide_mtm,
+        ml_pendant_tries, ml_pendant_sigma, ml_reattach_attach, ml_reattach_attach_beta,
+        ml_bmtr_candidates, ml_bmtr_external, ml_bmtr_reach, ml_bmtr_no_realign,
+        ml_bmtr_defer_pendant, ml_expansion_prob, ml_band_width, ml_minimal_realign_envelope,
+        ml_no_realign_only_when_necessary, ml_scale_bound, ml_slide_reach, ml_slide_decay,
+        ml_slice_width, ml_slice_steps, ml_json,
     } = cmd else { unreachable!() };
+    if ml_weight_timevalid_slide != 0.0 || ml_weight_timevalid_slide_mtm != 0.0 {
+        refuse_unwired("--weight-timevalid-slide[-mtm]", "NativeRunConfig has no dated-mover weights");
+    }
+    if ml_bmtr_defer_pendant {
+        refuse_unwired("--bmtr-defer-pendant", "NativeRunConfig has no bmtr_defer_pendant");
+    }
+    if ml_reattach_attach != "likelihood" {
+        refuse_unwired("--reattach-attach <non-likelihood>", "the config carries only reattach_attach_beta");
+    }
     use evolmoves::analysis::stepping_stone::{beta_ladder, stepping_stone_estimator, stepping_stone_bootstrap_se};
     // DELIBERATE native-stricter divergence (A2b): the TS CLI has NO `--prior-rate > 0` guard and runs a
     // rate ≤ 0 straight into `exponentialBranchLengthPrior(rate)` (`ln(rate)` ⇒ −∞/NaN garbage).  The
@@ -82,11 +109,36 @@ pub(crate) fn run(cmd: Cmd) {
             // S30/S31/S35 footgun fields — derive-Default gives type-zeros (scale_bound 0 ⇒ treeScale
             // dead; caps 0 ⇒ reject everything; band_width 0 ⇒ NaN), so set to the serde defaults
             // (= the pre-wiring run_mcmc_native hardcodes).  This chain runs treeScale/branchSlide.
-            band_width: f64::INFINITY, local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
-            scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
-            pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
-            w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
-            bmtr_realign: true, bmtr_beta: 0.1,
+            // ⛔ WIRED 2026-12-16.  These were HARDCODED, and the comment above explains why the
+            // literals exist (derive-Default gives wrong type-zeros) — but four of them, the MOVE
+            // WEIGHTS, were not in the list at all and so fell through to ZERO.  The chain sampled
+            // branch lengths only, and this subcommand's primary output was a DIFFERENT INTEGRAL
+            // than the reference's: -166.28 vs -89.22 on the same input and seed.
+            w_align_subtree: ml_weight_align, w_prune_graft: ml_weight_spr,
+            w_prune_graft_align: ml_weight_spra,
+            // ✔ the reference's own mapping: reattachMtm <- --weight-spra-pendant-mtm
+            w_reattach_mtm: ml_weight_spra_pendant_mtm,
+            w_slice_branch: ml_weight_slice_branch, w_slide_node: ml_weight_slide_node,
+            w_slide_node_align: ml_weight_slide_node_align,
+            subtree_expansion_prob: ml_expansion_prob,
+            // ⚠ `--reattach-attach uniform` is REFUSED above rather than mapped: the config has only
+            // a β, and the engine coerces β=0 to 1.0 at use, so there is no value here that means
+            // "uniform".  Silently running the likelihood policy under a flag that asked for
+            // uniform is the silent-drop class, so it refuses by name instead.
+            reattach_attach_beta: ml_reattach_attach_beta,
+            band_width: ml_band_width, local_envelope: false,
+            minimal_realign_envelope: ml_minimal_realign_envelope,
+            realign_only_when_necessary: !ml_no_realign_only_when_necessary,
+            scale_bound: ml_scale_bound, max_internal_seq_len_ratio: 2.0,
+            max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
+            pendant_tries: ml_pendant_tries, pendant_sigma: ml_pendant_sigma,
+            slide_reach: ml_slide_reach, slide_decay: ml_slide_decay,
+            slice_width: ml_slice_width, slice_steps: ml_slice_steps,
+            w_batch_reattach: ml_weight_batch_reattach, bmtr_candidates: ml_bmtr_candidates,
+            bmtr_external: ml_bmtr_external.clone(),
+            bmtr_reach: if ml_bmtr_reach == 0 { f64::INFINITY } else { ml_bmtr_reach as f64 },
+            bmtr_realign: !ml_bmtr_no_realign,
+            bmtr_beta: ml_reattach_attach_beta,
             ..Default::default()
         };
         let out = run_mcmc_native(&parsed.history, &q, &pi, cfg);

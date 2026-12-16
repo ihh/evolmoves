@@ -1542,6 +1542,114 @@ pub(crate) enum Cmd {
         /// Sample thinning factor.
         #[arg(long = "thinning", default_value_t = 1)]
         thinning: usize,
+
+        // ⛔ THE CHAIN-TUNING SURFACE.  ✔ MEASURED 2026-12-16: these thirty flags are in the option
+        // spec for `marginal-likelihood` — so the REFERENCE accepts them, because it builds its
+        // parser from that spec via `applyOptionSpecs` — while the native defined NONE of them and
+        // died at parse with `error: unexpected argument` (exit 2).
+        //
+        // ★★ AND THE CONSEQUENCE WAS NOT A MISSING FLAG, IT WAS A WRONG NUMBER.  Four of these
+        // weights fell through to derive-Default ZERO while the spec defaults them to 5/3/1/1, so
+        // the native sampled branch lengths ONLY — no alignment, no topology — and integrated a
+        // DIFFERENT POSTERIOR than the reference.  ✔ MEASURED on the same input and seed:
+        //     native  log p(D) = -166.28      reference log p(D) =  -89.22
+        // ✔ and the diagnosis is confirmed by making the REFERENCE match: zeroing its alignment and
+        // topology weights moves it to -162.62, beside the native, so ~75 of the 77 nats are this
+        // narrowing.  ⚠ A ~2-nat residual remains UNEXPLAINED at 300 iters/rung (native -164.17 vs
+        // narrowed reference -161.83, against a reported SE of ~0.13) and is NOT closed by this
+        // change — it is recorded as open rather than absorbed into "Monte-Carlo noise".
+        //
+        // ⚠ Every default below is the SPEC's value, so the native's default chain becomes the
+        // reference's default chain.  That is a deliberate BEHAVIOUR CHANGE to the primary output of
+        // this subcommand, not a byte-neutral plumbing edit, and it is the point of the fix.
+        /// Alignment-move weight (alignSubtree).
+        #[arg(long = "weight-align", default_value_t = 5.0)]
+        ml_weight_align: f64,
+        /// SPR topology-move weight.
+        #[arg(long = "weight-spr", default_value_t = 1.0)]
+        ml_weight_spr: f64,
+        /// SPR-with-alignment move weight.
+        #[arg(long = "weight-spra", default_value_t = 1.0)]
+        ml_weight_spra: f64,
+        /// Slice-sampling branch move weight.
+        #[arg(long = "weight-slice-branch", default_value_t = 0.0)]
+        ml_weight_slice_branch: f64,
+        /// Node-slide move weight.
+        #[arg(long = "weight-slide-node", default_value_t = 0.0)]
+        ml_weight_slide_node: f64,
+        /// Node-slide-with-alignment move weight.
+        #[arg(long = "weight-slide-node-align", default_value_t = 0.0)]
+        ml_weight_slide_node_align: f64,
+        /// SPRA pendant-MTM move weight — the reference maps this to reattachMtm
+        /// (`ts/cli/evolmoves.ts`: `reattachMtm: parseFloat(opts.weightSpraPendantMtm)`).
+        #[arg(long = "weight-spra-pendant-mtm", default_value_t = 0.0)]
+        ml_weight_spra_pendant_mtm: f64,
+        /// Batched multiple-try reattachment weight.
+        #[arg(long = "weight-batch-reattach", default_value_t = 0.0)]
+        ml_weight_batch_reattach: f64,
+        /// Time-valid subtree-slide weight (dated trees).
+        #[arg(long = "weight-timevalid-slide", default_value_t = 0.0)]
+        ml_weight_timevalid_slide: f64,
+        /// Time-valid subtree-slide MTM weight (dated trees).
+        #[arg(long = "weight-timevalid-slide-mtm", default_value_t = 0.0)]
+        ml_weight_timevalid_slide_mtm: f64,
+        /// Pendant branch-length tries per reattachment.
+        #[arg(long = "pendant-tries", default_value_t = 4)]
+        ml_pendant_tries: usize,
+        /// Pendant log-normal multiplier sigma.
+        #[arg(long = "pendant-sigma", default_value_t = 0.0)]
+        ml_pendant_sigma: f64,
+        /// Attachment-point proposal policy.
+        #[arg(long = "reattach-attach", default_value = "likelihood")]
+        ml_reattach_attach: String,
+        /// Attachment-proposal inverse temperature beta.
+        #[arg(long = "reattach-attach-beta", default_value_t = 0.1)]
+        ml_reattach_attach_beta: f64,
+        /// BMTR candidate count.
+        #[arg(long = "bmtr-candidates", default_value_t = 32)]
+        ml_bmtr_candidates: usize,
+        /// BMTR external proposal.
+        #[arg(long = "bmtr-external", default_value = "carried")]
+        ml_bmtr_external: String,
+        /// BMTR reach (0 = unbounded).
+        #[arg(long = "bmtr-reach", default_value_t = 0)]
+        ml_bmtr_reach: usize,
+        /// Disable BMTR realignment.
+        #[arg(long = "bmtr-no-realign")]
+        ml_bmtr_no_realign: bool,
+        /// Defer the BMTR pendant draw (Rao-Blackwellised).
+        #[arg(long = "bmtr-defer-pendant")]
+        ml_bmtr_defer_pendant: bool,
+        /// Subtree expansion probability for alignSubtree.
+        #[arg(long = "expansion-prob", default_value_t = 0.5)]
+        ml_expansion_prob: f64,
+        /// Alignment envelope band width.
+        #[arg(long = "band-width", default_value_t = f64::INFINITY)]
+        ml_band_width: f64,
+        /// Use the minimal realignment envelope.
+        #[arg(long = "minimal-realign-envelope")]
+        ml_minimal_realign_envelope: bool,
+        /// Disable the DB-safe realign downgrade.
+        #[arg(long = "no-realign-only-when-necessary")]
+        ml_no_realign_only_when_necessary: bool,
+        /// Tree-scaling move bound.
+        #[arg(long = "scale-bound", default_value_t = 0.1)]
+        ml_scale_bound: f64,
+        /// Slide-move reach.
+        #[arg(long = "slide-reach", default_value_t = f64::INFINITY)]
+        ml_slide_reach: f64,
+        /// Slide-move decay.
+        #[arg(long = "slide-decay", default_value_t = 1.0)]
+        ml_slide_decay: f64,
+        /// Slice-sampling width.
+        #[arg(long = "slice-width", default_value_t = 1.0)]
+        ml_slice_width: f64,
+        /// Slice-sampling step limit.
+        #[arg(long = "slice-steps", default_value_t = 10)]
+        ml_slice_steps: usize,
+        /// Emit the estimate as JSON.
+        #[arg(long = "json")]
+        ml_json: bool,
         /// Per-rung seed basis (rung k seed = seed + k·1000003).
         #[arg(short = 's', long = "seed", default_value_t = 20260610)]
         seed: u32,
@@ -1555,9 +1663,16 @@ pub(crate) enum Cmd {
         #[arg(long = "bl-prior-rate", visible_alias = "prior-rate", default_value_t = 1.0)]
         bl_prior_rate: f64,
         /// treeScale / branchSlide selection weights.
-        #[arg(long = "weight-scale", default_value_t = 1.0)]
+        // ⛔ DEFAULT CORRECTED 1.0 -> 2.0 (the spec's value).  ✔ This flag was already defined; its
+        // DEFAULT simply disagreed with the reference, so every default run weighted treeScale
+        // differently from the tier it is compared against.
+        #[arg(long = "weight-scale", default_value_t = 2.0)]
         weight_scale: f64,
-        #[arg(long = "weight-branch", default_value_t = 1.0)]
+        // ⛔ `--weight-branch` is the NATIVE's own spelling; the reference calls this `--weight-slide`
+        // and defaults it to 3, not 1.  ✔ MEASURED from the reference's own mapping
+        // (`ts/cli/evolmoves.ts`: `branchSlide: parseFloat(opts.weightSlide)`).  Alias + corrected
+        // default, so a command line copied from the reference runs AND means the same thing.
+        #[arg(long = "weight-branch", visible_alias = "weight-slide", default_value_t = 3.0)]
         weight_branch: f64,
         /// Also sample the TKF92 indel rates (treats [λ,μ,r] as free; β=0 re-eval uses the BASE rates,
         /// matching TS runSteppingStone's `makeTKFLogLikelihood(baseConfig.params)` convention).
