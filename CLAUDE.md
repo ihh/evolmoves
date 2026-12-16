@@ -287,10 +287,10 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
-### ★★ TEN MORE DEGENERATE-PARAMETER GAPS — the census was blind BY TYPE and BY NAME (2026-12-16)
+### ★★ TWELVE MORE DEGENERATE-PARAMETER GAPS — the census was blind BY TYPE and BY NAME (2026-12-16)
 The group-B tail of the guard sweep.  Every one is the same shape the batch above it found: a value
 the reference REFUSES BY NAME and the native accepts, producing a plausible file at exit 0 — or, in
-one case, a panic.  ✔ All ten MEASURED native-vs-reference on `protein-clean4.stk` at n=20:
+one case, a panic.  ✔ All twelve MEASURED native-vs-reference on `protein-clean4.stk` at n=20:
 ```text
   --coalescent-ne 0          native 0 ( 4 distinct logL)   reference 1  constantCoalescentTermFixedNe: Ne…
   --indel-rate-prior-mean 0  native 0 ( 2 — a FROZEN chain) reference 1  --indel-rate-prior-mean must be > 0
@@ -302,6 +302,8 @@ one case, a panic.  ✔ All ten MEASURED native-vs-reference on `protein-clean4.
   -n 0                       native 0 (WROTE AN OUTPUT FILE) reference 1  --iterations must be a positive…
   --thinning 0               native 0                      reference 1  --thinning must be positive
   --fbd-removal-prob 2       native 0                      reference 1  fbdTerm: removalProb in [0,1]
+  --tkfdp-sigma-h 0          native 0                      reference 1  columnCRPCap2Prior: sigmaH…
+  --tkfdp-alphaz 0           native 0                      reference 1  columnCRPCap2Prior: alphaZ…
 ```
 - **⛔ THE CENSUS WAS BLIND IN TWO INDEPENDENT WAYS, and both are now closed with their evidence.**
   **(a) BY TYPE** — `prior_fields()` matched `: f64,` only, so a prior behind an **`Option`** could
@@ -319,9 +321,17 @@ one case, a panic.  ✔ All ten MEASURED native-vs-reference on `protein-clean4.
   fractions without being one of them.  Guarded now — in the OWNER-GATED table, not beside its
   neighbours, because those rows fire for ANY `--time-tree` run and a flag only `--fbd` reads would
   then refuse a configuration the reference runs.  ⚠ TWELVE probability-like fields are outside the
-  census entirely; four were spot-probed (two already refuse, one is legal, one was this gap) and
-  **eight are UNPROBED** — enumerated in debt row I-3 rather than left to be rediscovered.  ⬜ And
-  whether the neighbouring Mode-2 rho rows carry that same narrowing is NAMED, not assumed.
+  census entirely; all twelve are now PROBED (the four source-guarded rho rows refuse on both tiers
+  behaviourally), so that population is closed rather than merely enumerated.
+- **⛔⛔ AND THE FOLLOW-UP QUESTION WAS A NARROWING ACROSS FORTY-TWO ROWS.**  The Mode-2
+  hyperparameter table was gated on `--time-tree` ALONE: a flag only ONE tree prior reads refused a
+  configuration the reference RUNS.  ✔ MEASURED on three — `--time-tree --bdsky-rho 2` /
+  `--fbd-sampling-fraction 2` / `--bdmm-rho 2` with NO owner flag each exit 1 natively against the
+  reference's exit 0.  ★ The predicate is DERIVED from the term name each row already carries
+  (`"bdskyTerm" => bdsky`, …) rather than a 42nd hand-written column, and an UNMAPPED term is a hard
+  PANIC — defaulting to `true` restores the narrowing silently, `false` deletes the guard silently,
+  and both look exactly like a working table.  ⚠ The SECOND instance of the narrowing the sibling
+  table's `owner_on` column was added to stop hours earlier, in the table nobody re-checked.
 - **★ THE COUNT GUARDS ARE A TABLE, and the anti-over-refusal control is the reason.**  ✔ MEASURED,
   SEVEN counts are LEGAL at zero on BOTH tiers — `--site-omega-classes 0`, `--raser-persite-grid 0`,
   `--cat-aux-classes 0`, `--slice-steps 0`, `--pendant-tries 0`, `--bmtr-candidates 0`,
@@ -350,11 +360,28 @@ one case, a panic.  ✔ All ten MEASURED native-vs-reference on `protein-clean4.
   so the reference died `EACCES … '/dev/null.site-omega.tsv'` — a refusal with nothing to do with
   the flag.  Re-probed with a real path, BOTH tiers exit 0 and the two are not gaps at all.
   ⇒ **an invalid probe does not announce itself**, and in a sweep it reads as the ANSWER.
+- **★ THE TKF-DP TAIL — TWO MORE, and it took THREE probes because the first two were INVALID.**
+  ✔ Settled at `-n 3` on `-m lg-c10.json` **with a defaults CONTROL**: `--tkfdp-sigma-h 0` and
+  `--tkfdp-alphaz 0` run natively at exit 0 against `columnCRPCap2Prior: … must be positive finite`.
+  ⚠ Probe 1 used `-m lg.json`, so BOTH tiers refused the MODEL, not the flag.  ⚠ Probe 2 ran at
+  `-n 20` and the native hit a **300 s timeout (exit 124)** — which reads like a hang CAUSED by the
+  flag until the control shows a DEFAULTS chain still running at 254 s on the same fixture.
+  ★ And the control earned its keep BOTH ways: `--tkfdp-pair-cache-max 0`, whose probe-2 reading was
+  also 124, runs at exit 0 on BOTH tiers at `-n 3` — **not a gap**.  Two identical readings, one
+  real and one an artifact, indistinguishable until a control ran.
 - **⛔ The only PANIC in the set is the one a user is most likely to hit:** `--adapt-weights
   --adapt-weights-interval 0` exited 101 because the engine divides by the interval.  Its message is
   the reference's own, with a SEMICOLON and no `term:` prefix, so it keeps its own `if` rather than
   being bent into a table whose format string would have to lie about it.
-- **GATES:** `native-cli-owner-prior-guards` **30/30** (15 f64 rows × 3 legs, 6 count rows × 3 legs,
+- **⚠ A COST THE CELLS SURFACED, recorded rather than absorbed:** the two TKF-DP rows drive a
+  C-MIXTURE chain three times each, and at the helper's default `-n 6` the suite went from ~2 s to
+  **over 7 minutes** with a leg still running past the 300 s per-cell timeout — which would have
+  failed the cells AS A TIMEOUT, the one failure shape that says nothing about the guard under test.
+  ⇒ a row may now carry its OWN iteration count (the TKF-DP rows use `-n 2`; measured back to
+  114 ms).  ⛔ It had to be a PARAMETER on the helper, not something the row appends to its extra
+  argv: the helper already passes `-n`, and a second copy is clap exit 2 — the artifact that hid two
+  of today's gaps, re-encountered while fixing them.
+- **GATES:** `native-cli-owner-prior-guards` **37/37** (17 f64 rows × 3 legs, 6 count rows × 3 legs, four Mode-2 owner-gate cells,
   the panic row, the run-control pair, TWO coverage checks comparing each table to its cell list as
   SETS, and the four LEGAL-zero controls) · `refusal-register` 5/5 after `sites 249→251`,
   `rows 224→226`, `mirrored-refusal 20→22` in a deliberate visible edit · cargo **871 passed / 0 failed** (69 ignored = the STAT tier) · `golden

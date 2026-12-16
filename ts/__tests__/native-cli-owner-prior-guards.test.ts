@@ -35,7 +35,7 @@ const CODON = path.join(D, 'codon-x4.stk');
 const DEMES = path.join(D, 'bdmm-demes-x4.tsv');
 const ready = fs.existsSync(NATIVE) && fs.existsSync(PROT) && fs.existsSync(CODON) && fs.existsSync(DEMES)
   && fs.existsSync(CLEAN)
-  && ['lg.json', 'ecm-rest.json'].every(f => fs.existsSync(path.join(D, f)));
+  && ['lg.json', 'ecm-rest.json', 'lg-c10.json'].every(f => fs.existsSync(path.join(D, f)));
 
 /**
  * [flag, bad, good, owner argv, model, fixture, expected `term: param`, OWNER-OFF argv]
@@ -47,7 +47,7 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(PROT) && fs.existsSync(CODO
  * owner-off leg substitutes a DIFFERENT codon owner — the flag's own owner is off, which is the
  * property under test, while the config stays legal.
  */
-const ROWS: ReadonlyArray<readonly [string, string, string, string[], string, string, string, string[]]> = [
+const ROWS: ReadonlyArray<readonly [string, string, string, string[], string, string, string, string[], string?]> = [
   ['--cat-alpha',               '0', '1', ['--sample-cat'],             'lg.json',       CLEAN, 'catPoissonPrior: alphaZ', []],
   ['--partition-conc',          '0', '1', ['--partition', 'codon'],     'lg.json',       CLEAN, 'partitionRatePrior: dirichletConc', []],
   ['--partition-exch-conc',     '0', '1', ['--partition', 'codon'],     'lg.json',       CLEAN, 'partitionRatePrior: exchConc', []],
@@ -70,6 +70,13 @@ const ROWS: ReadonlyArray<readonly [string, string, string, string[], string, st
   // sat beside four guarded sampling fractions in the Mode-2 table and was not one of them:
   // measured, `--fbd --fbd-removal-prob 2` ran natively at exit 0.
   ['--fbd-removal-prob',        '2', '1', ['--fbd'],                    'lg.json',       CLEAN, 'fbdTerm: removalProb', []],
+  // ⚠ These two need the C-MIXTURE model (`--sample-tkfdp` refuses a plain one), and their
+  // owner-off leg must therefore keep `-m lg-c10.json` legal — a bare profile-mixture model with no
+  // owner is refused by a PRE-EXISTING guard, so the off leg substitutes the SIBLING owner
+  // `--sample-cmixture`: the flag's own owner is off, which is the property under test, while the
+  // configuration stays legal.  (Same shape as the codon rows above.)
+  ['--tkfdp-sigma-h',           '0', '1', ['--sample-tkfdp'],           'lg-c10.json',   CLEAN, 'columnCRPCap2Prior: sigmaH', ['--sample-cmixture'], '2'],
+  ['--tkfdp-alphaz',            '0', '1', ['--sample-tkfdp'],           'lg-c10.json',   CLEAN, 'columnCRPCap2Prior: alphaZ', ['--sample-cmixture'], '2'],
 ];
 
 /**
@@ -92,31 +99,35 @@ const COUNT_ROWS: ReadonlyArray<readonly [string, string, string, string[], stri
   ['--masco-ne-intervals', '0', '2', ['--masco', '--masco-deme-data', DEMES], 'mascotTerm: neIntervals', []],
 ];
 
-const run = (model: string, fixture: string, extra: string[]) =>
+/** ⚠ `iters` is a PARAMETER, not something a row can append to `extra`: this helper already passes
+ *  `-n`, and a second copy is a clap duplicate-argument error (exit 2) — the artifact that hid two
+ *  of today's gaps.  The TKF-DP rows need a smaller count because a C-mixture chain is expensive
+ *  (✔ measured: `--sample-tkfdp` at `-n 20` exceeded 300 s, at `-n 3` it completes). */
+const run = (model: string, fixture: string, extra: string[], iters = '6') =>
   spawnSync(NATIVE, ['--reproducible', 'mcmc', '-i', fixture, '-m', path.join(D, model),
-                     '-n', '6', '-s', '42', ...extra, '-o', path.join(REPO, 'rust', 'target', 'guard-probe.sto')],
+                     '-n', iters, '-s', '42', ...extra, '-o', path.join(REPO, 'rust', 'target', 'guard-probe.sto')],
             { encoding: 'utf-8', timeout: 300000, cwd: REPO });
 
 describe('owner-gated prior guards refuse the degenerate value, and ONLY when the owner is on', () => {
-  for (const [flag, bad, good, owner, model, fixture, needle, offOwner] of ROWS) {
+  for (const [flag, bad, good, owner, model, fixture, needle, offOwner, iters] of ROWS) {
     (ready ? it : it.skip)(`${flag}`, () => {
       // (1) owner ON + bad ⇒ refuses, naming its OWN term and parameter.  ⛔ Pinning the MESSAGE,
       //     not the exit code: an exit code cannot say WHICH guard fired, and a row that refuses
       //     for a neighbouring reason would pass an exit-code check.
-      const on = run(model, fixture, [...owner, flag, bad]);
+      const on = run(model, fixture, [...owner, flag, bad], iters);
       expect(`${flag} :: ${(on.stderr ?? '').includes(needle) ? needle : (on.stderr ?? '').slice(0, 90)}`)
         .toBe(`${flag} :: ${needle}`);
       expect(on.status).toBe(1);
       expect(on.signal ?? 'none').toBe('none');   // a timeout must not pass as a refusal
 
       // (2) owner ON + good ⇒ runs.  Without this the guard could refuse everything.
-      const ok = run(model, fixture, [...owner, flag, good]);
+      const ok = run(model, fixture, [...owner, flag, good], iters);
       expect(`${flag} good :: exit ${ok.status}`).toBe(`${flag} good :: exit 0`);
 
       // (3) owner OFF + bad ⇒ runs, because the reference never reaches its guard.  ⛔ THE LEG THAT
       //     CAUGHT THE NARROWING: `--cat-alpha 0` alone refused at exit 1 natively while the
       //     reference exits 0.
-      const off = run(model, fixture, [...offOwner, flag, bad]);
+      const off = run(model, fixture, [...offOwner, flag, bad], iters);
       expect(`${flag} owner-off :: exit ${off.status}`).toBe(`${flag} owner-off :: exit 0`);
     }, 300000);
   }
@@ -127,8 +138,52 @@ describe('owner-gated prior guards refuse the degenerate value, and ONLY when th
     const src = fs.readFileSync(path.join(REPO, 'rust/src/bin/evolmoves/commands/mcmc.rs'), 'utf-8');
     const block = src.slice(src.indexOf('for (term, param, flag, v, dom, owner_on) in ['));
     const flags = [...block.slice(0, block.indexOf('\n    ] {')).matchAll(/"(--[a-z0-9-]+)"/g)].map(m => m[1]);
-    expect(flags.length).toBeGreaterThanOrEqual(15);
+    expect(flags.length).toBeGreaterThanOrEqual(17);
     expect([...flags].sort()).toEqual([...ROWS.map(r => r[0])].sort());
+  });
+});
+
+describe('the Mode-2 hyperparameter guards are OWNER-GATED, not just --time-tree-gated', () => {
+  /**
+   * ⛔ That loop used to fire for ANY `--time-tree` run, so a flag only ONE tree prior reads refused
+   * a configuration the reference RUNS.  ✔ MEASURED 2026-12-16, three of them, each `--time-tree`
+   * with NO owner flag: native exit 1 against the reference's exit 0.  Forty-two rows shared the
+   * defect; the predicate is now DERIVED from the term name each row already carries, so a row added
+   * for a new prior cannot forget its gate.
+   *
+   * ⚠ The owner-ON leg is here too, because a gate that only checked the OFF leg would pass on a
+   * table whose guard had been deleted outright — which is the other way to make the OFF leg green.
+   */
+  for (const [flag, bad, owner, needle] of [
+    ['--bdsky-rho', '2', ['--bdsky'], 'bdskyTerm: samplingFraction'],
+    ['--fbd-sampling-fraction', '2', ['--fbd'], 'fbdTerm: samplingFraction'],
+    ['--bdmm-rho', '2', ['--bdmm', '--bdmm-deme-data', DEMES], 'bdmmTerm: samplingFraction'],
+    ['--yule-lambda-prior', '0', ['--yule'], 'yuleTerm: lambdaPriorRate'],
+  ] as ReadonlyArray<readonly [string, string, string[], string]>) {
+    (ready ? it : it.skip)(`${flag} refuses under its owner and is INERT under a bare --time-tree`, () => {
+      const on = run('lg.json', CLEAN, [...owner, flag, bad]);
+      expect(`${flag} :: ${(on.stderr ?? '').includes(needle) ? needle : (on.stderr ?? '').slice(0, 90)}`)
+        .toBe(`${flag} :: ${needle}`);
+      expect(on.status).toBe(1);
+      // ⛔ THE LEG THAT CAUGHT IT: a bare `--time-tree` builds a DIFFERENT tree prior, so this flag
+      // reaches no term at all and the reference exits 0.
+      const off = run('lg.json', CLEAN, ['--time-tree', flag, bad]);
+      expect(`${flag} no-owner :: exit ${off.status}`).toBe(`${flag} no-owner :: exit 0`);
+    }, 300000);
+  }
+
+  (ready ? it : it.skip)('every Mode-2 term in the table has an owner flag mapped', () => {
+    // ⛔ The match arm panics on an unmapped term, which is a RUNTIME failure only on a run that
+    // reaches it.  This compares the table's TERM set to the match's arms as SETS, so a row added
+    // for a prior nobody mapped is caught without having to spawn that prior's chain.
+    const src = fs.readFileSync(path.join(REPO, 'rust/src/bin/evolmoves/commands/mcmc.rs'), 'utf-8');
+    const block = src.slice(src.indexOf('for (term, param, flag, v, dom) in ['));
+    const table = block.slice(0, block.indexOf('\n        ] {'));
+    const terms = new Set([...table.matchAll(/\("([A-Za-z]+Term)"/g)].map(m => m[1]));
+    const matchBlock = block.slice(block.indexOf('let owner_on = match term {'));
+    const mapped = new Set([...matchBlock.slice(0, matchBlock.indexOf('other =>')).matchAll(/"([A-Za-z]+Term)" =>/g)].map(m => m[1]));
+    expect(terms.size).toBeGreaterThanOrEqual(10);   // non-vacuity: the scrape must find the table
+    expect([...terms].sort()).toEqual([...mapped].sort());
   });
 });
 

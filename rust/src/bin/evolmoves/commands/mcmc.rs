@@ -1794,6 +1794,17 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // ⬜ Whether the neighbouring rho rows have that narrowing is a SEPARATE measurement, named
         // in debt row I-3 rather than assumed either way here.
         ("fbdTerm", "removalProb", "--fbd-removal-prob", fbd_removal_prob, D::UnitClosed, time_tree && fbd),
+        // ⛔ 2026-12-16 — the last two on the group-B list, and they took THREE probes to settle.
+        // ✔ MEASURED at `-n 3` on `-m lg-c10.json` WITH a defaults CONTROL: `--tkfdp-sigma-h 0` and
+        // `--tkfdp-alphaz 0` both run natively at exit 0 against the reference's
+        // `columnCRPCap2Prior: … must be positive finite`.
+        // ⚠ The first probe used `-m lg.json`, so BOTH tiers refused the MODEL, not the flag; the
+        // second ran at `-n 20` and the native hit a 300 s TIMEOUT (exit 124) — which reads like a
+        // hang caused by the flag until the control shows a DEFAULTS chain doing the same.  The
+        // control is also what cleared `--tkfdp-pair-cache-max 0`: at `-n 3` BOTH tiers exit 0, so
+        // its earlier 124 was the harness, not a gap.
+        ("columnCRPCap2Prior", "sigmaH", "--tkfdp-sigma-h", tkfdp_sigma_h, D::PosFinite, sample_tkfdp),
+        ("columnCRPCap2Prior", "alphaZ", "--tkfdp-alphaz", tkfdp_alphaz, D::PosFinite, sample_tkfdp),
     ] {
         if owner_on && !dom.holds(v) {
             die(format!("{term}: {param} must be {}, got {v} (set via {flag})", dom.wording()));
@@ -2204,7 +2215,37 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             ("bdmmTerm", "samplingFraction", "--bdmm-rho", bdmm_rho, D::UnitClosed),
             // ── concentrations: a zero Dirichlet concentration freezes the chain outright ──
         ] {
-            if !dom.holds(v) {
+            // ⛔⛔ OWNER-GATED, 2026-12-16 — this loop used to fire for ANY `--time-tree` run, so a flag
+            // only ONE tree prior reads refused a configuration the reference RUNS.  ✔ MEASURED on
+            // three of them: `--time-tree --bdsky-rho 2` / `--fbd-sampling-fraction 2` /
+            // `--bdmm-rho 2` with NO owner flag each exited 1 natively against the reference's exit 0
+            // — the same narrowing the sibling table's `owner_on` column was added to stop, here
+            // across FORTY-TWO rows at once.
+            //
+            // ★ The predicate is DERIVED from the term name the row already carries, not a 42nd
+            // hand-written column: the owner of a tree-prior hyperparameter IS its term, so a row
+            // added for a new prior cannot forget its gate ([[hand-maintained-list-drift-class]]).
+            // ⛔ An UNKNOWN term name is a hard panic rather than a default of `true` or `false`:
+            // `true` restores the narrowing silently and `false` deletes the guard silently, and
+            // both failures look exactly like a working table.
+            let owner_on = match term {
+                "yuleTerm" => yule,
+                "birthDeathTerm" => birth_death,
+                "fbdTerm" => fbd,
+                "bdskyTerm" => bdsky,
+                "bdsirTerm" => bdsir,
+                "epiinfTerm" => epiinf,
+                "phydynTerm" => phydyn,
+                "seirPhydynTerm" => seir_phydyn,
+                "bdmmTerm" => bdmm,
+                "mascotTerm" => masco,
+                "growthCoalescentExpTerm" => growth_coalescent_exp,
+                "growthCoalescentLogisticTerm" => growth_coalescent_logistic,
+                other => panic!("mode-2 guard table: no owner flag is mapped for term {other:?} — \
+                                 add it to this match rather than letting the row fire for every \
+                                 --time-tree run (a narrowing) or for none (a deleted guard)"),
+            };
+            if owner_on && !dom.holds(v) {
                 die(format!("{term}: {param} must be {}, got {v} (set via {flag})", dom.wording()));
             }
         }

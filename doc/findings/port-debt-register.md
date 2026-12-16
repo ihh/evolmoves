@@ -940,8 +940,8 @@ owner decision, not a fix.
 
 ## I-3 — the degenerate-parameter census was blind BY TYPE and BY NAME — ✔ CLOSED 2026-12-16
 
-★ **CLOSED.**  Ten more flags accepted a value the reference REFUSES BY NAME, nine of them at exit
-0 with a plausible output file and one as a PANIC.  ✔ All measured native-vs-reference on
+★ **CLOSED.**  Twelve more flags accepted a value the reference REFUSES BY NAME, eleven of them at
+exit 0 with a plausible output file and one as a PANIC.  ✔ All measured native-vs-reference on
 `protein-clean4.stk` at n=20:
 
 | flag | native | reference |
@@ -956,6 +956,8 @@ owner decision, not a fix.
 | `-n 0` | 0 (**wrote an output file**) | 1 `--iterations must be a positive finite integer.` |
 | `--thinning 0` | 0 | 1 `--thinning must be positive` |
 | `--fbd-removal-prob 2` | 0 | 1 `fbdTerm: removalProb must be in [0,1]` |
+| `--tkfdp-sigma-h 0` | 0 | 1 `columnCRPCap2Prior: sigmaH must be positive finite` |
+| `--tkfdp-alphaz 0` | 0 | 1 `columnCRPCap2Prior: alphaZ must be positive finite` |
 
 **⛔ TWO INDEPENDENT CENSUS BLINDNESSES, both closed with their evidence.**  **(a) BY TYPE** —
 `prior_fields()` matched `: f64,` only, so a prior behind an **`Option`** could not enter the
@@ -992,10 +994,34 @@ probability-like `f64`/`Option<f64>` fields match none of the five name patterns
 `tkfdp_pair_cache_max`, `bd_sampling_fraction`, `fbd_sampling_fraction`, `fbd_removal_prob`,
 `bdsky_rho`, `bdsir_rho`, `epiinf_rho`, `bdmm_rho`.  ✔ Four were SPOT-PROBED: `--bdsky-rho 2` and
 `--fbd-sampling-fraction 2` already refuse on both tiers, `--expansion-prob 2` runs on both, and
-`--fbd-removal-prob 2` was the gap above.  ⚠ The remaining eight are UNPROBED.  ⬜ And a related
-question is open rather than answered: the Mode-2 unit-domain rows carry NO owner predicate, so
-`--time-tree --bdsky-rho 2` without `--bdsky` may refuse where the reference runs — the narrowing
-shape this estate has already hit twice.  Not measured here.
+`--fbd-removal-prob 2` was the gap above.  ✔ The remaining eight were then probed too: the four
+source-guarded rho rows (`--bd-sampling-fraction`, `--bdsir-rho`, `--epiinf-rho`, `--bdmm-rho`)
+refuse on BOTH tiers behaviourally, so the population is now fully measured.
+
+**⛔⛔ AND THE OBVIOUS FOLLOW-UP QUESTION TURNED OUT TO BE A NARROWING ACROSS FORTY-TWO ROWS.**  The
+Mode-2 hyperparameter table was gated on `--time-tree` ALONE, with no per-row owner predicate — so a
+flag only ONE tree prior reads refused a configuration the reference RUNS.  ✔ MEASURED on three,
+each `--time-tree` with NO owner flag: `--bdsky-rho 2` / `--fbd-sampling-fraction 2` /
+`--bdmm-rho 2` all exit 1 natively against the reference's exit 0.  ★ The repair derives the
+predicate from the TERM NAME the row already carries (`"bdskyTerm" => bdsky`, …) rather than adding
+a 42nd hand-written column, so a row added for a new prior cannot forget its gate; an UNMAPPED term
+is a hard panic, because defaulting to `true` restores the narrowing silently and `false` deletes
+the guard silently, and both look exactly like a working table.  ⚠ This is the SAME narrowing the
+sibling owner table's `owner_on` column was added to stop earlier the same day — the second
+instance, in the table nobody re-checked after the first.
+
+**★ THE TKF-DP TAIL — TWO MORE GAPS, and it took THREE probes because the first two were invalid.**
+✔ SETTLED at `-n 3` on `-m lg-c10.json` **with a defaults CONTROL**: `--tkfdp-sigma-h 0` and
+`--tkfdp-alphaz 0` both run natively at exit 0 against the reference's
+`columnCRPCap2Prior: … must be positive finite`.  Guarded.
+- ⚠ **Probe 1 was invalid**: `-m lg.json`, so BOTH tiers refused the MODEL
+  (*"--sample-tkfdp requires a profile-mixture substitution model"*), not the flag.
+- ⚠ **Probe 2 was invalid**: at `-n 20` the native hit a **300 s timeout (exit 124)** on two of the
+  three — which reads like a hang CAUSED by the flag.  ✔ The control is what settled it: a DEFAULTS
+  `--sample-tkfdp` chain was still running at 254 s on the same fixture, so 124 was the harness.
+- ★ **And the control earned its keep in the other direction too**: `--tkfdp-pair-cache-max 0`,
+  whose probe-2 reading was also 124, runs at exit 0 on BOTH tiers at `-n 3` — **not a gap**.  Two
+  readings, one real and one an artifact, were indistinguishable until a control ran.
 
 **⚠⚠ FOUR FALSE "ALREADY REFUSED" READINGS from my own probe harness, in two shapes — worth more
 than the fixes.**  (1) **Duplicate argument**: the harness already set `-n 20 --thinning 1` and then
