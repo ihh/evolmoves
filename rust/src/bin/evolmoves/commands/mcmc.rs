@@ -3283,6 +3283,23 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // each draw's SAMPLED α (`rates.gammaK` / `rates.gammaAlpha` off the extra ⇒ --rate4site-* is
         // IGNORED); +I-only / no mixture uses the fixed `--rate4site-classes/-alpha` grid on base Q
         // (TS never reads `rates.invariantFraction`, so p_inv has no effect on the readout).
+        // ⛔ REFUSE a degenerate class count rather than panic — or silently substitute one.
+        //
+        // ✔ MEASURED: `--rate4site --rate4site-classes 0` PANICKED natively (exit 101,
+        // `readouts.rs rate4site_band` indexing `grid[0]` on an empty grid) while the reference
+        // exited 0.  ⚠ But mirroring the reference is NOT the fix: ✔ its K=0 output is
+        // BIT-IDENTICAL to its K=4 output (site-0 rate 0.302822 both, against K=1's 1.000000), i.e.
+        // it silently falls back to the DEFAULT and never reaches its own guard — so a user asking
+        // for 0 gets a report computed at 4 with nothing saying so.
+        //
+        // The reference's guard EXISTS and is the right behaviour; it is simply unreachable from its
+        // CLI (`ts/substmodels/rate4site.ts`: "buildRate4SiteConfig: gammaK must be an integer ≥ 1").
+        // Its wording is reused verbatim so both tiers name the same cause when it is made reachable.
+        if !has_gamma && rate4site_classes < 1 {
+            die(format!(
+                "buildRate4SiteConfig: gammaK must be an integer ≥ 1, got {rate4site_classes} (set via --rate4site-classes)"
+            ));
+        }
         let gamma_k_eff = if has_gamma { gamma } else { rate4site_classes };
         let alphas: Vec<f64> = out.sampled_sub_mix[r4s_start..].iter().map(|&(a, _)| a).collect();
         let (mean_tsv, lo_tsv, hi_tsv) = evolmoves::engine::engine_rate4site_report(

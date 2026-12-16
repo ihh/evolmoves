@@ -682,7 +682,16 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         captured_in_snapshot: false,
         composes_with_trait: false,
         composes_with_gaps_as_missing: false,
-        composes_with_extended_leaf_obs: true,
+        // ⛔ FALSE until 2026-12-16, and the SECOND row to carry this wrong value.  ✔ MEASURED: a
+        // protein alignment whose only unusual character is one IUPAC `X` made `--summed-out-msa`
+        // PANIC at exit 101 — `engine/summed_out.rs` "index out of bounds: the len is 20 but the
+        // index is 25", an extended index reaching a base-alphabet table.  The reference also fails,
+        // but at exit 1 blaming "substitution-felsenstein/coupling-excess override returned NaN" —
+        // three steps from the cause.  ⇒ NEITHER tier handled it; the native now refuses BY NAME.
+        // ⚠ The `cmixture` row carried the identical wrong value and caused this morning's crash on
+        // ordinary protein data; only `raser` and `site-nu` had it right.  A declaration that is
+        // merely plausible is how a capability bit comes to say the opposite of what the code does.
+        composes_with_extended_leaf_obs: false,
         allows_local_envelope: true,
         msg: "engine: CO-3 summed-out-MSA topology is deferred-by-name (the reconcile is align-only). Use treeScale/branchSlide + alignBranch/alignNode/alignSubtree + resampleAncestral.",
         mix_msg: "engine: summed-out-MSA is single-class v1 — sub.mix must be trivial (a mixture ancestral density is deferred-by-name).",
