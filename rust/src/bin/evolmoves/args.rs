@@ -1523,16 +1523,21 @@ pub(crate) enum Cmd {
         #[arg(short = 'm', long = "model", default_value = "jc69")]
         model: String,
         /// Number of ladder increments K (K+1 rungs; betas = betaLadder(K, alpha)).
-        #[arg(short = 'K', long = "mcmc-k", default_value_t = 50)]
+        // ⛔ `visible_alias` = the REFERENCE's spelling.  ✔ MEASURED: the TS option spec names this
+        // flag differently, and the native accepted only its own name, so a command line copied
+        // from the reference died as `error: unexpected argument` at exit 2 — a PARSE error that
+        // says nothing about the flag existing under another name.  The FEATURE is present; only
+        // the name differed, so an alias is the honest repair and a refusal would not be.
+        #[arg(short = 'K', long = "mcmc-k", visible_alias = "rungs", default_value_t = 50)]
         mcmc_k: usize,
         /// β-ladder shape α (Xie 2011 default 0.3).
-        #[arg(long = "mcmc-alpha", default_value_t = 0.3)]
+        #[arg(long = "mcmc-alpha", visible_alias = "alpha", default_value_t = 0.3)]
         mcmc_alpha: f64,
         /// MCMC iterations per rung (after the per-rung burn-in).
-        #[arg(long = "iters-per-rung", default_value_t = 1000)]
+        #[arg(long = "iters-per-rung", visible_alias = "num-iter-per-rung", default_value_t = 1000)]
         iters_per_rung: usize,
         /// Burn-in iterations per rung (discarded before the sample window).
-        #[arg(long = "burnin-per-rung", default_value_t = 200)]
+        #[arg(long = "burnin-per-rung", visible_alias = "burn-in-per-rung", default_value_t = 200)]
         burnin_per_rung: usize,
         /// Sample thinning factor.
         #[arg(long = "thinning", default_value_t = 1)]
@@ -1541,13 +1546,13 @@ pub(crate) enum Cmd {
         #[arg(short = 's', long = "seed", default_value_t = 20260610)]
         seed: u32,
         /// Bootstrap replicates for the SE (< 2 ⇒ skip, SE = NaN).
-        #[arg(long = "bootstrap", default_value_t = 200)]
+        #[arg(long = "bootstrap", visible_alias = "bootstrap-replicates", default_value_t = 200)]
         bootstrap: usize,
         /// Bootstrap RNG seed (default: seed + 0x12345).
         #[arg(long = "bootstrap-seed")]
         bootstrap_seed: Option<u32>,
         /// Per-branch Exp(rate) length prior (REQUIRED for a proper β=0 chain; > 0).
-        #[arg(long = "bl-prior-rate", default_value_t = 1.0)]
+        #[arg(long = "bl-prior-rate", visible_alias = "prior-rate", default_value_t = 1.0)]
         bl_prior_rate: f64,
         /// treeScale / branchSlide selection weights.
         #[arg(long = "weight-scale", default_value_t = 1.0)]
