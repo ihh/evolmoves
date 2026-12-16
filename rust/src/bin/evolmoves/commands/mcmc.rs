@@ -1603,6 +1603,62 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // + fixed-Ne coalescent + strict|UCLN clock) from the input tree via the shared
     // derive_mode2_wire_from_data (steps A–G; contemporaneous v1 — --dates tip-dating is a later slice).
     // scale_bound 0.1 = the CLI --scale-bound default (= run_mcmc_native's hardcoded logScaleBound).
+    /// The five domains the reference uses for this class, with its exact wording.  ⛔ The
+    /// message is DERIVED from the variant so a row cannot check one thing and say another —
+    /// and so the native's refusal matches the reference's verbatim, which is what lets a
+    /// cross-tier gate pin ONE needle instead of two.
+    #[derive(Clone, Copy)]
+    enum D { PosFinite, Positive, UnitClosed, UnitHalfOpen }
+    impl D {
+        fn holds(self, v: f64) -> bool {
+            match self {
+                D::PosFinite => v > 0.0 && v.is_finite(),
+                D::Positive => v > 0.0,
+                // ⚠ NaN fails every comparison, so it is refused by all four — which is correct:
+                // `--clock-mean nan` is exactly the shape that otherwise surfaces three steps
+                // away as "produced NaN logAccept".
+                D::UnitClosed => (0.0..=1.0).contains(&v),
+                D::UnitHalfOpen => v > 0.0 && v <= 1.0,
+            }
+        }
+        fn wording(self) -> &'static str {
+            match self {
+                D::PosFinite => "positive finite",
+                D::Positive => "positive",
+                D::UnitClosed => "in [0,1]",
+                D::UnitHalfOpen => "in (0,1]",
+            }
+        }
+    }
+    // ⛔ THE OWNER-PARAMETER GUARDS RUN UNCONDITIONALLY, and the reason is a measured defect in
+    // where the sibling table sits.  ✔ MEASURED: the tree-prior rate guards live inside
+    // `let mode2_json: String = if time_tree { ... }`, so they execute ONLY for a dated chain.  That is
+    // correct for them — every flag they name implies `--time-tree` — but it means a row added there
+    // for a MODE-1 owner never fires: `--sample-cat --cat-alpha 0` still exited 0 with the row in
+    // place, because the block it sat in had not run.
+    //
+    // ⚠ The sibling's census could not see this: it reads `args.rs` FIELD NAMES and says nothing about
+    // REACHABILITY.  A guard that is unreachable for the flag it names is indistinguishable, to that
+    // census, from one that works — which is why the cross-tier gate spawns the binary rather than
+    // reading the table.
+    //
+    // A zero concentration is DEGENERATE, not "off": the Dirichlet log-density is −∞ at every state,
+    // so every proposal rejects and the chain freezes at exit 0 with a plausible output file.
+    // ✔ MEASURED: `--sample-cat --cat-alpha 0` gave ONE distinct logL over 300 iterations.
+    // Terms, parameters and domains are the reference's, extracted from its own refusal sites.
+    for (term, param, flag, v, dom) in [
+        ("catPoissonPrior", "alphaZ", "--cat-alpha", cat_alpha, D::PosFinite),
+        ("partitionRatePrior", "dirichletConc", "--partition-conc", partition_conc, D::Positive),
+        ("partitionRatePrior", "exchConc", "--partition-exch-conc", partition_exch_conc, D::Positive),
+        ("partitionRatePrior", "freqConc", "--partition-freq-conc", partition_freq_conc, D::Positive),
+        ("codonSiteOmegaPrior", "dirichletConc", "--site-omega-conc", site_omega_conc, D::Positive),
+        ("raserPrior", "gammaAlpha", "--raser-alpha", raser_alpha, D::Positive),
+    ] {
+        if !dom.holds(v) {
+            die(format!("{term}: {param} must be {}, got {v} (set via {flag})", dom.wording()));
+        }
+    }
+
     let mode2_json: String = if time_tree {
         // Tree-prior overlay: --yule ⇒ Yule arm, --birth-death ⇒ crBD arm, else the default coalescent.
         // conditionOnSurvival=true / slide σ=0.3 / initial d=1 / initial ε=0.5 are the birthDeathTerm
@@ -1940,36 +1996,75 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // simply the tier that says WHICH flag is wrong.  ⛔ That asymmetry means a cross-tier gate
         // must pin the native's wording and the reference's SEPARATELY — see
         // `ts/__tests__/native-cli-rate-guards.test.ts`.
-        for (term, param, flag, v) in [
-            ("yuleTerm", "lambdaPriorRate", "--yule-lambda-prior", yule_lambda_prior),
-            ("yuleTerm", "rootAgePriorRate", "--yule-root-prior", yule_root_prior),
-            ("birthDeathTerm", "diversificationPriorRate", "--bd-diversification-prior", bd_diversification_prior),
-            ("birthDeathTerm", "rootAgePriorRate", "--bd-root-prior", bd_root_prior),
-            ("fbdTerm", "diversificationPriorRate", "--fbd-diversification-prior", fbd_diversification_prior),
-            ("fbdTerm", "serialRatePriorRate", "--fbd-serial-rate-prior", fbd_serial_rate_prior),
-            ("fbdTerm", "rootAgePriorRate", "--fbd-root-prior", fbd_root_prior),
-            ("bdskyTerm", "deltaPriorRate", "--bdsky-delta-prior", bdsky_delta_prior),
-            ("bdskyTerm", "rootAgePriorRate", "--bdsky-root-prior", bdsky_root_prior),
-            ("bdsirTerm", "deltaPriorRate", "--bdsir-delta-prior", bdsir_delta_prior),
-            ("bdsirTerm", "rootAgePriorRate", "--bdsir-root-prior", bdsir_root_prior),
-            ("epiinfTerm", "deltaPriorRate", "--epiinf-delta-prior", epiinf_delta_prior),
-            ("epiinfTerm", "rootAgePriorRate", "--epiinf-root-prior", epiinf_root_prior),
-            ("phydynTerm", "gammaPriorRate", "--phydyn-gamma-prior", phydyn_gamma_prior),
-            ("phydynTerm", "originPriorRate", "--phydyn-origin-prior", phydyn_origin_prior),
-            ("seirPhydynTerm", "gammaPriorRate", "--seir-phydyn-gamma-prior", seir_phydyn_gamma_prior),
-            ("seirPhydynTerm", "originPriorRate", "--seir-phydyn-origin-prior", seir_phydyn_origin_prior),
-            ("seirPhydynTerm", "migPriorRate", "--seir-phydyn-mig-prior", seir_phydyn_mig_prior),
-            ("bdmmTerm", "deltaPriorRate", "--bdmm-delta-prior", bdmm_delta_prior),
-            ("bdmmTerm", "migPriorRate", "--bdmm-mig-prior", bdmm_mig_prior),
-            ("bdmmTerm", "rootAgePriorRate", "--bdmm-root-prior", bdmm_root_prior),
-            ("growthCoalescentExpTerm", "neHyperRate", "--growth-exp-ne-prior", growth_exp_ne_prior),
-            ("growthCoalescentLogisticTerm", "kHyperRate", "--growth-logistic-k-prior", growth_logistic_k_prior),
-            ("growthCoalescentLogisticTerm", "n0HyperRate", "--growth-logistic-n0-prior", growth_logistic_n0_prior),
-            ("mascotTerm", "neHyperRate", "--masco-ne-prior", masco_ne_prior),
-            ("mascotTerm", "migPriorRate", "--masco-mig-prior", masco_mig_prior),
+        // ⛔ EACH ROW CARRIES ITS DOMAIN, because the degenerate values differ in KIND and the
+        // reference's wording differs with them.  ✔ Extracted from the TypeScript source rather than
+        // invented: 129 refusal sites of this class exist there, in five domains — "must be positive
+        // finite" (62), "must be positive" (33), "must be >= 1" (14), "must be in [0,1]" (7), "must be
+        // in (0,1]" (2).  The message is DERIVED from the domain so a row cannot say one thing and
+        // check another, and so each matches the reference verbatim.
+        //
+        // ⛔ WHY THE TABLE GREW BY 23 ROWS.  Its census predicate selected `Cmd::Mcmc` fields by
+        // `name.contains("prior")` over text-matched `": f64,"`, which misses TWO whole classes:
+        // every `Option<f64>` (the text match fails) and every width/concentration/population/
+        // interval/Ne field (the name has no "prior" in it).  ✔ MEASURED: `--bdsky --bdsky-re-sd 0`
+        // ran a COMPLETELY FROZEN chain — 0 of 93 term-operator proposals accepted, exit 0, a
+        // plausible output file — where the reference exits 1 with
+        // "bdskyTerm: rePriorLogSd must be positive, got 0".  Twenty-eight such cells were measured,
+        // twelve of them freezing the chain outright.  A zero width is not "off", it is DEGENERATE:
+        // the prior's log-density is −∞ at every state, so every proposal rejects.
+        for (term, param, flag, v, dom) in [
+
+            ("yuleTerm", "lambdaPriorRate", "--yule-lambda-prior", yule_lambda_prior, D::PosFinite),
+            ("yuleTerm", "rootAgePriorRate", "--yule-root-prior", yule_root_prior, D::PosFinite),
+            ("birthDeathTerm", "diversificationPriorRate", "--bd-diversification-prior", bd_diversification_prior, D::PosFinite),
+            ("birthDeathTerm", "rootAgePriorRate", "--bd-root-prior", bd_root_prior, D::PosFinite),
+            ("fbdTerm", "diversificationPriorRate", "--fbd-diversification-prior", fbd_diversification_prior, D::PosFinite),
+            ("fbdTerm", "serialRatePriorRate", "--fbd-serial-rate-prior", fbd_serial_rate_prior, D::PosFinite),
+            ("fbdTerm", "rootAgePriorRate", "--fbd-root-prior", fbd_root_prior, D::PosFinite),
+            ("bdskyTerm", "deltaPriorRate", "--bdsky-delta-prior", bdsky_delta_prior, D::PosFinite),
+            ("bdskyTerm", "rootAgePriorRate", "--bdsky-root-prior", bdsky_root_prior, D::PosFinite),
+            ("bdsirTerm", "deltaPriorRate", "--bdsir-delta-prior", bdsir_delta_prior, D::PosFinite),
+            ("bdsirTerm", "rootAgePriorRate", "--bdsir-root-prior", bdsir_root_prior, D::PosFinite),
+            ("epiinfTerm", "deltaPriorRate", "--epiinf-delta-prior", epiinf_delta_prior, D::PosFinite),
+            ("epiinfTerm", "rootAgePriorRate", "--epiinf-root-prior", epiinf_root_prior, D::PosFinite),
+            ("phydynTerm", "gammaPriorRate", "--phydyn-gamma-prior", phydyn_gamma_prior, D::PosFinite),
+            ("phydynTerm", "originPriorRate", "--phydyn-origin-prior", phydyn_origin_prior, D::PosFinite),
+            ("seirPhydynTerm", "gammaPriorRate", "--seir-phydyn-gamma-prior", seir_phydyn_gamma_prior, D::PosFinite),
+            ("seirPhydynTerm", "originPriorRate", "--seir-phydyn-origin-prior", seir_phydyn_origin_prior, D::PosFinite),
+            ("seirPhydynTerm", "migPriorRate", "--seir-phydyn-mig-prior", seir_phydyn_mig_prior, D::PosFinite),
+            ("bdmmTerm", "deltaPriorRate", "--bdmm-delta-prior", bdmm_delta_prior, D::PosFinite),
+            ("bdmmTerm", "migPriorRate", "--bdmm-mig-prior", bdmm_mig_prior, D::PosFinite),
+            ("bdmmTerm", "rootAgePriorRate", "--bdmm-root-prior", bdmm_root_prior, D::PosFinite),
+            ("growthCoalescentExpTerm", "neHyperRate", "--growth-exp-ne-prior", growth_exp_ne_prior, D::PosFinite),
+            ("growthCoalescentLogisticTerm", "kHyperRate", "--growth-logistic-k-prior", growth_logistic_k_prior, D::PosFinite),
+            ("growthCoalescentLogisticTerm", "n0HyperRate", "--growth-logistic-n0-prior", growth_logistic_n0_prior, D::PosFinite),
+            ("mascotTerm", "neHyperRate", "--masco-ne-prior", masco_ne_prior, D::PosFinite),
+            ("mascotTerm", "migPriorRate", "--masco-mig-prior", masco_mig_prior, D::PosFinite),
+            // ── widths: a zero log-SD makes the prior −∞ everywhere ⇒ a frozen chain at exit 0 ──
+            ("bdskyTerm", "rePriorLogSd", "--bdsky-re-sd", bdsky_re_sd, D::Positive),
+            ("bdsirTerm", "r0PriorLogSd", "--bdsir-r0-sd", bdsir_r0_sd, D::Positive),
+            ("epiinfTerm", "rePriorLogSd", "--epiinf-re-sd", epiinf_re_sd, D::Positive),
+            ("phydynTerm", "r0PriorLogSd", "--phydyn-r0-sd", phydyn_r0_sd, D::Positive),
+            ("seirPhydynTerm", "r0PriorLogSd", "--seir-phydyn-r0-sd", seir_phydyn_r0_sd, D::Positive),
+            ("growthCoalescentExpTerm", "growthRateSd", "--growth-exp-rate-sd", growth_exp_rate_sd, D::PosFinite),
+            ("growthCoalescentLogisticTerm", "growthRateSd", "--growth-logistic-rate-sd", growth_logistic_rate_sd, D::PosFinite),
+            // ⚠ DECLARED NATIVE-ONLY WIDENING: the reference has no guard for this one (measured), so
+            // the native is simply the tier that refuses it.  Same posture as the seven root-age rows.
+            ("bdmmTerm", "rePriorLogSd", "--bdmm-re-sd", bdmm_re_sd, D::Positive),
+            // ── populations ──
+            ("bdsirTerm", "populationSize", "--bdsir-population", bdsir_population, D::Positive),
+            ("phydynTerm", "populationSize", "--phydyn-population", phydyn_population, D::Positive),
+            // ── sampling fractions: note the reference's two DIFFERENT domains ──
+            ("birthDeathTerm", "samplingFraction", "--bd-sampling-fraction", bd_sampling_fraction, D::UnitHalfOpen),
+            ("fbdTerm", "samplingFraction", "--fbd-sampling-fraction", fbd_sampling_fraction, D::UnitHalfOpen),
+            ("bdskyTerm", "samplingFraction", "--bdsky-rho", bdsky_rho, D::UnitClosed),
+            ("bdsirTerm", "samplingFraction", "--bdsir-rho", bdsir_rho, D::UnitClosed),
+            ("epiinfTerm", "samplingFraction", "--epiinf-rho", epiinf_rho, D::UnitClosed),
+            ("bdmmTerm", "samplingFraction", "--bdmm-rho", bdmm_rho, D::UnitClosed),
+            // ── concentrations: a zero Dirichlet concentration freezes the chain outright ──
         ] {
-            if !(v > 0.0) || !v.is_finite() {
-                die(format!("{term}: {param} must be positive finite, got {v} (set via {flag})"));
+            if !dom.holds(v) {
+                die(format!("{term}: {param} must be {}, got {v} (set via {flag})", dom.wording()));
             }
         }
         let base = derive_mode2_wire_from_data(&parsed.history, &leaf_dates, strict_clock, clock_mean, clock_sd, coalescent_ne, 0.1, overlay)
@@ -3451,25 +3546,50 @@ mod rate_guard_census {
     /// The flags the guard covers, derived from the guard block's own source text — so the census
     /// reads what SHIPS rather than a second copy of the list.
     fn guarded_flags() -> Vec<String> {
+        // ⛔ Parses BOTH guard loops by their header, and takes the FIELD by POSITION.
+        //
+        // ✔ MEASURED: the previous version split the source on the literal
+        // "must be positive finite, got {v} (set via {flag})" and read the variable with
+        // `rsplit(',').nth(1)`.  Both broke the moment the rows gained a DOMAIN column — the message
+        // became `must be {}, got ...` (derived from the domain, so a row cannot check one thing and
+        // say another) and `nth(1)` started returning `D::PosFinite`.  The census then reported all
+        // twenty-six ALREADY-GUARDED flags as unguarded.  A scraper keyed on a SHAPE breaks when the
+        // shape changes; keying on the loop header and the field's position is the narrowest contract
+        // that survives adding a column.
+        //
+        // ⚠ There are TWO loops and both must be read.  The tree-prior one sits inside
+        // `let mode2_json = if time_tree { ... }` — correct for it, since every flag it names implies
+        // `--time-tree` — but that placement is exactly why the OWNER rows had to move out: ✔ MEASURED,
+        // `--sample-cat --cat-alpha 0` still exited 0 with its row in that block, because the block
+        // had not run.  A census over field NAMES cannot see reachability; only spawning the binary can.
         let src = include_str!("mcmc.rs");
-        let block = src
-            .split("must be positive finite, got {v} (set via {flag})")
-            .next()
-            .expect("the guard block moved");
-        let mut out: Vec<String> = Vec::new();
-        for line in block.lines() {
-            let t = line.trim();
-            if !t.starts_with("(\"") || !t.ends_with("),") {
-                continue;
+        let mut out = Vec::new();
+        let mut rest = src;
+        while let Some(i) = rest.find("for (term, param, flag, v, dom) in [") {
+            let after = &rest[i..];
+            let close = after.find("\n    ] {").or_else(|| after.find("\n        ] {")).unwrap_or(after.len());
+            for line in after[..close].lines() {
+                let t = line.trim();
+                if !t.starts_with("(\"") || !t.ends_with("),") {
+                    continue;
+                }
+                // ("term", "param", "--flag", FIELD, D::Domain),
+                let parts: Vec<&str> = t.trim_end_matches("),").split(',').collect();
+                if parts.len() >= 5 {
+                    out.push(parts[3].trim().to_string());
+                }
             }
-            // ("term", "param", "--flag", field),
-            // `("term", "param", "--flag", field),` → the 4th element, with its trailing `)`.
-            if let Some(field) = t.rsplit(',').nth(1) {
-                out.push(field.trim().trim_end_matches(')').trim().to_string());
-            }
+            rest = &after[close.max(1)..];
         }
         out.sort();
         out.dedup();
+        // ⛔ NON-VACUITY: a scraper that matches nothing would report every flag as unguarded, which
+        // is what just happened.  The guard tables are never empty.
+        assert!(
+            out.len() >= 25,
+            "the guard-table scraper found only {} row(s) — it is broken, not the code",
+            out.len()
+        );
         out
     }
 

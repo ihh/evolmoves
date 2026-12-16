@@ -2170,6 +2170,19 @@ mod flux_balance_tests {
         }
     }
 
+    /// The reference's BINARY model: a 2-state Jukes-Cantor.  ⚠ `keys_for` hardcodes `jc69()`, which
+    /// is 4-state; this fixture's alphabet is `['0','1']`, so it needs its own.
+    fn jc2() -> (Vec<f64>, Vec<f64>) {
+        (vec![-1.0, 1.0, 1.0, -1.0], vec![0.5, 0.5])
+    }
+
+    fn keys_for_binary(d: &HistoryData, c: NativeRunConfig) -> Vec<String> {
+        let (q, pi) = jc2();
+        let out = run_mcmc_native(d, &q, &pi, c);
+        assert!(!out.state_key_trace.is_empty(), "no lumped-state trace");
+        out.state_key_trace
+    }
+
     /// `base()` at the adjacent-ins/del fixture's HIGH indel rates.  ⛔ The rates are the fixture:
     /// re-using `base()`'s 0.05/0.06 here would reproduce the 0.638 % vacuity it exists to escape.
     fn base_adjacent_insdel(seed: u32, n: usize) -> NativeRunConfig {
@@ -2551,11 +2564,23 @@ mod flux_balance_tests {
     #[test]
     #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn the_prune_graft_align_move_is_detailed_balanced_with_adjacent_insdel() {
-        let mut c = base_adjacent_insdel(20_261_223, 240_000);
+        // ⛔ THE CELL WAS PAIRED WITH THE WRONG FIXTURE.  ✔ MEASURED: the TypeScript original
+        // (`_stat_db_prunegraftalign.test.ts`) PASSES — 13 pairs reach the >=30-accepted-each-way
+        // floor, max |log DB-ratio| 0.141 — while this cell reached ZERO and failed its non-vacuity
+        // floor.  It took `base_adjacent_insdel`'s RATES but fed `data_all_column_profiles()`, the
+        // 5-leaf 4-state fixture built for the MINIMAL-ENVELOPE cell.  The reference's own fixture was
+        // already ported (`data_adjacent_insdel`, W5-41) and sat unused by this cell.
+        //
+        // ⚠ At these high indel rates the pairing is not cosmetic: a 5-leaf 4-state chain has a far
+        // larger lumped state space, so 240_000 iterations spread over 13_844 distinct states and no
+        // PAIR ever accumulated 30 accepted transitions in both directions.  MORE iterations than the
+        // reference (240k vs 50k) with FEWER qualifying pairs is the signature of a fixture mismatch,
+        // not a chain-length shortfall.  Seed and iteration count are the reference's too.
+        let mut c = base_adjacent_insdel(20_260_609, 50_000);
         c.w_prune_graft_align = 1.0;
         assert_flux_balanced(
             "pruneGraftAlign adjacent-ins/del",
-            &keys_for(&data_all_column_profiles(), c),
+            &keys_for_binary(&data_adjacent_insdel(), c),
             30, 2, 16, 0.5,
         );
     }
