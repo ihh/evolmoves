@@ -78,6 +78,7 @@ mod summed_out;
 mod coord_keys;
 mod basic_moves;
 pub mod linkage;
+pub mod slots;
 mod target;
 mod trait_ctmc;
 mod adapt;

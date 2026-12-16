@@ -394,6 +394,27 @@ pub struct Gy94Model {
     pub kappa_rate: f64,
 }
 
+/// ⛔ The SAMPLED/FIXED split for GY94, declared once.  Of this struct's 12 fields exactly TWO
+/// drift as the chain runs: `omega` (mutated by `omegaSlide` on accept) and `kappa` (by
+/// `kappaSlide`, when `sample_kappa`).  The other ten — `codon_freqs`, `normalize`, the two move
+/// weights, `sigma`, and the four Gamma prior hyperparameters — are FIXED configuration supplied
+/// by the command line on every run, and must NOT be resumed, traced or shared across families.
+/// ⚠ `kappa` is listed unconditionally even when `sample_kappa` is false: it is then a constant,
+/// and a slot vocabulary that CHANGED SHAPE with a config flag would make the trace's column set
+/// depend on the run, which is exactly what the scalar-trace writer does today.
+impl crate::engine::slots::SampledSlots for Gy94Model {
+    fn slot_names(&self) -> Vec<String> {
+        vec!["codon.omega".to_string(), "codon.kappa".to_string()]
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        vec![
+            ("codon.omega".to_string(), SlotValue::scalar(self.omega)),
+            ("codon.kappa".to_string(), SlotValue::scalar(self.kappa)),
+        ]
+    }
+}
+
 /// GY94 prior arguments `(ω, κ, ω_shape, ω_rate, κ_shape, κ_rate, sample_kappa)` for [`engine_prior`];
 /// `None` ⇒ no GY94 term (contributes +0).  A GY94 arm passes the PROPOSED ω/κ for `newPrior` and the
 /// resident ones for `curPrior`.  All scalars (no borrow), so it is `Copy`.
@@ -480,6 +501,26 @@ pub struct RaserModel {
     pub nu_rate: f64,
     pub alpha_shape: f64,   // α ~ Gamma(shape, rate) prior (raserPrior default {2,1})
     pub alpha_rate: f64,
+}
+
+/// ⛔ The SAMPLED/FIXED split for RASER, declared once.  Of this struct's 13 fields exactly TWO
+/// drift: `nu` (the switching rate, mutated by `nuSlide`) and `alpha` (the Gamma shape, by
+/// `alphaSlide` when `sample_alpha`).  `base_q` / `base_pi` / `m` are the FIXED base generator;
+/// the rest are prior hyperparameters, move weights and the proposal width.
+/// ⚠ The slot NAME for `alpha` is `raser.gammaAlpha`, not `raser.alpha` — these are the
+/// TypeScript slot names, and inventing a tidier one here would silently break every cross-tier
+/// comparison that keys on them.
+impl crate::engine::slots::SampledSlots for RaserModel {
+    fn slot_names(&self) -> Vec<String> {
+        vec!["raser.nu".to_string(), "raser.gammaAlpha".to_string()]
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        vec![
+            ("raser.nu".to_string(), SlotValue::scalar(self.nu)),
+            ("raser.gammaAlpha".to_string(), SlotValue::scalar(self.alpha)),
+        ]
+    }
 }
 
 impl RaserModel {
