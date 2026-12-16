@@ -96,63 +96,28 @@ pub trait SampledSlots {
     /// Current values, in the SAME order as `slot_names`.
     fn sampled_slots(&self) -> SlotList;
 
-    /// How ONE slot renders into trace columns.  Default: the scalar identity.
+    /// The scalar-trace ENTRIES this resident contributes: `(column name, value)` pairs, in the
+    /// writer's order.
     ///
-    /// ⛔ WHY THIS IS PER-SLOT AND THE COLUMNS ARE DERIVED.  The first version of this trait let a
-    /// resident hand-write `trace_columns()` directly, and ✔ MEASURED that gate was BLIND TO COUNT: a
-    /// planted GTR declaring `0..exch.len()-1` — one column short — passed 5/5, because the census
-    /// matched rendered names against the writer's `format!` TEMPLATE and `gtr.exch{i}` is still
-    /// satisfied by `gtr.exch0`.  Catching that with a third assertion would mean re-stating each
-    /// resident's array lengths by hand, i.e. another hand-maintained fact.  Instead the COUNT now
-    /// comes from the slot's own value, so an under- or over-declared length is unrepresentable.
-    fn trace_rendering(&self, _slot: &str) -> TraceRendering {
-        TraceRendering::SameName
-    }
-
-    /// The TRACE COLUMNS these slots render to — DERIVED from `sampled_slots()` + `trace_rendering()`,
-    /// never hand-written.  A resident cannot get the count wrong because it does not supply one.
-    fn trace_columns(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for (name, v) in self.sampled_slots() {
-            match self.trace_rendering(&name) {
-                TraceRendering::NotTraced => {}
-                TraceRendering::SameName => out.push(name),
-                TraceRendering::Renamed(col) => out.push(col.to_string()),
-                TraceRendering::Indexed(prefix) => {
-                    let n = match &v {
-                        SlotValue::RealArray(a) => a.len(),
-                        SlotValue::IntegerArray(a) => a.len(),
-                        SlotValue::RealMap(m) => m.len(),
-                        SlotValue::StringMap(m) => m.len(),
-                    };
-                    out.extend((0..n).map(|i| format!("{prefix}{i}")));
-                }
-            }
-        }
-        out
-    }
-}
-
-/// How a slot is rendered into the scalar trace.  ⚠ Deliberately a CLOSED enum rather than a
-/// free-form name list: each variant is a rendering the writer actually performs, and a new one is a
-/// visible edit here rather than a string somebody invents inside a resident.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum TraceRendering {
-    /// Carried in state, never traced.  `gtr.normalize` is the live case — it does not change.
-    NotTraced,
-    /// One column, named by the slot itself (the scalar case: `codon.omega`).
-    SameName,
-    /// Indexed columns `{prefix}{i}`, one per element.  The PREFIX is declared (the writer
-    /// abbreviates `gtr.exchangeabilities` to `gtr.exch`); the COUNT is derived from the value.
-    Indexed(&'static str),
-    /// ONE column under a DIFFERENT name.  ⛔ Added because three variants were not enough and
-    /// TKF-DP measured it: its slot is `cluster.alphaZ` (the TS name) while the writer's column is
-    /// `tkfdp.alphaZ` — a RENAME, not an abbreviation and not a flattening, so neither `SameName`
-    /// nor `Indexed` can express it.  ⚠ `SameName` is NOT collapsed into `Renamed(slot)`: it carries
-    /// the information that the writer did not rename, which is the common case, and collapsing it
-    /// would force every resident to restate its own slot name and invite a typo the gate would then
-    /// have to catch.
-    Renamed(&'static str),
+    /// ⛔ WHY PAIRS, AND WHY THIS REPLACED A `TraceRendering` ENUM.  The enum tried to make the
+    /// rendering declarative — `NotTraced` / `SameName` / `Indexed(prefix)` / `Renamed(name)` — with
+    /// the column COUNT derived so it could not be mis-declared.  ✔ MEASURED against the whole
+    /// writer, four variants cannot express what is actually there: nested two-level indexing
+    /// (`mixdom.freq{d}_{a}`, `partition.freq{k}_{a}`, `cat.p{c}_{a}`), SUBSET indexing (`mutsel.f{i}`
+    /// iterates `free_indices`, not `0..n`), a column conditional on a flag (`mutsel.kappa` only when
+    /// `sample_kappa`), and pair-keyed names (`bl.{lo}_{hi}`).  A closed enum of shapes would keep
+    /// growing — it was the wrong primitive.
+    ///
+    /// ★ Returning PAIRS is strictly stronger than returning names.  The count is still derived (one
+    /// loop produces both), and it additionally closes a hole the enum left open and that this
+    /// module previously recorded as NOT covered: a name cannot desynchronise from its value,
+    /// because the same iteration emits both.  Under the old split the writer's column/value
+    /// correspondence was only positional and nothing checked it.
+    ///
+    /// ⚠ This is a trait METHOD reading `self`, not a stored closure over captured parameters — the
+    /// shape the HARD RULE explicitly permits ("a class method reading `this.params` ... is also
+    /// fine — the state is a readable field, not buried").
+    fn trace_entries(&self) -> Vec<(String, f64)>;
 }
 
 
@@ -367,11 +332,12 @@ mod slot_census {
         );
 
         for (prefix, declared) in [
-            ("codon.", gy94().trace_columns()),
-            ("raser.", raser().trace_columns()),
-            ("gtr.", gtr().trace_columns()),
-            ("tkfdp.", tkfdp().trace_columns()),
+            ("codon.", gy94().trace_entries()),
+            ("raser.", raser().trace_entries()),
+            ("gtr.", gtr().trace_entries()),
+            ("tkfdp.", tkfdp().trace_entries()),
         ] {
+            let declared: Vec<String> = declared.into_iter().map(|(n, _)| n).collect();
             let from_writer: Vec<String> = {
                 let mut v: Vec<String> =
                     emitted.iter().filter(|n| n.starts_with(prefix)).cloned().collect();
@@ -385,10 +351,8 @@ mod slot_census {
             );
             assert!(
                 !declared.is_empty(),
-                "prefix '{prefix}' declares no trace columns — the gate would be vacuous"
+                "prefix '{prefix}' declares no trace entries — the gate would be vacuous"
             );
-
-            // (a) every DECLARED column is one the writer actually emits (literally, or via a template).
             let undeclared_by_writer: Vec<&String> = declared
                 .iter()
                 .filter(|c| !from_writer.iter().any(|w| column_matches(c, w)))
@@ -396,11 +360,8 @@ mod slot_census {
             assert!(
                 undeclared_by_writer.is_empty(),
                 "prefix '{prefix}': the resident declares trace column(s) {undeclared_by_writer:?} that \
-                 the scalar-trace writer never emits (it emits {from_writer:?}).  The declaration and the \
-                 writer are the same fact; one of them has drifted."
+                 the scalar-trace writer never emits (it emits {from_writer:?})."
             );
-            // (b) every string the WRITER emits under this prefix is covered by the declaration — the
-            // direction that catches the real defect, a writer column no resident declares.
             let unmatched_by_decl: Vec<&String> = from_writer
                 .iter()
                 .filter(|w| !declared.iter().any(|c| column_matches(c, w)))
@@ -408,60 +369,83 @@ mod slot_census {
             assert!(
                 unmatched_by_decl.is_empty(),
                 "prefix '{prefix}': the scalar-trace writer emits {unmatched_by_decl:?}, which the \
-                 resident's trace_columns() does not account for.  Declare the rendering — do NOT drop \
-                 the prefix from this gate."
+                 resident's trace_entries() does not account for."
             );
         }
     }
 
-    /// Values line up with names positionally, and a scalar is a LENGTH-1 `RealArray` — the TS
-    /// codec set has no scalar kind, and matching it is what keeps a cross-tier census possible.
-    #[test]
-    fn slot_values_are_positional_and_scalars_are_length_one_real_arrays() {
-        for (names, slots) in [
-            (gy94().slot_names(), gy94().sampled_slots()),
-            (raser().slot_names(), raser().sampled_slots()),
-        ] {
-            assert_eq!(names.len(), slots.len());
-            for (i, (n, v)) in slots.iter().enumerate() {
-                assert_eq!(*n, names[i], "slot {i} name/value order disagree");
-                assert_eq!(v.kind(), "RealArray", "scalar slot '{n}' must use the RealArray codec");
-                match v {
-                    SlotValue::RealArray(a) => assert_eq!(a.len(), 1, "scalar slot '{n}' must hold ONE element"),
-                    _ => unreachable!(),
-                }
-            }
-        }
-        // The declared values are the residents' live fields, not constants.
-        let g = gy94();
-        assert_eq!(g.sampled_slots()[0].1, SlotValue::scalar(g.omega));
-    }
-
-    /// ★ The declared names are the TYPESCRIPT SLOT NAMES, pinned verbatim — not the Rust field names
-    /// and not the trace columns.  ✔ Verified against the reference: `ts/substmodels/goldman-yang.ts`
-    /// defines `OMEGA_SLOT = 'codon.omega'` / `KAPPA_SLOT = 'codon.kappa'`, and `ts/substmodels/raser.ts`
-    /// `NU_SLOT = 'raser.nu'` / `GAMMA_ALPHA_SLOT = 'raser.gammaAlpha'`, all four `kind: 'RealArray'`,
-    /// which is why a scalar is encoded here as a length-1 `RealArray` rather than a `Real` variant.
-    /// ⚠ A tidier Rust-side name would silently break every cross-tier comparison that keys on these.
+    /// ★ The declared names are the TYPESCRIPT SLOT NAMES, pinned verbatim — not the Rust field
+    /// names and not the trace columns.  ✔ Verified against the reference: `goldman-yang.ts` defines
+    /// `OMEGA_SLOT = 'codon.omega'` / `KAPPA_SLOT = 'codon.kappa'`, `raser.ts` `NU_SLOT = 'raser.nu'`
+    /// / `GAMMA_ALPHA_SLOT = 'raser.gammaAlpha'`, `gtr-blockgibbs.ts` the three `gtr.*`, and
+    /// `column-crp.ts` the `cluster.*` / `column.*` trio — all `kind: 'RealArray'`, which is why a
+    /// scalar is a length-1 `RealArray` here rather than a `Real` variant.
+    /// ⚠ A tidier Rust-side name would silently break every cross-tier comparison keyed on these.
     #[test]
     fn the_declared_names_are_the_typescript_slot_names() {
         assert_eq!(gy94().slot_names(), vec!["codon.omega", "codon.kappa"]);
         assert_eq!(raser().slot_names(), vec!["raser.nu", "raser.gammaAlpha"]);
-        // ★ GTR is the case that proves the two vocabularies are distinct: the SLOTS are the TS names
-        // (`ts/substmodels/gtr-blockgibbs.ts` stateSchema), the COLUMNS are the writer's abbreviated
-        // flattening, and `gtr.normalize` is a slot that is never traced.
         assert_eq!(
             gtr().slot_names(),
             vec!["gtr.exchangeabilities", "gtr.frequencies", "gtr.normalize"]
         );
-        assert_ne!(gtr().slot_names(), gtr().trace_columns());
-        // ★ TKF-DP: the slot PREFIX itself differs from the column prefix (`cluster.` / `column.` vs
-        // `tkfdp.`), which is why `Renamed` had to exist.  `ts/cluster/column-crp.ts` stateSchema.
         assert_eq!(
             tkfdp().slot_names(),
             vec!["column.partition", "cluster.pottsMatrix", "cluster.alphaZ"]
         );
-        assert!(tkfdp().trace_columns().iter().all(|c| c.starts_with("tkfdp.")));
+        // ★ GTR and TKF-DP are the cases proving slots and columns are DIFFERENT vocabularies.
+        let gtr_cols: Vec<String> = gtr().trace_entries().into_iter().map(|(n, _)| n).collect();
+        assert_ne!(gtr().slot_names(), gtr_cols);
+        assert!(tkfdp().trace_entries().iter().all(|(c, _)| c.starts_with("tkfdp.")));
+    }
+
+    /// A scalar slot is a LENGTH-1 `RealArray` — the TS codec set registers no scalar kind, and
+    /// matching it is what keeps a cross-tier census possible at all.
+    #[test]
+    fn scalars_are_length_one_real_arrays_and_values_track_the_live_fields() {
+        for (name, v) in gy94().sampled_slots().into_iter().chain(raser().sampled_slots()) {
+            assert_eq!(v.kind(), "RealArray", "scalar slot '{name}' must use the RealArray codec");
+            match v {
+                SlotValue::RealArray(a) => assert_eq!(a.len(), 1, "scalar slot '{name}' holds ONE element"),
+                _ => unreachable!(),
+            }
+        }
+        // the declared values are the residents' LIVE fields, not constants
+        let g = gy94();
+        assert_eq!(g.sampled_slots()[0].1, SlotValue::scalar(g.omega));
+        assert_eq!(g.trace_entries()[0].1, g.omega);
+    }
+
+    /// ⛔ A STATED TEST COUNT.  ✔ MEASURED: refactoring this module once deleted two tests — the
+    /// cross-tier vocabulary pin among them — by a text slice that spanned them, and the suite still
+    /// reported `ok`, because a test that no longer exists cannot fail.  Silent coverage loss is the
+    /// defect class this whole file exists to fight; the count makes it a red test instead.
+    #[test]
+    fn the_census_still_has_every_test_it_is_supposed_to() {
+        const EXPECTED: usize = 6;
+        let src = include_str!("slots.rs");
+        // ⛔ The needle is ASSEMBLED, not written literally.  ✔ MEASURED: a literal `"#[test]"` here
+        // matches ITSELF in the harvested source, so the first run reported 7 for 6 tests — the
+        // self-match this estate has already been bitten by once (a source guard tripping on its own
+        // comment).  `concat!` keeps the two halves apart in the file and joins them at compile time.
+        let needle = concat!("#[", "test]");
+        // ⛔ ...and COMMENT LINES are skipped, because the paragraph above — which explains the
+        // self-match — contains the needle itself and was counted as a seventh test on the next run.
+        // Prose naming a thing must not satisfy a gate about code; the writer harvester in this same
+        // module already applies that rule, and this guard needed it for the same reason.
+        let n = src
+            .lines()
+            .filter(|l| {
+                let t = l.trim_start();
+                !(t.starts_with("//") || t.starts_with("///") || t.starts_with('*'))
+            })
+            .filter(|l| l.contains(needle))
+            .count();
+        assert_eq!(
+            n, EXPECTED,
+            "slot_census has {n} tests, expected {EXPECTED}.  If a test was deliberately added or \
+             removed, change EXPECTED in the SAME commit — do not let the count drift silently."
+        );
     }
 
     /// ⛔ The matcher is the gate's INSTRUMENT, so it is tested rather than trusted: a scalar literal

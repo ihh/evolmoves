@@ -82,6 +82,42 @@ pub struct MixDomResident {
     pub train_window: [(u32, u32); 4],
 }
 
+/// MixDom: the per-domain indel/substitution parameters.  ⚠ The deepest rendering in the writer —
+/// a scalar, a flat vector, and then TWO nested levels per domain (`mixdom.freq{d}_{a}`).
+impl crate::engine::slots::SampledSlots for MixDomResident {
+    fn slot_names(&self) -> Vec<String> {
+        ["mixdom.kappaMain", "mixdom.domDist", "mixdom.domains"].iter().map(|s| s.to_string()).collect()
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        let mut flat: Vec<f64> = Vec::new();
+        for d in self.params.domains.iter() {
+            flat.push(d.ins_rate);
+            flat.push(d.del_rate);
+            flat.extend(d.freq.iter().copied());
+            flat.extend(d.exch.iter().copied());
+        }
+        vec![
+            ("mixdom.kappaMain".to_string(), SlotValue::scalar(self.params.kappa_main)),
+            ("mixdom.domDist".to_string(), SlotValue::RealArray(self.params.dom_dist.clone())),
+            ("mixdom.domains".to_string(), SlotValue::RealArray(flat)),
+        ]
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        let mut out = vec![("mixdom.kappaMain".to_string(), self.params.kappa_main)];
+        out.extend(
+            self.params.dom_dist.iter().enumerate().map(|(d, v)| (format!("mixdom.nu{d}"), *v)),
+        );
+        for (d, dom) in self.params.domains.iter().enumerate() {
+            out.push((format!("mixdom.lambda{d}"), dom.ins_rate));
+            out.push((format!("mixdom.mu{d}"), dom.del_rate));
+            out.extend(dom.freq.iter().enumerate().map(|(a, f)| (format!("mixdom.freq{d}_{a}"), *f)));
+            out.extend(dom.exch.iter().enumerate().map(|(i, e)| (format!("mixdom.exch{d}_{i}"), *e)));
+        }
+        out
+    }
+}
+
 /// The virtual above-root edge singlet (TKF92 at ext=0): only S/I rows reachable (κ=λ/μ).  == TS
 /// `rootSingletLog`.
 pub(crate) fn mixdom_root_singlet_log(ins: f64, del: f64) -> [[f64; 5]; 5] {

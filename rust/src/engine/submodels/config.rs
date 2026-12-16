@@ -164,18 +164,99 @@ impl crate::engine::slots::SampledSlots for GtrModel {
         ]
     }
     /// ⚠ NOT the identity: the writer FLATTENS each array into indexed columns under an ABBREVIATED
-    /// prefix (`gtr.exchangeabilities` -> `gtr.exch{i}`), and does not trace `gtr.normalize` at all.
-    /// Only the PREFIX is declared here — the column COUNT is derived from the slot's own value, so
-    /// an under-declared length (which a hand-written column list made possible, and which a measured
-    /// perturbation showed the census could not catch) cannot be expressed.
-    fn trace_rendering(&self, slot: &str) -> crate::engine::slots::TraceRendering {
-        use crate::engine::slots::TraceRendering as R;
-        match slot {
-            "gtr.exchangeabilities" => R::Indexed("gtr.exch"),
-            "gtr.frequencies" => R::Indexed("gtr.freq"),
-            "gtr.normalize" => R::NotTraced,
-            _ => R::SameName,
+    /// prefix (`gtr.exchangeabilities` -> `gtr.exch{i}`), and does not trace `gtr.normalize` at all —
+    /// it is configuration carried in the slot map (TS seeds it `[normalize ? 1 : 0]` so the term
+    /// reads it as a field rather than capturing it in a closure) and never changes.
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        self.exch
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (format!("gtr.exch{i}"), *e))
+            .chain(self.freq.iter().enumerate().map(|(a, f)| (format!("gtr.freq{a}"), *f)))
+            .collect()
+    }
+}
+
+/// C-mixture: class weights, per-class equilibria and the shared exchangeabilities.
+impl crate::engine::slots::SampledSlots for CMixtureResident {
+    fn slot_names(&self) -> Vec<String> {
+        ["cmixture.weights", "cmixture.frequencies", "cmixture.exchangeabilities"]
+            .iter().map(|s| s.to_string()).collect()
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        vec![
+            ("cmixture.weights".to_string(), SlotValue::RealArray(self.weights.clone())),
+            (
+                "cmixture.frequencies".to_string(),
+                SlotValue::RealArray(self.frequencies.iter().flatten().copied().collect()),
+            ),
+            (
+                "cmixture.exchangeabilities".to_string(),
+                SlotValue::RealArray(self.exchangeabilities.clone()),
+            ),
+        ]
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        let mut out: Vec<(String, f64)> = self
+            .weights.iter().enumerate().map(|(k, w)| (format!("cmixture.weight{k}"), *w)).collect();
+        for (k, f) in self.frequencies.iter().enumerate() {
+            out.extend(f.iter().enumerate().map(|(a, v)| (format!("cmixture.freq{k}_{a}"), *v)));
         }
+        out.extend(
+            self.exchangeabilities.iter().enumerate().map(|(i, v)| (format!("cmixture.exch{i}"), *v)),
+        );
+        out
+    }
+}
+
+/// MutSel: ⚠ the fitness columns are indexed by `free_indices`, a SUBSET of `0..fitness.len()` (one
+/// amino acid is pinned as the reference), and `mutsel.kappa` appears only when it is sampled.
+/// Neither shape is expressible as a flat `0..n` rendering, which is why renderings are a method.
+impl crate::engine::slots::SampledSlots for MutSelModel {
+    fn slot_names(&self) -> Vec<String> {
+        let mut v = vec!["mutsel.fitness".to_string()];
+        if self.sample_kappa {
+            v.push("mutsel.kappa".to_string());
+        }
+        v
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        let mut v = vec![("mutsel.fitness".to_string(), SlotValue::RealArray(self.fitness.clone()))];
+        if self.sample_kappa {
+            v.push(("mutsel.kappa".to_string(), SlotValue::scalar(self.kappa)));
+        }
+        v
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        let mut out: Vec<(String, f64)> = self
+            .free_indices.iter().map(|&i| (format!("mutsel.f{i}"), self.fitness[i])).collect();
+        if self.sample_kappa {
+            out.push(("mutsel.kappa".into(), self.kappa));
+        }
+        out
+    }
+}
+
+/// CAT: the per-class profiles, rendered with NESTED indices `cat.p{c}_{a}`.
+impl crate::engine::slots::SampledSlots for CatResident {
+    fn slot_names(&self) -> Vec<String> {
+        vec!["cat.profiles".to_string()]
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        vec![(
+            "cat.profiles".to_string(),
+            SlotValue::RealArray(self.profiles.iter().flatten().copied().collect()),
+        )]
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        let mut out = Vec::new();
+        for (c, prof) in self.profiles.iter().enumerate() {
+            out.extend(prof.iter().enumerate().map(|(a, v)| (format!("cat.p{c}_{a}"), *v)));
+        }
+        out
     }
 }
 
@@ -457,6 +538,9 @@ impl crate::engine::slots::SampledSlots for Gy94Model {
             ("codon.kappa".to_string(), SlotValue::scalar(self.kappa)),
         ]
     }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        vec![("codon.omega".into(), self.omega), ("codon.kappa".into(), self.kappa)]
+    }
 }
 
 /// GY94 prior arguments `(ω, κ, ω_shape, ω_rate, κ_shape, κ_rate, sample_kappa)` for [`engine_prior`];
@@ -564,6 +648,9 @@ impl crate::engine::slots::SampledSlots for RaserModel {
             ("raser.nu".to_string(), SlotValue::scalar(self.nu)),
             ("raser.gammaAlpha".to_string(), SlotValue::scalar(self.alpha)),
         ]
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        vec![("raser.nu".into(), self.nu), ("raser.gammaAlpha".into(), self.alpha)]
     }
 }
 
@@ -946,6 +1033,21 @@ pub struct BranchOmegaResident {
     pub omega_rate: f64,
     pub sigma: Vec<f64>,                // per-class RW σ (adapted in burn-in; classOf is {0,1} but all C slide)
     pub w_omega: f64,                   // per-class slide selection weight (same for every class, like TS)
+}
+
+/// Branch-ω: the per-class ω grid.  ⚠ ALL declared classes are traced, not only the two the
+/// current `classOf` assigns, because every one gets a slide and enters the prior.
+impl crate::engine::slots::SampledSlots for BranchOmegaResident {
+    fn slot_names(&self) -> Vec<String> {
+        vec!["branchOmega.gridOmegas".to_string()]
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        vec![("branchOmega.gridOmegas".to_string(), SlotValue::RealArray(self.grid_omegas.clone()))]
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        self.grid_omegas.iter().enumerate().map(|(c, w)| (format!("branchOmega.w{c}"), *w)).collect()
+    }
 }
 
 impl BranchOmegaResident {
@@ -1388,6 +1490,33 @@ pub struct PartitionResident {
     pub w_rate: f64,
     pub w_freq: f64,
     pub w_exch: f64,
+}
+
+/// Within-locus partitions: the rate simplex plus, under `unlinked-gtr`, a per-category GTR.
+/// ⚠ NESTED indices (`partition.freq{k}_{a}`) — a two-level rendering.
+impl crate::engine::slots::SampledSlots for PartitionResident {
+    fn slot_names(&self) -> Vec<String> {
+        ["partition.q", "partition.freqs", "partition.exch"].iter().map(|s| s.to_string()).collect()
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        vec![
+            ("partition.q".to_string(), SlotValue::RealArray(self.q.clone())),
+            ("partition.freqs".to_string(), SlotValue::RealArray(self.freqs.iter().flatten().copied().collect())),
+            ("partition.exch".to_string(), SlotValue::RealArray(self.exch.iter().flatten().copied().collect())),
+        ]
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        let mut out: Vec<(String, f64)> =
+            (0..self.q.len()).map(|k| (format!("partition.q{k}"), self.q[k])).collect();
+        for (k, f) in self.freqs.iter().enumerate() {
+            out.extend(f.iter().enumerate().map(|(a, v)| (format!("partition.freq{k}_{a}"), *v)));
+        }
+        for (k, e) in self.exch.iter().enumerate() {
+            out.extend(e.iter().enumerate().map(|(a, v)| (format!("partition.exch{k}_{a}"), *v)));
+        }
+        out
+    }
 }
 
 impl PartitionResident {

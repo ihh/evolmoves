@@ -700,15 +700,14 @@ impl crate::engine::slots::SampledSlots for TkfDpResident {
             ("cluster.alphaZ".to_string(), SlotValue::scalar(self.alpha_z)),
         ]
     }
-    fn trace_rendering(&self, slot: &str) -> crate::engine::slots::TraceRendering {
-        use crate::engine::slots::TraceRendering as R;
-        match slot {
-            // The per-column partition is a StringMap; the scalar trace carries no column for it.
-            "column.partition" => R::NotTraced,
-            "cluster.pottsMatrix" => R::Indexed("tkfdp.potts"),
-            "cluster.alphaZ" => R::Renamed("tkfdp.alphaZ"),
-            _ => R::SameName,
-        }
+    /// ⚠ The slot prefix (`cluster.` / `column.`) is RENAMED to `tkfdp.` by the writer, and the
+    /// per-column partition — a StringMap — has no scalar column at all.
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        let mut out = vec![("tkfdp.alphaZ".to_string(), self.alpha_z)];
+        out.extend(
+            self.potts_slot.iter().enumerate().map(|(i, v)| (format!("tkfdp.potts{i}"), *v)),
+        );
+        out
     }
 }
 impl TkfDpResident {
