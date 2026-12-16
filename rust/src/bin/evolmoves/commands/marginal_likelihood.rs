@@ -108,6 +108,16 @@ pub(crate) fn run(cmd: Cmd) {
     }
     let has_gamma = gamma_flag && gamma >= 1;
     let mut per_rung: Vec<Vec<f64>> = Vec::with_capacity(betas.len());
+    // ⚠ A WALL CLOCK, at the CLI boundary and nowhere else.  The reference reports `elapsedSec` in
+    // its `--json` object, so a port that omits it hands a consumer `undefined`.  ⛔ It is NOT a
+    // kernel clock: the firewall bans a clock that INFLUENCES the chain, and this one is read once
+    // on each side of the ladder loop and only printed.  ⚠ It also makes the `--json` object
+    // non-deterministic, exactly as the reference's is — which is why the cross-tier gate compares
+    // the KEY SET and the deterministic fields, never the whole blob.
+    let started = std::time::Instant::now();
+    // Per-rung (accepted, proposed) totals, the reference's `perRungAcceptanceTotals`: it sums
+    // EVERY entry of each rung's acceptance table, builtins and the lumped termOperator alike.
+    let mut per_rung_acceptance: Vec<(u32, u32)> = Vec::with_capacity(betas.len());
     for (k, &beta) in betas.iter().enumerate() {
         let cfg = NativeRunConfig {
             lambda: lam, mu: muv, r: rv,
@@ -164,6 +174,12 @@ pub(crate) fn run(cmd: Cmd) {
         } else {
             out.log_likelihood_untempered_thinned.clone()
         };
+        {
+            let a = &out.acceptance;
+            let acc: u32 = a.builtin.values().map(|v| v[0]).sum::<u32>() + a.term_operator[0];
+            let prop: u32 = a.builtin.values().map(|v| v[1]).sum::<u32>() + a.term_operator[1];
+            per_rung_acceptance.push((acc, prop));
+        }
         if !quiet {
             eprintln!("  rung {k}/{mcmc_k}: β={beta:.6} samples={}", rung.len());
         }
@@ -183,17 +199,31 @@ pub(crate) fn run(cmd: Cmd) {
     // — this subcommand's PRIMARY output, in the wrong format, at exit 0.  ✔ The reference
     // (`ts/cli/evolmoves.ts`): `log p(D) = ${x.toFixed(4)}` + ` ± ${se.toFixed(4)} (bootstrap SE, N
     // replicates)` when the SE is finite, else the bare value.
-    // ⚠ TWO declared residuals, named rather than smuggled in: (a) Rust `{:.4}` rounds half-to-EVEN
-    // and JS `toFixed` half-AWAY-from-zero, the 30-site class CLAUDE.md records — unobservable except
-    // on an exact `.00005` tie, and choosing a convention is that class's decision, not this fix's;
-    // (b) the reference's `--json` OBJECT carries nine keys (K/alpha/iterations/seed/priorRate/
-    // elapsedSec/perRungAcceptanceTotals/…) against the four here.  Matching that shape is a separate
-    // item: `elapsedSec` is a wall clock and `perRungAcceptanceTotals` needs the per-rung acceptance
-    // totals plumbed out of each `run_mcmc_native` call.
+    // ⚠ ONE declared residual, named rather than smuggled in: Rust `{:.4}` rounds half-to-EVEN and
+    // JS `toFixed` half-AWAY-from-zero, the 30-site class CLAUDE.md records — unobservable except on
+    // an exact `.00005` tie, and choosing a convention is that class's decision, not this fix's.
+    // ✔ The `--json` OBJECT shape, which this comment used to defer, is CLOSED: all thirteen of the
+    // reference's keys are emitted below, in its own order.
     if ml_json {
+        // ⛔ ALL THIRTEEN of the reference's keys, in its own order (serde_json carries
+        // `preserve_order`).  The native used to emit FOUR, so a consumer reading `K`, `seed`,
+        // `priorRate` or `perRungAcceptanceTotals` off this object got `undefined` with no error
+        // anywhere — the silent-drop class, in the one output a script actually parses.
+        let accept_json: Vec<serde_json::Value> = per_rung_acceptance.iter()
+            .map(|&(a, p)| serde_json::json!({ "accepted": a, "proposed": p }))
+            .collect();
         println!("{}", serde_json::to_string(&serde_json::json!({
             "logMarginalLikelihood": log_ml,
             "logSE": log_se,
+            "K": mcmc_k,
+            "alpha": mcmc_alpha,
+            "numIterationsPerRung": iters_per_rung,
+            "burnInPerRung": burnin_per_rung,
+            "seed": seed,
+            "priorRate": bl_prior_rate,
+            "bootstrapReplicates": bootstrap,
+            "elapsedSec": started.elapsed().as_secs_f64(),
+            "perRungAcceptanceTotals": accept_json,
             "logIncrements": log_increments,
             "betas": betas,
         })).unwrap_or_default());

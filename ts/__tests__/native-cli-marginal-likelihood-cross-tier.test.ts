@@ -47,7 +47,13 @@ const COMMON_BASE = ['-i', FIX, '-m', LG, '--rungs', '4', '--num-iter-per-rung',
                      '--burn-in-per-rung', '50'];
 const COMMON = [...COMMON_BASE, '--bootstrap-replicates', '20'];
 
-interface Est { logMarginalLikelihood: number; logIncrements: number[]; betas: number[] }
+interface Accept { accepted: number; proposed: number }
+interface Est {
+  logMarginalLikelihood: number; logIncrements: number[]; betas: number[];
+  K?: number; alpha?: number; numIterationsPerRung?: number; burnInPerRung?: number;
+  seed?: number; priorRate?: number; bootstrapReplicates?: number; elapsedSec?: number;
+  perRungAcceptanceTotals?: Accept[];
+}
 
 // ⚠ The two tiers' `--json` SHAPES differ: the native prints ONE line, the reference
 // pretty-prints (`JSON.stringify(..., null, 2)`).  Slice from the first `{` to the last `}`
@@ -96,6 +102,32 @@ describe('marginal-likelihood agrees with the reference on log p(D)', () => {
       expect(Number.isFinite(n.logMarginalLikelihood)).toBe(true);
     }, 900000);
   }
+
+  // ⛔ THE `--json` ENVELOPE, not just the number.  The native emitted FOUR of the reference's
+  // THIRTEEN keys, so a script reading `K`, `seed`, `priorRate` or `perRungAcceptanceTotals` off
+  // this object got `undefined` with no error anywhere — the silent-drop class in the one output
+  // that is actually parsed.  ★ The acceptance totals are the sharp part: the two tiers' per-rung
+  // chains are bit-identical, so their accepted/proposed counts must match EXACTLY, which is a
+  // cross-tier assertion about the CHAIN that no other cell here makes.
+  (ready ? it : it.skip)('the --json object carries the reference\'s keys, and the per-rung acceptance agrees', () => {
+    const n = native(['-s', '42']);
+    const t = reference(['-s', '42']);
+    expect(Object.keys(n).sort()).toEqual(Object.keys(t).sort());
+    for (const k of ['K', 'alpha', 'numIterationsPerRung', 'burnInPerRung', 'seed',
+                     'priorRate', 'bootstrapReplicates'] as const) {
+      expect(`${k}=${n[k]}`).toBe(`${k}=${t[k]}`);
+    }
+    // ⚠ `elapsedSec` is a WALL CLOCK on both tiers, so it is checked for PRESENCE and finiteness and
+    //   never for equality — comparing it would be a test of how busy the machine is.
+    expect(Number.isFinite(n.elapsedSec)).toBe(true);
+    expect(Number.isFinite(t.elapsedSec)).toBe(true);
+    // ...and the counts, element by element.
+    expect(n.perRungAcceptanceTotals?.length).toBe(t.perRungAcceptanceTotals?.length);
+    expect(JSON.stringify(n.perRungAcceptanceTotals)).toBe(JSON.stringify(t.perRungAcceptanceTotals));
+    // ⛔ NON-VACUITY: an all-zero table would compare equal and mean nothing.
+    const proposed = (n.perRungAcceptanceTotals ?? []).reduce((a, r) => a + r.proposed, 0);
+    expect(proposed).toBeGreaterThan(100);
+  }, 900000);
 
   // ⛔ NON-VACUITY (c) — THE FIXTURE PROPERTY THE WHOLE CELL RESTS ON, CHECKED rather than claimed.
   // `suppress_degree2_nodes` is the IDENTITY on a tree with no degree-2 node, so on such a fixture

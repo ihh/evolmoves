@@ -869,10 +869,15 @@ DEFAULTS — never the number.
 native printed JSON unconditionally, so a command line copied from the reference WITHOUT the flag got
 the PRIMARY output in the wrong format at exit 0.  ✔ Fixed; the plain form is now byte-equal to the
 reference's `log p(D) = x ± y (bootstrap SE, N replicates)` line, gated with a non-vacuity leg that
-requires the flag to CHANGE the output.  ⚠ Two residuals declared at the site rather than fixed: the
-`{:.4}` half-to-EVEN vs `toFixed` half-AWAY tie convention (the 30-site class), and the reference's
-`--json` OBJECT carrying nine keys against the native's four (`elapsedSec` is a wall clock,
-`perRungAcceptanceTotals` needs per-rung acceptance plumbed out of each `run_mcmc_native`).
+requires the flag to CHANGE the output.
+
+**★ AND THE `--json` OBJECT WAS FOUR KEYS AGAINST THE REFERENCE'S THIRTEEN** — a script reading `K`,
+`seed`, `priorRate` or `perRungAcceptanceTotals` got `undefined` with no error anywhere.  ✔ All
+thirteen now emitted in the reference's own order, and the cell that pins them yields the sharpest
+cross-tier claim in the file: the per-rung chains are bit-identical, so the two tiers' **per-rung
+accepted/proposed counts match EXACTLY**.  ⚠ `elapsedSec` is a wall clock on BOTH tiers — checked
+for presence and finiteness, never equality.  ⚠ ONE residual remains declared: the `{:.4}`
+half-to-EVEN vs `toFixed` half-AWAY tie convention (the 30-site class).
 
 **⛔⛔ TWO GATES WERE ALREADY RED before this increment, left by the three commits that wired the
 flags; neither was re-run.**  ✔ MEASURED on the pre-fix binary: `native-cli-parity`'s

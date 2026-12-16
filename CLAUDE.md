@@ -443,10 +443,16 @@ The reference's arm (`ts/cli/evolmoves.ts` → `parseStockholmLenient`) suppress
   subcommand's PRIMARY OUTPUT in the wrong format, at exit 0.  ✔ Fixed: `--json` emits the object,
   the plain form emits the reference's own `log p(D) = x ± y (bootstrap SE, N replicates)` line —
   pinned BYTE-EQUAL to the reference's, with a non-vacuity leg requiring the flag to CHANGE the
-  output (a cell without it passes on a binary that still ignores the flag).  ⚠ Two residuals
-  declared at the site: the `{:.4}` half-to-EVEN vs `toFixed` half-AWAY tie convention (the 30-site
-  class), and the reference's `--json` object carrying NINE keys against the native's four
-  (`elapsedSec` is a wall clock; `perRungAcceptanceTotals` needs per-rung acceptance plumbed out).
+  output (a cell without it passes on a binary that still ignores the flag).
+- **★ AND THE `--json` OBJECT ITSELF WAS FOUR KEYS AGAINST THE REFERENCE'S THIRTEEN** — a script
+  reading `K`, `seed`, `priorRate` or `perRungAcceptanceTotals` off it got `undefined` with no error
+  anywhere, the silent-drop class in the one output that is actually parsed.  ✔ All thirteen now
+  emitted in the reference's own order.  ★ The sharpest new assertion falls out of it: because the
+  per-rung chains are bit-identical, the two tiers' **per-rung accepted/proposed counts must match
+  EXACTLY** — a cross-tier claim about the CHAIN that no other cell here makes.  ⚠ `elapsedSec` is a
+  WALL CLOCK on both tiers, so the gate checks it for presence and finiteness and never for equality;
+  comparing it would be a test of how busy the machine is.  ⚠ ONE residual stays declared: the
+  `{:.4}` half-to-EVEN vs `toFixed` half-AWAY tie convention (the 30-site class).
 - **✔ PROVEN TO BITE:** re-adding the one `suppress_degree2_nodes` line turns all three seed cells
   RED naming the divergence (`inc[0]` expected −0.8849715384708841, received −0.38863503115141285)
   and the `--json` cell red, while the movers-dominance cell correctly stays GREEN — it is a

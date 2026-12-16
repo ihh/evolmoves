@@ -67,3 +67,7 @@ target/
 # Additional LaTeX build output (siblings of the doc/tex/main.pdf rule above)
 doc/tex/experiments/main.pdf
 doc/main.pdf
+
+# Output of ts/experiments/diag-db-report.ts (its default path is the repo root), so a
+# `git add -A` after running that diagnostic cannot commit a 21 kB generated report.
+/db-report.md

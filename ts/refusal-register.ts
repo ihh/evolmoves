@@ -559,7 +559,7 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     cls: 'port',
     w6b: 'W6.B table row — `--families`/`--family-workers`/`--shared-tree`/`--shared-topology-*` (F2.8)',
     size: 'XL',
-    why: 'COVERED: the refusal is one of the sites W6.B\'s sized table already names, so its disposition is that row. Listed here so the register is COMPLETE over the binary rather than over the subset someone remembered.',
+    why: 'COVERED: the refusal is one of the sites W6.B\'s sized table already names, so its disposition is that row. Listed here so the register is COMPLETE over the binary rather than over the subset someone remembered. \u2605 XL RE-CONFIRMED 2026-12-16 FROM THE REFERENCE\'S PRODUCER, not from this label: the `--families` arm pulls in `prepareOverrideSharing` (splits a mixed-scope plugin term into a global-param term + a per-family-latent term), `buildSharedTreeCollection` + `SharedTreeOptions`, `buildMultiFamilyDefault` (param-sharing linkage) and `splitTermsByLinkage` \u2014 1678 lines across three modules, two run MODES (shared params / separate trees vs one shared tree) and two composition refusals of its own. \u26a0 Four sizings re-measured the same day named a native component the reference does not use; this one does not, so the XL stands.',
   },
   {
     file: 'commands/mcmc.rs',
