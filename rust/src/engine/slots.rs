@@ -130,7 +130,22 @@ mod slot_census {
     use super::*;
     use crate::engine::{Gy94Model, RaserModel};
 
-    /// Every slot name the scalar-trace writer literally pushes, harvested from the source.
+    /// Every TRACE COLUMN name the scalar-trace writer literally pushes, harvested from the source.
+    ///
+    /// ⛔ A TRACE COLUMN IS NOT A SLOT.  ✔ MEASURED 2026-12-15, there are THREE vocabularies for the
+    /// same parameters and they do not agree:
+    ///   * the TS SLOT names — `gtr.exchangeabilities`, `cluster.alphaZ` (`ts/.../gtr-blockgibbs.ts`,
+    ///     `ts/cluster/column-crp.ts`).  AUTHORITATIVE: what resume, a linkage spec and any
+    ///     cross-tier comparison key on.
+    ///   * the Rust TRACE COLUMNS — `gtr.exch{i}`, `tkfdp.alphaZ`.  A RENDERING: a `RealArray` slot is
+    ///     flattened to indexed columns, sometimes under an ABBREVIATED prefix, and TKF-DP's columns
+    ///     rename `cluster.*` to `tkfdp.*` outright.
+    ///   * the `*Wire` / `*ResumeState` field names — a third.
+    ///
+    /// They COINCIDE only for a scalar slot whose prefix was not abbreviated — which is exactly the two
+    /// residents piloted here, so the first version of this census asserted set equality and would have
+    /// gone red on the very next resident (GTR or TKF-DP) for a reason that is not a defect.  The
+    /// assertion below states the relation that is actually true.
     fn writer_slot_names() -> Vec<String> {
         let src = include_str!("run.rs");
         let mut out = Vec::new();
@@ -175,8 +190,12 @@ mod slot_census {
     /// subset check would miss the defect that actually occurs here — the writer emitting a slot
     /// the declaration forgot, which is precisely how `--gtr`'s parameters went untraced until a
     /// later increment noticed (`run.rs`'s own comment records it).
+    /// ⛔ The relation that is TRUE: for a resident whose slots are all SCALAR and whose trace prefix is
+    /// not abbreviated, each declared slot renders to exactly one identically-named column.  Residents
+    /// that violate either condition (GTR flattens arrays; TKF-DP renames the prefix) must declare their
+    /// rendering explicitly when they are migrated — they are NOT exceptions to be excluded from the gate.
     #[test]
-    fn the_declared_slots_match_the_trace_writer_for_every_migrated_prefix() {
+    fn each_declared_scalar_slot_renders_to_one_identically_named_trace_column() {
         let emitted = writer_slot_names();
         // ⛔ NON-VACUITY: a harvester that silently matched nothing would pass every set
         // comparison below with two empty sets — this file's own worst failure mode.
@@ -200,8 +219,11 @@ mod slot_census {
             );
             assert_eq!(
                 from_decl, from_writer,
-                "prefix '{prefix}': the resident DECLARES {from_decl:?} but the scalar-trace \
-                 writer emits {from_writer:?}.  One of the two has drifted; they are the same fact."
+                "prefix '{prefix}': the resident DECLARES slots {from_decl:?} but the scalar-trace writer \
+                 emits columns {from_writer:?}.  For an all-scalar, unabbreviated resident these must be \
+                 EQUAL.  If this fired because the resident's slots are arrays, or its trace prefix is an \
+                 abbreviation or a rename, the fix is to DECLARE that rendering — not to drop the prefix \
+                 from this gate."
             );
         }
     }
@@ -227,6 +249,18 @@ mod slot_census {
         // The declared values are the residents' live fields, not constants.
         let g = gy94();
         assert_eq!(g.sampled_slots()[0].1, SlotValue::scalar(g.omega));
+    }
+
+    /// ★ The declared names are the TYPESCRIPT SLOT NAMES, pinned verbatim — not the Rust field names
+    /// and not the trace columns.  ✔ Verified against the reference: `ts/substmodels/goldman-yang.ts`
+    /// defines `OMEGA_SLOT = 'codon.omega'` / `KAPPA_SLOT = 'codon.kappa'`, and `ts/substmodels/raser.ts`
+    /// `NU_SLOT = 'raser.nu'` / `GAMMA_ALPHA_SLOT = 'raser.gammaAlpha'`, all four `kind: 'RealArray'`,
+    /// which is why a scalar is encoded here as a length-1 `RealArray` rather than a `Real` variant.
+    /// ⚠ A tidier Rust-side name would silently break every cross-tier comparison that keys on these.
+    #[test]
+    fn the_declared_names_are_the_typescript_slot_names() {
+        assert_eq!(gy94().slot_names(), vec!["codon.omega", "codon.kappa"]);
+        assert_eq!(raser().slot_names(), vec!["raser.nu", "raser.gammaAlpha"]);
     }
 
     /// A duplicate slot name is a NAMED refusal, never a silent overwrite.
