@@ -195,3 +195,67 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG_C10) && fs.existsSync(LG
     }
   },
 );
+
+// ============================================================================
+// ⛔ B1 REGRESSION — a C-mixture chain must accept an EXTENDED (IUPAC / placeholder) residue.
+//
+// ✔ MEASURED 2026-12-15: a 4-taxon protein alignment whose ONLY unusual character is a single IUPAC
+// `X` made the native binary PANIC (exit 101, `likelihood.rs` "observation table is incoherent with
+// the generator — the table was DERIVED for an augmented space of 20 states, but this spec is 10
+// block(s) × 20 base symbols") while the TypeScript reference ran the same file to completion.
+// `X` is the standard "any amino acid" code, so this was reachable from a plain
+// `mcmc -i <real.sto> -m lg-c10.json --sample-cmixture`.
+//
+// ROOT CAUSE: the obs table was derived at `MixtureCfg::peel_blocks()` — the RATE-mixture count,
+// which is 1 for a plain cmixture chain — while the peel allocates at `SubSpace::peel_blocks()`,
+// which is profile-aware (10).  Two same-named functions; the derivation called the wrong one.
+// Fixed by `state::canonical_peel_blocks`, which shares ONE predicate (`profile_mixture_owner`)
+// with the `ProfileMix` construction.
+//
+// ⛔ WHY THE EXISTING GATE ABOVE COULD NOT SEE IT, and why this describe asserts the fixture's own
+// content: `ROWS` is gapless and entirely canonical (`ACDEFGHIKL` …), so the extended-alphabet path
+// never engaged.  A fixture quietly "tidied" into canonical residues would make this test vacuous in
+// exactly the same way — so the degenerate code is asserted to BE there, not merely used.
+describe('B1: cmixture × extended observed residues (native == TS, must not panic)', () => {
+  const X_ROWS = ['A ACDEFGHIKL', 'B ACDEFGHIKX', 'C ACDEFGHIKL', 'D ACDEFGHIKL'];
+  const CLEAN_ROWS = X_ROWS.map((r) => r.replace(/X$/, 'L'));
+  const X_NEWICK = '((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1);';
+
+  const write = (dir: string, name: string, rows: string[]) => {
+    const p = path.join(dir, name);
+    fs.writeFileSync(p, `# STOCKHOLM 1.0\n#=GF NH ${X_NEWICK}\n${rows.join('\n')}\n//\n`);
+    return p;
+  };
+
+  (ready ? it : it.skip)(
+    'a single IUPAC X runs on both tiers and agrees byte-for-byte',
+    () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'b1-cmix-'));
+      try {
+        // ⛔ NON-VACUITY ON THE FIXTURE ITSELF: the whole point is the degenerate code.
+        expect(X_ROWS.some((r) => /\bX\b|X$/.test(r.split(/\s+/)[1] ?? ''))).toBe(true);
+        expect(CLEAN_ROWS.every((r) => /^[ACDEFGHIKLMNPQRSTVWY]+$/.test(r.split(/\s+/)[1] ?? ''))).toBe(true);
+
+        for (const [tag, rows] of [['x', X_ROWS], ['clean', CLEAN_ROWS]] as const) {
+          const stk = write(dir, `${tag}.stk`, rows as string[]);
+          const nOut = path.join(dir, `${tag}.native.sto`);
+          const tOut = path.join(dir, `${tag}.ts.sto`);
+          const argv = (o: string) =>
+            ['-i', stk, '-m', LG_C10, '-n', '10', '-s', '42', '--sample-cmixture', ...GIBBS, '-o', o];
+
+          const n = runNative(argv(nOut));
+          const t = runTS(argv(tOut));
+
+          // The defect was an exit-101 PANIC, so the exit code is the headline assertion.
+          expect(`${tag} native exit ${n.status}: ${(n.stderr ?? '').slice(0, 200)}`).toBe(`${tag} native exit 0: ${(n.stderr ?? '').slice(0, 200)}`);
+          expect(n.stderr ?? '').not.toMatch(/panicked at/);
+          expect(t.status).toBe(0);
+          expect(fs.readFileSync(nOut)).toEqual(fs.readFileSync(tOut));
+        }
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    420000,
+  );
+});

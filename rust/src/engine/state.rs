@@ -147,6 +147,46 @@ pub(crate) fn history_signature(h: &History) -> HistSig {
 /// A RESIDENT engine state — `History` + RNG + model params + the current logL — kept
 /// in Rust across calls (the P2 "handle").  TS drives it move-by-move via
 /// [`EngineState::step`] (one boundary crossing per move) or in batch; the History is
+
+/// ⛔ THE PROFILE-MIXTURE PREDICATE, written ONCE.
+///
+/// A `--sample-cmixture` chain's substitution generator is a PROFILE mixture — C per-class
+/// `(Q_c, pi^(c))` — so its peel allocates `C·A` states.  ⚠ `tkfdp.is_none()` is LOAD-BEARING, not
+/// defensive: a `--sample-tkfdp` chain ALSO carries a `CMixtureResident` (the CLI reuses the loader to
+/// seed TKF-DP's base profile VOCABULARY with the cmixture weights zeroed), but there the profile is
+/// NOT the substitution generator — `SubFactor::TkfDp` combines it with the column partition and the
+/// Potts field.
+///
+/// ⛔ WHY IT IS A FUNCTION.  This predicate previously existed at exactly one site, the `ProfileMix`
+/// construction, while the obs-table derivation used `MixtureCfg::peel_blocks()` — the RATE-mixture
+/// count, which is 1 for a plain cmixture chain.  ✔ MEASURED: that disagreement PANICKED
+/// (`likelihood.rs` "observation table is incoherent with the generator — DERIVED for 20 states, but
+/// this spec is 10 block(s) × 20") on any protein alignment containing a single IUPAC `X`, while the
+/// TypeScript reference ran the same file to completion.  The assert's own comment claimed both sides
+/// "come from the same provenance … a property of construction, not luck"; they did not.  Copying the
+/// predicate to the derivation sites would have made a THIRD hand-written copy of one fact, which is
+/// the defect class this estate keeps paying for — so it is derived from one place instead.
+pub(crate) fn profile_mixture_owner<'a>(
+    cmixture: Option<&'a CMixtureResident>,
+    tkfdp_present: bool,
+) -> Option<&'a CMixtureResident> {
+    cmixture.filter(|_| !tkfdp_present)
+}
+
+/// The CANONICAL peel block count `C` the observation table must be derived at — the one number that
+/// must equal `SubSpace::peel_blocks()`, which is what the peel actually allocates against.
+/// Profile mixture ⇒ its class count; otherwise the rate mixture's `peel_blocks()`.
+pub(crate) fn canonical_peel_blocks(
+    cmixture: Option<&CMixtureResident>,
+    tkfdp_present: bool,
+    mix: &MixtureCfg,
+) -> usize {
+    match profile_mixture_owner(cmixture, tkfdp_present) {
+        Some(rs) => rs.weights.len(),
+        None => mix.peel_blocks(),
+    }
+}
+
 /// never re-serialized.  This is the shared core of [`engine_move_chain`] and the wasm
 /// `EngineHandle`, so the two are trajectory-identical by construction.
 pub struct EngineState {
@@ -657,7 +697,9 @@ impl EngineState {
         // roles get the same (mixture-folded) expansion the structure-flag expression used to hand them —
         // the proposal peel also folds `mix` (e.g. `candidate_logits_for_host(…, scorer_q, scorer_pi, mix, …)`
         // peels at `peel_blocks·A` over the BASE q), so a C=1 proposal table would be the wrong width.
-        let obs_table = obs_table.rederive_blocks(sub.mix.peel_blocks()).unwrap_or(obs_table);
+        let obs_table = obs_table
+            .rederive_blocks(canonical_peel_blocks(cmixture.as_ref(), tkfdp.is_some(), &sub.mix))
+            .unwrap_or(obs_table);
         // CO-2: capture the BASE-A table for the align PROPOSAL peel BEFORE the m·A shadowing below
         // (scorer_table == obs_table for every non-RASER/site_nu chain ⇒ byte-neutral).
         let scorer_table = obs_table.clone();
@@ -1469,7 +1511,7 @@ impl EngineState {
     /// `m` is a compound-GENERATOR axis rather than a rate mixture (and `OwnerCaps::needs_trivial_mix`
     /// keeps RASER out of a mixture entirely), so it is deliberately left alone here.
     fn resync_obs_tables(&mut self) {
-        let c = self.sub.mix.peel_blocks();
+        let c = canonical_peel_blocks(self.cmixture.as_ref(), self.tkfdp.is_some(), &self.sub.mix);
         if let Some(t) = self.obs_table.rederive_blocks(c) {
             self.obs_table = t;
         }
@@ -2350,10 +2392,9 @@ impl EngineState {
         // (TKF-DP's `OWNER_CAPS` row is FIXED-alignment + FIXED-topology, so no consumer of these spaces
         // runs) — but "safe by refusal" is the fragile kind of safe, so the distinction is made here where
         // it is a property of the code rather than of a guard somewhere else.
-        let cmix_classes: Option<(Vec<Vec<f64>>, &[Vec<f64>], &[f64])> = cmixture
-            .as_ref()
-            .filter(|_| tkfdp.is_none())
-            .map(|rs| (rs.class_qs(), rs.frequencies.as_slice(), rs.weights.as_slice()));
+        let cmix_classes: Option<(Vec<Vec<f64>>, &[Vec<f64>], &[f64])> =
+            profile_mixture_owner(cmixture.as_ref(), tkfdp.is_some())
+                .map(|rs| (rs.class_qs(), rs.frequencies.as_slice(), rs.weights.as_slice()));
         let cmix_profile: Option<ProfileMix> = cmix_classes
             .as_ref()
             .map(|(cq, cpi, w)| ProfileMix { class_q: cq.as_slice(), class_pi: cpi, weights: w });
@@ -2711,9 +2752,21 @@ impl EngineState {
         // §A5 trait-CTMC term-ops (phylogeography), in the traitCTMCTerm operator[] order: exchMove(104) →
         // freqMove(105) → rateSlide(106) [→ (BSSVS) indicatorFlip(107)].  Pooled by WEIGHT>0 (a weight-0 op
         // is never selected; rng ∈ [0,1) ⇒ measure-zero fall-through — bit-identical to TS presence-pooling).
-        // Placed LAST (the trait term registers after the substitution/indel/tree-prior terms in the CLI
-        // priorTerms order; co-activation with other term families is DEFERRED-BY-NAME — the gate runs trait
-        // with base TKF92 + builtins only, so trait is the sole term family and its pool position is exact).
+        // ⛔ 2026-12-15 — CORRECTED.  This previously read "Placed LAST (the trait term registers
+        // AFTER the substitution/indel/tree-prior terms in the CLI priorTerms order)".  BACKWARDS:
+        // ✔ `ts/run-analysis.ts` pushes `traitCTMC` at :1240 and the tree-prior / Mode-2 terms at
+        // :1388-:1404, so trait registers BEFORE them.  The binary's own refusal for
+        // `--time-tree × --trait-ctmc` says so correctly, 60 lines from a comment that did not.
+        //
+        // ⚠ The pool order IS the `selectMove` order, so this is a live sequencing obligation: lifting
+        // that refusal requires moving this push AHEAD of the Mode-2 block.  Trait × Mode-2 is
+        // CLI-refused today, so it is unreachable from the CLI but reachable via
+        // `engine_run_mcmc_native` / wasm.
+        //
+        // ⛔ The old second clause — "trait is the sole term family, so its pool position is exact" —
+        // is the same hedge MEASURED WRONG for op 108 (summed-out ancestral), where a one-element pool
+        // made the claim unfalsifiable by its own gate and the real position cost ~9.5 nats on
+        // `--summed-out-msa --gtr`.  A gate that cannot see a property is not evidence for it.
         if let Some(tm) = trait_model.as_ref() {
             if tm.w_exch > 0.0 {
                 term_axes.push((104, tm.w_exch));
@@ -5467,7 +5520,16 @@ mod factor_source_guards {
     //! A SOURCE-TEXT test on purpose: it is the only form that catches a NEW arm written the old way,
     //! which is exactly how the six drifted in.
     //!
-    //! ★ 2026-10-29 — the guard scans BOTH producers of `engine_likelihood` move sites.  As first
+    //! ⛔ 2026-12-15 — CORRECTED.  This previously claimed the guard scans "BOTH producers", closing
+    //! that a guard covering one of two "is a guard a new arm can be written around".  ✔ MEASURED: there
+    //! were FOUR producers and it scanned two.  `topology/moves.rs` carried EIGHT production
+    //! `*cur_ll = engine_likelihood(...)` accept-path refreshes — the reattach / SPR / NNI / slideNode /
+    //! BMTR / sliceBranch movers, i.e. exactly the `#86` wrong-factor class this guard exists for — plus
+    //! one `new_ll` site in `timetree/densities.rs`.  ⚠ None of the nine was WRONG; the COMPLETENESS
+    //! CLAIM was, and a confident claim of completeness is what stops anyone re-measuring.  All four are
+    //! scanned now, each with its own floor so none can go dark alone.
+    //!
+    //! ★ The original observation stands and is why the widening was owed: as first
     //! written it scanned `state.rs` only, yet the SAME class had also bitten `align/moves.rs` (the
     //! trailing-`None` trait argument in the cat + branch-site realign folds), so the file that
     //! actually drifted was outside the guard.  A guard that covers one of two producers is a guard
@@ -5481,9 +5543,16 @@ mod factor_source_guards {
     fn scanned_sources() -> Vec<(&'static str, &'static str)> {
         const STATE: &str = include_str!("state.rs");
         const MOVES: &str = include_str!("align/moves.rs");
+        const TOPO: &str = include_str!("topology/moves.rs");
+        const DATED: &str = include_str!("timetree/densities.rs");
         let marker = "mod factor_source_guards {";
         let state = &STATE[..STATE.find(marker).expect("the guard module marks the end of the scanned region")];
-        vec![("state.rs", state), ("align/moves.rs", MOVES)]
+        vec![
+            ("state.rs", state),
+            ("align/moves.rs", MOVES),
+            ("topology/moves.rs", TOPO),
+            ("timetree/densities.rs", DATED),
+        ]
     }
 
     /// Enclosing functions permitted to pass a literal `None` TRAIT argument.  Both are the DECOUPLED
@@ -5550,7 +5619,12 @@ mod factor_source_guards {
     fn engine_likelihood_calls_are_found() {
         // A tripwire on the scanner itself: if either producer is restructured so no call matches, the
         // guards below would pass VACUOUSLY for that file.  Per-file, so neither can go dark alone.
-        for (file, min) in [("state.rs", 20usize), ("align/moves.rs", 8usize)] {
+        for (file, min) in [
+            ("state.rs", 20usize),
+            ("align/moves.rs", 8usize),
+            ("topology/moves.rs", 8usize),
+            ("timetree/densities.rs", 1usize),
+        ] {
             let n = engine_likelihood_calls().iter().filter(|c| c.file == file).count();
             assert!(n >= min, "the engine_likelihood scanner found only {n} calls in {file} (expected >= {min})");
         }

@@ -747,8 +747,15 @@ pub(crate) fn build_felsenstein_params_spec(
         // pre-`sampleInitial` window, where the gaps-as-missing CSR was sized from the STRUCTURE flags
         // (C=2) while `is_trivial()` (p_inv still the 0.0 placeholder) routed that transient `cur_ll` through
         // the SINGLE-class peel.  That is now gone at the source: the table is DERIVED at
-        // `MixtureCfg::peel_blocks()` — the one canonical C, see its doc — so both sides of this equality
-        // come from the same provenance and agreeing is a property of construction, not luck.
+        // ⛔ 2026-12-15 — CORRECTED.  This previously asserted both sides "come from the same provenance
+        // and agreeing is a property of construction, not luck".  ✔ MEASURED FALSE: the table was derived
+        // from `MixtureCfg::peel_blocks()` (the RATE-mixture count — 1 for a plain cmixture chain) while
+        // this spec comes from `SubSpace::peel_blocks()` (profile-aware — 10 there).  Two functions of the
+        // same name; the derivation called the wrong one, so a single IUPAC `X` in a protein alignment
+        // PANICKED here under `--sample-cmixture` while the reference ran the same file to completion.
+        // Both derivation sites now call `state::canonical_peel_blocks`, sharing ONE predicate
+        // (`profile_mixture_owner`) with the `ProfileMix` construction — so the agreement IS now a
+        // property of construction, which is what the old comment claimed where it was not true.
         //
         // `aug == 0` opts out (empty/legacy, or a host-authoritative wasm CSR — see `ObsSource::Supplied`).
         //
