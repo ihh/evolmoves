@@ -666,6 +666,51 @@ pub struct TkfDpResident {
     /// §A1 Inc 5 alphaZSlice: the log-α_z stepping-out slice width (TS `alphaZSliceWidth`, default 1).
     pub alphaz_slice_width: f64,
 }
+
+/// ⛔ The SAMPLED/FIXED split for TKF-DP, and the resident that forced a FOURTH `TraceRendering`.
+/// The TypeScript stateSchema (`ts/cluster/column-crp.ts`) declares three slots —
+/// `column.partition` (StringMap), `cluster.pottsMatrix` and `cluster.alphaZ` — and the Rust trace
+/// writer emits them under a DIFFERENT prefix entirely: `tkfdp.alphaZ`, `tkfdp.potts{i}`.  That is a
+/// RENAME, not the abbreviation GTR needed nor a flattening, so `SameName` and `Indexed` could not
+/// express it and `Renamed` had to exist.  ⚠ Three shapes have now been met (abbreviate, flatten,
+/// rename); a fourth may exist and would be a visible edit to that enum, not a string invented here.
+///
+/// The other thirteen fields are FIXED configuration: `cmix` is the profile VOCABULARY this chain
+/// combines with the partition and Potts field (NOT a substitution generator here — see
+/// `profile_mixture_owner`), `sigma_h` / `alphaz_shape` / `alphaz_rate` / `alphaz_slice_width` /
+/// `potts_sigma` are prior and proposal parameters, and the rest are move weights and bookkeeping.
+/// ⚠ `potts_win` is operator ADAPTATION state and is deliberately NOT a slot: TypeScript carries
+/// adaptation in `Operator.serializeState()`, a separate channel, and conflating the two is what
+/// would make a shared-parameter decision under `--families` silently wrong.
+impl crate::engine::slots::SampledSlots for TkfDpResident {
+    fn slot_names(&self) -> Vec<String> {
+        ["column.partition", "cluster.pottsMatrix", "cluster.alphaZ"].iter().map(|s| s.to_string()).collect()
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        // ⛔ SORTED: a slot that is serialised, resumed or compared must have a canonical order, or a
+        // float sum / rng draw downstream becomes build-history dependent
+        // ([[canonical-enumeration-ledger-reproducibility]]).
+        let mut part: Vec<(String, String)> =
+            self.partition.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        part.sort();
+        vec![
+            ("column.partition".to_string(), SlotValue::StringMap(part)),
+            ("cluster.pottsMatrix".to_string(), SlotValue::RealArray(self.potts_slot.clone())),
+            ("cluster.alphaZ".to_string(), SlotValue::scalar(self.alpha_z)),
+        ]
+    }
+    fn trace_rendering(&self, slot: &str) -> crate::engine::slots::TraceRendering {
+        use crate::engine::slots::TraceRendering as R;
+        match slot {
+            // The per-column partition is a StringMap; the scalar trace carries no column for it.
+            "column.partition" => R::NotTraced,
+            "cluster.pottsMatrix" => R::Indexed("tkfdp.potts"),
+            "cluster.alphaZ" => R::Renamed("tkfdp.alphaZ"),
+            _ => R::SameName,
+        }
+    }
+}
 impl TkfDpResident {
     /// The cluster-aware substitution log-likelihood (the Inc-1 kernel) on the CURRENT history — so
     /// treeScale/branchSlide re-score through the cap-2 factor as the branch lengths change.

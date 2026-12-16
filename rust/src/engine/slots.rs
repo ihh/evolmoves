@@ -117,6 +117,7 @@ pub trait SampledSlots {
             match self.trace_rendering(&name) {
                 TraceRendering::NotTraced => {}
                 TraceRendering::SameName => out.push(name),
+                TraceRendering::Renamed(col) => out.push(col.to_string()),
                 TraceRendering::Indexed(prefix) => {
                     let n = match &v {
                         SlotValue::RealArray(a) => a.len(),
@@ -144,6 +145,14 @@ pub enum TraceRendering {
     /// Indexed columns `{prefix}{i}`, one per element.  The PREFIX is declared (the writer
     /// abbreviates `gtr.exchangeabilities` to `gtr.exch`); the COUNT is derived from the value.
     Indexed(&'static str),
+    /// ONE column under a DIFFERENT name.  ⛔ Added because three variants were not enough and
+    /// TKF-DP measured it: its slot is `cluster.alphaZ` (the TS name) while the writer's column is
+    /// `tkfdp.alphaZ` — a RENAME, not an abbreviation and not a flattening, so neither `SameName`
+    /// nor `Indexed` can express it.  ⚠ `SameName` is NOT collapsed into `Renamed(slot)`: it carries
+    /// the information that the writer did not rename, which is the common case, and collapsing it
+    /// would force every resident to restate its own slot name and invite a typo the gate would then
+    /// have to catch.
+    Renamed(&'static str),
 }
 
 
@@ -178,7 +187,7 @@ pub fn extend_slots(into: &mut SlotList, seen: &mut FxHashMap<String, ()>, from:
 #[cfg(test)]
 mod slot_census {
     use super::*;
-    use crate::engine::{Gy94Model, GtrModel, RaserModel};
+    use crate::engine::{CMixtureResident, GtrModel, Gy94Model, RaserModel, TkfDpResident};
 
     /// Every TRACE COLUMN name the scalar-trace writer literally pushes, harvested from the source.
     ///
@@ -198,22 +207,43 @@ mod slot_census {
     /// assertion below states the relation that is actually true.
     fn writer_slot_names() -> Vec<String> {
         let src = include_str!("run.rs");
+        // ⛔ REGION-SCOPED, not line-shaped.  ✔ MEASURED: the writer spells a column name THREE ways
+        // in one block — a literal on the `push(` line (`push("tkfdp.alphaZ", ...)`), a `format!`
+        // inline (`push(&format!("partition.q{k}"), ...)`), and a name built on the PRECEDING line
+        // (`let nm = format!("tkfdp.potts{i}"); push(&nm, ...)`).  A scraper keyed on `push(` lines
+        // sees only two of the three and silently under-reports, which is how this harvester reported
+        // TKF-DP as emitting `tkfdp.alphaZ` alone.
+        //
+        // ⚠ That is the THIRD failure of this scraper in three attempts (the first ate `*cur_ll` as a
+        // comment continuation; the second compared a `format!` template to its own expansion), and
+        // they share a cause: a text scraper depends on how the code happens to be FORMATTED, which
+        // is not a property anyone maintains.  It is a stopgap.  The real fix is to DERIVE the writer
+        // from these declarations, after which there is one list and no harvester at all; this gate
+        // exists to hold the two in agreement until that lands.
+        let begin = src.find("scalar_param_names.push(name.to_string());").expect("writer region start");
+        let end = src.find("sampled_scalar_params.push(row);").expect("writer region end");
+        assert!(begin < end, "writer region markers are out of order");
         let mut out = Vec::new();
-        for line in src.lines() {
+        for line in src[begin..end].lines() {
             let t = line.trim_start();
-            // ⛔ Skip comments: prose naming a slot must not satisfy a gate about code.  This
-            // estate has twice had a source-text guard trip on its own explanatory comment.
             if t.starts_with("//") || t.starts_with("///") || t.starts_with('*') {
+                continue; // prose naming a column must not satisfy a gate about code
+            }
+            if !(t.contains("push(") || t.contains("format!(")) {
                 continue;
             }
-            for frag in t.split("push(").skip(1) {
-                // `push("codon.omega", …)` and `push(&format!("gtr.exch{i}"), …)` both appear.
-                if let Some(rest) = frag.split_once('"') {
-                    if let Some((name, _)) = rest.1.split_once('"') {
-                        if name.contains('.') {
-                            out.push(name.to_string());
-                        }
-                    }
+            let mut rest = t;
+            while let Some(q) = rest.find('"') {
+                rest = &rest[q + 1..];
+                let close = match rest.find('"') {
+                    Some(c) => c,
+                    None => break,
+                };
+                let lit = &rest[..close];
+                rest = &rest[close + 1..];
+                // slot-name shape: `prefix.name`, no whitespace; `{ident}` placeholders allowed.
+                if lit.contains('.') && !lit.contains(char::is_whitespace) && !lit.contains('%') {
+                    out.push(lit.to_string());
                 }
             }
         }
@@ -272,6 +302,40 @@ mod slot_census {
             w_exch: 1.0, exch_k: 1, a_rho: 1.0, b_rho: 1.0, exch_win: (0, 0),
         }
     }
+    /// A minimal C-mixture, needed only because TKF-DP embeds one as its profile VOCABULARY.
+    fn cmix_stub() -> CMixtureResident {
+        CMixtureResident {
+            weights: vec![0.5, 0.5], frequencies: vec![vec![0.25; 4]; 2],
+            exchangeabilities: vec![1.0; 6], normalize: true, a: 4,
+            alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
+            w_weight: 1.0, w_profile: 1.0, w_exch: 1.0,
+            profile_k: 2, profile_s: 8.0, profile_n_adapt: 0, profile_last_tput: 0.0,
+            profile_k_dir: 1, exch_k: 1, profile_win: (0, 0), exch_win: (0, 0),
+            class_q_raw: Vec::new(),
+        }
+    }
+
+    /// ⛔ The RENAME case: slots are `cluster.*` / `column.*`, columns are `tkfdp.*`.
+    fn tkfdp() -> TkfDpResident {
+        TkfDpResident {
+            cmix: cmix_stub(),
+            partition: Default::default(),
+            potts_slot: vec![0.0; 4],
+            alpha_z: 1.0,
+            sigma_h: 1.0,
+            alphaz_weight: 1.0,
+            alphaz_shape: 1.0,
+            alphaz_rate: 1.0,
+            leaf_names: None,
+            w_reassign: 1.0,
+            w_potts: 1.0,
+            w_alphaz: 1.0,
+            potts_sigma: 0.3,
+            potts_win: (0, 0),
+            subsample_fraction: 1.0,
+            alphaz_slice_width: 1.0,
+        }
+    }
     fn raser() -> RaserModel {
         RaserModel {
             base_q: vec![0.0; 16], base_pi: vec![0.25; 4], m: 2, nu: 0.5, alpha: 1.0,
@@ -306,6 +370,7 @@ mod slot_census {
             ("codon.", gy94().trace_columns()),
             ("raser.", raser().trace_columns()),
             ("gtr.", gtr().trace_columns()),
+            ("tkfdp.", tkfdp().trace_columns()),
         ] {
             let from_writer: Vec<String> = {
                 let mut v: Vec<String> =
@@ -390,6 +455,13 @@ mod slot_census {
             vec!["gtr.exchangeabilities", "gtr.frequencies", "gtr.normalize"]
         );
         assert_ne!(gtr().slot_names(), gtr().trace_columns());
+        // ★ TKF-DP: the slot PREFIX itself differs from the column prefix (`cluster.` / `column.` vs
+        // `tkfdp.`), which is why `Renamed` had to exist.  `ts/cluster/column-crp.ts` stateSchema.
+        assert_eq!(
+            tkfdp().slot_names(),
+            vec!["column.partition", "cluster.pottsMatrix", "cluster.alphaZ"]
+        );
+        assert!(tkfdp().trace_columns().iter().all(|c| c.starts_with("tkfdp.")));
     }
 
     /// ⛔ The matcher is the gate's INSTRUMENT, so it is tested rather than trusted: a scalar literal
