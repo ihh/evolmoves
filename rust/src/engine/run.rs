@@ -1366,143 +1366,44 @@ pub(crate) fn engine_move_chain_inner_with_stop(
                         push("indel.r", s.r, &mut row);
                         push("rates.gammaAlpha", s.sub.mix.gamma_alpha, &mut row);
                         push("rates.pInv", s.sub.mix.p_inv, &mut row);
-                        if let Some(g) = s.gy94.as_ref() {
-                            push("codon.omega", g.omega, &mut row);
-                            push("codon.kappa", g.kappa, &mut row);
-                        }
-                        if let Some(r) = s.raser.as_ref() {
-                            push("raser.nu", r.nu, &mut row);
-                            push("raser.gammaAlpha", r.alpha, &mut row);
-                        }
-                        // W5-30 — the BASE GTR generator's own parameters.  ⚠ These are the only
-                        // sampled substitution scalars that were absent from this schema: the
-                        // OWNER blocks below carry every per-column owner's vector, but the plain
-                        // `--gtr` exchangeabilities and frequencies — the subjects of the two
-                        // Holmes-Rubin block-Gibbs moves — had no channel at all, so a recovery
-                        // gate could only read their FINAL value and never their distribution.
-                        // ⚠ Exchangeabilities are traced UN-NORMALISED, as the move samples them:
-                        // the Gamma prior is on the raw scale and normalising here would hide a
-                        // move that drifted the overall scale.
-                        if let Some(g) = s.gtr.as_ref() {
-                            for (i, e) in g.exch.iter().enumerate() {
-                                push(&format!("gtr.exch{i}"), *e, &mut row);
-                            }
-                            for (a, f) in g.freq.iter().enumerate() {
-                                push(&format!("gtr.freq{a}"), *f, &mut row);
-                            }
-                        }
-                        // W5-34 — the MixDom TRAINING parameters.  Like the GTR pair above, these
-                        // were readable only as a FINAL value (`final_mixdom`), so a recovery gate
-                        // could see where the chain stopped and never where it spent its time.
-                        // ⚠ The per-domain indel rates are traced as (λ, μ) — the coordinates the
-                        // moves and the prior are both written in — NOT as the κ = λ/μ a reader may
-                        // expect; a consumer that wants κ forms it, so the channel cannot bake in
-                        // one summary's choice.
-                        if let Some(md) = s.mixdom_term.as_ref() {
-                            push("mixdom.kappaMain", md.params.kappa_main, &mut row);
-                            for (d, v) in md.params.dom_dist.iter().enumerate() {
-                                push(&format!("mixdom.nu{d}"), *v, &mut row);
-                            }
-                            for (d, dom) in md.params.domains.iter().enumerate() {
-                                push(&format!("mixdom.lambda{d}"), dom.ins_rate, &mut row);
-                                push(&format!("mixdom.mu{d}"), dom.del_rate, &mut row);
-                                for (a, f) in dom.freq.iter().enumerate() {
-                                    push(&format!("mixdom.freq{d}_{a}"), *f, &mut row);
-                                }
-                                for (i, e) in dom.exch.iter().enumerate() {
-                                    push(&format!("mixdom.exch{d}_{i}"), *e, &mut row);
-                                }
-                            }
-                        }
-                        if let Some(m2) = s.mode2.as_ref() {
-                            push("tree.ne", m2.ne, &mut row);
-                        }
-                        // W5-42 — the TKF-DP owner's two SAMPLED scalars: the CRP concentration α_z
-                        // (slice-sampled by op 111) and the Potts slot entries (component-wise RW,
-                        // op 110).  ⚠ Without these the only way to gate those two movers is to
-                        // HAND-COPY their target into the test, which is the weakness this estate
-                        // has just been correcting elsewhere; with them the gate reads the
-                        // PRODUCTION chain.  Additive, gated on the existing `record_sampled` path,
-                        // consuming no rng ⇒ byte-neutral for every chain that does not record.
-                        // ⚠ The slot is VARIABLE-LENGTH (k(k+1)/2 for a k-state alphabet), so the
-                        //   names are indexed; every consumer looks names up rather than using
-                        //   positions, which is what makes a variable-width group safe here.
-                        if let Some(td) = s.tkfdp.as_ref() {
-                            push("tkfdp.alphaZ", td.alpha_z, &mut row);
-                            for (i, v) in td.potts_slot.iter().enumerate() {
-                                let nm = format!("tkfdp.potts{i}");
-                                push(&nm, *v, &mut row);
-                            }
-                        }
-                        // W5-11 — the SUBSTITUTION-OWNER params, flattened with INDEXED names so a
-                        // vector-valued owner (the partition rate simplex, its per-category GTR) is
-                        // addressable by a recovery gate.  ⚠ Arity is fixed for a chain's lifetime
-                        // (K and A cannot change mid-run), so building the schema from the FIRST
-                        // sample is sound — the same assumption the owners' own residents make.
-                        if let Some(pr) = s.partition.as_ref() {
-                            for k in 0..pr.q.len() {
-                                push(&format!("partition.q{k}"), pr.q[k], &mut row);
-                            }
-                            for (k, f) in pr.freqs.iter().enumerate() {
-                                for (a, v) in f.iter().enumerate() {
-                                    push(&format!("partition.freq{k}_{a}"), *v, &mut row);
-                                }
-                            }
-                            for (k, e) in pr.exch.iter().enumerate() {
-                                for (a, v) in e.iter().enumerate() {
-                                    push(&format!("partition.exch{k}_{a}"), *v, &mut row);
-                                }
-                            }
-                        }
-                        // ★ The C-MIXTURE's three sampled slots — class weights, per-class profiles
-                        //   and the SHARED exchangeabilities.  ⛔ Added 2026-12-06: the C-mixture was
-                        //   the only sampled-parameter owner with NO per-sample channel, which is why
-                        //   its three block-Gibbs operators had no test at all — the slot-isolation
-                        //   contract they rest on is not expressible without reading the slots per
-                        //   sample.  Additive and gated on the existing `record_sampled` path, so a
-                        //   run that traces nothing is untouched.
-                        if let Some(cm) = s.cmixture.as_ref() {
-                            for (k, w) in cm.weights.iter().enumerate() {
-                                push(&format!("cmixture.weight{k}"), *w, &mut row);
-                            }
-                            for (k, f) in cm.frequencies.iter().enumerate() {
-                                for (a, v) in f.iter().enumerate() {
-                                    push(&format!("cmixture.freq{k}_{a}"), *v, &mut row);
-                                }
-                            }
-                            for (i, v) in cm.exchangeabilities.iter().enumerate() {
-                                push(&format!("cmixture.exch{i}"), *v, &mut row);
-                            }
-                        }
-                        // W5-16 — the MutSel FREE fitness coordinates (and κ when sampled), named by
-                        // their index in the fitness vector.  ⚠ Only the FREE ones: a pinned
-                        // reference coordinate never moves, and tracing it would put a constant
-                        // column into a recovery comparison.
-                        if let Some(ms) = s.mutsel.as_ref() {
-                            for &i in ms.free_indices.iter() {
-                                push(&format!("mutsel.f{i}"), ms.fitness[i], &mut row);
-                            }
-                            if ms.sample_kappa {
-                                push("mutsel.kappa", ms.kappa, &mut row);
-                            }
-                        }
-                        // W5-24 — the per-CLASS branch-ω values.  ⚠ `classOf` is always {0,1}, but
-                        // every declared class gets a slide and enters the prior, so ALL of them are
-                        // traced rather than just the two that a branch can carry.
-                        if let Some(bo) = s.branch_omega.as_ref() {
-                            for (c, w) in bo.grid_omegas.iter().enumerate() {
-                                push(&format!("branchOmega.w{c}"), *w, &mut row);
-                            }
-                        }
-                        // W5-25 — the CAT class PROFILES, flattened `cat.p{class}_{state}`.
-                        // ⚠ K can GROW under the DP, so the schema is fixed from the FIRST sample:
-                        // a cell that needs these must pin K (one class), which is exactly the
-                        // regime the informed-profile gate runs in.
-                        if let Some(ct) = s.cat.as_ref() {
-                            for (c, prof) in ct.profiles.iter().enumerate() {
-                                for (a, v) in prof.iter().enumerate() {
-                                    push(&format!("cat.p{c}_{a}"), *v, &mut row);
-                                }
+                        // ★ DERIVED, not hand-written.  Each resident declares its own trace
+                        // entries as `(name, value)` pairs via `engine::slots::SampledSlots`, and
+                        // this loop is the only place they are emitted.  What used to be here was
+                        // ELEVEN hand-written blocks restating, per resident, which of its fields
+                        // are sampled and how they are named — a second copy of a fact the
+                        // `*ResumeState` mirrors and (for `--families`) a linkage spec each need
+                        // too, and which therefore drifted: ✔ MEASURED, this writer covered 6 of 15
+                        // residents while the resume mirrors covered 2 of 12, and `run.rs` itself
+                        // records that `--gtr`'s parameters "had no channel at all" until a later
+                        // increment noticed.
+                        //
+                        // ⛔ THE ORDER IS THE CONTRACT.  The sequence below reproduces the previous
+                        // hand-written order exactly, because the trace's column order is observable
+                        // output; it is asserted by a byte-identity A/B over configs exercising each
+                        // resident, not by the census (which only compares NAMES).
+                        //
+                        // ⚠ `indel.*`, `rates.*` and `bl.*` stay inline: they are not residents —
+                        // they read `EngineState`'s own scalars and its branch-length map — and
+                        // half-declaring them would be a worse lie than leaving them visible here.
+                        use crate::engine::slots::SampledSlots;
+                        for group in [
+                            s.gy94.as_ref().map(|r| r.trace_entries()),
+                            s.raser.as_ref().map(|r| r.trace_entries()),
+                            s.gtr.as_ref().map(|r| r.trace_entries()),
+                            s.mixdom_term.as_ref().map(|r| r.trace_entries()),
+                            s.mode2.as_ref().map(|r| r.trace_entries()),
+                            s.tkfdp.as_ref().map(|r| r.trace_entries()),
+                            s.partition.as_ref().map(|r| r.trace_entries()),
+                            s.cmixture.as_ref().map(|r| r.trace_entries()),
+                            s.mutsel.as_ref().map(|r| r.trace_entries()),
+                            s.branch_omega.as_ref().map(|r| r.trace_entries()),
+                            s.cat.as_ref().map(|r| r.trace_entries()),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        {
+                            for (name, v) in group {
+                                push(&name, v, &mut row);
                             }
                         }
                         // W5-26 — per-sample BRANCH LENGTHS, named `bl.{lo}_{hi}`.  ⚠ Only under

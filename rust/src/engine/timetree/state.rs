@@ -1306,6 +1306,26 @@ pub struct Mode2State {
     pub pendant_tries: usize,
 }
 
+/// ⚠ A DELIBERATELY PARTIAL declaration, stated rather than implied.  The scalar trace carries ONE
+/// Mode-2 column, `tree.ne`, so that is what `trace_entries` returns and the writer flip can treat
+/// this resident uniformly with the other ten.  ⛔ But Mode-2's SAMPLED VOCABULARY is far larger —
+/// `Mode2State` has 216 fields, the union of twelve tree priors' parameter spaces (`yule_lambda`,
+/// `bd_turnover`, `fbd_serial_rate`, `bdsky_re`, `mascot_ne`, …) — and declaring it properly means
+/// naming each prior's TypeScript slots, which is its own increment.  `slot_names` therefore reports
+/// only the traced column, and must NOT be read as "Mode-2 samples one scalar".
+impl crate::engine::slots::SampledSlots for Mode2State {
+    fn slot_names(&self) -> Vec<String> {
+        vec!["tree.ne".to_string()]
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        vec![("tree.ne".to_string(), SlotValue::scalar(self.ne))]
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        vec![("tree.ne".to_string(), self.ne)]
+    }
+}
+
 /// §I3b resume capture for a Mode-2 dated time-tree run. Captures ONLY the DRIFTED, all-finite state —
 /// node ages, per-edge clock rates, the explicit root, the FBD sampled-ancestor set, and the simple-prior
 /// sampled scalars/vectors. The CONFIG fields of `Mode2State` (scale bounds, prior rates, hyper-rates — some

@@ -314,64 +314,75 @@ mod slot_census {
     /// subset check would miss the defect that actually occurs here — the writer emitting a slot
     /// the declaration forgot, which is precisely how `--gtr`'s parameters went untraced until a
     /// later increment noticed (`run.rs`'s own comment records it).
-    /// ⛔ The relation that is TRUE, and the test is NAMED for it: the declared renderings and the writer's
-    /// strings must ACCOUNT FOR EACH OTHER, both directions — not "be equal", which holds only for a
-    /// resident whose slots are all SCALAR and whose trace prefix is
-    /// not abbreviated, each declared slot renders to exactly one identically-named column.  Residents
-    /// that violate either condition (GTR flattens arrays; TKF-DP renames the prefix) must declare their
-    /// rendering explicitly when they are migrated — they are NOT exceptions to be excluded from the gate.
+    /// ⛔ THE WRITER IS DERIVED — asserted by its ABSENCE of hand-written resident blocks.
+    ///
+    /// Until the flip this module held two hand-written lists in agreement: each resident's declared
+    /// columns, and the `push("...")` strings in `engine/run.rs`.  That census is now obsolete BY
+    /// SUCCESS — the writer emits residents through one `trace_entries()` loop and has no per-resident
+    /// strings left to harvest, so there is nothing to compare against.
+    ///
+    /// ⚠ A census that goes vacuous and is quietly deleted is the silent-coverage-loss shape this
+    /// file exists to fight, so it is REPLACED rather than dropped: the property worth keeping is that
+    /// the derivation cannot be partially undone.  If someone re-adds a hand-written
+    /// `push("codon.omega", ...)` beside the loop, that resident's entries would be emitted twice and
+    /// no name comparison would notice — this does.
+    ///
+    /// ⚠ `indel.*`, `rates.*` and `bl.*` are legitimately still hand-written: they are not residents
+    /// (they read `EngineState`'s own scalars and branch-length map), so they are the allowed set and
+    /// are named here rather than pattern-matched, so a new inline push cannot hide among them.
     #[test]
-    fn every_declared_trace_column_and_every_writer_column_account_for_each_other() {
-        let emitted = writer_slot_names();
-        // ⛔ NON-VACUITY: a harvester that silently matched nothing would pass every set
-        // comparison below with two empty sets — this file's own worst failure mode.
-        assert!(
-            emitted.len() >= 15,
-            "harvested only {} slot names from run.rs — the extractor is broken, not the code",
-            emitted.len()
-        );
+    fn the_trace_writer_emits_residents_only_through_the_derivation() {
+        let src = include_str!("run.rs");
+        let begin = src.find("scalar_param_names.push(name.to_string());").expect("writer region start");
+        let end = src.find("sampled_scalar_params.push(row);").expect("writer region end");
+        assert!(begin < end);
 
-        for (prefix, declared) in [
-            ("codon.", gy94().trace_entries()),
-            ("raser.", raser().trace_entries()),
-            ("gtr.", gtr().trace_entries()),
-            ("tkfdp.", tkfdp().trace_entries()),
-        ] {
-            let declared: Vec<String> = declared.into_iter().map(|(n, _)| n).collect();
-            let from_writer: Vec<String> = {
-                let mut v: Vec<String> =
-                    emitted.iter().filter(|n| n.starts_with(prefix)).cloned().collect();
-                v.sort();
-                v.dedup();
-                v
-            };
-            assert!(
-                !from_writer.is_empty(),
-                "prefix '{prefix}' matched nothing in the writer — the gate would be vacuous"
-            );
-            assert!(
-                !declared.is_empty(),
-                "prefix '{prefix}' declares no trace entries — the gate would be vacuous"
-            );
-            let undeclared_by_writer: Vec<&String> = declared
-                .iter()
-                .filter(|c| !from_writer.iter().any(|w| column_matches(c, w)))
-                .collect();
-            assert!(
-                undeclared_by_writer.is_empty(),
-                "prefix '{prefix}': the resident declares trace column(s) {undeclared_by_writer:?} that \
-                 the scalar-trace writer never emits (it emits {from_writer:?})."
-            );
-            let unmatched_by_decl: Vec<&String> = from_writer
-                .iter()
-                .filter(|w| !declared.iter().any(|c| column_matches(c, w)))
-                .collect();
-            assert!(
-                unmatched_by_decl.is_empty(),
-                "prefix '{prefix}': the scalar-trace writer emits {unmatched_by_decl:?}, which the \
-                 resident's trace_entries() does not account for."
-            );
+        const ALLOWED_INLINE: [&str; 6] =
+            ["indel.lambda", "indel.mu", "indel.r", "rates.gammaAlpha", "rates.pInv", "bl."];
+
+        let mut inline: Vec<String> = Vec::new();
+        for line in src[begin..end].lines() {
+            let t = line.trim_start();
+            if t.starts_with("//") || t.starts_with("///") || t.starts_with('*') {
+                continue;
+            }
+            if !(t.contains("push(") || t.contains("format!(")) {
+                continue;
+            }
+            let mut rest = t;
+            while let Some(q) = rest.find('"') {
+                rest = &rest[q + 1..];
+                let close = match rest.find('"') {
+                    Some(c) => c,
+                    None => break,
+                };
+                let lit = &rest[..close];
+                rest = &rest[close + 1..];
+                if lit.contains('.') && !lit.contains(char::is_whitespace) {
+                    inline.push(lit.to_string());
+                }
+            }
         }
+        // non-vacuity: the allowed inline pushes must STILL be found, or the scraper is broken again
+        // (it has under-reported three times in this module's history, always silently).
+        assert!(
+            inline.len() >= ALLOWED_INLINE.len(),
+            "harvested only {} inline column(s) from the writer region — the scraper is broken, not \
+             the code; the {} allowed non-resident pushes must be visible.",
+            inline.len(),
+            ALLOWED_INLINE.len()
+        );
+        let unexpected: Vec<&String> = inline
+            .iter()
+            .filter(|c| !ALLOWED_INLINE.iter().any(|a| c.starts_with(a)))
+            .collect();
+        assert!(
+            unexpected.is_empty(),
+            "the trace writer hand-writes column(s) {unexpected:?}.  Residents must emit through \
+             `trace_entries()`; a hand-written push beside the loop emits that resident TWICE and no \
+             name comparison would catch it.  If this is a genuinely non-resident scalar, add it to \
+             ALLOWED_INLINE in the same commit."
+        );
     }
 
     /// ★ The declared names are the TYPESCRIPT SLOT NAMES, pinned verbatim — not the Rust field
