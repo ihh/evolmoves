@@ -1534,7 +1534,11 @@ pub(crate) enum Cmd {
         #[arg(long = "mcmc-alpha", visible_alias = "alpha", default_value_t = 0.3)]
         mcmc_alpha: f64,
         /// MCMC iterations per rung (after the per-rung burn-in).
-        #[arg(long = "iters-per-rung", visible_alias = "num-iter-per-rung", default_value_t = 1000)]
+        // ✔ 500 is the SPEC value (`options_spec_table.rs` marginal-likelihood/numIterPerRung) and the
+        // reference's commander default.  It was 1000 here — a third member of the wrong-default class
+        // this subcommand has already produced twice (--weight-scale, --weight-branch), found by diffing
+        // the two tiers' `--help` default tables rather than by reading either one.
+        #[arg(long = "iters-per-rung", visible_alias = "num-iter-per-rung", default_value_t = 500)]
         iters_per_rung: usize,
         /// Burn-in iterations per rung (discarded before the sample window).
         #[arg(long = "burnin-per-rung", visible_alias = "burn-in-per-rung", default_value_t = 200)]

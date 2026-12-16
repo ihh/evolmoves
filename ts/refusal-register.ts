@@ -237,22 +237,22 @@ export const DECLARED_DROPS: readonly string[] = [
  */
 export const STATED_COUNTS = {
   /** `die()` call sites in the native binary. */
-  sites: 244,
+  sites: 249,
   /** Distinct `file + message` keys — the register's row count. */
-  rows: 220,
+  rows: 224,
   byClass: {
     'argument-validation': 58,
     'composition-guard': 7,
     'dropped-because': 3,
     'error-propagation': 45,
     'internal-invariant': 2,
-    'mirrored-refusal': 17,
+    'mirrored-refusal': 20,
     'native-only-tooling': 20,
-    port: 38,
+    port: 39,
     precondition: 30,
   },
   /** PORT rows whose `w6b` records that W6.B's sized table has no row for them. */
-  portAbsentFromW6B: 0,
+  portAbsentFromW6B: 1,
 } as const;
 
 /**
@@ -264,8 +264,8 @@ export const STATED_COUNTS = {
 export const REFUSAL_REGISTER: readonly RefusalRow[] = [
   {
     file: 'commands/mcmc.rs',
-    lines: [1855],
-    message: '{term}: {param} must be positive finite, got {v} (set via {flag})',
+    lines: [1722, 2131],
+    message: '{term}: {param} must be {}, got {v} (set via {flag})',
     cls: 'mirrored-refusal',
     w6b: W6B_NOT_APPLICABLE,
     why:
@@ -281,7 +281,13 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
       '"produced NaN logAccept" — no run that works there is refused here; the native is simply the ' +
       'tier that says WHICH flag is wrong. ⛔ NOT a blanket rule: --bl-prior-rate 0 is the ' +
       'documented OFF sentinel and is MEASURED unchanged from the no-flag chain, which is why the ' +
-      'guard is a table with a drift census (commands::mcmc::rate_guard_census) rather than a loop.',
+      'guard is a table with a drift census (commands::mcmc::rate_guard_census) rather than a loop. ' +
+      '★ REWORDED + WIDENED 2026-12-15/16: the message is now DERIVED from the row\'s DOMAIN '+
+      '(`dom.wording()` — positive finite / positive / in [0,1] / in [0,1)), and the table grew from 6 '+
+      'to 12 rows each carrying an `owner_on` predicate, because moving a row out of its owner\'s `if` '+
+      'made the native refuse `--cat-alpha 0` where the reference exits 0 — a NARROWING introduced by '+
+      'the guard itself. Six MORE degenerate-parameter gaps were measured live, two of them FROZEN '+
+      'CHAINS at exit 0. A second site (the Mode-2 wire) shares the wording.',
   },
   {
     file: 'commands/mcmc.rs',
@@ -1805,5 +1811,65 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
     lines: [507],
     message: '{what} \'{model}\' is a C-mixture profile-mixture model (a \'mixture\' array), which requires a profile-mixture substitution factor; `{subcommand}` consumes a SINGLE dense (Q, pi, lambda, mu, r) and the native port has no block-diagonal path there — the per-class (Q_c, pi_c) generator seam is not ported (the same gap as the --sample-cmixture known divergence). Pass a dense single-class model .json instead. Deferred-by-name.',
     cls: 'precondition',
+  },
+  // ── 2026-12-16: the five refusals the degenerate-parameter / panic-repair batch added. ──
+  {
+    file: 'commands/mcmc.rs',
+    lines: [1128],
+    message: 'raserPrior: gammaK must be >= 1, got {raser_classes} (set via --raser-classes)',
+    cls: 'mirrored-refusal',
+    w6b: W6B_NOT_APPLICABLE,
+    why:
+      '2026-12-16 — `--sample-raser --raser-classes 0` PANICKED the release binary (exit 101) on an ' +
+      'ordinary command line; the reference refuses by name with this exact wording. Porting the ' +
+      'refusal removes no capability: a zero-class rate mixture is not a model. ⛔ The owner split ' +
+      'matters — `raserPrior` and `buildRaserPerSiteConfig` read the SAME --raser-classes flag but are ' +
+      'different terms, so each refuses under its own name rather than sharing one message that would ' +
+      'send the reader to the wrong plugin.',
+  },
+  {
+    file: 'commands/mcmc.rs',
+    lines: [1131],
+    message: 'buildRaserPerSiteConfig: gammaK must be >= 1, got {raser_classes} (set via --raser-classes)',
+    cls: 'mirrored-refusal',
+    w6b: W6B_NOT_APPLICABLE,
+    why:
+      '2026-12-16 — the per-site RASER owner\'s half of the `--raser-classes 0` panic above ' +
+      '(`--sample-raser-persite`). Same flag, different term, so the refusal names ITS owner: an exit ' +
+      'code cannot say which guard fired, and this estate has measured that repeatedly.',
+  },
+  {
+    file: 'commands/mcmc.rs',
+    lines: [3363],
+    message: 'buildRate4SiteConfig: gammaK must be an integer ≥ 1, got {rate4site_classes} (set via --rate4site-classes)',
+    cls: 'mirrored-refusal',
+    w6b: W6B_NOT_APPLICABLE,
+    why:
+      '2026-12-16 — `--rate4site --rate4site-classes 0` PANICKED the release binary (exit 101). The ' +
+      'reference\'s guard EXISTS (`ts/substmodels/rate4site.ts`) and carries this wording, but is ' +
+      'UNREACHABLE from its own CLI, so the native is the tier that can actually emit it. The wording ' +
+      'is reused verbatim so both tiers name the same cause if the reference\'s path is ever opened.',
+  },
+  {
+    file: 'commands/marginal_likelihood.rs',
+    lines: [17],
+    message:
+      'marginal-likelihood: {flag} is not wired on the native tier ({why}). The reference accepts it; ' +
+      'this is a PORT GAP, not a refusal on the merits.',
+    cls: 'port',
+    w6b:
+      'ABSENT from W6.B\'s sized table — it is the TAIL of the `marginal-likelihood` plumbing row: ' +
+      '30 of the subcommand\'s 41 spec flags were wired 2026-12-16, and these FOUR have no ' +
+      '`NativeRunConfig` field at all (`--weight-timevalid-slide[-mtm]` have no dated-mover weights, ' +
+      '`--bmtr-defer-pendant` has no field, `--reattach-attach uniform` has only a β and the engine ' +
+      'coerces β=0 to 1.0 at use, so no value here MEANS uniform).',
+    size: 'S',
+    why:
+      '2026-12-16 — ⛔ their spec DEFAULTS are all 0/false, so ACCEPTING the default is faithful and ' +
+      'only a NON-default value refuses. That distinction is the point: a flag quietly ignored looks ' +
+      'exactly like a flag honoured, and the same subcommand has already produced that failure twice ' +
+      '(four move weights falling through to zero, and `--json` parsed-and-ignored). Sized S: three ' +
+      'are new `NativeRunConfig` fields, and `--reattach-attach uniform` needs a value that means ' +
+      '"uniform" rather than a β.',
   },
 ];

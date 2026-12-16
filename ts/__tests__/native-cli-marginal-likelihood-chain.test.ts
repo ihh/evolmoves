@@ -9,17 +9,19 @@
  * its alignment and topology weights moved it to -162.62, beside the native, so ~75 of the 77 nats
  * were exactly this narrowing.
  *
- * ⚠⚠ THE TIERS STILL DISAGREE, AND THIS FILE DOES NOT PRETEND OTHERWISE.  After wiring:
- *     native -40.97 ± 0.031 / -39.66 ± 0.026       reference -87.24 ± 0.041 / -88.44 ± 0.054
- * Each tier is SELF-CONSISTENT across seeds (~1.3 nats) and they differ by ~47 — about 1000x the
- * reported SE, so systematic, not Monte-Carlo error.  RULED OUT by measurement: the per-rung
- * reconstruction (replacing `logL_tempered/beta` with the raw untempered series changed the answer by
- * EXACTLY NOTHING, -40.967 both ways), the beta ladder (reproduces Xie 2011 `(k/K)^(1/alpha)` to 6
- * decimals), the move weights, the branch-length prior rate (1.0 on both tiers) and the chain-tuning
- * defaults.  ⬜ The open lead is the TEMPERING SHAPE: CLAUDE.md records that base TKF92 tempers the
- * pair HMM PER TRANSITION while a factor override tempers RESULT-LEVEL — identical at T=1, different
- * at every hot rung, and stepping-stone's validity rests on each rung sampling P^beta.  That is a
- * LEAD, not a finding; the one hypothesis tested today was equally plausible and was refuted.
+ * ★ THE TIERS NOW AGREE — BIT-IDENTICALLY (2026-12-16, port-debt I-1 CLOSED).  After this wiring they
+ * still differed by ~47 nats (native −40.97 / reference −87.24), and this header recorded that as an
+ * open divergence with the TEMPERING SHAPE as its lead.  ⛔ That lead was WRONG.  ✔ The cause was ONE
+ * line in `commands/marginal_likelihood.rs`: a `suppress_degree2_nodes` call the reference's arm does
+ * not make, which DELETES an internal node and a branch and so reported the evidence for a different
+ * model.  Removed; `logMarginalLikelihood` and every `logIncrement` now match to the BIT at seeds
+ * 42 / 7 / 11, pinned by `native-cli-marginal-likelihood-cross-tier.test.ts`.
+ *
+ * ⚠ Kept here because this file is where the next reader lands: the defect was invisible at the
+ * INITIAL state (both trees score −169.7357 to 1e-6) and invisible with the alignment/topology movers
+ * OFF (0.23 nats apart).  Both of the cheap probes REFUTE it.  The measurement that settled it was
+ * making the REFERENCE reproduce both numbers — same `runMCMC`, same seed, β=1, mean untempered logL
+ * −87.47 as parsed vs −39.99 suppressed.
  */
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';

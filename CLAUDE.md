@@ -249,7 +249,7 @@ POSITION) and **§A5f** (6, trait × the K=1 topology movers — the reattach WE
 see the +I zero-generator landmark below);
 **(3)** `npx jest native-cli- --runInBand` — **78 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
 seconds; 73 → 75 over the W8 flip batch, 75 → 76 on 2026-12-02 with `native-cli-clock-validation`, 76 → 77 on 2026-12-03 with `native-cli-rate-guards` (the
-`--clock-sd 0` and prior-rate cross-tier refusal pins), and 77 → **78** on 2026-12-07 with `native-cli-front-door-flags` (21 tests, the W6.B S-row batch)) **/ 805 tests, 39.7 min** — ✔ **FULLY RE-MEASURED 2026-12-07** (78/78 suites, 805/805 tests, 2383 s) at the
+`--clock-sd 0` and prior-rate cross-tier refusal pins), and 77 → **78** on 2026-12-07 with `native-cli-front-door-flags` (21 tests, the W6.B S-row batch), and 78 → **79** on 2026-12-16 with `native-cli-marginal-likelihood-cross-tier` (6 tests, the port-debt I-1 cross-tier log p(D) cell) ⇒ **811** tests by ARITHMETIC over the 2026-12-07 full measurement — that suite is MEASURED at 5/5, the TOTAL is not re-measured) **/ 805 tests, 39.7 min** — ✔ **FULLY RE-MEASURED 2026-12-07** (78/78 suites, 805/805 tests, 2383 s) at the
 end of the W6.B S-row batch, which RETIRES the long-standing *"the TEST count is INHERITED-ARITHMETIC … re-measure
 before quoting it"* caveat this line carried: measured, it was **805** against an inherited 784, so every headline SUM
 quoting that figure was **21 low**.  (Previously fully re-measured 2026-11-27 at 73/73 suites, 759/759 tests, 2362 s as
@@ -286,6 +286,93 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ★★★ `marginal-likelihood` WAS INTEGRATING THE EVIDENCE FOR A TREE THE USER DID NOT SUPPLY (2026-12-16)
+Port-debt **I-1 CLOSED.**  This subcommand's ONLY output disagreed with the reference by **~47 nats**
+(native −39.67 / reference −90.49 on `protein-clean4.stk`, seed 42), and two earlier rounds of repair
+had matched its CONFIGURATION without closing the gap.  ✔ The cause was **ONE LINE**:
+`commands/marginal_likelihood.rs` called `suppress_degree2_nodes` on the parsed history, which DELETES
+an internal node and a branch — so it reported `log p(D)` for a **different model** than the one given.
+The reference's arm (`ts/cli/evolmoves.ts` → `parseStockholmLenient`) suppresses nothing.
+- **✔ AFTER: BIT-IDENTICAL, not "within Monte-Carlo error".**  `logMarginalLikelihood` AND every
+  `logIncrement` match to the BIT at seeds 42 / 7 / 11 (**−90.488363894 / −89.414583964 /
+  −87.735589439**).  The per-rung chains are the same chain, so a tolerance here would be a number
+  nobody measured.  ⇒ the REFERENCE did not move — it was right throughout; the native moved onto it.
+- **⛔ THE COMMENT WAS A PATTERN-8 CLAIM ABOUT THE OTHER TIER.**  It read *"suppress degree-2 nodes
+  exactly as TS … matching `assembleInitialHistory` so the stepping-stone chains start from the TS
+  initial history"*.  `assembleInitialHistory` is the **`mcmc`** ingest path — the claim is TRUE at
+  `commands/mcmc.rs:568`, which cites it correctly and gates on Mode-1, and was copied into a
+  subcommand where it is false.  ✔ The class is CLOSED by measurement: those are the only two
+  `suppress_degree2_nodes` call sites in the whole `[[bin]]`.
+- **⚠⚠ BOTH CHEAP PROBES REFUTE IT, which is why it survived twice.**  ✔ The INITIAL STATE cannot see
+  it — as-parsed **−169.735825** vs suppressed **−169.735824**, a 1e-6 difference (TKF92 is not
+  Chapman-Kolmogorov, so merging a degree-2 node is *near*- but not exactly neutral).  ✔ The
+  MOVERS-OFF control cannot see it — with `--weight-align/-spr/-spra 0` the tiers were **0.23 nats**
+  apart, ordinary chain noise, because a frozen alignment makes the extra node's factor nearly
+  constant.  The defect lives in the chain's EQUILIBRIUM and only with the realigning movers running.
+- **★ WHAT SETTLED IT: making the REFERENCE reproduce BOTH numbers, not reading either tier.**  The
+  same TypeScript `runMCMC`, same seed, same β=1, on the same fixture gives mean untempered logL
+  **−87.47 on the tree AS PARSED** and **−39.99 with the root suppressed** — the whole 47 nats, from
+  one call, with the port out of the loop entirely.
+- **⛔ THE TEMPERING LEAD THE ROW CARRIED IS WITHDRAWN AS THE EXPLANATION.**  It proposed that base
+  TKF92's PER-TRANSITION tempering biases every hot rung.  ⚠ It cannot produce what was measured: the
+  four increments' gaps were +0.50 / +4.40 / +14.11 / +31.81 against Δβ of 0.0098 / 0.0894 / 0.2841 /
+  0.6167 — **50.4 / 49.2 / 49.7 / 51.6 nats per unit β**, the signature of a likelihood shifted by a
+  CONSTANT at every rung (what deleting a node does), not of a β-dependent scheme.
+  **⚠ AND THE OBVIOUS FOLLOW-UP IS EASILY OVER-READ.**  ✔ On this fixture the native's chain is
+  BYTE-IDENTICAL at β = 1.0 / 0.5 / 0.0.  ⛔ That is NOT "β does nothing": ✔ the acceptance table is
+  `treeScale 9/9`, `branchSlide 15/15` at BOTH β — the only two movers β reaches accept **100 %**
+  either way, so nothing could flip.  With the realign movers OFF, where they are sometimes rejected,
+  β DOES move the chain (total tree length 0.4375 at β=1 vs 0.4234 at β=0).  ⇒ fixture, not port.
+  What it DID expose is now **debt row I-2**: ✔ in
+  `ts/mcmc-runner.ts` the β-scaled `evalLL` reaches exactly TWO consumers, `treeScale` and
+  `branchSlide`; every alignment/topology kernel builds its own UNTEMPERED target.  The native mirrors
+  this exactly.  ⇒ a stepping-stone rung tempers only the BRANCH-LENGTH dimension — a REFERENCE
+  modelling question (and an owner-level re-baseline of both tiers), not a port gap.
+- **⇒ THE REGRESSION THAT WAS MISSING, now built:**
+  `ts/__tests__/native-cli-marginal-likelihood-cross-tier.test.ts` — the FIRST cell anywhere that
+  compares the two tiers' **log p(D)**.  Every prior gate on this subcommand pinned FLAGS and
+  DEFAULTS; none pinned the number, which is the whole output.  ⛔ Its non-vacuity cell is
+  load-bearing and encodes the trap: it asserts the movers DOMINATE the configuration the equality is
+  measured under (78.9 nats above movers-off), because a movers-off cell is GREEN against this defect
+  — and a second one pins that the FIXTURE has a degree-2 root at all, since on a tree without one the
+  suppression is the identity and every cell above would pass with the defect present.
+- **⛔ AND `--json` WAS PARSED AND IGNORED, in the same subcommand.**  The native printed JSON
+  unconditionally, so a command line copied from the reference WITHOUT the flag got this
+  subcommand's PRIMARY OUTPUT in the wrong format, at exit 0.  ✔ Fixed: `--json` emits the object,
+  the plain form emits the reference's own `log p(D) = x ± y (bootstrap SE, N replicates)` line —
+  pinned BYTE-EQUAL to the reference's, with a non-vacuity leg requiring the flag to CHANGE the
+  output (a cell without it passes on a binary that still ignores the flag).  ⚠ Two residuals
+  declared at the site: the `{:.4}` half-to-EVEN vs `toFixed` half-AWAY tie convention (the 30-site
+  class), and the reference's `--json` object carrying NINE keys against the native's four
+  (`elapsedSec` is a wall clock; `perRungAcceptanceTotals` needs per-rung acceptance plumbed out).
+- **✔ PROVEN TO BITE:** re-adding the one `suppress_degree2_nodes` line turns all three seed cells
+  RED naming the divergence (`inc[0]` expected −0.8849715384708841, received −0.38863503115141285)
+  and the `--json` cell red, while the movers-dominance cell correctly stays GREEN — it is a
+  reference-only PRECONDITION check, not the discriminator.
+- **⚠ Found by diffing the two tiers' `--help` DEFAULT TABLES (not by reading either):**
+  `--iters-per-rung` defaulted to **1000** against the spec's **500** — a third member of the
+  wrong-default class this subcommand has produced, after `--weight-scale` and `--weight-branch`.
+  FIXED.  ⚠ And `reject_multifurcating` STAYS: ✔ measured, on `(A,B,C,D);` the reference dies with an
+  UNCAUGHT exception + stack trace inside `runSteppingStone` while the native refuses by name — the
+  better tier on an input neither supports, and unlike the suppression it changes no model.
+- **⛔⛔ AND TWO GATES WERE ALREADY RED BEFORE ANY OF THIS, both left by the three commits that
+  wired the flags — neither was re-run.**  ✔ MEASURED on the PRE-fix binary: (a)
+  `native-cli-parity`'s `N-marginal-likelihood` two-hop cell failed at **−34.08 vs −113.65 (79.6
+  nats)**, because wiring the move-weight DEFAULTS changed the native's chain while that cell's wasm
+  reference leg still drove `w_tree_scale: 1, w_branch_slide: 1` and nothing else; (b)
+  `refusal-register` failed with **5 undispositioned refusals** and 1 stale row — the guard-table
+  rewording plus the four new `die()` sites those commits added.  Both are REPAIRED here (the parity
+  cell re-baselined with its weights pinned and its wasm leg's own `engine_suppress_degree2_nodes`
+  REMOVED; five register rows written).  ★ **The parity cell's suppression is the gate-blindness
+  mechanism in one line: it was green through the whole divergence because its reference leg had been
+  made to suppress TOO.  A two-hop gate is only as right as the leg it is matched to.**
+  ⇒ run the gates that SPAWN a subcommand when you change that subcommand's defaults; a green
+  targeted `-t` run on the suite you edited does not cover the suites that consume it.
+- **⚠ ONE residual, declared not hidden:** the bootstrap **`logSE`** still differs in its last ~2
+  digits (seed 42: native `0.14027957017768794` vs reference `…697`, ~7e-16 relative) while the
+  ESTIMATE is bit-identical — a float-order difference inside the bootstrap's resample reduction, in a
+  DIAGNOSTIC.  Named in the register, not asserted by the gate, not chased here.
 
 ### ★★ OWNERSHIP WAS DECLARED IN TWO PLACES, SO EACH VALIDATOR SAW HALF (2026-12-15)
 `--time-tree --bl-prior-rate 10` ran on BOTH tiers, exit 0, stderr EMPTY — scoring an iid

@@ -63,14 +63,30 @@ pub(crate) fn run(cmd: Cmd) {
     let lam = model_indel.map(|x| x.0).unwrap_or(0.05);
     let muv = model_indel.map(|x| x.1).unwrap_or(0.06);
     let rv = model_indel.map(|x| x.2).unwrap_or(0.4);
-    let mut parsed = parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e));
-    // marginal-likelihood is always Mode-1 ⇒ suppress degree-2 nodes exactly as TS (before reject),
-    // matching `assembleInitialHistory` so the stepping-stone chains start from the TS initial history.
-    parsed.history = evolmoves::engine::suppress_degree2_nodes(&parsed.history);
+    // (`let parsed`, not `let mut`: nothing rewrites the history any more — see the next comment.)
+    let parsed = parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap_or_else(|e| die(e));
+    // ⛔⛔ DO NOT RE-ADD `suppress_degree2_nodes` HERE.  It was here, with a comment claiming it matched
+    // `assembleInitialHistory` "so the stepping-stone chains start from the TS initial history" — a
+    // Pattern-8 claim about the OTHER TIER that is FALSE for this subcommand: `assembleInitialHistory`
+    // is the `mcmc` ingest path, while `marginal-likelihood` (`ts/cli/evolmoves.ts`) calls
+    // `parseStockholmLenient` and suppresses NOTHING.  Suppressing a degree-2 root DELETES AN INTERNAL
+    // NODE AND A BRANCH, i.e. it reports the evidence for a DIFFERENT MODEL than the user supplied.
+    // ✔ MEASURED 2026-12-16 — this single call was the whole of the ~47-nat divergence (port-debt I-1):
+    // the SAME TypeScript `runMCMC`, same seed, same β=1, on `protein-clean4.stk` gives mean untempered
+    // logL −87.47 on the tree AS PARSED and −39.99 with the root suppressed.
+    // ⚠ The INITIAL state cannot see it: both trees score −169.7357 to 1e-6 there (TKF92 is not
+    // Chapman-Kolmogorov, so the merge is near- but not exactly neutral).  The difference is in the
+    // chain's EQUILIBRIUM, which is why an initial-state probe REFUTES the hypothesis and is wrong.
     {
         let tree_set: evolmoves::tree::Tree = parsed.history.edges.iter()
             .map(|e| evolmoves::tree::make_branch_key(e[0], e[1]))
             .collect();
+        // ✔ A DECLARED native-stricter divergence, MEASURED rather than assumed (2026-12-16): on a
+        // multifurcating input (`(A,B,C,D);`) the reference dies with an UNCAUGHT exception + stack
+        // trace from inside `runSteppingStone`; the native refuses by name.  Keeping the refusal is
+        // not a narrowing of a working capability — it is the better tier on an input neither
+        // supports.  ⛔ Unlike the degree-2 suppression above, this changes no model: it only decides
+        // which of two failures the user sees.
         evolmoves::io::reject_multifurcating(&tree_set, &parsed.node_names).unwrap_or_else(|e| die(e));
     }
     // F4.4 stepping-stone (TS `runSteppingStone`): K+1 β-tempered rungs via run_mcmc_native
@@ -162,10 +178,28 @@ pub(crate) fn run(cmd: Cmd) {
     if !quiet {
         eprintln!("marginal-likelihood: log p(D) = {log_ml:.6} ± {log_se:.6}  (K={mcmc_k}, α={mcmc_alpha}, model={model})");
     }
-    println!("{}", serde_json::to_string(&serde_json::json!({
-        "logMarginalLikelihood": log_ml,
-        "logSE": log_se,
-        "logIncrements": log_increments,
-        "betas": betas,
-    })).unwrap_or_default());
+    // ⛔ `--json` WAS PARSED AND IGNORED: the native printed JSON unconditionally, so a command line
+    // copied from the reference WITHOUT the flag got JSON where the reference prints one human line
+    // — this subcommand's PRIMARY output, in the wrong format, at exit 0.  ✔ The reference
+    // (`ts/cli/evolmoves.ts`): `log p(D) = ${x.toFixed(4)}` + ` ± ${se.toFixed(4)} (bootstrap SE, N
+    // replicates)` when the SE is finite, else the bare value.
+    // ⚠ TWO declared residuals, named rather than smuggled in: (a) Rust `{:.4}` rounds half-to-EVEN
+    // and JS `toFixed` half-AWAY-from-zero, the 30-site class CLAUDE.md records — unobservable except
+    // on an exact `.00005` tie, and choosing a convention is that class's decision, not this fix's;
+    // (b) the reference's `--json` OBJECT carries nine keys (K/alpha/iterations/seed/priorRate/
+    // elapsedSec/perRungAcceptanceTotals/…) against the four here.  Matching that shape is a separate
+    // item: `elapsedSec` is a wall clock and `perRungAcceptanceTotals` needs the per-rung acceptance
+    // totals plumbed out of each `run_mcmc_native` call.
+    if ml_json {
+        println!("{}", serde_json::to_string(&serde_json::json!({
+            "logMarginalLikelihood": log_ml,
+            "logSE": log_se,
+            "logIncrements": log_increments,
+            "betas": betas,
+        })).unwrap_or_default());
+    } else if log_se.is_finite() {
+        println!("log p(D) = {log_ml:.4} ± {log_se:.4} (bootstrap SE, {bootstrap} replicates)");
+    } else {
+        println!("log p(D) = {log_ml:.4}");
+    }
 }

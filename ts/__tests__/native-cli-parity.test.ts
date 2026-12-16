@@ -2203,15 +2203,34 @@ describe('N-marginal-likelihood: native subcommand == wasm stepping-stone (engin
       const dir = mkdtempSync(join(tmpdir(), 'evm-ml-'));
       const sto = join(dir, 'ml.sto');
       writeFileSync(sto, `# STOCKHOLM 1.0\n#=GF NH ${nwk}\n${rows.map(([n, s]) => `${n} ${s}`).join('\n')}\n//\n`);
+      // ⛔ RE-BASELINED 2026-12-16, TWICE, and both repairs are the designed signal rather than a tweak.
+      // (a) `--json`: the native used to print JSON unconditionally; now the flag is honoured, so this
+      //     cell must ASK for it (`native-cli-marginal-likelihood-cross-tier` pins the plain form).
+      // (b) the MOVE WEIGHTS: the wasm leg below drives `w_tree_scale: 1, w_branch_slide: 1` and
+      //     nothing else, while the native's defaults became `--weight-align 5 --weight-spr 1
+      //     --weight-spra 1 --weight-scale 2 --weight-branch 3` when those flags were wired.  ✔ This
+      //     cell was therefore ALREADY RED before today's work (native −34.08 vs wasm −113.65, 79.6
+      //     nats apart) — the wiring commit never re-ran it.  The weights are now PINNED on the native
+      //     side to the chain the wasm leg builds, because this cell's subject is the LADDER LOOP (the
+      //     seed formula, n, β, the β>0 divide-back / β=0 recovery, the estimator + bootstrap), not the
+      //     move defaults; those are owned by `native-cli-marginal-likelihood-chain` (the defaults) and
+      //     `-cross-tier` (the resulting log p(D) against the REFERENCE).
       const native = JSON.parse(execFileSync(BIN, ['--reproducible', 'marginal-likelihood', '-i', sto, '-m', 'jc69',
         '--mcmc-k', String(K), '--mcmc-alpha', String(ALPHA), '--iters-per-rung', String(ITERS),
         '--burnin-per-rung', String(BURN), '--thinning', String(THIN), '--seed', String(SEED),
-        '--bootstrap', String(BOOT), '--bl-prior-rate', String(BL), '-q'], { encoding: 'utf8' })) as {
+        '--bootstrap', String(BOOT), '--bl-prior-rate', String(BL),
+        '--weight-scale', '1', '--weight-branch', '1',
+        '--weight-align', '0', '--weight-spr', '0', '--weight-spra', '0',
+        '--json', '-q'], { encoding: 'utf8' })) as {
           logMarginalLikelihood: number; logSE: number; logIncrements: number[]; betas: number[];
         };
       // --- wasm two-hop: the SAME engine_run_mcmc_native per rung + the SAME estimator ---
       const { alphabet, q, pi } = resolveModel(mod!, 'jc69');
-      const histJson = mod!.engine_suppress_degree2_nodes!(mod!.engine_parse_tree_and_msa!(nwk, JSON.stringify(rows), JSON.stringify(alphabet), '-'));
+      // ⛔⛔ NO `engine_suppress_degree2_nodes` HERE — it was, and that is EXACTLY why this two-hop
+      // cell was green through the ~47-nat port-debt I-1 divergence: the native suppressed, so this
+      // reference leg was made to suppress TOO, and the two agreed on a tree neither the user nor
+      // the REFERENCE CLI supplies.  A two-hop gate is only as right as the leg it is matched to.
+      const histJson = mod!.engine_parse_tree_and_msa!(nwk, JSON.stringify(rows), JSON.stringify(alphabet), '-');
       const betas = betaLadder(K, ALPHA);
       const perRung: number[][] = [];
       for (let k = 0; k <= K; k++) {

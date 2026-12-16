@@ -816,38 +816,124 @@ so changing the default is a design question about the rewind, not a local repai
 ✔ lengths ran 1.3e6 → 3.3e22 → 6.3e32 with `logL` flat.  Whether a branch-length prior should be
 the CLI default is an open owner decision, tracked separately.
 
-## I-1 — `marginal-likelihood` reports a systematically different log p(D) (2026-12-16)
+## I-1 — `marginal-likelihood` reported a different log p(D) — ✔ CLOSED 2026-12-16
 
-⛔ **OPEN.** After wiring the 30 missing chain-tuning flags and correcting two wrong defaults
-(commit `c222712c`), the native's CONFIGURATION matches the reference's and the OUTPUTS still do
-not:
+★ **CLOSED.  The cause was ONE line: `commands/marginal_likelihood.rs` called
+`suppress_degree2_nodes` on the parsed history and the reference's arm does not.**  Suppressing a
+degree-2 root DELETES an internal node and a branch, so the native was reporting the evidence for a
+DIFFERENT MODEL than the user supplied.  ✔ After removing it the two tiers are **BIT-IDENTICAL** —
+`logMarginalLikelihood` and every `logIncrement` to the bit at seeds 42 / 7 / 11, not merely within
+Monte-Carlo error.
 
-| | seed 42 | seed 7 |
-|---|---|---|
-| native | **−40.97 ± 0.031** | **−39.66 ± 0.026** |
-| reference | **−87.24 ± 0.041** | **−88.44 ± 0.054** |
+`protein-clean4.stk`, `-m lg.json`, K=4 × 150 iters (the config the fix was measured in; the row's
+original 6×400 pair was −40.97/−39.66 native against −87.24/−88.44 reference):
 
-Each tier is SELF-CONSISTENT across seeds (~1.3 nats); they differ by **~47 nats, about 1000× the
-reported SE** ⇒ systematic, not Monte-Carlo error. Fixture `ts/__tests__/__data__/protein-clean4.stk`,
-`-m lg.json`, 6 rungs × 400 iters.
+| | seed 42 | seed 7 | seed 11 |
+|---|---|---|---|
+| before — native | −39.667291598 | (not re-measured) | (not re-measured) |
+| before — reference | −90.488363894 | −89.414583964 | −87.735589439 |
+| **after — both tiers** | **−90.488363894** | **−89.414583964** | **−87.735589439** |
 
-**✔ RULED OUT BY MEASUREMENT (do not re-test these):**
-- the per-rung reconstruction — replacing `logL_tempered / β` with the raw untempered series changed
-  the answer by **EXACTLY NOTHING** (−40.967 both ways), refuting the stated hypothesis;
-- the **β ladder** — reproduces Xie 2011 `(k/K)^(1/α)` to 6 decimals;
-- the **move weights** (now matched to the spec, and the ~75-nat share they explained is confirmed by
-  reproducing the native's old number FROM the reference);
-- the **branch-length prior rate** (1.0 on both tiers) and every chain-tuning default.
+⇒ the reference did not move (it was right throughout); the native moved ONTO it, to the bit.
 
-**⬜ THE OPEN LEAD, stated as a lead rather than a finding.** `CLAUDE.md` records an INTENTIONAL
-divergence: base TKF92 tempers the pair HMM **per transition** (`τ_ij^{1/T}`) while a factor override
-tempers **result-level** (`P^{1/T}`) — identical at `T=1`, different at every hot rung. That note
-reasons about **MC³**, where hot rungs affect only MIXING. **Stepping-stone's validity RESTS on each
-rung sampling `P^β`, and every rung but the last is hot**, so a per-transition scheme would bias the
-estimate systematically at every β<1. ⚠ Consistent with the evidence; NOT demonstrated. The one
-hypothesis tested today was equally plausible and was refuted.
+**★ HOW IT WAS SETTLED, and the part worth keeping.**  By making the REFERENCE reproduce BOTH
+numbers rather than by reading either tier: the same TypeScript `runMCMC`, same seed, same β=1, on
+`protein-clean4.stk` gives mean untempered logL **−87.47 on the tree AS PARSED** and **−39.99 with
+the root suppressed** — the whole 47 nats, from one call.
 
-**⚠ Why no golden cell freezes this:** freezing the native's −40.97 would make the defect immortal if
-the native is the wrong tier. `ts/__tests__/native-cli-marginal-likelihood-chain.test.ts` pins the
-five move-weight DEFAULTS instead — the regression that is invisible behaviourally, since a chain
-with the movers off still exits 0 and still writes a plausible number.
+**⚠⚠ TWO MEASUREMENTS THAT LOOK LIKE REFUTATIONS AND ARE NOT.**  The defect is invisible to both of
+the obvious probes, which is why it survived two rounds of repair:
+- **the INITIAL STATE cannot see it** — ✔ as-parsed −169.735825 vs suppressed −169.735824, a 1e-6
+  difference (TKF92 is not Chapman-Kolmogorov, so merging a degree-2 node is *near*- but not exactly
+  neutral).  The difference lives in the chain's EQUILIBRIUM, not in the state it starts from;
+- **the movers-off control cannot see it** — ✔ with `--weight-align/-spr/-spra 0` the two tiers were
+  **0.23 nats** apart, ordinary chain noise, because a frozen alignment makes the extra node's factor
+  nearly constant.  A cell written that way is GREEN against the defect.
+
+**⛔ THE COMMENT WAS A PATTERN-8 CLAIM ABOUT THE OTHER TIER.**  It read *"suppress degree-2 nodes
+exactly as TS … matching `assembleInitialHistory` so the stepping-stone chains start from the TS
+initial history"*.  `assembleInitialHistory` is the **`mcmc`** ingest path; `marginal-likelihood`
+calls `parseStockholmLenient` and suppresses nothing.  The claim was true of a *different
+subcommand*, and nothing checked it.
+
+**⇒ THE REGRESSION THAT WAS MISSING, now built:**
+`ts/__tests__/native-cli-marginal-likelihood-cross-tier.test.ts` (6 cells) — the first anywhere that
+compares the two tiers' **log p(D)**, at three seeds, asserting bit-identity, plus TWO checked
+preconditions: that the movers DOMINATE the configuration it agrees under (movers ON is 78.9 nats
+above movers OFF, because a movers-off cell is green against this defect) and that the FIXTURE has a
+degree-2 root at all (on a tree without one the suppression is the identity and every cell above
+would pass with the defect present).  Every prior gate on this subcommand pinned FLAGS and
+DEFAULTS — never the number.
+
+**⛔ A SECOND DEFECT IN THE SAME SUBCOMMAND, fixed with it: `--json` was parsed and IGNORED.**  The
+native printed JSON unconditionally, so a command line copied from the reference WITHOUT the flag got
+the PRIMARY output in the wrong format at exit 0.  ✔ Fixed; the plain form is now byte-equal to the
+reference's `log p(D) = x ± y (bootstrap SE, N replicates)` line, gated with a non-vacuity leg that
+requires the flag to CHANGE the output.  ⚠ Two residuals declared at the site rather than fixed: the
+`{:.4}` half-to-EVEN vs `toFixed` half-AWAY tie convention (the 30-site class), and the reference's
+`--json` OBJECT carrying nine keys against the native's four (`elapsedSec` is a wall clock,
+`perRungAcceptanceTotals` needs per-rung acceptance plumbed out of each `run_mcmc_native`).
+
+**⛔⛔ TWO GATES WERE ALREADY RED before this increment, left by the three commits that wired the
+flags; neither was re-run.**  ✔ MEASURED on the pre-fix binary: `native-cli-parity`'s
+`N-marginal-likelihood` two-hop cell failed at −34.08 vs −113.65 (79.6 nats — the move-weight
+defaults changed the native's chain while its wasm reference leg still drove `w_tree_scale: 1,
+w_branch_slide: 1`), and `refusal-register` failed with 5 undispositioned refusals + 1 stale row.
+Both repaired here.  ★ And the parity cell's wasm leg called `engine_suppress_degree2_nodes` ITSELF —
+which is exactly why a two-hop gate was green through this whole divergence: its reference leg had
+been matched to the defect.
+
+**✔ PROVEN TO BITE.**  Re-adding the single `suppress_degree2_nodes` line turns all three seed cells
+RED naming the divergence (`inc[0]` expected −0.8849715384708841, received −0.38863503115141285) and
+the `--json` cell red, while the movers-dominance cell correctly stays GREEN — it is a reference-only
+PRECONDITION check, not the discriminator.
+
+**⚠ Three things measured on the way, recorded rather than folded in:**
+- `--iters-per-rung` defaulted to **1000** against the spec's **500** (fixed; a third member of the
+  wrong-default class this subcommand has produced, after `--weight-scale` and `--weight-branch`).
+  Found by diffing the two tiers' `--help` default tables, not by reading either.
+- the bootstrap **`logSE`** still differs in its last ~2 digits (seed 42: native
+  `0.14027957017768794` vs reference `…697`, ~7e-16 relative) while the ESTIMATE is bit-identical.
+  A float-order residual inside the bootstrap's resample reduction, in a DIAGNOSTIC; named here, not
+  asserted by the gate, and not chased in this increment.
+- `reject_multifurcating` STAYS: ✔ measured, on `(A,B,C,D);` the reference dies with an UNCAUGHT
+  exception + stack trace from inside `runSteppingStone` while the native refuses by name.  That is
+  the better tier on an input neither supports, and unlike the suppression it changes no model.
+
+**⛔ THE TEMPERING LEAD THIS ROW CARRIED IS WITHDRAWN AS THE EXPLANATION.**  The row proposed that
+base TKF92's per-transition tempering biases every hot rung.  ⚠ It cannot be what produced a
+per-unit-β offset that is CONSTANT across the ladder (measured: the four increments' gaps were
++0.50 / +4.40 / +14.11 / +31.81 against Δβ of 0.0098 / 0.0894 / 0.2841 / 0.6167, i.e. 50.4 / 49.2 /
+49.7 / 51.6 nats per unit β) — that is the signature of a likelihood SHIFTED by a constant at every
+rung, which is what deleting a node does and what a β-dependent scheme does not.
+**⚠ AND A MEASUREMENT HERE IS EASILY OVER-READ, so it is stated with its mechanism.**  ✔ On this
+fixture at these weights the native's chain is **BYTE-IDENTICAL at β = 1.0, 0.5 and 0.0** (`-o` and
+the structural trace columns).  ⛔ That is NOT "β does nothing in the native": ✔ the per-move
+acceptance table is `treeScale 9/9`, `branchSlide 15/15` at BOTH β — the two movers β actually
+reaches accept **100 %** of their proposals either way, so no decision could flip.  With the realign
+movers OFF, where those two are sometimes rejected, β DOES change the trajectory (final total tree
+length 0.4375 at β=1 vs 0.4234 at β=0).  ⇒ the invariance is a property of this fixture, not of the
+port.  What the measurement DID expose is recorded as **I-2** below.
+
+## I-2 — the stepping-stone rungs temper only the branch-length dimension (2026-12-16)
+
+⬜ **OPEN — a REFERENCE question, not a port gap; the tiers are bit-identical.**  ✔ MEASURED: in
+`ts/mcmc-runner.ts` the β-scaled `evalLL` reaches exactly two consumers, `treeScale` and
+`branchSlide` (`ts/moves/core-moves.ts`); every alignment and topology kernel builds its own
+UNTEMPERED target from `iterParams`.  ✔ The native mirrors this exactly: `beta_power` is read only by
+the `apply_score_accept*` family (treeScale / branchSlide / term-ops) and its dated twin in
+`timetree/densities.rs`; `MoveCtx.beta_power` is never read by an align or topology kernel.
+
+⇒ at β<1 a rung's branch-length moves are reversible w.r.t. `p(D|θ)^β p(θ)` while its alignment and
+topology moves are reversible w.r.t. the UNTEMPERED `p(D|θ) p(θ)`.  ⛔ A mixture of kernels that are
+each reversible w.r.t. a DIFFERENT law does not in general leave either invariant, so such a rung has
+no single stationary distribution — and Xie 2011's estimator assumes rung k samples `p(D|θ)^β_k p(θ)`.
+
+⚠ **Stated as a structural observation, NOT as a demonstrated bias.**  It makes the two tiers agree
+(they share the design), it does not obviously push the estimate in a known direction, and the
+consequence is unquantified.  ✔ What IS measured is the enabling fact above, plus how little β
+reaches on an ordinary fixture: with the realign movers at their defaults the native's chain is
+BYTE-IDENTICAL at β = 1.0 / 0.5 / 0.0, because the only two movers β reaches accept 100 % of their
+proposals at both.  Settling it means widening the REFERENCE's own `betaPower` seam to the
+realign/regraft kernels, which re-baselines every stepping-stone number on both tiers at once ⇒ an
+owner decision, not a fix.
