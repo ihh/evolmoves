@@ -816,3 +816,38 @@ so changing the default is a design question about the rewind, not a local repai
 ✔ lengths ran 1.3e6 → 3.3e22 → 6.3e32 with `logL` flat.  Whether a branch-length prior should be
 the CLI default is an open owner decision, tracked separately.
 
+## I-1 — `marginal-likelihood` reports a systematically different log p(D) (2026-12-16)
+
+⛔ **OPEN.** After wiring the 30 missing chain-tuning flags and correcting two wrong defaults
+(commit `c222712c`), the native's CONFIGURATION matches the reference's and the OUTPUTS still do
+not:
+
+| | seed 42 | seed 7 |
+|---|---|---|
+| native | **−40.97 ± 0.031** | **−39.66 ± 0.026** |
+| reference | **−87.24 ± 0.041** | **−88.44 ± 0.054** |
+
+Each tier is SELF-CONSISTENT across seeds (~1.3 nats); they differ by **~47 nats, about 1000× the
+reported SE** ⇒ systematic, not Monte-Carlo error. Fixture `ts/__tests__/__data__/protein-clean4.stk`,
+`-m lg.json`, 6 rungs × 400 iters.
+
+**✔ RULED OUT BY MEASUREMENT (do not re-test these):**
+- the per-rung reconstruction — replacing `logL_tempered / β` with the raw untempered series changed
+  the answer by **EXACTLY NOTHING** (−40.967 both ways), refuting the stated hypothesis;
+- the **β ladder** — reproduces Xie 2011 `(k/K)^(1/α)` to 6 decimals;
+- the **move weights** (now matched to the spec, and the ~75-nat share they explained is confirmed by
+  reproducing the native's old number FROM the reference);
+- the **branch-length prior rate** (1.0 on both tiers) and every chain-tuning default.
+
+**⬜ THE OPEN LEAD, stated as a lead rather than a finding.** `CLAUDE.md` records an INTENTIONAL
+divergence: base TKF92 tempers the pair HMM **per transition** (`τ_ij^{1/T}`) while a factor override
+tempers **result-level** (`P^{1/T}`) — identical at `T=1`, different at every hot rung. That note
+reasons about **MC³**, where hot rungs affect only MIXING. **Stepping-stone's validity RESTS on each
+rung sampling `P^β`, and every rung but the last is hot**, so a per-transition scheme would bias the
+estimate systematically at every β<1. ⚠ Consistent with the evidence; NOT demonstrated. The one
+hypothesis tested today was equally plausible and was refuted.
+
+**⚠ Why no golden cell freezes this:** freezing the native's −40.97 would make the defect immortal if
+the native is the wrong tier. `ts/__tests__/native-cli-marginal-likelihood-chain.test.ts` pins the
+five move-weight DEFAULTS instead — the regression that is invisible behaviourally, since a chain
+with the movers off still exits 0 and still writes a plausible number.
