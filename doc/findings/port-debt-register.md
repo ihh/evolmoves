@@ -937,3 +937,71 @@ BYTE-IDENTICAL at β = 1.0 / 0.5 / 0.0, because the only two movers β reaches a
 proposals at both.  Settling it means widening the REFERENCE's own `betaPower` seam to the
 realign/regraft kernels, which re-baselines every stepping-stone number on both tiers at once ⇒ an
 owner decision, not a fix.
+
+## I-3 — the degenerate-parameter census was blind BY TYPE and BY NAME — ✔ CLOSED 2026-12-16
+
+★ **CLOSED.**  Ten more flags accepted a value the reference REFUSES BY NAME, nine of them at exit
+0 with a plausible output file and one as a PANIC.  ✔ All measured native-vs-reference on
+`protein-clean4.stk` at n=20:
+
+| flag | native | reference |
+|---|---|---|
+| `--coalescent-ne 0` | 0 (4 distinct logL) | 1 `constantCoalescentTermFixedNe: Ne…` |
+| `--indel-rate-prior-mean 0` | 0 (**2** — a FROZEN chain) | 1 `--indel-rate-prior-mean must be > 0` |
+| `--bdsky-intervals 0` | 0 (3) | 1 `bdskyTerm: intervals must be >= 1` |
+| `--bdsir-intervals 0` | 0 (3) | 1 `bdsirTerm: intervals must be >= 1` |
+| `--bdmm-intervals 0` | 0 (4) | 1 `bdmmTerm: intervals must be >= 1` |
+| `--masco-ne-intervals 0` | 0 (4) | 1 `mascotTerm: neIntervals must be >= 1` |
+| `--adapt-weights-interval 0` | **101 (PANIC)** | 1 `moveWeightAdaptInterval must be >= 1` |
+| `-n 0` | 0 (**wrote an output file**) | 1 `--iterations must be a positive finite integer.` |
+| `--thinning 0` | 0 | 1 `--thinning must be positive` |
+| `--fbd-removal-prob 2` | 0 | 1 `fbdTerm: removalProb must be in [0,1]` |
+
+**⛔ TWO INDEPENDENT CENSUS BLINDNESSES, both closed with their evidence.**  **(a) BY TYPE** —
+`prior_fields()` matched `: f64,` only, so a prior behind an **`Option`** could not enter the
+population whatever it was called; that is where the two worst sat.  **(b) BY NAME** — the rule
+(`prior` / `_conc` / `_alpha` / `_sd`) has now failed TWICE (`_conc` bought by the Dirichlet
+concentrations, `_ne` bought here), so each clause cites the defect that added it.  ⚠ A name rule
+cannot be proved complete; it can only grow on evidence.
+
+**★ THE COUNT GUARD IS A TABLE WITH AN OWNER PREDICATE, and the control is why.**  ✔ SEVEN counts
+are LEGAL at zero on BOTH tiers — `--site-omega-classes`, `--raser-persite-grid`,
+`--cat-aux-classes`, `--slice-steps`, `--pendant-tries`, `--bmtr-candidates`, `--gtr-block-size` —
+so a blanket *"every count must be ≥ 1"* would have deleted seven shipped configurations.  Four are
+pinned as LEGAL cells in the gate beside the six refusing rows.
+
+**★ A third escape hatch, CHECKED rather than trusted:** `GUARDED_OUTSIDE_THE_TABLE` carries
+`clock_sd` (its guard has a conditional term name and shares a block with a finiteness check on
+`clock_mean`), and each entry names a NEEDLE the census asserts is still in the file — so the escape
+cannot outlive the guard it points at.  ★ The census's PLACEHOLDER bar fired on its own first use
+here: the three `dyn_dynfield_*` rows — which are `DECLARED_UNGUARDED` rather than guarded, since
+the cap>2 family is refused by name and a guard there could never fire — shipped with a 58-character
+reason and the test named them by field.  The same `> 80` bar now applies to BOTH escape lists, or
+the cheaper one becomes the one everybody uses.
+
+**⬜ THE TENTH came from asking what the name rule still does NOT reach: `--fbd-removal-prob 2` ran
+natively at exit 0** against `fbdTerm: removalProb must be in [0,1], got 2`.  It is a PROBABILITY,
+so none of the five name patterns touches it, and it sat BESIDE four guarded sampling fractions
+without being one of them.  Guarded now — in the OWNER-GATED table, not beside its neighbours,
+because those rows fire for any `--time-tree` run and a flag only `--fbd` reads would then refuse a
+configuration the reference runs.
+
+**⬜ STILL OUTSIDE THE CENSUS, named so the next reader does not have to re-derive it.**  Twelve
+probability-like `f64`/`Option<f64>` fields match none of the five name patterns:
+`indel_temper_fraction`, `dyn_weight_dynfield_rho`, `expansion_prob`, `indel_kappa_max`,
+`tkfdp_pair_cache_max`, `bd_sampling_fraction`, `fbd_sampling_fraction`, `fbd_removal_prob`,
+`bdsky_rho`, `bdsir_rho`, `epiinf_rho`, `bdmm_rho`.  ✔ Four were SPOT-PROBED: `--bdsky-rho 2` and
+`--fbd-sampling-fraction 2` already refuse on both tiers, `--expansion-prob 2` runs on both, and
+`--fbd-removal-prob 2` was the gap above.  ⚠ The remaining eight are UNPROBED.  ⬜ And a related
+question is open rather than answered: the Mode-2 unit-domain rows carry NO owner predicate, so
+`--time-tree --bdsky-rho 2` without `--bdsky` may refuse where the reference runs — the narrowing
+shape this estate has already hit twice.  Not measured here.
+
+**⚠⚠ FOUR FALSE "ALREADY REFUSED" READINGS from my own probe harness, in two shapes — worth more
+than the fixes.**  (1) **Duplicate argument**: the harness already set `-n 20 --thinning 1` and then
+appended the flag under test, so `-n 0` and `--thinning 0` came back **exit 2** — clap's
+duplicate-argument error, indistinguishable from a refusal until the message is read.  Both are LIVE
+gaps.  (2) **`-o /dev/null`**: `--sample-site-omega` / `--sample-raser-persite` write a
+`<output>.*.tsv` sidecar, so the reference died `EACCES … '/dev/null.site-omega.tsv'`.  Re-probed
+with a real path, BOTH tiers exit 0 — not gaps at all.  ⇒ **an invalid probe does not announce
+itself, and in a sweep it reads as the answer.**

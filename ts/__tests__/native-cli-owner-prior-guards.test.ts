@@ -60,6 +60,36 @@ const ROWS: ReadonlyArray<readonly [string, string, string, string[], string, st
   ['--mutsel-fitness-sd',       '0', '1', ['--sample-mutsel'],          'ecm-rest.json', CODON, 'mutSelPrior: fitnessPriorSd', ['--sample-gy-omega']],
   ['--mutsel-sites-fitness-sd', '0', '1', ['--sample-mutsel-sites', '2'], 'ecm-rest.json', CODON, 'mutSelSitesPrior: fitnessPriorSd', ['--sample-gy-omega']],
   ['--bdmm-origin-freq-alpha',  '0', '1', ['--bdmm', '--bdmm-deme-data', DEMES, '--bdmm-origin-freq'], 'lg.json', CLEAN, 'bdmmTerm: originFreqPriorAlpha', ['--bdmm', '--bdmm-deme-data', DEMES]],
+  // ⛔ 2026-12-16 — the two `Option<f64>` scales.  The cargo census was blind to them BY TYPE (it
+  // matched `: f64,` only), so a prior behind an `Option` could not enter its population whatever
+  // it was called.  ✔ `--indel-rate-prior-mean 0` is the sharper of the two: native exit 0 with
+  // TWO distinct logL over 20 iterations and EMPTY stderr — a frozen chain writing a plausible file.
+  ['--coalescent-ne',           '0', '1', ['--time-tree'],              'lg.json',       CLEAN, 'constantCoalescentTermFixedNe: Ne', []],
+  ['--indel-rate-prior-mean',   '0', '1', ['--sample-indel'],           'lg.json',       CLEAN, 'indelRatesPrior: priorMean', []],
+  // ⚠ The one row whose BAD value is out of RANGE rather than zero — a probability above 1.  ✔ It
+  // sat beside four guarded sampling fractions in the Mode-2 table and was not one of them:
+  // measured, `--fbd --fbd-removal-prob 2` ran natively at exit 0.
+  ['--fbd-removal-prob',        '2', '1', ['--fbd'],                    'lg.json',       CLEAN, 'fbdTerm: removalProb', []],
+];
+
+/**
+ * The COUNT guards — `[flag, bad, good, owner argv, expected `term: param`, OWNER-OFF argv]`.
+ *
+ * ⛔ A SEPARATE table because the domain is different (an integer count, `>= 1`) and because four of
+ * these six were LIVE GAPS: ✔ measured 2026-12-16, `--bdsky-intervals 0` / `--bdsir-intervals 0` /
+ * `--bdmm-intervals 0` / `--masco-ne-intervals 0` each ran natively at exit 0 (3-4 distinct logL)
+ * where the reference refuses by name.  Zero intervals is not a coarse skyline, it is NO skyline.
+ *
+ * ⚠ The two raser rows were already shipped as standalone `if`s and are folded into the same table
+ * UNCHANGED; they are here so the coverage check below can compare the table to this list as SETS.
+ */
+const COUNT_ROWS: ReadonlyArray<readonly [string, string, string, string[], string, string[]]> = [
+  ['--raser-classes',      '0', '4', ['--sample-raser'],         'raserPrior: gammaK', []],
+  ['--raser-classes',      '0', '4', ['--sample-raser-persite'], 'buildRaserPerSiteConfig: gammaK', []],
+  ['--bdsky-intervals',    '0', '2', ['--bdsky'],                'bdskyTerm: intervals', []],
+  ['--bdsir-intervals',    '0', '2', ['--bdsir'],                'bdsirTerm: intervals', []],
+  ['--bdmm-intervals',     '0', '2', ['--bdmm', '--bdmm-deme-data', DEMES],   'bdmmTerm: intervals', []],
+  ['--masco-ne-intervals', '0', '2', ['--masco', '--masco-deme-data', DEMES], 'mascotTerm: neIntervals', []],
 ];
 
 const run = (model: string, fixture: string, extra: string[]) =>
@@ -97,7 +127,95 @@ describe('owner-gated prior guards refuse the degenerate value, and ONLY when th
     const src = fs.readFileSync(path.join(REPO, 'rust/src/bin/evolmoves/commands/mcmc.rs'), 'utf-8');
     const block = src.slice(src.indexOf('for (term, param, flag, v, dom, owner_on) in ['));
     const flags = [...block.slice(0, block.indexOf('\n    ] {')).matchAll(/"(--[a-z0-9-]+)"/g)].map(m => m[1]);
-    expect(flags.length).toBeGreaterThanOrEqual(12);
+    expect(flags.length).toBeGreaterThanOrEqual(15);
     expect([...flags].sort()).toEqual([...ROWS.map(r => r[0])].sort());
   });
+});
+
+describe('owner-gated COUNT guards refuse zero, and ONLY when the owner is on', () => {
+  for (const [flag, bad, good, owner, needle, offOwner] of COUNT_ROWS) {
+    (ready ? it : it.skip)(`${flag} (${needle.split(':')[0]})`, () => {
+      const on = run('lg.json', CLEAN, [...owner, flag, bad]);
+      expect(`${needle} :: ${(on.stderr ?? '').includes(needle) ? needle : (on.stderr ?? '').slice(0, 90)}`)
+        .toBe(`${needle} :: ${needle}`);
+      expect(on.status).toBe(1);
+      expect(on.signal ?? 'none').toBe('none');
+
+      const ok = run('lg.json', CLEAN, [...owner, flag, good]);
+      expect(`${needle} good :: exit ${ok.status}`).toBe(`${needle} good :: exit 0`);
+
+      // ⛔ The owner-OFF leg, for the same reason as the table above: a count that cannot reach a
+      // term is inert, and refusing it would be a NARROWING the reference does not have.
+      const off = run('lg.json', CLEAN, [...offOwner, flag, bad]);
+      expect(`${needle} owner-off :: exit ${off.status}`).toBe(`${needle} owner-off :: exit 0`);
+    }, 300000);
+  }
+
+  (ready ? it : it.skip)('--adapt-weights-interval 0 PANICKED; it now refuses by name', () => {
+    // ✔ MEASURED 2026-12-16: exit **101** before the guard — a panic on an ordinary command line,
+    // not a wrong answer.  The reference refuses with `moveWeightAdaptInterval must be >= 1; got 0`
+    // (a SEMICOLON, and no `term:` prefix), so the native keeps that wording verbatim rather than
+    // bending it into the table's `{term}: {param}` format string.
+    const bad = run('lg.json', CLEAN, ['--adapt-weights', '--adapt-weights-interval', '0']);
+    expect(`exit ${bad.status}`).toBe('exit 1');
+    expect(bad.stderr ?? '').toContain('moveWeightAdaptInterval must be >= 1');
+    const ok = run('lg.json', CLEAN, ['--adapt-weights', '--adapt-weights-interval', '100']);
+    expect(`good :: exit ${ok.status}`).toBe('good :: exit 0');
+    // owner OFF: the interval is inert without --adapt-weights.
+    const off = run('lg.json', CLEAN, ['--adapt-weights-interval', '0']);
+    expect(`owner-off :: exit ${off.status}`).toBe('owner-off :: exit 0');
+  }, 300000);
+
+  // ⛔ THE RUN-CONTROL PAIR — not owner-gated, and both ran SILENTLY.  ✔ MEASURED: `-n 0` exited 0
+  // and WROTE AN OUTPUT FILE from a chain that never executed; `--thinning 0` likewise.  The
+  // reference refuses both by name.  ⚠ Both were first probed as already-refused, because the probe
+  // argv already carried the flag and clap's DUPLICATE-ARGUMENT error is exit 2 — which reads like a
+  // refusal until the message is read.  These cells therefore pin the MESSAGE, never the exit code
+  // alone, and pass the flag exactly once.
+  for (const [flag, bad, good, other, needle] of [
+    ['-n', '0', '6', ['--thinning', '1'], '--iterations must be a positive finite integer.'],
+    ['--thinning', '0', '1', ['-n', '6'], '--thinning must be positive'],
+  ] as ReadonlyArray<readonly [string, string, string, string[], string]>) {
+    (ready ? it : it.skip)(`${flag} ${bad} refuses by name (it ran at exit 0 before)`, () => {
+      // ⚠ `other` supplies the OTHER run-control flag explicitly — the row under test is passed
+      // EXACTLY ONCE (a second copy is clap exit 2, the artifact that hid both of these), and the
+      // chain stays 6 iterations rather than falling through to the multi-thousand default.
+      const probe = (v: string) => spawnSync(
+        NATIVE, ['--reproducible', 'mcmc', '-i', CLEAN, '-m', path.join(D, 'lg.json'),
+                 flag, v, ...other, '-s', '42', '-o', path.join(REPO, 'rust', 'target', 'guard-probe.sto')],
+        { encoding: 'utf-8', timeout: 300000, cwd: REPO });
+      const r = probe(bad);
+      expect(`${flag} :: ${(r.stderr ?? '').includes(needle) ? needle : (r.stderr ?? '').slice(0, 90)}`)
+        .toBe(`${flag} :: ${needle}`);
+      expect(r.status).toBe(1);        // ⛔ 1, not 2: a clap parse error would mean the probe is wrong.
+      const ok = probe(good);
+      expect(`${flag} good :: exit ${ok.status}`).toBe(`${flag} good :: exit 0`);
+    }, 300000);
+  }
+
+  (ready ? it : it.skip)('every COUNT table row is covered here', () => {
+    const src = fs.readFileSync(path.join(REPO, 'rust/src/bin/evolmoves/commands/mcmc.rs'), 'utf-8');
+    const block = src.slice(src.indexOf('for (term, param, flag, v, owner_on) in ['));
+    const rows = [...block.slice(0, block.indexOf('\n    ] {')).matchAll(/\("([A-Za-z0-9]+)", "([A-Za-z]+)", "(--[a-z0-9-]+)"/g)]
+      .map(m => `${m[1]}: ${m[2]}|${m[3]}`);
+    expect(rows.length).toBeGreaterThanOrEqual(6);
+    expect([...rows].sort()).toEqual([...COUNT_ROWS.map(r => `${r[4]}|${r[0]}`)].sort());
+  });
+
+  // ⛔ THE ANTI-OVER-REFUSAL CONTROL, and it is why the count guard is a TABLE and not a rule.
+  // ✔ MEASURED, every one of these runs at exit 0 on BOTH tiers with the count at ZERO.  A blanket
+  // "every count must be >= 1" would delete four shipped configurations.
+  for (const [label, argv] of [
+    ['--site-omega-classes 0', ['--sample-site-omega', '--site-omega-classes', '0']],
+    ['--raser-persite-grid 0', ['--sample-raser-persite', '--raser-persite-grid', '0']],
+    ['--cat-aux-classes 0',    ['--sample-cat', '--cat-aux-classes', '0']],
+    ['--slice-steps 0',        ['--weight-slice-branch', '1', '--slice-steps', '0']],
+  ] as ReadonlyArray<readonly [string, string[]]>) {
+    (ready ? it : it.skip)(`${label} is LEGAL — the count guard must not swallow it`, () => {
+      const model = label.startsWith('--site-omega') ? 'ecm-rest.json' : 'lg.json';
+      const fixture = label.startsWith('--site-omega') ? CODON : CLEAN;
+      const r = run(model, fixture, argv);
+      expect(`${label} :: exit ${r.status}`).toBe(`${label} :: exit 0`);
+    }, 300000);
+  }
 });

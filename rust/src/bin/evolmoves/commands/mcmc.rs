@@ -1124,11 +1124,65 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // ⚠ NOT a general rule, and the counterexamples are measured: `--pendant-sigma 0` runs
     // IDENTICALLY on both tiers (4 distinct logL each) and `--bl-prior-rate 0` is the documented OFF
     // sentinel.  A blanket "every scale must be positive" would delete both.
-    if sample_raser && raser_classes < 1 {
-        die(format!("raserPrior: gammaK must be >= 1, got {raser_classes} (set via --raser-classes)"));
+    // ⛔ THE RUN-CONTROL PAIR — not owner-gated, and both were SILENT.  ✔ MEASURED 2026-12-16:
+    //     -n 0           native exit 0 (writes an output file from a chain that never ran)
+    //                    reference exit 1  `--iterations must be a positive finite integer.`
+    //     --thinning 0   native exit 0      reference exit 1  `--thinning must be positive`
+    // Their messages are the reference's own, bare and with no `term:` prefix, so they keep their
+    // own `if`s rather than being bent into either table's format string.
+    //
+    // ⚠ BOTH were first probed WRONG and read as already-refused: the probe harness appended the
+    // flag to an argv that ALREADY set it, and clap's duplicate-argument error is exit 2 — which
+    // looks exactly like a refusal until you read the message.  Same shape as the `-o /dev/null`
+    // sidecar trap: an invalid probe does not announce itself.
+    if iterations < 1 {
+        die("--iterations must be a positive finite integer.".into());
     }
-    if sample_raser_persite && raser_classes < 1 {
-        die(format!("buildRaserPerSiteConfig: gammaK must be >= 1, got {raser_classes} (set via --raser-classes)"));
+    if thinning < 1 {
+        die("--thinning must be positive".into());
+    }
+    //
+    // ⛔ THE COUNT GUARDS ARE A TABLE, for the reason the f64 one is: the census reads THIS TABLE, so
+    // a guard written beside it is invisible to the check that would have found the next gap.  The
+    // two raser rows below were standalone `if`s and are folded in UNCHANGED (same wording, same
+    // order) — byte-neutral for them, and the four INTERVAL rows are the gaps that folding exposed.
+    //
+    // ✔ MEASURED 2026-12-16, every row, native vs the reference on `protein-clean4.stk` at n=20:
+    //     --bdsky-intervals 0      native exit 0 ( 3 distinct logL)  reference exit 1
+    //     --bdsir-intervals 0      native exit 0 ( 3)                reference exit 1
+    //     --bdmm-intervals 0       native exit 0 ( 4)                reference exit 1
+    //     --masco-ne-intervals 0   native exit 0 ( 4)                reference exit 1
+    // Each reference refusal names its TERM (`bdskyTerm: intervals must be >= 1, got 0`), so the
+    // wording is mirrored and only the `(set via …)` suffix is native — the same shape the f64
+    // table already ships.  A zero interval count is not a coarse skyline, it is NO skyline: the
+    // per-interval rate vectors are empty and the chain scores a density with no pieces.
+    //
+    // ⚠ NOT a blanket "every count must be >= 1" rule, and the counterexamples are MEASURED:
+    // `--site-omega-classes 0` and `--raser-persite-grid 0` and `--cat-aux-classes 0` all run on
+    // BOTH tiers at exit 0 (13 / 14 / 5 distinct logL), and `--pendant-tries 0`,
+    // `--slice-steps 0`, `--bmtr-candidates 0`, `--gtr-block-size 0` likewise.  The census below
+    // carries those as DECLARED exemptions with their measurements rather than leaving them to a
+    // rule that would delete them.
+    for (term, param, flag, v, owner_on) in [
+        ("raserPrior", "gammaK", "--raser-classes", raser_classes, sample_raser),
+        ("buildRaserPerSiteConfig", "gammaK", "--raser-classes", raser_classes, sample_raser_persite),
+        ("bdskyTerm", "intervals", "--bdsky-intervals", bdsky_intervals, time_tree && bdsky),
+        ("bdsirTerm", "intervals", "--bdsir-intervals", bdsir_intervals, time_tree && bdsir),
+        ("bdmmTerm", "intervals", "--bdmm-intervals", bdmm_intervals, time_tree && bdmm),
+        ("mascotTerm", "neIntervals", "--masco-ne-intervals", masco_ne_intervals, time_tree && masco),
+    ] {
+        if owner_on && v < 1 {
+            die(format!("{term}: {param} must be >= 1, got {v} (set via {flag})"));
+        }
+    }
+    // ⛔ A PANIC on ordinary input, not a silent wrong answer: ✔ MEASURED, `--adapt-weights
+    // --adapt-weights-interval 0` exits **101** natively (the engine divides by the interval) where
+    // the reference refuses by name.  Its message is the reference's own, which is NOT the
+    // `{term}: {param}` shape the tables use (`moveWeightAdaptInterval must be >= 1; got 0`, with a
+    // SEMICOLON), so it keeps its own `if` rather than being bent into a table row whose format
+    // string would have to lie about it.
+    if adapt_weights && adapt_weights_interval < 1 {
+        die(format!("moveWeightAdaptInterval must be >= 1; got {adapt_weights_interval} (set via --adapt-weights-interval)"));
     }
     let raser_wire = if sample_raser {
         Some(RaserModelWire {
@@ -1717,6 +1771,29 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         ("bdmmTerm", "originFreqPriorAlpha", "--bdmm-origin-freq-alpha", bdmm_origin_freq_alpha, D::PosFinite, bdmm && bdmm_origin_freq),
         ("mutSelPrior", "fitnessPriorSd", "--mutsel-fitness-sd", mutsel_fitness_sd, D::Positive, sample_mutsel),
         ("mutSelSitesPrior", "fitnessPriorSd", "--mutsel-sites-fitness-sd", mutsel_sites_fitness_sd, D::Positive, mss_on),
+        // ⛔ 2026-12-16 — the TWO `Option<f64>` prior scales.  The census was blind to them BY TYPE:
+        // `prior_fields()` matched `: f64,` only, so a prior behind an `Option` could never enter
+        // the population no matter what it was called.  ✔ BOTH measured live, native exit 0 against
+        // a reference exit 1, and the second is a FROZEN CHAIN — `--sample-indel
+        // --indel-rate-prior-mean 0` gives TWO distinct logL over 20 iterations with EMPTY stderr.
+        // ⚠ The row names the field with `.unwrap_or(...)` so the census can still read it; the
+        // DEFAULT inside is the reference's own fallback, so an absent flag reaches the same value
+        // the chain would use and the guard cannot fire on a run that works.
+        // ⚠ ONE LINE PER ROW is load-bearing, not style: the census scraper reads the table
+        // line-by-line and keeps a line only if it starts `("` AND ends `),`.  A row wrapped across
+        // two lines is SKIPPED, so the census would report the field as unguarded while the guard
+        // shipped and worked — the scraper's third shape-break, pre-empted here rather than found.
+        ("constantCoalescentTermFixedNe", "Ne", "--coalescent-ne", coalescent_ne.unwrap_or(1.0), D::PosFinite, time_tree && coalescent_ne.is_some()),
+        ("indelRatesPrior", "priorMean", "--indel-rate-prior-mean", indel_rate_prior_mean.unwrap_or(init_lambda), D::Positive, sample_indel),
+        // ⛔ 2026-12-16 — the REMOVAL PROBABILITY sat beside four guarded sampling fractions in the
+        // Mode-2 table and was not one of them: ✔ MEASURED, `--fbd --fbd-removal-prob 2` ran
+        // natively at exit 0 against the reference's `fbdTerm: removalProb must be in [0,1], got 2`.
+        // ⚠ It belongs in the OWNER-GATED table, not beside its neighbours: those rows fire for any
+        // `--time-tree` run, which for a flag only `--fbd` reads would refuse a configuration the
+        // reference runs — the exact narrowing this table's `owner_on` column exists to prevent.
+        // ⬜ Whether the neighbouring rho rows have that narrowing is a SEPARATE measurement, named
+        // in debt row I-3 rather than assumed either way here.
+        ("fbdTerm", "removalProb", "--fbd-removal-prob", fbd_removal_prob, D::UnitClosed, time_tree && fbd),
     ] {
         if owner_on && !dom.holds(v) {
             die(format!("{term}: {param} must be {}, got {v} (set via {flag})", dom.wording()));
@@ -3650,14 +3727,28 @@ mod rate_guard_census {
                 continue;
             }
             let t = line.trim();
-            let Some(name) = t.strip_suffix(": f64,") else { continue };
+            // ⛔ WIDENED AGAIN 2026-12-16, and the gap was a TYPE not a name: the scrape matched
+            // `: f64,` only, so a prior scale behind an `Option` could never enter the population
+            // whatever it was called.  ✔ TWO live defects sat there — `--coalescent-ne 0` (native
+            // exit 0, 4 distinct logL; reference exit 1) and `--indel-rate-prior-mean 0` (native
+            // exit 0, TWO distinct logL — a frozen chain — against reference exit 1).  The census's
+            // own failure message is about "a DEGENERATE prior and a silently frozen chain", which
+            // is literally what the second one produced while the census could not see it.
+            let Some(name) = t.strip_suffix(": f64,").or_else(|| t.strip_suffix(": Option<f64>,")) else { continue };
             if name.contains(' ') || name.starts_with("weight_") {
                 continue;
             }
+            // ⚠ THE NAME RULE HAS NOW FAILED TWICE, and the entries record both: `_conc` was added
+            // when two Dirichlet CONCENTRATIONS turned out not to be called "prior", and `_ne` is
+            // added here because a FIXED population size is a prior hyperparameter under a name
+            // that contains none of the other three (✔ `--coalescent-ne 0` measured: native exit 0
+            // with 4 distinct logL, reference exit 1).  A name rule cannot be proved complete; what
+            // it can do is grow on evidence, which is why each clause cites its defect.
             if name.contains("prior")
                 || name.ends_with("_conc")
                 || name.ends_with("_alpha")
                 || name.ends_with("_sd")
+                || name.ends_with("_ne")
             {
                 out.push(name.to_string());
             }
@@ -3707,7 +3798,12 @@ mod rate_guard_census {
                 // ("term", "param", "--flag", FIELD, D::Domain),
                 let parts: Vec<&str> = t.trim_end_matches("),").split(',').collect();
                 if parts.len() >= 5 {
-                    out.push(parts[3].trim().to_string());
+                    // ⚠ An `Option` row names its field as `field.unwrap_or(default)` so the
+                    // EFFECTIVE value is what the domain is checked against; the census compares
+                    // FIELD NAMES, so take the part before the first `.`.  Harmless for a plain
+                    // field name, and it is what lets an `Option<f64>` prior be covered at all.
+                    let field = parts[3].trim();
+                    out.push(field.split('.').next().unwrap_or(field).to_string());
                 }
             }
             rest = &after[close.max(1)..];
@@ -3732,6 +3828,34 @@ mod rate_guard_census {
          "✔ MEASURED: 0 is the documented OFF sentinel (`bl_prior_rate <= 0 ⇒ None`) and runs \
           correctly — 11 distinct logL, IDENTICAL to the no-flag chain.  Guarding it would delete a \
           shipped feature.  This single row is why the guard is a TABLE and not a loop."),
+        // ⛔ The cap>2 DYNFIELD family is OMITTED from the port by STANDING OWNER DIRECTIVE, and
+        // `--sample-dynfield` plus its 25 siblings are REFUSED BY NAME at the top of this handler.
+        // Their scales entered this population only when it widened to `Option<f64>`; guarding a
+        // flag whose feature cannot be switched on would be a guard nothing can reach.
+        ("dyn_dynfield_arch_conc",
+         "✔ UNREACHABLE: the archetype-DP concentration is read only on the `--sample-dynfield` path, \
+          and that flag plus its 25 siblings are REFUSED BY NAME at the top of this handler (the \
+          cap>2 family is omitted from the port by STANDING OWNER DIRECTIVE, not by oversight).  A \
+          guard here could never fire, and writing one would imply the feature is reachable."),
+        ("dyn_dynfield_field_rate_alpha",
+         "✔ UNREACHABLE for the same reason as `dyn_dynfield_arch_conc`: the per-CLUSTER field-flip \
+          Γ shape belongs to the cap>2 dynfield likelihood, whose entry flag is refused by name.  It \
+          entered this population only when the scrape widened to `Option<f64>`."),
+        ("dyn_dynfield_site_rate_alpha",
+         "✔ UNREACHABLE for the same reason: the per-SITE substitution-rate Γ shape is the sibling of \
+          the field-rate one above, read on the same refused cap>2 path.  Listed separately rather \
+          than as one wildcard row so that porting dynfield later must revisit each by name."),
+    ];
+
+    /// ⛔ Fields guarded by a STANDALONE `if` rather than a table row — each pinned by a NEEDLE the
+    /// census asserts still occurs in this file, so parking a field here cannot hide a guard that
+    /// was later deleted.  (Without the needle this list would be an unchecked free pass, which is
+    /// the failure mode a declaration list invites.)
+    const GUARDED_OUTSIDE_THE_TABLE: &[(&str, &str, &str)] = &[
+        ("clock_sd", "logSd must be positive finite",
+         "✔ Guarded since the `--clock-sd 0` frozen-chain repair, but the guard's TERM NAME is \
+          conditional (strictClockTerm vs uclnClockTerm) and it shares its block with a FINITENESS \
+          check on clock_mean, so it does not fit the table's single-domain row shape."),
     ];
 
     #[test]
@@ -3744,9 +3868,21 @@ mod rate_guard_census {
         assert!(guarded.len() >= 20, "only {} guarded fields scraped — the guard block moved", guarded.len());
 
         let declared: Vec<&str> = DECLARED_UNGUARDED.iter().map(|(f, _)| *f).collect();
+        // ⛔ A field may also be guarded by a standalone `if`; its NEEDLE must still be in the file,
+        // so the escape cannot outlive the guard it points at.
+        let src_self = include_str!("mcmc.rs");
+        let elsewhere: Vec<&str> = GUARDED_OUTSIDE_THE_TABLE.iter().map(|(f, _, _)| *f).collect();
+        for (f, needle, _) in GUARDED_OUTSIDE_THE_TABLE {
+            assert!(
+                src_self.contains(needle),
+                "GUARDED_OUTSIDE_THE_TABLE claims `{f}` is guarded by a check matching {needle:?}, \
+                 and that text is GONE from this file — either the guard was deleted (restore it, or \
+                 move the field to a table row) or it was reworded (update the needle)."
+            );
+        }
         let missing: Vec<&String> = fields
             .iter()
-            .filter(|f| !guarded.contains(f) && !declared.contains(&f.as_str()))
+            .filter(|f| !guarded.contains(f) && !declared.contains(&f.as_str()) && !elsewhere.contains(&f.as_str()))
             .collect();
         assert!(
             missing.is_empty(),
@@ -3756,9 +3892,16 @@ mod rate_guard_census {
         );
 
         // ...and the declaration list must not OUTLIVE its subject.
-        let stale: Vec<&str> = declared.iter().copied().filter(|d| !fields.iter().any(|f| f == d)).collect();
-        assert!(stale.is_empty(), "DECLARED_UNGUARDED names fields that no longer exist: {stale:?}");
+        let stale: Vec<&str> = declared.iter().copied().chain(elsewhere.iter().copied())
+            .filter(|d| !fields.iter().any(|f| f == d)).collect();
+        assert!(stale.is_empty(), "a declaration names fields that no longer exist: {stale:?}");
         for (f, why) in DECLARED_UNGUARDED {
+            assert!(why.len() > 80, "the declaration for {f} is a placeholder, not a reason");
+        }
+        // ⛔ The SAME bar for the other escape list — otherwise the cheaper one becomes the one
+        // everybody uses.  ✔ This check fired on its own first use: three dynfield rows above
+        // shipped with a 58-character reason and the test named them.
+        for (f, _, why) in GUARDED_OUTSIDE_THE_TABLE {
             assert!(why.len() > 80, "the declaration for {f} is a placeholder, not a reason");
         }
     }

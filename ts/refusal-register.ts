@@ -237,16 +237,16 @@ export const DECLARED_DROPS: readonly string[] = [
  */
 export const STATED_COUNTS = {
   /** `die()` call sites in the native binary. */
-  sites: 249,
+  sites: 251,
   /** Distinct `file + message` keys — the register's row count. */
-  rows: 224,
+  rows: 226,
   byClass: {
     'argument-validation': 58,
     'composition-guard': 7,
     'dropped-because': 3,
     'error-propagation': 45,
     'internal-invariant': 2,
-    'mirrored-refusal': 20,
+    'mirrored-refusal': 22,
     'native-only-tooling': 20,
     port: 39,
     precondition: 30,
@@ -1815,28 +1815,61 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
   // ── 2026-12-16: the five refusals the degenerate-parameter / panic-repair batch added. ──
   {
     file: 'commands/mcmc.rs',
-    lines: [1128],
-    message: 'raserPrior: gammaK must be >= 1, got {raser_classes} (set via --raser-classes)',
+    lines: [1139],
+    message: '--iterations must be a positive finite integer.',
     cls: 'mirrored-refusal',
     w6b: W6B_NOT_APPLICABLE,
     why:
-      '2026-12-16 — `--sample-raser --raser-classes 0` PANICKED the release binary (exit 101) on an ' +
-      'ordinary command line; the reference refuses by name with this exact wording. Porting the ' +
-      'refusal removes no capability: a zero-class rate mixture is not a model. ⛔ The owner split ' +
-      'matters — `raserPrior` and `buildRaserPerSiteConfig` read the SAME --raser-classes flag but are ' +
-      'different terms, so each refuses under its own name rather than sharing one message that would ' +
-      'send the reader to the wrong plugin.',
+      '2026-12-16 — ✔ MEASURED: `-n 0` ran natively at exit 0 and WROTE AN OUTPUT FILE from a chain ' +
+      'that never executed; the reference refuses with this exact sentence. ⚠ It was first probed as ' +
+      'already-refused: the probe argv ALREADY carried `-n`, and clap\'s duplicate-argument error is ' +
+      'exit 2, which reads like a refusal until you read the message.',
   },
   {
     file: 'commands/mcmc.rs',
-    lines: [1131],
-    message: 'buildRaserPerSiteConfig: gammaK must be >= 1, got {raser_classes} (set via --raser-classes)',
+    lines: [1142],
+    message: '--thinning must be positive',
     cls: 'mirrored-refusal',
     w6b: W6B_NOT_APPLICABLE,
     why:
-      '2026-12-16 — the per-site RASER owner\'s half of the `--raser-classes 0` panic above ' +
-      '(`--sample-raser-persite`). Same flag, different term, so the refusal names ITS owner: an exit ' +
-      'code cannot say which guard fired, and this estate has measured that repeatedly.',
+      '2026-12-16 — ✔ MEASURED: `--thinning 0` ran natively at exit 0 where the reference refuses by ' +
+      'name. Same duplicate-argument probe artifact as `--iterations` above, found the same way.',
+  },
+  {
+    file: 'commands/mcmc.rs',
+    lines: [1175],
+    message: '{term}: {param} must be >= 1, got {v} (set via {flag})',
+    cls: 'mirrored-refusal',
+    w6b: W6B_NOT_APPLICABLE,
+    why:
+      '2026-12-16 — the owner-gated COUNT guard, six rows, each mirroring its reference term\'s own ' +
+      'wording. ⛔ TWO of them started as a PANIC: `--sample-raser --raser-classes 0` and ' +
+      '`--sample-raser-persite --raser-classes 0` exited 101 on an ordinary command line. The other ' +
+      'FOUR were silent: ✔ MEASURED, `--bdsky-intervals 0` / `--bdsir-intervals 0` / ' +
+      '`--bdmm-intervals 0` / `--masco-ne-intervals 0` each ran natively at exit 0 (3-4 distinct logL ' +
+      'over 20 iterations, empty stderr) where the reference refuses by name — zero intervals is not ' +
+      'a coarse skyline, it is NO skyline, and the per-interval rate vectors are empty. ⛔ NOT a ' +
+      'blanket "every count must be >= 1" rule: ✔ `--site-omega-classes 0`, `--raser-persite-grid 0`, ' +
+      '`--cat-aux-classes 0`, `--slice-steps 0`, `--pendant-tries 0`, `--bmtr-candidates 0` and ' +
+      '`--gtr-block-size 0` ALL run at exit 0 on BOTH tiers, which is why this is a table with an ' +
+      'owner predicate per row and an anti-over-refusal control in the gate. ⚠ The two raser rows ' +
+      'were standalone `if`s with the same wording and are folded in byte-neutrally, because the ' +
+      'census reads the TABLE and a guard beside it is invisible to the check that found the gap.',
+  },
+  {
+    file: 'commands/mcmc.rs',
+    lines: [1185],
+    message:
+      'moveWeightAdaptInterval must be >= 1; got {adapt_weights_interval} ' +
+      '(set via --adapt-weights-interval)',
+    cls: 'mirrored-refusal',
+    w6b: W6B_NOT_APPLICABLE,
+    why:
+      '2026-12-16 — ✔ MEASURED: `--adapt-weights --adapt-weights-interval 0` exited **101** (a PANIC ' +
+      'on an ordinary command line — the engine divides by the interval) where the reference refuses ' +
+      'by name. The reference\'s wording is kept VERBATIM, including its semicolon and its lack of a ' +
+      '`term:` prefix, which is why it has its own `if` rather than a row in the count table whose ' +
+      'format string would have to lie about it.',
   },
   {
     file: 'commands/mcmc.rs',

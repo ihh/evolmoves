@@ -287,6 +287,80 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ TEN MORE DEGENERATE-PARAMETER GAPS — the census was blind BY TYPE and BY NAME (2026-12-16)
+The group-B tail of the guard sweep.  Every one is the same shape the batch above it found: a value
+the reference REFUSES BY NAME and the native accepts, producing a plausible file at exit 0 — or, in
+one case, a panic.  ✔ All ten MEASURED native-vs-reference on `protein-clean4.stk` at n=20:
+```text
+  --coalescent-ne 0          native 0 ( 4 distinct logL)   reference 1  constantCoalescentTermFixedNe: Ne…
+  --indel-rate-prior-mean 0  native 0 ( 2 — a FROZEN chain) reference 1  --indel-rate-prior-mean must be > 0
+  --bdsky-intervals 0        native 0 ( 3)                 reference 1  bdskyTerm: intervals must be >= 1
+  --bdsir-intervals 0        native 0 ( 3)                 reference 1  bdsirTerm: intervals must be >= 1
+  --bdmm-intervals 0         native 0 ( 4)                 reference 1  bdmmTerm: intervals must be >= 1
+  --masco-ne-intervals 0     native 0 ( 4)                 reference 1  mascotTerm: neIntervals must be >= 1
+  --adapt-weights-interval 0 native 101 (a PANIC)          reference 1  moveWeightAdaptInterval must be >= 1
+  -n 0                       native 0 (WROTE AN OUTPUT FILE) reference 1  --iterations must be a positive…
+  --thinning 0               native 0                      reference 1  --thinning must be positive
+  --fbd-removal-prob 2       native 0                      reference 1  fbdTerm: removalProb in [0,1]
+```
+- **⛔ THE CENSUS WAS BLIND IN TWO INDEPENDENT WAYS, and both are now closed with their evidence.**
+  **(a) BY TYPE** — `prior_fields()` matched `: f64,` only, so a prior behind an **`Option`** could
+  never enter the population whatever it was called; that is where `--indel-rate-prior-mean` (a
+  FROZEN chain — two distinct logL over 20 iterations, empty stderr) and `--coalescent-ne` sat.  The
+  census's own failure message is about *"a DEGENERATE prior and a silently frozen chain"*, which is
+  literally what it could not see.  **(b) BY NAME** — the name rule (`prior` / `_conc` / `_alpha` /
+  `_sd`) has now failed TWICE: `_conc` was added when two Dirichlet concentrations turned out not to
+  be called "prior", and `_ne` is added here because a FIXED population size is a hyperparameter
+  under none of the other three.  ⚠ A name rule cannot be proved complete; what it can do is grow on
+  evidence, so each clause now cites the defect that bought it.
+- **⬜ A TENTH, found by asking what the name rule still does NOT reach:** ✔ `--fbd-removal-prob 2`
+  ran natively at exit 0 against `fbdTerm: removalProb must be in [0,1], got 2`.  It is a
+  PROBABILITY, so none of the five patterns touches it, and it sat BESIDE four guarded sampling
+  fractions without being one of them.  Guarded now — in the OWNER-GATED table, not beside its
+  neighbours, because those rows fire for ANY `--time-tree` run and a flag only `--fbd` reads would
+  then refuse a configuration the reference runs.  ⚠ TWELVE probability-like fields are outside the
+  census entirely; four were spot-probed (two already refuse, one is legal, one was this gap) and
+  **eight are UNPROBED** — enumerated in debt row I-3 rather than left to be rediscovered.  ⬜ And
+  whether the neighbouring Mode-2 rho rows carry that same narrowing is NAMED, not assumed.
+- **★ THE COUNT GUARDS ARE A TABLE, and the anti-over-refusal control is the reason.**  ✔ MEASURED,
+  SEVEN counts are LEGAL at zero on BOTH tiers — `--site-omega-classes 0`, `--raser-persite-grid 0`,
+  `--cat-aux-classes 0`, `--slice-steps 0`, `--pendant-tries 0`, `--bmtr-candidates 0`,
+  `--gtr-block-size 0` — so a blanket *"every count must be ≥ 1"* would have deleted seven shipped
+  configurations.  Four of those are pinned as explicit LEGAL cells in the gate, beside the six
+  refusing rows.  ⚠ The two pre-existing raser guards were standalone `if`s and are folded into the
+  same table byte-neutrally — the census reads the TABLE, so a guard written beside it is invisible
+  to the check that found the gap.
+- **★ A THIRD escape hatch, and it is CHECKED rather than trusted:** `GUARDED_OUTSIDE_THE_TABLE`
+  carries `clock_sd`, whose guard has a conditional TERM NAME (`strictClockTerm` vs `uclnClockTerm`)
+  and shares its block with a finiteness check on `clock_mean`, so it does not fit a single-domain
+  row.  Each entry names a NEEDLE the census asserts is still in the file — without that the list
+  would be an unchecked free pass, which is the failure mode a declaration list invites.  ★ And the
+  census's PLACEHOLDER bar fired on its own first use: the three dynfield rows shipped with a
+  58-character reason and the test named them (`the declaration for dyn_dynfield_arch_conc is a
+  placeholder, not a reason`).  The same `> 80` bar now applies to BOTH escape lists, or the
+  cheaper one becomes the one everybody uses.  The three
+  `dyn_dynfield_*` scales go in `DECLARED_UNGUARDED` instead: the cap>2 family is refused by name,
+  so a guard there could not be reached.
+- **⚠⚠ MY OWN PROBE HARNESS PRODUCED FOUR FALSE "ALREADY REFUSED" READINGS, in two shapes, and both
+  are worth more than the fixes.**  (1) **Duplicate argument**: the harness set `-n 20 --thinning 1`
+  and then appended the flag under test, so `-n 0` and `--thinning 0` came back as **exit 2** —
+  clap's duplicate-argument error, which reads exactly like a refusal until the message is read.
+  Both are in fact LIVE gaps, found only on re-probing with the flag passed once.  (2) **`-o
+  /dev/null`**: `--sample-site-omega` and `--sample-raser-persite` write a `<output>.*.tsv` sidecar,
+  so the reference died `EACCES … '/dev/null.site-omega.tsv'` — a refusal with nothing to do with
+  the flag.  Re-probed with a real path, BOTH tiers exit 0 and the two are not gaps at all.
+  ⇒ **an invalid probe does not announce itself**, and in a sweep it reads as the ANSWER.
+- **⛔ The only PANIC in the set is the one a user is most likely to hit:** `--adapt-weights
+  --adapt-weights-interval 0` exited 101 because the engine divides by the interval.  Its message is
+  the reference's own, with a SEMICOLON and no `term:` prefix, so it keeps its own `if` rather than
+  being bent into a table whose format string would have to lie about it.
+- **GATES:** `native-cli-owner-prior-guards` **30/30** (15 f64 rows × 3 legs, 6 count rows × 3 legs,
+  the panic row, the run-control pair, TWO coverage checks comparing each table to its cell list as
+  SETS, and the four LEGAL-zero controls) · `refusal-register` 5/5 after `sites 249→251`,
+  `rows 224→226`, `mirrored-refusal 20→22` in a deliberate visible edit · cargo **871 passed / 0 failed** (69 ignored = the STAT tier) · `golden
+  verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · clippy seam-gate 0 · typecheck 0.
+  ⛔ The diff under `rust/src/` is `bin/` only, so no wasm rebuild and no backstop are owed.
+
 ### ★★★ `marginal-likelihood` WAS INTEGRATING THE EVIDENCE FOR A TREE THE USER DID NOT SUPPLY (2026-12-16)
 Port-debt **I-1 CLOSED.**  This subcommand's ONLY output disagreed with the reference by **~47 nats**
 (native −39.67 / reference −90.49 on `protein-clean4.stk`, seed 42), and two earlier rounds of repair
