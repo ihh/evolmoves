@@ -116,6 +116,12 @@ every model on BOTH tiers at once — a broad deliberate re-baseline.
 **B-4 · Float formatting at an exact tie differs cross-tier.**
 ✔ MEASURED (W6.A-6): Rust `{:.3}` rounds half-to-EVEN, JS `toFixed(3)` half-AWAY-from-zero, so
 `4.0625` prints `4.062` vs `4.063`.  **30** `{:.N}` sites make it a CLASS.
+⚠ **THAT COUNT IS STALE AND I CANNOT REPRODUCE IT UNDER ANY SCOPING (re-measured 2026-12-16):**
+`{:.N}` occurs **6** times in `bin/evolmoves` (the CLI's own rendering), **59** in `analysis/`
+(the report renderers the CLI calls — consensus, model-finder, trace-diag), **50** in `engine/`,
+**153** repo-wide (197 counting scientific `{:.Ne}`).  ⇒ the SIZE of this decision is currently
+unknown, which matters because the cost of choosing a convention scales with the population.
+Re-scope it to the USER-FACING subset before W3.A freezes a table, not after.
 ⛔ Invisible today (no golden cell freezes a rendered table) but becomes a false "ENGINE CHANGED"
 the moment one does.
 → MUST BE DECIDED BEFORE: W3.A freezes a subcommand table.
@@ -899,8 +905,25 @@ PRECONDITION check, not the discriminator.
   Found by diffing the two tiers' `--help` default tables, not by reading either.
 - the bootstrap **`logSE`** still differs in its last ~2 digits (seed 42: native
   `0.14027957017768794` vs reference `…697`, ~7e-16 relative) while the ESTIMATE is bit-identical.
-  A float-order residual inside the bootstrap's resample reduction, in a DIAGNOSTIC; named here, not
-  asserted by the gate, and not chased in this increment.
+  ⛔⛔ **THE ATTRIBUTION THIS ROW FIRST CARRIED — "a float-order residual inside the bootstrap's
+  resample reduction" — IS WITHDRAWN; it was a guess stated as a finding.**  ✔ Re-checked 2026-12-16,
+  every candidate in that reduction is MATCHED: `stepping_stone_estimator` ≡ `steppingStoneEstimator`
+  (same `d_beta·v` scaling, same `-ln(N)+logSumExp`, same sequential `total +=`), the two bootstrap
+  SE folds are both array-order left folds from 0.0, `log_sum_exp` ≡ `logSumExp` bitwise (the max
+  VALUE is tie-independent and both fold `exp(x−max)` in array order), the MT19937 is byte-compatible
+  and the index formula is the same, and `recover_untempered_rung` computes `inv = 1/β` FIRST exactly
+  as `stepping-stone.ts:305` does.  ⇒ the mechanism is NOT there.
+  ★ **THE LIVE HYPOTHESIS, and it is specific: rung 0 (β=0) is obtained by DIFFERENT ROUTES.**
+  ✔ `stepping-stone.ts:307-318` re-evaluates `makeTKFLogLikelihood(params)` on each sampled HISTORY
+  — a fresh peel — while `recover_untempered_rung` takes the engine's RECORDED raw `cur_ll`.  Those
+  are the same quantity mathematically and are exactly the carried-vs-recomputed seam this repo
+  maintains `recompute_cur_ll` for; a ULP there is invisible in the ESTIMATE (one `logSumExp` over
+  ~100 samples absorbs it) but a RESAMPLED multiset re-weights the duplicates and can expose it.
+  ⚠ `stepping_stone.rs`'s own doc asserts that equality (*"== TS's `makeTKFLogLikelihood` re-eval on
+  the sampled history"*) and NOTHING checks it — Pattern 8, in the file this row is about.
+  ⇒ **THE DISCRIMINATING TEST** (unrun): dump both tiers' rung-0 sample vectors and compare
+  elementwise; if they differ at the ULP that is the mechanism, and if they are identical the search
+  moves to the resampled buffers themselves.  In a DIAGNOSTIC, so still not gate-asserted.
 - `reject_multifurcating` STAYS: ✔ measured, on `(A,B,C,D);` the reference dies with an UNCAUGHT
   exception + stack trace from inside `runSteppingStone` while the native refuses by name.  That is
   the better tier on an input neither supports, and unlike the suppression it changes no model.
