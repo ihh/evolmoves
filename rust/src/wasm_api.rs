@@ -112,11 +112,11 @@ pub fn det_cosh(x: f64) -> f64 { x.dcosh() }
 #[wasm_bindgen]
 pub fn det_tanh(x: f64) -> f64 { x.dtanh() }
 #[wasm_bindgen]
-pub fn det_asinh(x: f64) -> f64 { x.asinh() }
+pub fn det_asinh(x: f64) -> f64 { crate::numerics::detm::DetMath::dasinh(x) }
 #[wasm_bindgen]
-pub fn det_acosh(x: f64) -> f64 { x.acosh() }
+pub fn det_acosh(x: f64) -> f64 { crate::numerics::detm::DetMath::dacosh(x) }
 #[wasm_bindgen]
-pub fn det_atanh(x: f64) -> f64 { x.atanh() }
+pub fn det_atanh(x: f64) -> f64 { crate::numerics::detm::DetMath::datanh(x) }
 #[wasm_bindgen]
 pub fn det_cbrt(x: f64) -> f64 { x.dcbrt() }
 #[wasm_bindgen]

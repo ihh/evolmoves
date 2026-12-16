@@ -48,6 +48,15 @@ pub trait DetMath {
     fn datan(self) -> f64;
     fn dasin(self) -> f64;
     fn dacos(self) -> f64;
+    /// ⛔ The INVERSE HYPERBOLICS were absent from this seam until 2026-12-16, while `dasin` /
+    /// `dacos` / `datan` were present — so `wasm_api`'s `det_asinh` / `det_acosh` / `det_atanh`
+    /// called the BARE `f64` methods, which bind a different libm on wasm than natively.  ✔ And the
+    /// lint could not catch it: none of the three was in `clippy.toml`'s deny-list, unlike their
+    /// circular siblings.  ⚠ LATENT, not live — ✔ measured, ZERO engine callers — so this is a
+    /// coverage hole rather than a wrong answer in flight, and is recorded as such.
+    fn dasinh(self) -> f64;
+    fn dacosh(self) -> f64;
+    fn datanh(self) -> f64;
     fn dcbrt(self) -> f64;
     fn dpowf(self, y: f64) -> f64;
     fn dhypot(self, y: f64) -> f64;
@@ -87,6 +96,18 @@ impl DetMath for f64 {
     #[inline]
     fn dtanh(self) -> f64 {
         libm::tanh(self)
+    }
+    #[inline]
+    fn dasinh(self) -> f64 {
+        libm::asinh(self)
+    }
+    #[inline]
+    fn dacosh(self) -> f64 {
+        libm::acosh(self)
+    }
+    #[inline]
+    fn datanh(self) -> f64 {
+        libm::atanh(self)
     }
     #[inline]
     fn dsinh(self) -> f64 {

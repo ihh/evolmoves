@@ -40,6 +40,11 @@ disallowed-methods = [
     { path = "f64::cosh",   reason = "use detm::DetMath::dcosh (native⇔wasm bit-identity)" },
     { path = "f64::atan",   reason = "use detm::DetMath::datan (native⇔wasm bit-identity)" },
     { path = "f64::asin",   reason = "use detm::DetMath::dasin (native⇔wasm bit-identity)" },
+    # ⛔ The inverse hyperbolics were MISSING from this list while their circular siblings were on
+    # it, so `wasm_api`'s det_* exports for them called the bare f64 methods and no lint objected.
+    { path = "f64::asinh",  reason = "use detm::DetMath::dasinh (native⇔wasm bit-identity)" },
+    { path = "f64::acosh",  reason = "use detm::DetMath::dacosh (native⇔wasm bit-identity)" },
+    { path = "f64::atanh",  reason = "use detm::DetMath::datanh (native⇔wasm bit-identity)" },
     { path = "f64::acos",   reason = "use detm::DetMath::dacos (native⇔wasm bit-identity)" },
     { path = "f64::cbrt",   reason = "use detm::DetMath::dcbrt (native⇔wasm bit-identity)" },
     { path = "f64::hypot",  reason = "use detm::DetMath::dhypot (native⇔wasm bit-identity)" },

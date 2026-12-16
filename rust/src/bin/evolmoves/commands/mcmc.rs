@@ -1095,6 +1095,24 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // must be gated by a test that fails when the fact stops holding.
     // RASER (--sample-raser): compound m·A covarion.  base_q/base_pi = the -m model Q/π; ν=1,
     // α=--raser-alpha (fixed init, no rng draw), σ 0.3, Gamma(1,1)/Gamma(2,1) priors (raser.ts defaults).
+    // ⛔ REFUSE a degenerate class count before it reaches the eigensolver.
+    //
+    // ✔ MEASURED: `--raser-classes 0` PANICKED at exit 101 for BOTH owners, from inside nalgebra —
+    // "Unable to compute the symmetric tridiagonal decomposition of an empty matrix" — a message
+    // naming a linear-algebra routine, four steps from the flag that caused it.  The reference
+    // refuses at exit 1 naming the parameter, and unlike `--rate4site-classes` its guard IS
+    // reachable from its CLI, so this is simply a missing check rather than a reference defect.
+    //
+    // ⚠ TWO messages, not one.  The reference guards each owner separately and words them
+    // differently (`ts/substmodels/raser.ts:159` vs `raser-persite.ts:186`); a single shared guard
+    // would put the wrong function name in front of one of them, and a cross-tier gate pinning the
+    // message would then have to be weakened to accommodate it.
+    if sample_raser && raser_classes < 1 {
+        die(format!("raserPrior: gammaK must be >= 1, got {raser_classes} (set via --raser-classes)"));
+    }
+    if sample_raser_persite && raser_classes < 1 {
+        die(format!("buildRaserPerSiteConfig: gammaK must be >= 1, got {raser_classes} (set via --raser-classes)"));
+    }
     let raser_wire = if sample_raser {
         Some(RaserModelWire {
             base_q: q.clone(), base_pi: pi.clone(), m: raser_classes,

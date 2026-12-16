@@ -7444,7 +7444,15 @@ uncovered cells instead of rediscovering them one defect at a time.
 
 UI/CLI findings 1–4, 8–14, 17–19 and 21–25 are repaired; the general sampled-ancestor alignment/rate
 proposal in finding 5 remains deferred. The converter wires extracted BDMM types
-and reports unsupported BDSIR/PhyDyn/custom datatype conversion. CLI iteration
+and reports unsupported BDSIR/PhyDyn/custom datatype conversion. ⛔ **CORRECTED 2026-12-16 — that
+sentence was TRUE OF THE REFERENCE AND FALSE OF THE RUST PORT until `1c4e8dea`.** ✔ MEASURED: on a
+BDSIR or PhyDyn XML the native emitted ZERO unsupported entries against the reference's one, so a
+converted epidemic analysis silently became whatever the fallback tree prior is; and `import` of a
+BDMM XML exited 1 (`requiredOptionKeys` refusing the missing `--bdmm-deme-data`) where the reference
+exited 0 with a runnable manifest — i.e. EVERY BDMM analysis was unconvertible. Both are fixed and
+gated by three new corpus fixtures (`h-bdmm-multitype`, `i-bdsir-epi`, `j-phydyn-seir`). ⚠ They
+survived because the corpus was BLIND BY FIXTURE: 0 of its 13 XMLs carried a bdmm/bdsir/phydyn spec,
+so no gate could express the question. CLI iteration
 counts and manifest shapes fail early; help/version select a non-probing backend
 before the compute graph initializes. `doc/beast-compatibility-matrix.md` now
 separates automatic conversion from manually available model capabilities.
