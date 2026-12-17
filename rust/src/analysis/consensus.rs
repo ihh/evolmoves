@@ -380,6 +380,65 @@ mod mcc_tests {
         assert!(only_minority.score > out.score, "the single-sample score is not the 0-support ceiling");
     }
 
+    /// **B-4 — the `{:.4}` TIE CONVENTION, pinned where it SURVIVES THE TYPESCRIPT RETIREMENT.**
+    ///
+    /// ⛔ Rust `{:.N}` rounds half-to-EVEN; JS `toFixed(N)` rounds half-AWAY-from-zero.  The owner
+    /// DECIDED (2026-12-16) that **Rust is canonical**, so a cross-tier byte comparison of a rendered
+    /// float that fails on a tie is RE-BASELINED, never "fixed" by re-implementing JS rounding.
+    ///
+    /// ⛔⛔ WHY THIS CELL EXISTS ALONGSIDE THE JEST ONE, AND IS NOT A DUPLICATE OF IT.
+    /// `native-cli-consensus-tree.test.ts` pins the CROSS-TIER claim (native `0.9062` vs the TS CLI's
+    /// `0.9063`) — but it is one of the 53 TS-reaching `native-cli-*` suites that
+    /// `doc/plans/rust-endgame.md` moves to the ATTIC **with** the TypeScript, because a differential
+    /// suite separated from its subject cannot be re-run.  So that cell proves the DIVERGENCE while
+    /// the reference exists and takes the NATIVE half of the pin with it when the reference goes.
+    /// This one is the half that must outlive it: the convention the owner chose, asserted against
+    /// the SHIPPED renderer (`max_clade_credibility`'s own `clades_tsv`), with no TypeScript in the
+    /// loop.  Without it, a future `{:.N}` → custom-formatter change would move every frozen rendered
+    /// table — four golden cells already freeze one — with nothing left to catch it.
+    ///
+    /// ★ WHY THE TIE IS REACHABLE RATHER THAN HYPOTHETICAL: `support = count / n_samples`, so ANY
+    /// power-of-two sample count makes every support a DYADIC rational `k/2^m` — exactly where an
+    /// exact decimal tie lives.  29/32 is 0.90625 EXACTLY; the 4-dp cut is `0.9062|5` and the digit
+    /// before it is 2 (EVEN), so half-to-even keeps `0.9062` where half-away carries to `0.9063`.
+    ///
+    /// ⚠ The second half is the control, and it carries the finding: only HALF of ties diverge.  At
+    /// 31/32 = 0.96875 the predecessor is 7 (ODD) and BOTH conventions give `0.9688`.  A cell that
+    /// pinned only the diverging case could not tell "half-to-even" from "half-away" on a fixture
+    /// that happened to agree — which is precisely why the four frozen golden cells are green: their
+    /// committed fixtures use FIVE samples, and `k/5` is never dyadic, so they can never tie.
+    #[test]
+    fn the_clades_tsv_rounds_an_exact_tie_half_to_even() {
+        // `n_ab` of 32 samples carry {A,B}+{C,D}; the rest carry the competing {A,C}+{B,D}.
+        let tsv_at = |n_ab: usize| -> String {
+            let mut samples: Vec<MccSample> = Vec::with_capacity(32);
+            for i in 0..32 {
+                samples.push(if i < n_ab { ab_cd(0.5) } else { ac_bd() });
+            }
+            max_clade_credibility(&samples).clades_tsv
+        };
+
+        // (a) EVEN predecessor ⇒ the two conventions DISAGREE, and Rust keeps the even digit.
+        assert_eq!(29.0f64 / 32.0, 0.90625, "the tie must be EXACT, not approximate");
+        let even = tsv_at(29);
+        assert!(even.contains("0.9062"), "expected half-to-EVEN 0.9062, got:\n{even}");
+        assert!(
+            !even.contains("0.9063"),
+            "0.9063 is the JS `toFixed` half-AWAY rendering — the port must not adopt it:\n{even}"
+        );
+
+        // (b) ODD predecessor ⇒ the conventions COINCIDE.  Without this the cell cannot distinguish
+        //     the two rules, and would pass against a renderer that had silently become half-away.
+        assert_eq!(31.0f64 / 32.0, 0.96875);
+        let odd = tsv_at(31);
+        assert!(odd.contains("0.9688"), "expected 0.9688 (both conventions agree), got:\n{odd}");
+
+        // (c) NON-VACUITY: the fixture really does produce a tie.  A support that never landed on
+        //     one would make (a) and (b) assertions about ordinary rounding, not about the convention.
+        let support = 29.0f64 / 32.0;
+        assert_eq!(format!("{support:.5}"), "0.90625", "the 5th decimal must be the tie digit");
+    }
+
     /// **A unanimous sample gives support 1.0 everywhere and a score of EXACTLY zero.**
     ///
     /// ⚠ Exact: `ln(1.0)` is `0.0` and the sum of zeros is `+0.0`, so this is a bit-level anchor for the

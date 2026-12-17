@@ -1,0 +1,191 @@
+# Design proposal — restore the TERM abstraction in the Rust engine
+
+**Status:** ⬜ PROPOSED (2026-12-17). Design only; no spec change — `doc/tex/` specifies the
+*model*, and this is how the Rust tier organises its code.
+
+**Supersedes a conclusion, not a document.** `doc/proposals/rust-slot-scope-for-families.md`
+(APPROVED 2026-12-15) argued Rust should not port `LogTargetTerm`. That argument does not hold,
+and §1 says why. Its *other* conclusion — that `--families` slot scope keys on slot NAME and
+needs no term — is correct and is kept.
+
+---
+
+## 1. The argument that was accepted, and why it fails
+
+The approved proposal's §1 reads: porting `LogTargetTerm` *"would import a closure-shaped
+abstraction into the tier that deliberately lacks one — and ⛔ CLAUDE.md's HARD RULE forbids the
+closure form outright."*
+
+⛔ **That conflates the TypeScript IMPLEMENTATION with the ABSTRACTION.** A TS term is an object
+literal whose `logProb` is a closure over the factory's parameters. The *abstraction* is: a named
+thing that owns some slots and can score a state. Only the closure fails to translate.
+
+✔ **CLAUDE.md permits the method form, verbatim (line 76):** *"A class **method** reading
+`this.params` (a public `readonly` field) is also fine — the state is a readable field, not
+buried."* A trait with `fn log_prob(&self, state) -> f64` reads its own fields. It is the
+permitted shape, not an exception to the rule.
+
+✔ **And the engine already uses trait objects** — `SampledSlots`, `dyn Envelope`, `dyn
+SubOverride`. Polymorphism is existing practice here, so a `Term` trait is not a new idiom.
+
+⇒ the rule forbids **buried state**. It does not mandate match tables, and it does not forbid
+the abstraction. The premise did not support the conclusion.
+
+## 2. What the field-based alternative actually costs — MEASURED
+
+The same plugin must be named in four declarations:
+
+| declaration | per-plugin fields |
+|---|---|
+| `EngineState` | 17 |
+| `MoveChainOut` (`final_*`) | 44 |
+| `NativeRunConfig` (`resume_*`) | 16 |
+| the `MoveChainOut` struct literal (`run.rs:1663`) | one line, **1,751 characters** |
+
+⛔ **Forgetting any one of them COMPILES.** ✔ MEASURED 2026-12-17: deleting one entry from the
+trace writer's resident array leaves **all 7 slot-census tests green**. The file's own comment
+records that this already happened once — *"`--gtr`'s parameters went untraced until a later
+increment noticed"*. The 2026-12-15 batch fixed that instance and left the mechanism.
+
+⚠ **And four residents are outside the abstraction entirely** — `SiteOmegaResident`,
+`SiteNuResident`, `BranchSiteOmegaResident`, `MutSelSitesResident` have no `SampledSlots` impl,
+so their state is neither declared nor generically traceable. Nothing reports that.
+
+## 3. Separating sampler state from machinery
+
+⛔ **Owner requirement (Ian, 2026-12-17): *"I also don't want extraneous information bundled with
+real sampler state. That is, temporary variables, caches, pre-computed values."***
+
+✔ MEASURED — `GtrModel`'s 16 fields:
+
+| class | n | fields |
+|---|---|---|
+| **SAMPLED** | **2** | `exch`, `freq` |
+| ADAPT | 7 | `freq_k`, `freq_s`, `freq_n_adapt`, `freq_last_tput`, `freq_k_dir`, `freq_win`, `exch_k`, `exch_win` |
+| PRIOR | 4 | `w_freq`, `a_pi`, `w_exch`, `a_rho` |
+| CONFIG | 2 | `normalize`, `b_rho` |
+
+Across the 13 residents in `submodels/config.rs`: **184 fields**, of which the declared slot
+counts total ~16 (GTR 3, GY94 2, RASER 2, MutSel 2, CAT 1, Partition 3, CMixture 3). ⚠ A slot may
+be a vector, so fields and slots are not comparable one-to-one — the honest statement is that
+**sampler state is a small minority of every resident**, exactly as the owner says.
+
+⇒ a `Term` must expose its sampled state separately from the adaptation counters, priors and
+derived caches it also holds.
+
+⛔ **Owner decision (Ian, 2026-12-17): *"Separate adaptation state from sampler state per-resident
+as the trait lands"*** — not as its own pass afterward.
+
+⇒ increments 1 and 2 are not "add a trait impl"; each resident is **split as its trait lands**:
+
+```rust
+pub struct GtrModel {
+    pub sampled: GtrSampled,   // exch, freq                     ← slots() returns these
+    pub adapt:   GtrAdapt,     // freq_k/_s/_n_adapt/_last_tput/_k_dir/_win, exch_k/_win
+    pub prior:   GtrPrior,     // w_freq, a_pi, w_exch, a_rho
+    pub cfg:     GtrCfg,       // normalize, b_rho
+}
+```
+
+★ That is what makes `slots()` honest rather than a convention: sampler state is a FIELD, not a
+subset someone remembers to return. The checkpoint, the trace and the linkage spec then read
+`sampled` and nothing else, instead of each re-deriving its own answer.
+
+⚠ **Byte-neutrality is by construction but must still be measured**, because a field move changes
+struct layout and therefore what LLVM may do with it: each split is proven by a pre/post binary A/B
+over configs exercising that resident, `-o` AND the full `--trace --thinning 1`.
+
+## 4. Proposed shape
+
+```rust
+pub trait Term {
+    fn name(&self) -> &'static str;              // the TS term name
+    fn slots(&self) -> Vec<(String, SlotValue)>; // REAL sampler state only
+    fn set_slot(&mut self, name: &str, v: SlotValue) -> Result<(), SlotError>;
+    fn log_prob(&self, state: &ChainState) -> f64;
+    fn trace_entries(&self) -> Vec<(String, f64)>;
+
+    /// The op codes this term owns, and the arm bodies themselves.
+    fn operators(&self) -> &[OpCode];
+    fn run_operator(&mut self, op: OpCode, ctx: &MoveCtx, rng: &mut Rng) -> MoveOutcome;
+}
+```
+
+- `slots` / `set_slot` are the read **and write** halves the 2026-12-15 batch left at read-only;
+  `set_slot` is what lets checkpoint reload stop being hand-written per plugin.
+- `log_prob(&self, …)` reads its own fields. Not a closure. ✔ Permitted by the rule as quoted.
+- `EngineState` holds `terms: Vec<Box<dyn Term>>` plus a name index, replacing the 17 fields.
+
+⚠ **What stays:** `OWNER_CAPS` keeps its composition/refusal rows (a term cannot answer "may I
+compose with +Γ" about *another* term), and the option-spec registry is unaffected.
+
+## 5. Move ownership — decided, and why the 2026-10-29 decline does not block it
+
+⛔ **Owner decision (Ian, 2026-12-17): *"The intent is that a term should carry its own moves."***
+
+⚠ A related design was **DECLINED AS MEASURED** on 2026-10-29 and must not be confused with this
+one. What was declined is a `TERM_OPS` **descriptor table** — op behaviour as *data*, dispatched by
+a generic driver. Its binding constraint, measured: the 81 arms do not share a fold shape. Three
+spellings are live —
+
+```
+full_prior_from_param(e_prior + trait_prior)        // the common arm
+mode2_log_prior_onto(param_prior_const + log_bl_prior)   // the dated arms
+owner_prior − cur + new                              // TELESCOPED, in the owner arms
+```
+
+— and `+` is not associative in f64, so one generic driver must pick ONE, re-baselining the others.
+The table would therefore need a stored per-op fold **closure** (⛔ forbidden by the HARD RULE) or
+~one enum variant per arm (no dedup, large byte-risk, no gain).
+
+★ **Ownership is a different operation: it RELOCATES an arm body, it does not UNIFY arms.** Each
+arm's expression moves verbatim into a method on the term that owns it — same operands, same
+order, same association — so byte-neutrality holds **by construction**, exactly as it does for the
+`full_prior_from_param` routing already shipped (78 sites re-pointed at one derivation, bit-neutral,
+because the body was the same float ops). The three fold spellings SURVIVE the move, each inside the
+term that uses it. ⇒ the measured obstacle to the table is not an obstacle to ownership, and the
+decline stands for what it declined.
+
+⛔ **It is still the increment most able to move a float**, so it carries the heaviest obligation
+(§6 increment 6) and lands LAST.
+
+## 6. Sizing
+
+**L**, splittable; increments 1-5 are byte-neutral refactors.
+
+| increment | content | size |
+|---|---|---|
+| 1 | `Term` trait + impls for the 11 declared residents, **each split sampled/adapt/prior/cfg as it lands** | L |
+| 2 | the four UNDECLARED residents (`SiteOmega`, `SiteNu`, `BranchSiteOmega`, `MutSelSites`) join, same split | M |
+| 3 | `EngineState` → `Vec<Box<dyn Term>>`; the four declarations collapse | M |
+| 4 | `set_slot` + route checkpoint/resume through it | M |
+| 5 | the trace writer + linkage spec read `sampled` directly; the source-scrape census retires BY SUCCESS | S |
+| 6 | **move ownership**: the arms relocate onto their terms, bodies verbatim | L |
+
+⬜ Increment 4 changes the checkpoint format (versioned — `Snapshot.version` already exists).
+
+## 7. Obligations
+
+- ⛔ **Byte-neutral, measured per increment.** Trace column ORDER is observable output; term order
+  must reproduce the current writer's order exactly. Proof = a pre/post binary A/B over configs
+  exercising every resident, on `-o` AND the full `--trace --thinning 1`, plus `golden verify`
+  unmoved.
+- ⛔ **Increment 6 additionally owes the full `engine-logsub-parity` backstop** (~91 min). It moves
+  the arms that produce `log_hr`, and the three fold spellings are exactly what the backstop's
+  `maxHRΔ` sees. A pre/post A/B is necessary and not sufficient there: it samples configs, where the
+  backstop sweeps the fold compositions.
+- ⛔ Engine source moves ⇒ a wasm rebuild + `WASM-PROVENANCE.json` in the SAME commit.
+- ⛔ **TS is NOT retrofitted** (owner, 2026-12-17): *"No need to retrofit TS unless this change
+  breaks equality of TS and Rust outputs, which it shouldn't."* It does not — the change is internal
+  organisation, not arithmetic. The 125 TS `logProb:` closures stay; CLAUDE.md's standing exemption
+  should stop being cited as a reason the Rust tier has no terms.
+- The census guard inverts: once `EngineState` holds a collection, "a resident the writer forgot" is
+  unrepresentable, and the source-scrape guard retires BY SUCCESS rather than being deleted.
+
+## 8. What is still open
+
+⬜ **Which op codes a term owns is not always obvious**, and increment 6 must answer it per arm
+rather than assume. The dated arms (19-24, 34) read `Mode2State` but fold a tree-prior term's
+density; the ancestral op (108) belongs to a term that owns BOTH likelihood factors. Expect a
+handful of arms whose owner is a judgement call — each one named in the increment, not silently
+assigned.
