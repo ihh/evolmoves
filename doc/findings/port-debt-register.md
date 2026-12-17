@@ -1176,6 +1176,9 @@ splitter is that `temper(1,·)` and `temper_logsub(·,1)` are **early-return ide
   message calls a double-count. So the fixtures were exercising exactly what `7f8e2397` set out to
   forbid. Either the guard is right and these seven gates need re-specifying, or the dated
   composition is legitimate and the guard is over-broad. ⬜ Not settled here.
+- **✔ CONFIRMED BY THE RE-RUN (2026-12-16): 30 failed / 1001 passed, down from 42.**  The 12
+tempering cells are GREEN and the remaining 30 are exactly these families — 21 §X2, 7 §29, 2 §X1.
+
 - **✔ THE ATTRIBUTION IS MEASURED CELL-BY-CELL, not inferred from the identity argument.**  The
   backstop was re-run after the tempering fix and every §X1/§X2 cell printed **byte-identical**
   console values to the pre-fix run (36/36 `X1-band`, 27/27 `X2-minimal`, 6/6 `X2-minband` lines

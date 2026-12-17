@@ -472,6 +472,17 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 .and_then(|p| p.implies_time_tree_message)
         })
         .unwrap_or_default();
+    // ⛔⛔ TREE-PRIOR OWNERSHIP: a dated run derives branch lengths as `B = ρ·duration`, so an iid
+    //    exponential prior on them DOUBLE-COUNTS what the genealogy prior (over durations) and the
+    //    clock prior (over rates) already score.  The reference refuses this by name
+    //    (`validateTreePriorOwnership`, ts/priors.ts) since 2026-12-15; ✔ MEASURED 2026-12-17, the
+    //    native did NOT — `--time-tree --bl-prior-rate 10` exited 0 and wrote a plausible output file
+    //    scoring the triple-counted target, where the reference exits 1.  That ownership fix was
+    //    TS-only, so this is the native half of it.
+    // ⚠ `bl_prior_rate <= 0` is the documented OFF sentinel, so only a POSITIVE rate conflicts.
+    if time_tree && bl_prior_rate > 0.0 {
+        die("validateTreePriorOwnership failed: multiple terms own the tree prior (exponentialBranchLengthPrior, <genealogy prior>) — at most one term may supply the prior over trees and branch lengths: either ONE genealogy prior (coalescent / Yule / birth-death / FBD / MASCO / ...), or the iid-exponential branch-length prior (--bl-prior-rate), never both.  In a dated (Mode 2) run branch lengths are DERIVED from node times x clock rates, so --bl-prior-rate would double-count them.".to_string());
+    }
     let time_tree = apply_time_tree_implies(time_tree, quiet, &[
         (tree_prior_flag.is_some(), tree_prior_note.as_str()),
         (strict_clock, "--strict-clock implies --time-tree."),

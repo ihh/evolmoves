@@ -237,16 +237,16 @@ export const DECLARED_DROPS: readonly string[] = [
  */
 export const STATED_COUNTS = {
   /** `die()` call sites in the native binary. */
-  sites: 251,
+  sites: 252,
   /** Distinct `file + message` keys — the register's row count. */
-  rows: 226,
+  rows: 227,
   byClass: {
     'argument-validation': 58,
     'composition-guard': 7,
     'dropped-because': 3,
     'error-propagation': 45,
     'internal-invariant': 2,
-    'mirrored-refusal': 22,
+    'mirrored-refusal': 23,
     'native-only-tooling': 20,
     port: 39,
     precondition: 30,
@@ -1870,6 +1870,23 @@ export const REFUSAL_REGISTER: readonly RefusalRow[] = [
       'by name. The reference\'s wording is kept VERBATIM, including its semicolon and its lack of a ' +
       '`term:` prefix, which is why it has its own `if` rather than a row in the count table whose ' +
       'format string would have to lie about it.',
+  },
+  {
+    file: 'commands/mcmc.rs',
+    lines: [475],
+    message: 'validateTreePriorOwnership failed: multiple terms own the tree prior (exponentialBranchLengthPrior, <genealogy prior>) — at most one term may supply the prior over trees and branch lengths: either ONE genealogy prior (coalescent / Yule / birth-death / FBD / MASCO / ...), or the iid-exponential branch-length prior (--bl-prior-rate), never both. In a dated (Mode 2) run branch lengths are DERIVED from node times x clock rates, so --bl-prior-rate would double-count them.',
+    cls: 'mirrored-refusal',
+    w6b: W6B_NOT_APPLICABLE,
+    why:
+      '2026-12-17 — the NATIVE half of `7f8e2397`\'s tree-prior ownership fix, which was TS-ONLY. ' +
+      '✔ MEASURED before this guard: `--time-tree --bl-prior-rate 10` exited 0 natively and WROTE a ' +
+      'plausible output file, scoring an iid exponential prior on branch lengths that a dated run ' +
+      'DERIVES (`B = ρ·duration`) — a triple-count against the genealogy prior (over durations) and ' +
+      'the clock prior (over rates) — where the reference exits 1 naming both owners. ' +
+      '⚠ Only a POSITIVE rate conflicts: `bl_prior_rate <= 0` is the documented OFF sentinel, and ' +
+      '✔ both controls still run (`--time-tree` alone, and Mode-1 `--bl-prior-rate` alone). ' +
+      '★ Found by the backstop: seven §29 cells had been RED since 2026-12-15 because they composed ' +
+      'exactly this, and their green had come from the behaviour the ownership fix removed.',
   },
   {
     file: 'commands/mcmc.rs',

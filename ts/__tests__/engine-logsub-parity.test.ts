@@ -10762,120 +10762,39 @@ describe('§29 (Mode-2 × indel cross-block) — dated coalescent×strict-clock 
 });
 
 // ============================================================================
-// §29 (Mode-2 × bl-prior) — a dated coalescent×strict-clock chain that ALSO carries an iid-Exp
-// branch-length prior (`--bl-prior-rate`).  In Mode-2 the branch lengths are DERIVED from node ages ×
-// clock rates, so every dated move (nodeHeightSlide/timesScaling/upDown) CHANGES the derived lengths ⇒
-// `exponentialBranchLengthPrior` (which reads `history.branchLength`) changes, and its contribution to the
-// accept must track the NEW derived lengths.  Regression guard for a stale-bl bug: the engine's
-// `param_prior_resident` baked `log_bl_prior` on the PRE-move history and reused it for both cur AND new,
-// so the bl-prior delta was 0 (stale) where TS's flat `sumPrior` sees the fresh derived lengths.  CLI
-// registration order puts `exponentialBranchLength` (1159) BEFORE the dated tree-prior/clock (1188+), so
-// priorTerms = [exponentialBranchLengthPrior, coalescent, strictClock, moves].  Expects maxHRΔ = 0.00e+0.
+// §29 (Mode-2 × bl-prior) — ⛔ RETIRED 2026-12-17.  This gate drove a dated coalescent×strict-clock
+// chain that ALSO carried an iid-Exp branch-length prior, and asserted engine == runMCMC on it.
+// BOTH tiers now REFUSE that composition: in a dated run branch lengths are DERIVED (`B = ρ·duration`),
+// so an iid exponential prior on them double-counts what the genealogy prior (over durations) and the
+// clock prior (over rates) already score.  TS has refused since `7f8e2397` (`validateTreePriorOwnership`);
+// the native since 2026-12-17 — ✔ MEASURED before that fix: `--time-tree --bl-prior-rate 10` exited 0
+// natively, writing a plausible output file scoring the triple-counted target, against the reference's
+// exit 1.  The ownership fix had been TS-only.
+// ★ The engine property this gate guarded (a dated move must RE-DERIVE the bl-prior rather than reuse
+//   one baked on the pre-move history) is now unreachable: no valid configuration carries both on
+//   either tier.  What replaces it is the REFUSAL, asserted below on the reference and by
+//   `native-cli-*` on the binary — a live assertion rather than a parity claim about a dead config.
 // ============================================================================
-describe('§29 (Mode-2 × bl-prior) — dated coalescent×strict-clock + exponential bl-prior == runMCMC (fresh derived-bl prior)', () => {
-  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
-  if (!mod || typeof mod.engine_move_chain !== 'function') {
-    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
-    return;
-  }
-  const SEED = 515151, N = 60, NE0 = 1.0, M = 0.2, SIGMA = 0.5, D = 0.7, NE_RATE = 1.0, BL_RATE = 10;
-  const INDEL2: TKF92IndelParams = { lambda: 0.08, mu: 0.11, r: 0.37 };
-  const alphabet: Alphabet = ['0', '1'];
-  const mapping = createDummyAlphabetMapping(alphabet);
-  const rm = new DenseRateMatrix(mapping);
-  rm.setRate(0, 1, 0.5); rm.setRate(1, 0, 0.5); rm.setNegativeDiagonal();
-
-  test('dated chain + bl-prior matches runMCMC (derived-bl prior fresh at each dated move; node ages + bl bit-identical)', async () => {
+describe('§29 (Mode-2 × bl-prior) — the composition is REFUSED on both tiers', () => {
+  test('runMCMC refuses --time-tree + an exponential branch-length prior (tree-prior ownership)', async () => {
     const h0: History = parseTreeAndMSA(
       '((A:0.1,B:0.1)P:0.1,C:0.1)R;',
-      new Map<string, string>([['A', '01'], ['B', '01'], ['C', '01'], ['P', '**'], ['R', '**']]),
-      alphabet,
+      new Map([['A', '01'], ['B', '01'], ['C', '01']]),
+      ['0', '1'],
     ).history;
-    const id = (name: string): number => h0.nodeName.nameToNode.get(name)!;
-    const P = id('P'), R = id('R');
-    const shared = Math.exp(M);
-    const nodeTimes = new Map<number, number>([...h0.nodeName.nodeToName.keys()].map(n => [n, n === P ? 0.3 : n === R ? 1.0 : 0]));
-    const clockRates = new Map([...h0.tree].map(bk => [bk, shared] as const));
-    const slots = new Map<string, StateSlot>([
-      ['tree.nodeTimes', nodeTimesStateSlot(nodeTimes)],
-      ['tree.clockRates', clockRatesStateSlot(clockRates)],
-      ['tree.root', rootStateSlot(R)],
-      ['coalescent.Ne', { kind: 'RealArray', value: [NE0] }],
-    ]);
-    const moves: LogTargetTerm = {
-      name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
-      operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
-      sampleInitial: () => new Map<string, StateSlot>(),
-    };
-    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
-    const result = await runMCMC(h0, {
-      seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL2 },
-      betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
-      moveWeights: {
-        treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
-        pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
-      } as Record<string, number>,
-      resumeExtra: slots,
-      // CLI order: the branch-length prior is registered BEFORE the dated tree-prior + clock terms.
-      priorTerms: [exponentialBranchLengthPrior(BL_RATE), constantCoalescentTerm({ neHyperRate: NE_RATE }), strictClockTerm({ logMean: M, logSd: SIGMA }), moves],
+    const mapping = createDummyAlphabetMapping(['0', '1'] as Alphabet);
+    const rm = new DenseRateMatrix(mapping);
+    rm.setRate(0, 1, 0.5); rm.setRate(1, 0, 0.5); rm.setNegativeDiagonal();
+    await expect(runMCMC(h0, {
+      seed: 1, numIterations: 2, params: { sub: rm, indel: { lambda: 0.08, mu: 0.11, r: 0.37 } },
+      moveWeights: { treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0, pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0 },
+      priorTerms: [
+        exponentialBranchLengthPrior(10),
+        constantCoalescentTerm({ neHyperRate: 1.0 }),
+      ],
+      bandWidth: Infinity, thinning: 1, burnIn: 0,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
-        rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
-      },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
-    expect(rec.length).toBe(N);
-    const { q, pi } = qFlatAndPi(rm);
-    const ntArr = [...nodeTimes.entries()].map(([n, t]) => [n, t]);
-    const crArr = [...clockRates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
-    const mode2Json = JSON.stringify({
-      root: R, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
-      clock_log_mean: M, clock_log_sd: SIGMA,
-      w_node_height: 1, w_times_scaling: 1, w_root_height: 0, w_up_down: 1, w_ne_gibbs: 1,
-      time_log_scale_bound: D, ud_log_scale_bound: D,
-    });
-    // blPrior=BL_RATE (the iid-Exp branch-length prior ON — the stale-bl regression lever).
-    const args = [serializeHistory(h0), q, pi, INDEL2.lambda, INDEL2.mu, INDEL2.r, SEED, N,
-      0, 0, 0.1, BL_RATE, 0, 0, 0, 0,    // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
-      0, 0, 0, 0.5,                      // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
-      0, 2, Infinity, Infinity,          // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
-      0, 4, 1, 0,                        // wReattach,reattachK,pendantSigma,attachBeta
-      0, 0, true,                        // wNni,wNnia,realignOnly
-      '', '', '',                        // sub,gtr,gy94
-      new Uint32Array(0), new Uint32Array(0),
-      mode2Json];
-    const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', '', '', '')) as {
-      trace: { move_type: number; log_hr: number; accepted: boolean }[];
-      final_branch_lengths: [number, number, number][];
-      final_node_times: [number, number][] | null;
-    };
-    expect(out.trace.length).toBe(N);
-    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
-    let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
-    const codeCounts: Record<number, number> = {};
-    for (let i = 0; i < N; i++) {
-      codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
-      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
-      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
-      if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
-      else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
-      if (out.trace[i].accepted) nAcc++;
-    }
-    const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
-    let ntMismatch = 0;
-    for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
-    let blMismatch = 0;
-    for (const [lo, hi, len] of out.final_branch_lengths) {
-      if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
-    }
-    // eslint-disable-next-line no-console
-    console.log(`[Mode2×bl-prior] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} blMismatch=${blMismatch}`);
-    expect(mtMismatch).toBe(0);
-    expect(accMismatch).toBe(0);
-    expect(maxHR).toBe(0);           // dated-move accept bit-identical (bl-prior fresh on derived lengths)
-    expect(ntMismatch).toBe(0);      // final node ages bit-identical
-    expect(blMismatch).toBe(0);      // final derived branch lengths bit-identical
-    expect(nAcc).toBeGreaterThan(0);
+    } as any)).rejects.toThrow(/validateTreePriorOwnership/);
   });
 });
 
@@ -11313,8 +11232,15 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
     // branch-length prior.  Each MTM candidate (fwd + reverse) carries DIFFERENT derived branch lengths, so
     // `time_valid_slide_move` must fold the bl-prior FRESH on each candidate's own history — a baked
     // pre-move bl-prior would be stale PER CANDIDATE (the helper analogue of the common-dated-slide bug).
-    { label: 'timeValidSlideMtm K=2 uniform + bl-prior (fresh per-candidate derived bl)', mtm: true, K: 2, reach: Infinity, beta: 0, bl: true },
-    { label: 'timeValidSlideMtm K=3 likelihood β=1 + bl-prior (fresh per-candidate derived bl)', mtm: true, K: 3, reach: Infinity, beta: 1, bl: true },
+    // ⛔ THE TWO `bl: true` VARIANTS ARE RETIRED (2026-12-17).  They composed `--time-tree` with
+    //    `--bl-prior-rate`, which BOTH tiers now refuse: in a dated run branch lengths are DERIVED
+    //    (`B = ρ·duration`), so an iid exponential prior on them double-counts what the genealogy and
+    //    clock priors already score.  TS has refused since `7f8e2397`; the native since 2026-12-17
+    //    (✔ MEASURED before that fix: native exit 0 writing a plausible file vs reference exit 1).
+    //    ★ These cells were the §29 half of the SAME shape as the F4.4 non-vacuity cell — a gate whose
+    //    green came from the behaviour that was being removed.  The property they guarded (a dated
+    //    move must re-derive the bl-prior rather than reuse a baked one) is unreachable now that no
+    //    valid configuration carries both, on either tier.
   ];
 
   for (const V of VARIANTS) {

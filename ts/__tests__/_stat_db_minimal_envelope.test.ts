@@ -152,7 +152,7 @@ describe('minimal realign envelope detailed-balance gate (F2.10 Part 2, \\secref
         for (let s = 1; s <= 80; s++) {
             const att = proposeAttachmentPoint(seededRNG(s), h0, false);
             if (att === null) continue;
-            const pins = crossTopologyPersistentPinColumns(h0, { i: att.i, j: att.j, k: att.k, l: att.l, n: att.n, x: att.x });
+            const pins = crossTopologyPersistentPinColumns(h0, att.x, att.l, att.n);
             if (isMinimalMSAEnvelope(pins) && pins.pins.length > 0) {
                 anyPins = true;
                 if (!leafSet.has(att.x)) internalXPins = true;   // pruned root is an internal node

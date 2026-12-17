@@ -230,19 +230,26 @@ function pendantPersistence(
  */
 export function crossTopologyPersistentPinColumns(
     history: History,
-    att: InvariantAttachment,
+    x: Node,
+    tgtA: Node,
+    tgtB: Node,
     flankErodeN = 0,
 ): EnvelopeCoordinates {
-    const { i, j, k, x, l, n } = att;
-    const e = nearFarEndpoints(history.tree, x, l, n)[0];   // relayFwd (forward carry endpoint)
+    // ★ The pin set is STATE-DEPENDENT: it is a function of the history the direction being scored
+    //   proposes FROM, and of THAT direction's target edge — not of the invariant attachment.  Hence
+    //   `(history, x, tgtA, tgtB)` rather than an `InvariantAttachment`: the forward passes
+    //   `(H, x, l, n)` and the reverse `(H', x, i, k)`.  Mirrors Rust
+    //   `cross_topology_persistent_pin_columns` (engine/topology/regraft.rs).
+    const far = nearFarEndpoints(history.tree, x, tgtA, tgtB)[1];   // the FAR endpoint of the target edge
     const msa = BuildMSA(history);
-    // A column is PINNABLE iff the pendant homology is fully present there (j,x,e,i,k all present) — the
-    // cross-topology-persistent matches.  `nonPin[p]` marks the DISTURBED columns (the rest of the MSA).
+    // A column is PINNABLE iff it is ungapped in BOTH `x` and the target edge's FAR endpoint.  Match
+    // connectivity then puts the whole path — hence BOTH endpoints of the split edge — in the column,
+    // and sigma-invariance forces the midpoint.  `nonPin[p]` marks the DISTURBED columns.
     const nonPin = new Array<boolean>(msa.length);
     let pinnableCount = 0;
     for (let p = 0; p < msa.length; p++) {
         const col = msa[p];
-        const pinnable = col.has(j) && col.has(x) && col.has(e) && col.has(i) && col.has(k);
+        const pinnable = col.has(x) && col.has(far);
         nonPin[p] = !pinnable;
         if (pinnable) pinnableCount++;
     }
@@ -3144,9 +3151,9 @@ export async function reattachMTMProposal(
     // non-persistent column is within ±N (frees the disturbed-region boundary, keeps deep-interior pins).
     // N=0 ⇒ no erosion ⇒ the un-eroded pin (bit-identical).  DB inherits via the per-frame reverse env.
     const flankErodeN = opts.minimalEnvFlankErode ?? 0;
-    const buildMinimalEnv: ((h: History, att: InvariantAttachment) => EnvelopeCoordinates) | undefined =
+    const buildMinimalEnv: ((h: History, px: Node, pa: Node, pb: Node) => EnvelopeCoordinates) | undefined =
         (opts.minimalRealignEnvelope && opts.realign && !opts.batch && !opts.dated && !deferPendant)
-            ? (h, att) => crossTopologyPersistentPinColumns(h, att, flankErodeN)
+            ? (h, px, pa, pb) => crossTopologyPersistentPinColumns(h, px, pa, pb, flankErodeN)
             : undefined;
     // Perf: the base likelihood `logTarget(h)` is INDEPENDENT of a candidate's length tuple, so it
     // is the SAME for every length-try on a given base (`history` for the forward stratum, `hPrime`
@@ -3375,7 +3382,7 @@ export async function reattachMTMProposal(
          * THE FIX (Rust): map only NaN away, so +Infinity survives into the reference sum. */
         return {
             logW: Number.isFinite(w) ? w : -Infinity,
-            logWHome: Number.isFinite(wHome) ? wHome : -Infinity,   // ⛔ see the BUG note above
+            logWHome: Number.isNaN(wHome) ? -Infinity : wHome,      // ★ +inf PRESERVED ⇒ log_zr non-finite ⇒ REJECT
             bd,
         };
     };
@@ -3547,7 +3554,7 @@ export async function reattachMTMProposal(
                 // inversion documented at the `reattachWeight` return above (this is the BMTR
                 // deferred-pendant path).  `+Infinity` (a zero reverse density ⇒ q(H'->H) = 0 ⇒ the
                 // move must reject) is recorded as weight ZERO and dropped from the reference sum.
-                fwd.push({ logW: (Number.isFinite(w) ? w : -Infinity) - gFold, logWHome: Number.isFinite(wHome) ? wHome : -Infinity, bd, bi, extra: cand.extra });
+                fwd.push({ logW: (Number.isFinite(w) ? w : -Infinity) - gFold, logWHome: Number.isNaN(wHome) ? -Infinity : wHome, bd, bi, extra: cand.extra });
             }
         } else for (const bi of trialIdx) {
             const c = fwdCands[bi];

@@ -2545,7 +2545,7 @@ export async function pruneGraftAlignForward(
    *  off THIS call's (base, attachment), the reverse-home weight (evaluated on `h'` with the
    *  reverse attachment) builds its OWN correct env — never the forward's.  Absent ⇒
    *  `envcoords=null` exactly as before ⇒ BIT-IDENTICAL (default OFF). */
-  buildMinimalEnv?: (history: History, att: { i: Node; j: Node; k: Node; l: Node; n: Node; x: Node }) => EnvelopeCoordinates,
+  buildMinimalEnv?: (history: History, x: Node, tgtA: Node, tgtB: Node) => EnvelopeCoordinates,
   /** Perf: the target log-likelihood of `history` (the base).  It is INDEPENDENT of this
    *  candidate's length tuple — the same value for every length-try on the same base — so a
    *  multiple-try caller (reattachMTM) computes it ONCE per stratum and passes it here to avoid the
@@ -2614,25 +2614,11 @@ export async function pruneGraftAlignForward(
   // booked its density into logProbSampledPaths above), replacing the old
   // standalone AlignTraceback whose density was discarded.
   const phi_ln = sampledPaths.get(l, n)!;
-  /* ⛔⛔ BUG — FIXED IN RUST, NOT HERE (2026-12-13; deliberate tier divergence, the TS is being
-   * retired).  Rust: `prune_graft_align_forward` builds a SECOND set, `pin_cols_rev`, from `h_prime`.
-   * Spec: \secref{minimalrealignenvelope} (amended 2026-12-12) + \algoref{pincolumns}.
-   *
-   * ONE pin set is built here and threaded into BOTH the forward SplitAndAlign and the reverse
-   * logSplitAndAlignProbDecomposed.  That is wrong: the realign RE-SAMPLES a_mx, so H' can carry an
-   * (m,x) match that H does not, and the reverse kernel sited at H' would PIN that match and be
-   * unable to un-make it — q(H'->H) = 0 — while this code scores a FINITE reverse density.  The pin
-   * set is a function of the state the direction being scored proposes FROM, not of the invariant
-   * attachment, so the forward must use P(H) and the reverse P(H').
-   *
-   * ⚠ Scoring the reverse under the FORWARD set cannot even fail loudly: P(H) is a subset of the
-   * existing matches of a_jx(H), which the old path satisfies BY CONSTRUCTION, so
-   * logAlignNodesProb's membership guard can never fire on it.
-   *
-   * ⛔ The pin PREDICATE in `crossTopologyPersistentPinColumns` is independently wrong too — see the
-   * banner on that function.  Built from THIS call's (history, {i,j,k,l,n,x}); absent ⇒ null ⇒
-   * bit-identical to the pre-F2.10 realign. */
-  const envcoords: EnvelopeCoordinates = buildMinimalEnv ? buildMinimalEnv(history, { i, j, k, l, n, x }) : null;
+  /* F2.10 — the FORWARD pin set: built from THIS direction's state `history` over ITS target edge
+   * (l,n).  The reverse set is built separately from `h_prime` below; see the ⛔ note there for why
+   * one shared set is a DETAILED-BALANCE violation.  Absent ⇒ null ⇒ bit-identical to the
+   * pre-F2.10 realign.  Spec: \secref{minimalrealignenvelope} + \algoref{pincolumns}. */
+  const envcoords: EnvelopeCoordinates = buildMinimalEnv ? buildMinimalEnv(history, x, l, n) : null;
   // F2.10 on-path relay (\makepairguide): forward uses the endpoint of (l,n) on x's side
   // computed on the ORIGINAL tree (where (l,n) is an edge and x is present).
   const relayFwd = nearFarEndpoints(history.tree, x, l, n)[0];
@@ -2656,10 +2642,18 @@ export async function pruneGraftAlignForward(
   // Reverse uses the endpoint of the merged (i,k) edge on x's side computed on h_prime
   // (where (i,k) is an edge and x is present at m).
   const relayRev = nearFarEndpoints(h_prime.tree, x, i, k)[0];
+  /* ⛔ DB: the reverse density MUST be scored under the REVERSE KERNEL's OWN pin set, not the
+   * forward's.  `envcoords` is derived from `a_jx(history)` — the pendant alignment the realign
+   * RESAMPLES — so the old path satisfies it BY CONSTRUCTION and `logAlignNodesProb`'s membership
+   * guard can never fire on it; meanwhile the kernel actually sited at H' would PIN any (m,x) match
+   * the forward just CREATED and could not un-make it, i.e. q(H'→H) = 0 against a FINITE computed
+   * density.  Mirrored attachment: j is pruned from (l,n) and grafted onto (i,k), so the reverse
+   * target edge is (i,k).  Absent ⇒ null ⇒ identical to the pre-fix call. */
+  const envcoordsRev: EnvelopeCoordinates = buildMinimalEnv ? buildMinimalEnv(h_prime, x, i, k) : null;
   const [logProbSplitPrime, logProbMidRev, logProbAlignRev] = await logSplitAndAlignProbDecomposed(
     i, j, k, x, history, phi_ik,
     sampledPaths.get(i, j)!, sampledPaths.get(j, k)!, sampledPaths.get(j, x)!,
-    BuildMSA(h_prime), bandWidth, envcoords, params, relayRev,
+    BuildMSA(h_prime), bandWidth, envcoordsRev, params, relayRev,
     peels?.revPeel, uRev,
   );
   // Reverse auxiliary paths. (i,k) is included — with its path the composite

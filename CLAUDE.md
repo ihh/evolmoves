@@ -481,6 +481,45 @@ The reference's arm (`ts/cli/evolmoves.ts` → `parseStockholmLenient`) suppress
   ESTIMATE is bit-identical — a float-order difference inside the bootstrap's resample reduction, in a
   DIAGNOSTIC.  Named in the register, not asserted by the gate, not chased here.
 
+### ★★ THE MINIMAL ENVELOPE'S DB FIX WAS RUST-ONLY, AND THE OWNERSHIP FIX WAS TS-ONLY (2026-12-17)
+The 30 backstop failures that were NOT the tempering change's.  ✔ Attribution MEASURED cell-by-cell
+(every §X1/§X2 cell printed byte-identical values before and after that change), then both causes
+fixed.  ⛔ **Both are the same shape: a fix applied to ONE tier, with the gate left asserting
+equality.**  §X2 had been red since 2026-12-12 and §29 since 2026-12-15, unread, because the
+commits that made them red declined the backstop.
+- **⛔ §X2 + §X1 (23 cells) — the TS side of the minimal-envelope DB fix.**  ★ OWNER REVERSAL: the
+  divergence was recorded in `rust-endgame.md` as *"must NOT be fixed onto the Rust"*; Ian reversed
+  it — *"I'd rather be retiring typescript code than fixing it in parallel, but in this case fixing
+  it is probably correct just in case we need to test something else against it"*, and on the
+  alternative of pinning the divergence in the gate, *"asserting a divergence is mad"*.  THREE
+  defects, each already documented IN THE TS SOURCE as known-unfixed: the pin PREDICATE
+  (`{j,x,NEAR,i,k}` → `{x, FAR(x,l,n)}` — simultaneously too strong and too weak, pinning 406 of
+  ~500 columns on BB12029); the single pin set (now forward from `H` over `(l,n)`, reverse from
+  `H'` over `(i,k)` — one shared set let the reverse score FINITE where `q(H'→H) = 0`); and
+  `wHome`, where `Number.isFinite(wHome) ? wHome : -Infinity` turned a `+inf` home weight into
+  weight ZERO, so `logSumExp` DROPPED it and the move ACCEPTED against a true `q = 0`.
+  ⇒ §X2 **39/39**, §X1 **36/36**, `_stat_db_minimal_envelope` 7/7, default-path suites 136/136.
+- **⚠ AND THE §X1 HALF CORRECTED A SPLIT I HAD JUST MADE.**  I filed §X1 (`maxHRΔ` EXACTLY
+  `0.00e+0` with one accept differing) as a SEPARATE cause from §X2's 14.8-nat density gap, and
+  wrote that into the register.  ✔ FALSE: the `wHome` sign bug is not pin-specific — any `-inf`
+  reverse density sends `wHome` to `+inf`, and the membership guard fires on a FINITE BAND with no
+  minimal envelope at all.  One fix closed both.  **The fix proved it; the reasoning had not.**
+- **⛔⛔ §29 (7 cells) — a LIVE cross-tier divergence, not a gate problem.**  ✔ MEASURED:
+  `--time-tree --bl-prior-rate 10` exited **0** natively and WROTE a plausible output file —
+  scoring an iid exponential prior on branch lengths a dated run DERIVES (`B = ρ·duration`), i.e. a
+  TRIPLE-COUNT against the genealogy prior (durations) and the clock prior (rates) — against the
+  reference's exit 1.  `7f8e2397`'s ownership fix had been TS-ONLY.  ⇒ the native guard is the
+  other half; ✔ both controls still run (`--time-tree` alone, Mode-1 `--bl-prior-rate` alone).
+- **★ The 7 gates are RETIRED, not re-baselined** — they asserted engine==runMCMC on a composition
+  NEITHER tier now permits, so their green had been coming from the defect.  Same shape as the F4.4
+  non-vacuity cell.  Replaced by a LIVE assertion that the composition is REFUSED.
+- **⛔ THE RULE THAT LET ALL THIRTY ACCUMULATE, and it is in this file:** *"no engine source change
+  ⇒ no backstop owed"* is sound for wasm STALENESS and FALSE for the backstop — a **jest** suite
+  whose reference leg calls `buildTargetConfig`, so a TS-only validator change reaches it with no
+  Rust edit at all.  The predicate is **"does the change move EITHER leg?"**  ⚠ And a deliberate
+  tier divergence must be declared IN THE GATE in the same commit; recorded only in a plan doc, it
+  is indistinguishable from a regression.
+
 ### ★★★ TEMPERING WAS ON THE WRONG MODEL, IN ONLY SOME MOVES — and β=0 was secretly load-bearing for TEN prior cells (2026-12-16)
 Owner correction: *"we very clearly discussed having tempering apply to the substitution model but
 not the indel model; my assumption was that this would apply to all moves … It should … apply
@@ -9571,12 +9610,15 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   the above kernel fixes — being redone.
 
 ### Methodology rules (still in force)
-- **✔ COMMITTING IS PRE-AUTHORISED (Ian, 2026-12-17): commit as you go, without asking.**  The
-  agent default is *"commit or push only when the user asks"*; it is LIFTED for this repo.  ⚠ This
-  does not relax the GATE discipline — the artifact-tier rules below still say what a given change
-  surface owes (engine source ⇒ wasm rebuild + `WASM-PROVENANCE.json` in the SAME commit; a change
-  that moves EITHER leg of a differential gate ⇒ that gate).  "Commit without asking" means the
-  decision to commit is yours; it does not mean committing before the evidence is in.
+- **✔ COMMIT (AND PUSH) AFTER TESTS PASS — pre-authorised (Ian, 2026-12-17).**  The agent default is
+  *"commit or push only when the user asks"*; it is LIFTED for this repo, with the condition stated
+  in Ian's own words: *"commit after tests pass"*.  ⛔ **"Tests" means THE GATES THAT CHANGE SURFACE
+  OWES, finished and read — not the ones that happen to be quick.**  The artifact-tier rules below
+  say which those are (engine source ⇒ wasm rebuild + `WASM-PROVENANCE.json` in the SAME commit; a
+  change that moves EITHER leg of a differential gate ⇒ that gate; the ~91-min
+  `engine-logsub-parity` backstop for an engine change).  ⚠ A gate still RUNNING is not a gate that
+  passed: commit `c9f0ba8a` went out with the backstop in flight, which is the one thing this rule
+  exists to prevent.
 - **LaTeX (`doc/tex/main.tex`) is the definitive spec** — propose before editing
   (see the dedicated section below).  `\secref{tkfdp}` Appendix B is the F2.5b spec.
 - Don't churn production code on speculation; investigate via
