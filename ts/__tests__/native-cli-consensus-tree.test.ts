@@ -93,4 +93,84 @@ function runTS(args: string[]): { stdout: string; stderr: string; status: number
       expect(n.stderr).toBe(t.stderr);
     }, 60000);
   }
+
+  // ========================================================================
+  // B-4 — THE `{:.N}` TIE CONVENTION, PINNED RATHER THAN AVOIDED.
+  //
+  // ⛔ Rust `{:.4}` rounds half-to-EVEN; JS `toFixed(4)` rounds half-AWAY-from-zero.  The owner
+  //    DECIDED (2026-12-16) that **Rust is canonical**, so this is a DECLARED one-sided divergence:
+  //    a cross-tier byte comparison of a rendered float that fails on a tie is RE-BASELINED, never
+  //    "fixed" by re-implementing JS rounding in the port.
+  // ⛔⛔ THIS CANNOT LIVE IN THE GOLDEN TIER, and the reason is structural rather than a choice:
+  //    a golden cell's whole premise is byte-equality against the reference at mint, and
+  //    `minted.declared_narrowing` — the one escape — is EXIT-CODE ONLY (`cli/golden.rs` refuses it
+  //    on a non-refusal cell, and the `native-self` stamp is gated `layer == "exit-code"`).  So a
+  //    by-design cross-tier difference on an ARTIFACT layer belongs in a jest cell that pins BOTH
+  //    tiers' values — the shape this estate already uses for a declared divergence.
+  //
+  // ★ WHY THIS IS REACHABLE AND NOT LATENT.  `support = count / n_samples` (consensus.rs), so with
+  //   a power-of-two sample count the support is a DYADIC rational `k/2^m` — which is exactly where
+  //   an exact decimal tie lives.  A 32-record trace is an ordinary thing to produce.
+  // ⚠ And only HALF of ties diverge: half-to-even and half-away agree whenever the digit BEFORE the
+  //   cut is ODD.  Both halves are pinned below, so this cell cannot pass by comparing two values
+  //   that were never going to differ.
+  //
+  // ⚠ The 5-record fixture above is the reason every OTHER cell here is green: `k/5` is never
+  //   dyadic, so it can never tie.  Those cells are safe because of the fixture, not because the
+  //   class is closed — which is what this block exists to say out loud.
+  // ========================================================================
+  describe('B-4 the {:.4} tie convention is PINNED (Rust half-to-even is canonical)', () => {
+    // 32 records: `n` carry ((A,B),(C,D)), the rest ((A,C),(B,D)) ⇒ support = n/32, dyadic.
+    const dyadicTrace = (name: string, nAB: number): string => {
+      const f = join(dir, name);
+      let out = '';
+      for (let i = 0; i < 32; i++) {
+        out += rec(i < nAB
+          ? '((A:0.3,B:0.4)P:0.2,(C:0.5,D:0.6)Q:0.25)R;'
+          : '((A:0.3,C:0.4)P:0.2,(B:0.5,D:0.6)Q:0.25)R;');
+      }
+      writeFileSync(f, out);
+      return f;
+    };
+
+    test('DIVERGES at a tie whose predecessor is EVEN: 29/32 = 0.90625 ⇒ native 0.9062, TS 0.9063', () => {
+      // 29/32 = 0.90625 exactly (dyadic).  4-dp cut is 0.9062|5; the digit before the cut is 2 (EVEN),
+      // so half-to-even keeps it at 0.9062 while half-away-from-zero carries to 0.9063.
+      expect(29 / 32).toBe(0.90625);                       // the tie is EXACT, not approximate
+      const trace32 = dyadicTrace('tie29.sto', 29);
+      const natOut = join(dir, 'tie29-nat');
+      const tsOut = join(dir, 'tie29-ts');
+      const n = runNative(['consensus-tree', '-i', trace32, '-m', model, '-o', natOut, '-q']);
+      const t = runTS(['consensus-tree', '-i', trace32, '-m', model, '-o', tsOut, '-q']);
+      expect(n.status).toBe(0);
+      expect(t.status).toBe(0);
+      const nat = readFileSync(`${natOut}.clades.tsv`, 'utf8');
+      const ts = readFileSync(`${tsOut}.clades.tsv`, 'utf8');
+      // ⛔ Pin BOTH renderings by value.  If either tier's convention changes, this fails and the
+      //    reader re-baselines deliberately instead of reaching for a rounding shim.
+      expect(nat).toContain('0.9062');
+      expect(ts).toContain('0.9063');
+      expect(nat).not.toContain('0.9063');
+      expect(ts).not.toContain('0.9062');
+      expect(nat).not.toBe(ts);                            // non-vacuity: they really do differ
+      // ...and ONLY on the rendered support column — the chain/readout itself agrees.
+      expect(nat.replace(/0\.9062/g, 'X')).toBe(ts.replace(/0\.9063/g, 'X'));
+    }, 120000);
+
+    test('AGREES at a tie whose predecessor is ODD: 31/32 = 0.96875 ⇒ both 0.9688', () => {
+      // The control that stops this block passing for the wrong reason: the SAME dyadic construction,
+      // the SAME exact tie, and the two conventions coincide because the predecessor digit is 7 (ODD).
+      expect(31 / 32).toBe(0.96875);
+      const trace32 = dyadicTrace('tie31.sto', 31);
+      const natOut = join(dir, 'tie31-nat');
+      const tsOut = join(dir, 'tie31-ts');
+      const n = runNative(['consensus-tree', '-i', trace32, '-m', model, '-o', natOut, '-q']);
+      const t = runTS(['consensus-tree', '-i', trace32, '-m', model, '-o', tsOut, '-q']);
+      expect(n.status).toBe(0);
+      expect(t.status).toBe(0);
+      const nat = readFileSync(`${natOut}.clades.tsv`, 'utf8');
+      expect(nat).toContain('0.9688');
+      expect(nat).toBe(readFileSync(`${tsOut}.clades.tsv`, 'utf8'));
+    }, 120000);
+  });
 });

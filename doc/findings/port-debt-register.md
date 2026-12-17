@@ -133,6 +133,36 @@ a rendered float that fails on a tie is RE-BASELINED, never "fixed" by re-implem
 future failure sends the reader to the re-baseline rather than to a rounding shim.
 ⚠ The count above is stale and the user-facing population still wants scoping (below), but that no
 longer blocks W3.A — the convention question it gated is settled.
+★★ **THE POPULATION IS NOW MEASURED, AND THE SITE COUNT WAS THE WRONG QUESTION (2026-12-17).**
+What matters is EXPOSURE, not occurrences: 153 repo-wide → **23** outside `#[cfg(test)]` → ~15
+after dropping the test/golden harness (`stat_harness`, `golden_probes`, `golden.rs`) → **~14
+genuinely user-facing sites across 5 subcommands** — `model_finder` 7 (the ranked table + the
+"Best model" line), `consensus-tree` 2, `consensus-alignment` 2, `consensus.rs`'s clades TSV 1,
+`readouts` 1. ⛔ **FOUR are ALREADY frozen by a golden cell** (`cli/model-finder`,
+`cli/consensus-tree`, `cli/consensus-alignment`, `cli/score-msa`), so this row's own "becomes a
+false ENGINE CHANGED the moment a cell freezes a rendered table" is not a forecast — that moment
+has passed.
+★ **AND IT IS REACHABLE, REPRODUCED LIVE CROSS-TIER — not latent.** An exact decimal tie lives on
+a DYADIC rational `k/2^m`, and `consensus.rs` computes `support = count / n_samples`, so ANY
+power-of-two sample count puts every clade support exactly there. ✔ MEASURED on a 32-record trace,
+29 carrying the clade (`29/32 = 0.90625` EXACTLY): native writes `0.9062`, the TS CLI writes
+`0.9063` — same input, same subcommand, both exit 0.
+⚠ **Only HALF of ties diverge**, which is why none had been hit: the conventions coincide whenever
+the digit BEFORE the cut is ODD (`31/32 = 0.96875` ⇒ both `0.9688`). And the committed fixtures
+use FIVE samples, so every support is `k/5` — never dyadic, never a tie. ⇒ those four cells are
+green because of their FIXTURE, not because the class is closed.
+✔ **PINNED, not avoided** — `native-cli-consensus-tree.test.ts` "B-4 the {:.4} tie convention":
+two cells pinning BOTH tiers' renderings by value (the diverging half AND the agreeing half, so it
+cannot pass by comparing two values that were never going to differ), plus
+`nat.replace(/0\.9062/g,'X') === ts.replace(/0\.9063/g,'X')` — the RENDERING differs and nothing
+else does. ⛔⛔ **It CANNOT live in the golden tier, and that is structural not a choice:** a golden
+cell's premise IS byte-equality against the reference at mint, and `declared_narrowing` — the one
+escape — is EXIT-CODE ONLY (`cli/golden.rs` refuses it on a non-refusal cell; the `native-self`
+stamp is gated `layer == "exit-code"`). A by-design cross-tier difference on an ARTIFACT layer
+belongs in a jest cell that pins both tiers.
+⬜ **STILL OWED:** the other three frozen cells (`model-finder`'s 7 sites are the biggest
+concentration) have no tie in their fixtures and no pin. Whoever re-mints one with a
+power-of-two-shaped fixture must expect a byte to move and re-baseline it DELIBERATELY.
 
 **B-5 · `Math.max` NaN propagation differs from the port's `if x > max` scan.**
 ✔ MEASURED (W11-1/O5): an ALL-NaN input gives `−∞` natively and `NaN` in the reference.
@@ -1146,7 +1176,7 @@ gaps.  (2) **`-o /dev/null`**: `--sample-site-omega` / `--sample-raser-persite` 
 with a real path, BOTH tiers exit 0 — not gaps at all.  ⇒ **an invalid probe does not announce
 itself, and in a sweep it reads as the answer.**
 
-## I-4 — the backstop was RED for THREE commits before anyone ran it (2026-12-16)
+## I-4 — the backstop was RED for THREE commits before anyone ran it — ✔ ALL 42 CLOSED 2026-12-17
 
 The full `engine-logsub-parity` backstop (1031 cases, ~91 min) was last green on 2026-11-27.
 Run again on 2026-12-16 it reported **42 failed / 989 passed**. ✔ MEASURED attribution — the
@@ -1169,13 +1199,22 @@ splitter is that `temper(1,·)` and `temper_logsub(·,1)` are **early-return ide
   `68ec057f` changed the minimal envelope's reverse density and its pin set on the Rust side; the
   gates assert `maxHR === 0` against TS, and the measured values are **up to 3.46 nats** with
   `accMismatch` up to 5 — far above any float residual, i.e. a different QUANTITY, which is what a
-  one-sided DB fix looks like. Whether TS must follow or the gate must be re-baselined is an
-  OWNER-level question about which tier is right, not a port defect.
+  one-sided DB fix looks like.
+  ✔ **SETTLED 2026-12-17 (`bf2db9c8`): the owner REVERSED the tier-divergence directive and TS was
+  FIXED** — *"I'd rather be retiring typescript code than fixing it in parallel, but in this case
+  fixing it is probably correct just in case we need to test something else against it"*, and on
+  pinning the divergence in the gate instead, *"asserting a divergence is mad"*. ⇒ §X2 **39/39**,
+  §X1 **36/36**, `_stat_db_minimal_envelope` 7/7.
 - **⚠ The §29 failures are a composition the new ownership guard now refuses** —
   `exponentialBranchLengthPrior` + `constantCoalescent` in a DATED run, which the guard's own
   message calls a double-count. So the fixtures were exercising exactly what `7f8e2397` set out to
-  forbid. Either the guard is right and these seven gates need re-specifying, or the dated
-  composition is legitimate and the guard is over-broad. ⬜ Not settled here.
+  forbid.
+  ✔ **SETTLED 2026-12-17 (`bf2db9c8`): the guard is right, and the REAL defect was a LIVE cross-tier
+  divergence this framing missed.** ✔ MEASURED: `--time-tree --bl-prior-rate 10` exited **0**
+  natively and WROTE a plausible output file — `7f8e2397`'s ownership fix had been TS-ONLY — against
+  the reference's exit 1. The native guard is the other half; the 7 gates are RETIRED, not
+  re-baselined (they asserted parity on a composition NEITHER tier now permits, so their green had
+  been coming from the defect), replaced by a LIVE assertion that the composition is REFUSED.
 - **✔ CONFIRMED BY THE RE-RUN (2026-12-16): 30 failed / 1001 passed, down from 42.**  The 12
 tempering cells are GREEN and the remaining 30 are exactly these families — 21 §X2, 7 §29, 2 §X1.
 
@@ -1191,5 +1230,19 @@ tempering cells are GREEN and the remaining 30 are exactly these families — 21
   tiers agree on the logHR to the BIT and still decide differently ⇒ not a density difference at
   all but an accept-DRAW or post-accept-guard divergence (an rng phase shift, a `<` vs `<=` tie, or
   a length-cap flip on one tier).  ⛔ Do not file these two under one cause.
-- ⇒ **OWED, not fixed in this commit** (the 30 are not this change's): a decision on each family,
-  then a full backstop re-run. Recorded so the red is not rediscovered a fourth time.
+- **⛔⛔ THAT LAST SENTENCE IS RETRACTED — the FIX refuted it, and the reasoning had not.** ✔ ONE
+  defect closed BOTH: `wHome`'s `Number.isFinite(wHome) ? wHome : -Infinity` turned a `+inf` home
+  weight into weight ZERO, so `logSumExp` DROPPED it and the move ACCEPTED against a true
+  `q(H'→H) = 0`. It is NOT pin-specific — any `-inf` reverse density sends `wHome` to `+inf`, and
+  the membership guard fires on a FINITE BAND with no minimal envelope at all, which is exactly why
+  §X1 showed a bit-identical logHR with a differing accept. ★ The two SHAPES were real; the
+  inference from different shapes to different CAUSES was not.
+- ✔ **CLOSED 2026-12-17 (`bf2db9c8`): backstop 1025/1025, ZERO failures.** The arc is 42 → 30 → 0.
+  (1025 not 1031 because the 7 §29 cells are retired: 6 variants deleted, 1 replaced by the refusal
+  assertion.)
+- ⛔ **THE RULE THAT LET ALL THIRTY ACCUMULATE IS NOT CLOSED BY THE FIX, and is the durable half of
+  this row:** *"no engine source change ⇒ no backstop owed"* is sound for wasm STALENESS and FALSE
+  for the backstop — a **jest** suite whose reference leg calls `buildTargetConfig`, so a TS-only
+  validator change reaches it with no Rust edit at all. The predicate is **"does the change move
+  EITHER leg?"** ⚠ And a deliberate tier divergence must be declared IN THE GATE in the same
+  commit: §X2's lived in `rust-endgame.md` for five days, indistinguishable from a regression.
