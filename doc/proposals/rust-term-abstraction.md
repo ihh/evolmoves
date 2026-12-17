@@ -105,7 +105,8 @@ pub trait Term {
     fn log_prob(&self, state: &ChainState) -> f64;
     fn trace_entries(&self) -> Vec<(String, f64)>;
 
-    /// The op codes this term owns, and the arm bodies themselves.
+    /// The TERM OPERATORS this term owns — moves on ITS OWN SLOTS. Several per term is the
+    /// normal case (§5), not an exception. ⛔ NOT the structural moves: those stay on the runner.
     fn operators(&self) -> &[OpCode];
     fn run_operator(&mut self, op: OpCode, ctx: &MoveCtx, rng: &mut Rng) -> MoveOutcome;
 }
@@ -122,6 +123,28 @@ compose with +Γ" about *another* term), and the option-spec registry is unaffec
 ## 5. Move ownership — decided, and why the 2026-10-29 decline does not block it
 
 ⛔ **Owner decision (Ian, 2026-12-17): *"The intent is that a term should carry its own moves."***
+
+★ **A term owning SEVERAL moves is the TS model, not a complication** — `LogTargetTerm.operators`
+is an `Operator[]`, documented as *"Operators on this term's slots, or joint with `history`"*.
+✔ MEASURED: **48 operators across 16 terms**, mean 3, max 11 (`dynfield`); GTR 2
+(freq/exch block-Gibbs), trait-CTMC 4, CAT 3. So "design several moves for one term" is what the
+field is FOR, and ownership does not constrain move design.
+
+⛔⛔ **BUT THERE ARE TWO POPULATIONS, and only one of them is a term's to own.** ✔ MEASURED:
+
+| population | what it mutates | owner | n (TS / Rust) |
+|---|---|---|---|
+| **term operators** | that term's own SLOTS | the **term** | 48 / **85** |
+| **structural moves** | the **History** (alignment, topology, branch lengths) | the **runner** | 19 / **19** |
+
+`ts/moves/core-moves.ts` holds the 19 structural `MoveDescriptor`s and imports `LogTargetTerm`
+only as a CONTEXT type (`anchorTerm`, `terms[]` handed to the dispatch ctx) — never as an owner.
+A structural move mutates state no single term owns, so no term can own it. ★ And the Rust
+dispatcher ALREADY encodes the same split: `term_axes` is a separate selection pool whose own
+comment states the normalizer is `builtins + Σ(term_axes)`, *"STRUCTURALLY identical to TS
+`selectMove`"*. ⇒ the boundary is not new work — it is already there, unnamed.
+
+⇒ **increment 6 is scoped to the 85 term-op arms.** The 19 structural arms stay on the runner.
 
 ⚠ A related design was **DECLINED AS MEASURED** on 2026-10-29 and must not be confused with this
 one. What was declined is a `TERM_OPS` **descriptor table** — op behaviour as *data*, dispatched by
@@ -160,7 +183,7 @@ decline stands for what it declined.
 | 3 | `EngineState` → `Vec<Box<dyn Term>>`; the four declarations collapse | M |
 | 4 | `set_slot` + route checkpoint/resume through it | M |
 | 5 | the trace writer + linkage spec read `sampled` directly; the source-scrape census retires BY SUCCESS | S |
-| 6 | **move ownership**: the arms relocate onto their terms, bodies verbatim (⛔ §7: unclear owners NAMED, not guessed) | L |
+| 6 | **move ownership**: the **85 term-op** arms relocate onto their terms, bodies verbatim; the 19 structural arms stay on the runner (⛔ §7: unclear owners NAMED, not guessed) | L |
 
 ⬜ Increment 4 changes the checkpoint format (versioned — `Snapshot.version` already exists).
 
@@ -194,3 +217,9 @@ rather than assume. The dated arms (19-24, 34) read `Mode2State` but fold a tree
 density; the ancestral op (108) belongs to a term that owns BOTH likelihood factors. Expect a
 handful of arms whose owner is a judgement call. ⇒ §7 makes naming them an obligation of that
 increment; this row records that the question exists and is not yet answered.
+
+★ **The boundary is WHAT A MOVE MUTATES, not what motivated it — and TS has a worked example.**
+`tkfdpTopology` is an NNI-plus-realign that exists only because the TKF-DP term exists, and TS
+still files it as a runner `MoveDescriptor`, because it moves the History. ⇒ "this move was added
+for term X" is NOT sufficient grounds to hand it to X. Expect the same call on the dated arms
+(19-24, 34), which fold a tree-prior term's density but move node times.
