@@ -124,7 +124,15 @@ unknown, which matters because the cost of choosing a convention scales with the
 Re-scope it to the USER-FACING subset before W3.A freezes a table, not after.
 ⛔ Invisible today (no golden cell freezes a rendered table) but becomes a false "ENGINE CHANGED"
 the moment one does.
-→ MUST BE DECIDED BEFORE: W3.A freezes a subcommand table.
+★★ **DECIDED (owner, 2026-12-16): CANONICALIZE THE RUST VERSION.**  Rust's `{:.N}` half-to-EVEN is
+the convention; the reference's `toFixed` half-AWAY is the tier that differs on a tie.  ⇒ nothing in
+the port bends to JS, a frozen table freezes the RUST rendering, and a cross-tier byte comparison of
+a rendered float that fails on a tie is RE-BASELINED, never "fixed" by re-implementing JS rounding.
+✔ APPLIED where it is already load-bearing: the two byte-equality cells in
+`native-cli-marginal-likelihood-cross-tier.test.ts` now state that direction at the assertion, so a
+future failure sends the reader to the re-baseline rather than to a rounding shim.
+⚠ The count above is stale and the user-facing population still wants scoping (below), but that no
+longer blocks W3.A — the convention question it gated is settled.
 
 **B-5 · `Math.max` NaN propagation differs from the port's `if x > max` scan.**
 ✔ MEASURED (W11-1/O5): an ALL-NaN input gives `−∞` natively and `NaN` in the reference.
@@ -943,28 +951,106 @@ movers OFF, where those two are sometimes rejected, β DOES change the trajector
 length 0.4375 at β=1 vs 0.4234 at β=0).  ⇒ the invariance is a property of this fixture, not of the
 port.  What the measurement DID expose is recorded as **I-2** below.
 
-## I-2 — the stepping-stone rungs temper only the branch-length dimension (2026-12-16)
+## I-2 — β tempered the TOTAL likelihood, in SOME moves — ✔ FIXED 2026-12-16
 
-⬜ **OPEN — a REFERENCE question, not a port gap; the tiers are bit-identical.**  ✔ MEASURED: in
-`ts/mcmc-runner.ts` the β-scaled `evalLL` reaches exactly two consumers, `treeScale` and
-`branchSlide` (`ts/moves/core-moves.ts`); every alignment and topology kernel builds its own
-UNTEMPERED target from `iterParams`.  ✔ The native mirrors this exactly: `beta_power` is read only by
-the `apply_score_accept*` family (treeScale / branchSlide / term-ops) and its dated twin in
-`timetree/densities.rs`; `MoveCtx.beta_power` is never read by an align or topology kernel.
+★★ **OWNER CORRECTION, and it reframed the row.**  I reported this as "the rungs temper only the
+branch-length dimension" and filed it as a REFERENCE modelling question.  The owner's reply:
+*"When developing the TS version we very clearly discussed having tempering apply to the
+substitution model but not the indel model; my assumption was that this would apply to all moves …
+It should … apply universally to the substitution model only."*  ⇒ not a question — a DEFECT, on
+two independent axes, and the row's framing understated it.
 
-⇒ at β<1 a rung's branch-length moves are reversible w.r.t. `p(D|θ)^β p(θ)` while its alignment and
-topology moves are reversible w.r.t. the UNTEMPERED `p(D|θ) p(θ)`.  ⛔ A mixture of kernels that are
-each reversible w.r.t. a DIFFERENT law does not in general leave either invariant, so such a rung has
-no single stationary distribution — and Xie 2011's estimator assumes rung k samples `p(D|θ)^β_k p(θ)`.
+**WHAT WAS WRONG.**  `betaPower` was documented as *"the F4.4 linear β-power on the TOTAL
+likelihood"* and applied as one multiplier at `mcmc-runner.ts`'s `evalLL` (+ the term-op `newLL`
+site), with native twins at three `apply_score_accept*` sites.  So it (1) tempered the INDEL model,
+which the design says it must not, and (2) reached only `treeScale` / `branchSlide` / the term-op
+arm, because every alignment and topology kernel builds its own target from `iterParams`.  ⇒ a rung
+at β<1 mixed kernels reversible w.r.t. DIFFERENT laws and had no single stationary distribution.
 
-⚠ **Stated as a structural observation, NOT as a demonstrated bias.**  It makes the two tiers agree
-(they share the design), it does not obviously push the estimate in a known direction, and the
-consequence is unquantified.  ✔ What IS measured is the enabling fact above, plus how little β
-reaches on an ordinary fixture: with the realign movers at their defaults the native's chain is
-BYTE-IDENTICAL at β = 1.0 / 0.5 / 0.0, because the only two movers β reaches accept 100 % of their
-proposals at both.  Settling it means widening the REFERENCE's own `betaPower` seam to the
-realign/regraft kernels, which re-baselines every stepping-stone number on both tiers at once ⇒ an
-owner decision, not a fix.
+**THE FIX IS TO USE THE MECHANISM THAT ALREADY EXISTED.**  `getTempSub(params)` → `invT_sub·logSub`
+is applied INSIDE `makeTargetLogLikelihood` (native: `temper_logsub(…, mix.t_sub)` inside
+`engine_likelihood`), so it is substitution-only by construction and reaches every move
+automatically — and `runReplicaMCMC` already drives it per rung (`temperatureSub: Tsub[c]`).
+`betaPower` was the one knob bypassing it.  ⇒ β now enters as `T_sub = 1/β` at ONE site per tier
+(`baseParams` in the runner; `mix.t_sub` in `engine/state.rs`), and EVERY total-likelihood
+multiplier is DELETED.
+
+**⛔⛔ CORRECTION (same day, found by the backstop): the first cut of this fix deleted FIVE
+multipliers of FORTY-SEVEN, and left β spelled TWICE.**  The native engine carried two independent
+β channels — the pre-existing `X5Cfg.beta_power` → `EngineState.beta_power` → `temper(bp, ·)`, and
+a NEW `X5Cfg.beta_sub` → `mix.t_sub`.  `run.rs` set **both**, so a native β<1 run with any
+parameter slide computed `temper(β, β·logSub + logIndel)`: the substitution half tempered TWICE and
+the indel half ONCE.  A direct `engine_move_chain('{"beta_power":β}')` call got the opposite —
+`beta_sub` fell to its serde default 1.0, so the engine kept the RETIRED semantics entirely while
+TS had moved.  ✔ Both symptoms, one root cause.
+- **⛔ WHY THE CROSS-TIER MEASUREMENT MISSED IT, and the lesson is about the fixture not the gate:**
+  `marginal-likelihood` samples NO parameters, so its chain reaches `apply_score_accept` (one of
+  the three sites that WERE fixed) and **never one of the ~39 term-op accept arms**.  The
+  bit-identical cross-tier log p(D) was measuring the one path the change had touched.  The
+  backstop's F4.4 gate drives treeScale + branchSlide + **three indel slides**, so it reaches them.
+- **★ THE FIX IS STRUCTURAL, NOT 47 EDITS:** `temper()` is **DELETED** and `EngineState.beta_power`
+  with it, so β has exactly one spelling (`X5Cfg.beta_power` → `mix.t_sub`) and exactly one point
+  of application (`temper_logsub` inside `engine_likelihood`).  A term-op arm can no longer bypass
+  β by forgetting to call a multiplier, because there is no multiplier to forget — the
+  `indel_factor()` / `sub_owner()` discipline applied to tempering.
+- **⚠ `MoveChainOut.log_likelihood_untempered_thinned` is DELETED too.**  With β inside the
+  likelihood it carried a TEMPERED value under an "untempered" name (Pattern 8), and its only
+  purpose was the retired two-route recovery; `analysis/stepping_stone.rs::recover_untempered_rung`
+  (dead, its only callers its own tests) went with it.  Keeping a helper that encodes a retired
+  route is how a future caller reintroduces it.
+
+**⚠ THE ESTIMATOR'S STATISTIC HAD TO MOVE WITH IT, or the fix would be silently wrong.**  Rung k
+now samples `p_sub^{β_k}·p_indel·p(θ)`, so `r_k = E[f^{Δβ}]` has **f = p_sub**, not the total.  Both
+tiers now re-peel the UNTEMPERED `logSub` on each sampled history
+(`makeTKFLogLikelihoodComponents(...).logSub` / `engine_log_sub`).
+**⛔⛔ AND THE F4.4 2a GATE'S FIXTURE HAS NO HOMOLOGY — a NEW entry for the gate-blindness
+catalogue.**  ✔ MEASURED: `gappedDna` / `gappedProt` / `gappedProt8` as handed to
+`engine_move_chain` carry `pairs: []` on EVERY branch, so every MSA column is a singleton and
+`logSub == Σ_residues log π(residue)` — a CONSTANT.  `engine_log_sub` is BIT-IDENTICAL at
+0.01× / 1× / 1.5× / **100×** branch lengths on all three.
+- ⇒ **β, now the SUBSTITUTION temperature, cannot flip an accept on this fixture by construction**,
+  and the gate's old non-vacuity cell (*"β=0.3 accept pattern ≠ β=1"*) went red for that reason.
+  ★ **That cell was WITNESSING THE DEFECT**: it passed only because β multiplied the TOTAL
+  likelihood, hence scaled `Δ logIndel`, which this chain DOES move.  Its green was produced by
+  exactly the behaviour the owner asked to remove — so "re-baseline it" would have been the wrong
+  reading and "the fix broke it" the wrong one too.
+- ★ **REPLACED BY A SHARPER ASSERTION, not a weaker one**: the EXACT functional form
+  `cur_ll(1) − cur_ll(β) = (1−β)·logSub`, checked against a `Σ log π` computed in the test from the
+  fixture's own residues (sharing no code with the engine), at β ∈ {0, 0.3, 0.7} to 1e-9.  Both
+  failure modes are ARITHMETIC: β-never-arriving gives Δ = 0, and the retired total-tempering gives
+  `0.7·(−64.614) = −45.230` against the measured −23.362.  Plus the fixture PRECONDITION
+  (`matchPairs == 0`) is asserted, so a future fixture that gains homology fails LOUDLY and the cell
+  gets UPGRADED to the accept-level witness rather than quietly staying weak.
+- ⚠ **SCOPE, stated rather than implied:** the nine CROSS-TIER cells in that gate therefore also
+  compare two tiers scaling a CONSTANT.  What validates β cross-tier on a chain whose logSub
+  genuinely moves is `native-cli-marginal-likelihood-cross-tier`, whose realigning movers BUILD
+  homology (its own non-vacuity cell pins them 78.9 nats above movers-off).
+
+⚠ **And the F4.4 2b gate's own leg had to be re-matched**: it reimplemented the retired recovery
+(`÷β` for β>0, a second series for β=0) **in TypeScript**, so it kept certifying the old semantics
+after both tiers had moved.  THIRD two-hop leg this month to need re-matching to its own subject.
+
+**★ AND THAT RETIRED THE TWO-ROUTE ACQUISITION THE I-1 TAIL WAS CHASING.**  The old code recovered
+β>0 rungs by dividing the chain's RECORDED total by β, while β=0 used a different series — and the
+reference went further and re-PEELED each history at β=0.  Two routes for one quantity is the
+carried-vs-recomputed seam, and it is the live suspect for the ~7e-16 cross-tier `logSE`
+difference.  ONE route now, both tiers.  ⇒ the I-1 tail is predicted to close as a side effect;
+measured below rather than assumed.
+
+**⚠ WHY SUBSTITUTION-ONLY DOES NOT BREAK THE ESTIMATOR, stated because it is the obvious worry.**
+The β=0 reference becomes `p_indel(alignment, lengths | tree)·p(θ)` instead of `p(θ)` alone.  That
+is a NORMALISED generative law — TKF92's root-length distribution and per-branch joint pair HMM each
+sum to 1 — so `∫ p_indel·p(θ) = 1` and `∏ r_k = p(D)` still holds.  It is also a strictly BETTER
+reference: the retired β=0 dropped the indel model too, leaving alignments to random-walk under no
+model at all.  ⚠ `maxInternalSeqLenRatio` truncates the history space, so the integral is slightly
+below 1 — pre-existing, and it affected the old scheme identically.
+
+**⬜ ONE SCOPE QUESTION LEFT OPEN, DELIBERATELY.**  The owner's wording — *"tempering apply to the
+substitution model but not the indel model"* — reads as a statement about tempering in GENERAL, and
+`temperatureIndel` (the MC³ replica axis, `\secref` C2a) still tempers the indel model per
+transition.  This fix covers `betaPower`, which is what the report that prompted it was about.
+Whether the MC³ indel axis should ALSO go is a larger change — it is a documented, DB-gated axis
+with its own tests — and is NOT assumed here.
 
 ## I-3 — the degenerate-parameter census was blind BY TYPE and BY NAME — ✔ CLOSED 2026-12-16
 
@@ -1059,3 +1145,48 @@ gaps.  (2) **`-o /dev/null`**: `--sample-site-omega` / `--sample-raser-persite` 
 `<output>.*.tsv` sidecar, so the reference died `EACCES … '/dev/null.site-omega.tsv'`.  Re-probed
 with a real path, BOTH tiers exit 0 — not gaps at all.  ⇒ **an invalid probe does not announce
 itself, and in a sweep it reads as the answer.**
+
+## I-4 — the backstop was RED for THREE commits before anyone ran it (2026-12-16)
+
+The full `engine-logsub-parity` backstop (1031 cases, ~91 min) was last green on 2026-11-27.
+Run again on 2026-12-16 it reported **42 failed / 989 passed**. ✔ MEASURED attribution — the
+splitter is that `temper(1,·)` and `temper_logsub(·,1)` are **early-return identities**, so the
+2026-12-16 tempering change provably cannot move a β=1 chain:
+
+| family | n | first commit that could have broken it | that commit's stated gate posture |
+|---|---|---|---|
+| §X2 minimal-realign envelope | 21 | `7935052d` / `0ab250b4` / `68ec057f` (Dec 12-13) | wasm-tier digest substituted for the backstop |
+| §X1 banded envelope | 2 | same kernel batch | same |
+| §29 × bl-prior (`validateTreePriorOwnership` throw) | 7 | `7f8e2397` (Dec 15) | *"TS-only — no `rust/src/` change, so no backstop owed"* |
+| P2 F4.4 betaPower / stepping-stone | 12 | the 2026-12-16 tempering change | owed, and this is the run that was owed |
+
+- **⛔ THE RULE THAT FAILED, and it is in CLAUDE.md:** *"no engine source change ⇒ no wasm rebuild
+  and no backstop owed"*. That is sound for the **wasm-staleness** half and FALSE for the backstop:
+  `engine-logsub-parity` is a **jest** suite whose reference leg calls `buildTargetConfig`, so a
+  TS-side VALIDATOR change (`ts/priors.ts`) reaches it directly while touching no Rust at all.
+  ⇒ the correct predicate is **"does the change move either leg?"**, not "did `rust/src/` move?".
+- **⚠ The §X1/§X2 failures are a DELIBERATE re-baseline nobody completed.** `0ab250b4` and
+  `68ec057f` changed the minimal envelope's reverse density and its pin set on the Rust side; the
+  gates assert `maxHR === 0` against TS, and the measured values are **up to 3.46 nats** with
+  `accMismatch` up to 5 — far above any float residual, i.e. a different QUANTITY, which is what a
+  one-sided DB fix looks like. Whether TS must follow or the gate must be re-baselined is an
+  OWNER-level question about which tier is right, not a port defect.
+- **⚠ The §29 failures are a composition the new ownership guard now refuses** —
+  `exponentialBranchLengthPrior` + `constantCoalescent` in a DATED run, which the guard's own
+  message calls a double-count. So the fixtures were exercising exactly what `7f8e2397` set out to
+  forbid. Either the guard is right and these seven gates need re-specifying, or the dated
+  composition is legitimate and the guard is over-broad. ⬜ Not settled here.
+- **✔ THE ATTRIBUTION IS MEASURED CELL-BY-CELL, not inferred from the identity argument.**  The
+  backstop was re-run after the tempering fix and every §X1/§X2 cell printed **byte-identical**
+  console values to the pre-fix run (36/36 `X1-band`, 27/27 `X2-minimal`, 6/6 `X2-minband` lines
+  `comm`-identical; ZERO cells with changed numbers).  ⇒ the tempering change moved NOTHING in
+  those families — stronger than the `temper(1,·)`-is-an-identity argument, which only predicts it.
+- **⚠ AND THE TWO FAMILIES FAIL IN DIFFERENT SHAPES, which matters for who fixes them.**
+  **§X2** — `maxHRΔ` up to **14.8 nats**, `accMismatch` up to 11, `pwMismatch` 3: a different
+  QUANTITY is scored and the final MSAs differ, the signature of the one-sided minimal-envelope DB
+  change.  **§X1** — `accMismatch = 1` with **`maxHRΔ` EXACTLY `0.00e+0`** and `pwMismatch = 0`: the
+  tiers agree on the logHR to the BIT and still decide differently ⇒ not a density difference at
+  all but an accept-DRAW or post-accept-guard divergence (an rng phase shift, a `<` vs `<=` tie, or
+  a length-cap flip on one tier).  ⛔ Do not file these two under one cause.
+- ⇒ **OWED, not fixed in this commit** (the 30 are not this change's): a decision on each family,
+  then a full backstop re-run. Recorded so the red is not rediscovered a fourth time.

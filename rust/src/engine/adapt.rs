@@ -290,22 +290,21 @@ pub(crate) fn x5_one() -> f64 { 1.0 }
 pub(crate) fn x5_ten() -> usize { 10 }
 pub(crate) fn x5_true() -> bool { true } // SPRA's F2.10 flags default TRUE (TS `config.X ?? true`, core-moves.ts:186-187)
 
-/// F4.4 `betaPower` linear tempering (`π_β ∝ p(D|θ)^β · p(θ)`): scale a LIKELIHOOD value by `β∈[0,1]`.
-/// Mirrors TS `mcmc-runner.ts:3818` `evalLL = β===1 ? evalLLCore : β===0 ? (_=>0) : h=>β·evalLLCore(h)`.
-/// `β==1` ⇒ identity (byte-identical no-op ⇒ the whole pre-betaPower chain is untouched); `β==0` ⇒ the
-/// literal `0.0` (avoids `0·(−∞)=NaN` on an impossible history); else `β·ll` (TS multiplies EACH operand
-/// first — `(β·new)−(β·cur)`, NOT `β·(new−cur)` — so the port does `temper(β,new) − temper(β,cur)`).
-#[inline]
-pub(crate) fn temper(beta: f64, ll: f64) -> f64 {
-    if beta == 1.0 { ll } else if beta == 0.0 { 0.0 } else { beta * ll }
-}
 /// C2a result-level substitution tempering `invT_sub · logSub` — EXACTLY `ts/mcmc.ts` line 1147
 /// (`invT_sub = 1/T_sub` precomputed, then MULTIPLY — NOT `logSub / T_sub`, which rounds differently by a
 /// ULP; the divide form is a canary).  `T_sub == 1` ⇒ identity (byte-identical no-op).  Applied to EVERY
 /// substitution-likelihood READOUT that TS tempers: the Felsenstein `logSub` (SubFactor::Folded) + the
 /// reattach/SPR/NNI WEIGHT's `logLHPrime`/`logLHistory` substitution term.
 #[inline]
-pub(crate) fn temper_logsub(logsub: f64, t_sub: f64) -> f64 { if t_sub == 1.0 { logsub } else { (1.0 / t_sub) * logsub } }
+pub(crate) fn temper_logsub(logsub: f64, t_sub: f64) -> f64 {
+    if t_sub == 1.0 { return logsub; }
+    let inv = 1.0 / t_sub;
+    // ⛔ `inv == 0` (i.e. `t_sub = ∞`, reachable from `beta_power = 0` — the stepping-stone prior
+    //    rung) must NOT be applied as a multiply: `0 · (−∞)` is NaN, and `logsub` CAN be −∞ (a
+    //    column the model gives zero mass).  The value wanted is `log(p_sub^0) = 0` for EVERY
+    //    p_sub including 0.  Mirrors `ts/tkf.ts temperSubLogL`.
+    if inv == 0.0 { 0.0 } else { inv * logsub }
+}
 #[derive(serde::Deserialize)]
 pub(crate) struct X5Cfg {
     #[serde(default)] pub(crate) w_prune_graft_align: f64,
@@ -382,8 +381,13 @@ pub(crate) struct X5Cfg {
     #[serde(default = "x5_true")] pub(crate) bmtr_realign: bool,
     #[serde(default = "x5_bmtr_beta")] pub(crate) bmtr_beta: f64,
     // F4.4 betaPower (stepping-stone / power-posterior tempering): the likelihood exponent β∈[0,1].
-    // Folded into x5_json (like thinning/BMTR) to avoid a new positional wasm arg.  Default 1.0 ⇒
-    // `temper(1,·)` identity ⇒ byte-identical to the pre-betaPower chain.
+    // ⛔ THE SINGLE β CARRIER.  `EngineState::new` folds it into `mix.t_sub` (= `temperature_sub / β`),
+    // so β enters the chain at exactly ONE place: `temper_logsub` inside `engine_likelihood`.  There is
+    // no second spelling and no accept-site multiplier — a term-op arm cannot bypass it by forgetting a
+    // `temper()` call, because `temper()` no longer exists.  ⚠ Carried as β ITSELF (finite on all of
+    // [0,1]), never as `T_sub = 1/β`: β=0 means T_sub=∞, and a non-finite f64 cannot cross this JSON
+    // boundary (`format!` renders `inf`, which does not parse; serde_json writes `null`, which is not an
+    // f64 on the way back).  Default 1.0 ⇒ `temper_logsub(·,1)` identity ⇒ byte-identical.
     #[serde(default = "x5_one")] pub(crate) beta_power: f64,
     // C2a replica MC³ two-axis tempering (a rung's `(T_sub, T_indel)`).  Folded into x5_json (like
     // beta_power) ⇒ no new positional wasm arg.  Default 1.0/1.0 ⇒ untempered ⇒ byte-identical to the

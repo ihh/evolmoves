@@ -481,6 +481,126 @@ The reference's arm (`ts/cli/evolmoves.ts` → `parseStockholmLenient`) suppress
   ESTIMATE is bit-identical — a float-order difference inside the bootstrap's resample reduction, in a
   DIAGNOSTIC.  Named in the register, not asserted by the gate, not chased here.
 
+### ★★★ TEMPERING WAS ON THE WRONG MODEL, IN ONLY SOME MOVES — and β=0 was secretly load-bearing for TEN prior cells (2026-12-16)
+Owner correction: *"we very clearly discussed having tempering apply to the substitution model but
+not the indel model; my assumption was that this would apply to all moves … It should … apply
+universally to the substitution model only."*  ⇒ port-debt **I-2 was MIS-FILED by me as a reference
+modelling QUESTION; it is a DEFECT**, on two independent axes.
+- **⛔ WHAT WAS WRONG.**  `betaPower` was documented as *"the F4.4 linear β-power on the TOTAL
+  likelihood"* and applied as ONE multiplier at `mcmc-runner.ts`'s `evalLL` (+ the term-op `newLL`
+  site), with native twins at three `apply_score_accept*` sites.  So it (1) tempered the INDEL
+  model, and (2) reached only `treeScale` / `branchSlide` / the term-op arm, because every alignment
+  and topology kernel builds its own target from `iterParams`.  ⇒ a rung at β<1 mixed kernels
+  reversible w.r.t. DIFFERENT laws and had no single stationary distribution.
+- **★★ THE FIX IS TO STOP BYPASSING THE MECHANISM THAT ALREADY EXISTED.**  `getTempSub(params)` →
+  `invT_sub·logSub` is applied INSIDE `makeTargetLogLikelihood` (native: `temper_logsub(…,
+  mix.t_sub)` inside `engine_likelihood`), so it is substitution-only BY CONSTRUCTION and reaches
+  every move automatically — and `runReplicaMCMC` already drives it per rung (`temperatureSub:
+  Tsub[c]`).  `betaPower` was the ONE knob going around it.  ⇒ β now enters as `T_sub = 1/β` at ONE
+  site per tier (`baseParams`; `state.rs`'s `mix.t_sub`), and the total-likelihood multipliers
+  are DELETED.  ✔ β=1 is byte-identical by construction (`temperSubLogL(1,x)` returns `x` by
+  identity; `temper(1,ll)` was already the identity) — MEASURED by `golden verify` unmoved.
+- **⚠ THE ESTIMATOR'S STATISTIC HAD TO MOVE WITH IT, or the fix is silently wrong.**  A rung now
+  samples `p_sub^{β_k}·p_indel·p(θ)`, so `r_k = E[f^{Δβ}]` has **f = p_sub**.  Both tiers re-peel the
+  UNTEMPERED `logSub` per sampled history.  ⇒ `log p(D)` RE-BASELINES **−90.49 → −64.71**,
+  bit-identical cross-tier on the estimate, every rung increment AND the per-rung acceptance counts.
+- **★ AND THAT CLOSED THE I-1 TAIL AS A SIDE EFFECT.**  The old code recovered β>0 rungs by dividing
+  the chain's RECORDED total by β while β=0 used a different series (the reference re-PEELED each
+  history) — two routes for one quantity, the carried-vs-recomputed seam.  ONE route now ⇒ the
+  ~7e-16 `logSE` difference is GONE: both tiers read `0.08691711056620122`.  ⛔ My register note had
+  blamed *"float-order inside the resample reduction"* — a GUESS stated as a finding, and WRONG: a
+  localisation probe feeding both tiers the SAME synthetic rungs gives bit-identical estimator AND
+  SE, which is now a permanent gate so the next SE divergence localises in one run.
+- **⛔⛔ THE BIG FINDING: `β=0` WAS DOING DOUBLE DUTY, AND TEN PRIOR-RECOVERY CELLS DEPENDED ON THE
+  SECOND MEANING WITHOUT SAYING SO.**  It meant *"the stepping-stone reference rung"* AND *"turn the
+  likelihood off"*.  Those cells document themselves as **"belt AND braces"** — empty sequences PLUS
+  β=0.  ✔ **The belt does not exist**: empty sequences remove `logSub` but NOT `logIndel` (TKF92
+  still scores the empty→empty alignment per branch, and that score depends on the BRANCH LENGTH —
+  under a time-tree, on the very ages/rates being recovered).  β was carrying all ten alone.
+  ⇒ 6 Rust sites + 5 TS cells now set an EXPLICIT indel-off (`indel_off` / `electricMonkIndelTarget()`).
+  ✔ PROVEN: `stat_branch_length_prior` FAILED under the change and passes 2/2 with the explicit
+  switch (its own header records the cost of losing it — *"a stable, plausible, wrong answer"*, mean
+  1.84 vs 2.0); TS `_stat_timetree_clock_prior` recovers `meanP 0.3310/0.3333, varLogR 0.2494/0.25`.
+- **⚠ A SECOND BYPASS LOOKED WORSE AND IS FENCED — I was one step from an 18-site refactor on a
+  false premise.**  Only **1 of 10** `SubFactor` arms applies `t_sub`; the nine OWNER arms drop it,
+  where the reference tempers them.  ✔ UNREACHABLE: both routes to a non-1 `T_sub` refuse exactly
+  those owners (`marginal-likelihood` accepts none; replica carries only `--sample-raser` /
+  `--sample-mutsel` / `--sample-gy-omega`, which are precisely the three that take the FOLDED arm).
+  ⛔ The deferral's wording — *"an exotic combination"* — is what nearly misled me; it is not exotic,
+  it is fenced, and that is now CHECKED (`move_classes.rs::sub_tempering_reachability`, with an
+  unmapped arm a hard panic and a non-vacuity leg on the three replica carries).
+- **⛔ A SERDE TRAP, caught by a panic:** β=0 ⇒ `T_sub = ∞`, and `format!` renders that `inf`, which
+  is NOT valid JSON (serde would write `null`, equally unreadable) — the same non-finite trap W2-1
+  hit with `--dump-engine-config`.  ⇒ β is carried as **β ITSELF** (finite on all of [0,1]) and the
+  infinity reconstructed engine-side.
+- **⚠ The two-hop `native-cli-parity` leg had to be re-matched AGAIN** (it reimplemented the old
+  statistic) — second time this month for the same cell, and this time caught BEFORE shipping.
+  *A two-hop gate is only as right as the leg it is matched to.*
+- **⬜ ONE SCOPE QUESTION LEFT OPEN DELIBERATELY:** the owner's wording reads as a statement about
+  tempering IN GENERAL, and `temperatureIndel` (the MC³ replica axis) still tempers indel per
+  transition.  This fix covers `betaPower`, which is what the report that prompted it was about;
+  removing the MC³ indel axis is a larger, DB-gated change and is NOT assumed here.
+- **⛔⛔ CORRECTION, SAME DAY — THE FIRST CUT DELETED 5 MULTIPLIERS OF 47 AND LEFT β SPELLED TWICE.
+  The backstop found it; nothing else could have.**  The engine carried TWO independent β channels:
+  the pre-existing `X5Cfg.beta_power` → `EngineState.beta_power` → `temper(bp,·)` at **~39 term-op
+  accept arms + the dated SA toggle + the ESJD target + the recorded logL**, and the NEW
+  `X5Cfg.beta_sub` → `mix.t_sub`.  ✔ `run.rs` set BOTH ⇒ a native β<1 run with any parameter slide
+  computed `temper(β, β·logSub + logIndel)` — substitution tempered TWICE, indel ONCE.  ✔ A direct
+  `engine_move_chain('{"beta_power":β}')` got the opposite: `beta_sub` fell to serde-default 1.0, so
+  the engine kept the RETIRED semantics while TS had moved.  Two symptoms, one root cause.
+  **⛔ WHY THE CROSS-TIER log p(D) CELL WAS GREEN THROUGHOUT:** `marginal-likelihood` samples NO
+  parameters, so its chain reaches `apply_score_accept` (fixed) and **never a term-op arm**.  The
+  bit-identical result was measuring the one path the change had touched — the fixture, not the
+  gate, was the blindness.  **★ FIXED STRUCTURALLY:** `temper()` and `EngineState.beta_power` are
+  **DELETED**, so β has ONE spelling and ONE point of application (`temper_logsub` inside
+  `engine_likelihood`); an arm cannot bypass β by forgetting a multiplier that no longer exists.
+  `MoveChainOut.log_likelihood_untempered_thinned` is deleted too (it carried a TEMPERED value under
+  that name once β moved inside the likelihood — Pattern 8), with its dead twin
+  `stepping_stone.rs::recover_untempered_rung`.
+- **⚠ AND THE F4.4 2b GATE'S OWN LEG REIMPLEMENTED THE RETIRED STATISTIC IN TYPESCRIPT** (`÷β` for
+  β>0, a second series for β=0), so it certified the old semantics after both tiers had moved.
+  **THIRD two-hop leg this month** to need re-matching to its own subject; re-pointed at
+  `engine_run_mcmc_native` + `engine_log_sub`, the same shape as the `native-cli-parity` leg.
+- **⛔⛔ AND THE F4.4 GATE'S FIXTURE HAS NO HOMOLOGY — a NEW gate-blindness entry.**  ✔ MEASURED:
+  `gappedDna`/`gappedProt`/`gappedProt8` as handed to `engine_move_chain` carry `pairs: []` on EVERY
+  branch, so every MSA column is a SINGLETON and `logSub == Σ log π(residue)` — a CONSTANT.
+  `engine_log_sub` is BIT-IDENTICAL at 0.01× / 1× / 1.5× / **100×** branch lengths.  ⇒ β, now the
+  SUBSTITUTION temperature, **cannot flip an accept there by construction** — and the old
+  non-vacuity cell (*"β=0.3 accept pattern ≠ β=1"*) was **WITNESSING THE DEFECT**: it passed only
+  because β scaled `Δ logIndel`, which the chain does move.  ★ Replaced by a SHARPER assertion, the
+  exact law `cur_ll(1)−cur_ll(β) = (1−β)·logSub` against a Σ log π computed in the test (no shared
+  code), at β ∈ {0, 0.3, 0.7} to 1e-9, with the fixture precondition `matchPairs == 0` asserted so a
+  future fixture gaining homology fails LOUDLY instead of going quietly weak.  ⚠ ⇒ that gate's nine
+  cross-tier cells also compare two tiers scaling a CONSTANT; what validates β against a MOVING
+  logSub is `native-cli-marginal-likelihood-cross-tier`, whose movers build homology.
+- **⛔ 30 OF THE BACKSTOP'S 42 FAILURES ARE NOT THIS CHANGE'S** — β=1 chains are provably untouched
+  (`temper(1,·)` / `temper_logsub(·,1)` are early-return identities).  21 §X2 + 2 §X1 come from the
+  Dec 12-13 minimal-envelope DB fixes (up to **3.46 nats**, `accMismatch` 5 — a one-sided
+  re-baseline), 7 §29 from `7f8e2397`'s ownership guard.  ⇒ port-debt **I-4**.  ★ **THE RULE THAT
+  FAILED IS IN THIS FILE:** *"no engine source change ⇒ no backstop owed"* is sound for wasm
+  STALENESS and FALSE for the backstop — it is a **jest** suite whose reference leg calls
+  `buildTargetConfig`, so a TS-only validator change reaches it with no Rust edit at all.  The
+  predicate is **"does the change move either leg?"**, not "did `rust/src/` move?".
+- **GATES:** cargo **872 passed / 0 failed / 69 ignored across 32 binaries** (`--no-fail-fast`; 871 baseline +2 new guards −1 deleted dead test) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+- **⛔ AND `cargo test` ABORTS AT THE FIRST FAILING BINARY, so the first run of this batch never
+  reached the lib at all** — `stat_timetree_priors` failed 3/3 and cargo printed `error: test
+  failed`, which truncates the output in a way that reads like a short suite.  ★ CLAUDE.md already
+  records this for the GPU tier's explicit `--test A --test B --test C` form; it applies to the
+  PLAIN fast lane with no `--test` flag.  ⇒ use **`--no-fail-fast`** when the question is "is the
+  suite green".  ⚠ And **"cargo lib 703/0" is not "cargo green"**: the lib is ONE binary of 32, and
+  every `stat_*` integration cell, golden tier and CLI gate lives in `rust/tests/*.rs`.
+- **⛔ THE β=0 DOUBLE-DUTY SWEEP WAS PARTIAL: 14 SITES, NOT TEN.**  Three more read β=0 as
+  "likelihood off" and were missed because no targeted `-t` run touches them —
+  `rust/tests/stat_timetree_priors.rs` (which says so in its own doc comment),
+  `engine/timetree/state.rs`'s test helper, and `ts/__tests__/timetree-moves.test.ts`.  All three
+  now switch the indel model off EXPLICITLY.
+  **UNMOVED** · `native-cli-parity` + the cross-tier cell **78/78** · `mcmc.test` +
+  `posterior-stepping-stone` **40/40** · `timetree-moves` 6/6 · `stat_branch_length_prior` 2/2 ·
+  `_stat_timetree_clock_prior` 1/1 · both clippy seam-gates 0 · typecheck 0.  ⛔ **ENGINE SOURCE
+  MOVED**, so this owes — and carries — a **wasm rebuild + `WASM-PROVENANCE.json` regenerated in the
+  SAME commit**, plus the full `engine-logsub-parity` backstop (its **P2 F4.4** family gates exactly
+  this).
+
 ### ★★ OWNERSHIP WAS DECLARED IN TWO PLACES, SO EACH VALIDATOR SAW HALF (2026-12-15)
 `--time-tree --bl-prior-rate 10` ran on BOTH tiers, exit 0, stderr EMPTY — scoring an iid
 Exp prior on branch lengths that are DERIVED (`B = ρ·dur`), on top of the coalescent prior
@@ -9451,6 +9571,12 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   the above kernel fixes — being redone.
 
 ### Methodology rules (still in force)
+- **✔ COMMITTING IS PRE-AUTHORISED (Ian, 2026-12-17): commit as you go, without asking.**  The
+  agent default is *"commit or push only when the user asks"*; it is LIFTED for this repo.  ⚠ This
+  does not relax the GATE discipline — the artifact-tier rules below still say what a given change
+  surface owes (engine source ⇒ wasm rebuild + `WASM-PROVENANCE.json` in the SAME commit; a change
+  that moves EITHER leg of a differential gate ⇒ that gate).  "Commit without asking" means the
+  decision to commit is yours; it does not mean committing before the evidence is in.
 - **LaTeX (`doc/tex/main.tex`) is the definitive spec** — propose before editing
   (see the dedicated section below).  `\secref{tkfdp}` Appendix B is the F2.5b spec.
 - Don't churn production code on speculation; investigate via

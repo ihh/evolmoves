@@ -707,10 +707,28 @@ pub fn run_mcmc_native_with_stop(
     // `temperature_sub`/`temperature_indel` → stamps sub.mix.t_* + the base IndelFactor.temp_indel + a tempered
     // cur_ll).  `≤ 0.0` (the `#[derive(Default)]` 0.0) ⇒ untempered 1.0 ⇒ byte-identical to the pre-C2b path.
     {
-        let tsub = if cfg.temperature_sub > 0.0 { cfg.temperature_sub } else { 1.0 };
+        let tsub_axis = if cfg.temperature_sub > 0.0 { cfg.temperature_sub } else { 1.0 };
+        // ★★ F4.4 betaPower ENTERS HERE, as the `'sub'` TEMPERATURE — not as a multiplier on the
+        //    total likelihood, which is what it used to be (owner decision, 2026-12-16).  `T_sub =
+        //    1/β` ⇒ `invT_sub = β` ⇒ `β · logSub` inside `engine_likelihood`, which EVERY move's
+        //    target is built from.  Two properties follow by construction, not by discipline:
+        //    SUBSTITUTION-ONLY (logIndel and the trait factor untouched) and UNIVERSAL (a realign
+        //    or regraft kernel sees the same β as `treeScale`, so a rung has ONE stationary law).
+        //    ⚠ β=1 leaves `tsub` at the axis value ⇒ byte-identical for every non-stepping-stone run.
+        //    ⚠ β=0 ⇒ T_sub = ∞ ⇒ `temper_logsub`'s `inv == 0` branch ⇒ the reference rung is the
+        //      INDEL PRIOR, a normalised generative law — which is what keeps `∏ r_k = p(D)` valid.
+        //    ⛔ Mirrors `ts/mcmc-runner.ts`'s `baseParams` injection; the two must move together.
+        // ⛔ β is carried as β ITSELF, never as `T_sub = 1/β`: β=0 means T_sub=∞, and a non-finite
+        //    f64 cannot cross this JSON boundary — `format!` renders it `inf`, which does not parse
+        //    (and `serde_json` would write `null`, which is not an f64 on the way back).  Same trap
+        //    W2-1 hit with `--dump-engine-config`.  β is finite on all of [0,1]; `EngineState::new`
+        //    reconstructs the effective temperature.
+        let tsub = tsub_axis;
+        let beta = if cfg.beta_power >= 0.0 { cfg.beta_power } else { 1.0 };
         let tind = if cfg.temperature_indel > 0.0 { cfg.temperature_indel } else { 1.0 };
-        if tsub != 1.0 || tind != 1.0 {
-            x5_parts.push(format!(r#""temperature_sub":{tsub},"temperature_indel":{tind}"#));
+        if tsub != 1.0 || tind != 1.0 || beta != 1.0 {
+            x5_parts.push(format!(
+                r#""temperature_sub":{tsub},"temperature_indel":{tind},"beta_power":{beta}"#));
         }
     }
     if cfg.w_prune_graft_align != 0.0 || cfg.w_slice_branch != 0.0 || cfg.w_slide_node != 0.0 || cfg.w_slide_node_align != 0.0 {
@@ -788,8 +806,6 @@ pub fn run_mcmc_native_with_stop(
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
         mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu,
     );
-    // F4.4 betaPower (native path): set the resident exponent (default 1.0 ⇒ byte-identical).
-    s.beta_power = cfg.beta_power;
     // §I1-WIRE — native --trace recording config (default false/1/0 ⇒ byte-identical to the pre-trace path).
     s.thinning = cfg.thinning.max(1);
     s.burn_in_iters = cfg.burn_in;
@@ -1235,7 +1251,6 @@ pub(crate) fn engine_move_chain_inner_with_stop(
     let record_sampled = s.record_sampled; // §I1 R3
     let record_per_iter = s.record_per_iter; // §I1 R4
     let mut log_likelihood_thinned: Vec<f64> = Vec::new();
-    let mut log_likelihood_untempered_thinned: Vec<f64> = Vec::new(); // F4.4 — raw cur_ll (β=0 stepping-stone rung)
     let mut log_prior_thinned: Vec<f64> = Vec::new();
     let mut burn_in_records: usize = 0;
     let mut sampled_histories: Vec<HistoryRecord> = Vec::new(); // §I1 R3 (empty unless record_sampled)
@@ -1312,9 +1327,12 @@ pub(crate) fn engine_move_chain_inner_with_stop(
             per_iter_accepted.push(accepted);
         }
         // §P3 inc2 — per-iteration series (TS pushes currentLL/currentPrior EVERY iter, post-move).
-        // F4.4: TS's resident `currentLL` IS β-scaled (evalLL = β·LL), so the recorded logL series is β·LL
-        // (the stepping-stone estimator divides β back out).  `temper(1,·)` ⇒ byte-identical.
-        let ll = temper(s.beta_power, s.cur_ll);
+        // F4.4: the recorded series IS the chain's target `cur_ll`, matching TS's resident `currentLL`.
+        // ⛔ It is NOT re-scaled by β here: since 2026-12-16 β IS the substitution temperature and is
+        //    already inside `cur_ll` (`temper_logsub` within `engine_likelihood`).  Multiplying again
+        //    would temper the substitution half TWICE and the indel half ONCE — the defect the
+        //    `log_likelihood_untempered_thinned` series used to paper over.
+        let ll = s.cur_ll;
         let lp = s.log_prior_full();
         log_likelihoods.push(ll);
         log_priors.push(lp);
@@ -1324,7 +1342,6 @@ pub(crate) fn engine_move_chain_inner_with_stop(
                 burn_in_records += 1;
             } else {
                 log_likelihood_thinned.push(ll);
-                log_likelihood_untempered_thinned.push(s.cur_ll); // F4.4 — raw untempered cur_ll (β=0 rung)
                 log_prior_thinned.push(lp);
                 // §I1 R3 — snapshot the resident History at THIS thinned post-burn-in iter (same order/condition
                 // as the thinned scalar series; a standalone deep copy via serialize_history_record — L-clone).
@@ -1643,7 +1660,7 @@ pub(crate) fn engine_move_chain_inner_with_stop(
         s.sub_owner().sub_factor(&s.q, &s.pi, mix_ut).log_sub(&s.history, &s.obs_table)
     };
     let final_log_indel_untempered = log_indel_history(&s.history, s.lambda, s.mu, s.r, 1.0);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_likelihood_untempered_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, sampled_psi, state_key_trace, state_key_move_type, proposal_rows, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, sampled_psi, state_key_trace, state_key_move_type, proposal_rows, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma }
 }
 
 /// ★★ **W2-1 — the `--dump-engine-config` round-trip contract.**

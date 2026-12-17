@@ -382,7 +382,6 @@ pub(crate) struct MoveCtx<'a, 'b> {
     /// == the mutsel/raser `*_scalar_prior` for those owners (reattachMtm's `trait_prior_const` consumes it in
     /// place of the old explicit `mutsel` term — byte-identical, since `owner_prior` == that term for mutsel).
     pub(crate) owner_prior_const: f64,
-    pub(crate) beta_power: f64,
     pub(crate) trait_ref: Option<&'a TraitModel>,
     /// Cluster A — the resident substitution OWNERS, so every move's TARGET re-score dispatches through
     /// ONE place ([`MoveCtx::sub_factor`]) instead of a hardcoded `SubFactor::Folded` literal.
@@ -2040,7 +2039,7 @@ mod align_subtree_sbc_tests {
         let mut trng = MersenneTwister::new(SEED_BASE);
         let truth = simulate_history(&mut trng, &edges(), &bl_map(), ROOT, LAM, MU, R, &q, &pi);
         let out = run_mcmc_native(&truth, &q, &pi, cfg(4242, 60_000, 1, 0));
-        let s = &out.log_likelihood_untempered_thinned;
+        let s = &out.log_likelihood_thinned;
         let tau = s.len() as f64 / crate::analysis::trace_diag::effective_sample_size(s);
         println!("alignSubtree SBC: tau = {tau:.2} iters/independent draw; burn-in {BURN} = {:.0} tau, thinning {THIN} = {:.0} tau", BURN as f64 / tau, THIN as f64 / tau);
         assert!(

@@ -28,6 +28,7 @@ import { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot } from '../tree-
 import { timeTreeMovesTerm } from '../timetree/moves';
 import { constantCoalescentTermFixedNe, coalescentRootAgeMarginalProvider, coalescentRootAgeMarginalLogDensity } from '../timetree/coalescent';
 import { nodeAgeCalibrationTerm, calibrationLogDensity } from '../timetree/calibration';
+import { electricMonkIndelTarget } from '../substmodels/electric-monk';
 
 const mk = makeBranchKey;
 
@@ -78,7 +79,13 @@ describe('Mode-2 calibration-density recovery (root-age calibration, betaPower=0
             bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
             moveWeights: { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
             resumeExtra: seedSlots(),
-            priorTerms: [constantCoalescentTermFixedNe(Ne), timeTreeMovesTerm({ logScaleBound: 0.7 }), cal],
+            // ⛔⛔ `electricMonkIndelTarget()` is REQUIRED alongside `betaPower: 0` since
+            //    2026-12-16: β is the SUBSTITUTION temperature now, so it zeroes logSub and leaves
+            //    logIndel LIVE.  ⚠ EMPTY SEQUENCES DO NOT remove it either — TKF92 still scores the
+            //    empty→empty alignment per branch, and that score depends on the BRANCH LENGTH,
+            //    i.e. on the very ages/rates this cell recovers.  Turning a model off is not a
+            //    tempering question; this is the honest switch (a constant-zero indel factor).
+            priorTerms: [electricMonkIndelTarget(), constantCoalescentTermFixedNe(Ne), timeTreeMovesTerm({ logScaleBound: 0.7 }), cal],
             onIterStart: (iter: number, _mt: unknown, current: History) => {
                 if (iter < burn) return;
                 const tR = current.branchLength.get(bkCR)!;

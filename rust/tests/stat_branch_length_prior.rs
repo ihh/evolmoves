@@ -20,7 +20,7 @@
 //! depends on `t`.  ✔ MEASURED: with the likelihood live the recovered law has exactly the right
 //! SHAPE (method-of-moments 5.87 at n = 6) and a ~9 % compressed SCALE — mean 1.84 against 2.0 — and
 //! 5× the chain length does not move it, so it is a different target, not slow mixing.  ⇒ the cases
-//! run at `beta_power = 0`, which switches the WHOLE likelihood off; with it, mean 2.0098 and
+//! run at `beta_power = 0` (substitution off) AND `indel_off = true` (indel off); with both, mean 2.0098 and
 //! `KS = 0.008`.  A reader who kept only the empty sequences would get a stable, plausible, wrong
 //! answer.
 //!
@@ -92,7 +92,16 @@ fn run(w_tree_scale: f64, w_branch_slide: f64, n: usize, seed: u32, thinning: us
     c.max_branch_length = f64::INFINITY;
     c.slide_reach = f64::INFINITY;
     c.bmtr_reach = f64::INFINITY;
+    // ⛔⛔ TWO SWITCHES, because β STOPPED BEING ONE (owner decision, 2026-12-16): β is the
+    //    SUBSTITUTION temperature now, so `beta_power = 0` zeroes logSub and leaves logIndel LIVE.
+    //    This cell needs BOTH factors off — and empty sequences are NOT enough for the indel half,
+    //    because TKF92 still scores the empty→empty alignment per branch and that score DEPENDS ON
+    //    BRANCH LENGTH, which is the very quantity being recovered.  (The header below records what
+    //    happens without it: a stable, plausible, WRONG answer — mean 1.84 against 2.0.)
+    //    ⇒ `indel_off` is the honest mechanism (`IndelFactor::ConstantZero`, what --electric-monk
+    //    installs); using β for it was a conflation that the sub-only change has now separated.
     c.beta_power = 0.0;
+    c.indel_off = true;
     c.temperature_sub = 1.0;
     c.temperature_indel = 1.0;
     c.subtree_expansion_prob = 0.5;

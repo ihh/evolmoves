@@ -670,9 +670,8 @@ pub(crate) fn fbd_tree_stats_sa(tree: &Tree, node_times: &FxHashMap<Node, f64>, 
 pub(crate) fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &mut MersenneTwister, m2: &mut Mode2State,
     q: &[f64], pi: &[f64], _lambda: f64, _mu: f64, _r_frag: f64, sub: SubModel,
     owner: SubOwnerRef, indel_factor: &IndelFactor,
-    caps: CapCfg, table: &ObsTable, param_prior_const: f64, bl_rate: Option<f64>, trait_ref: Option<&TraitModel>, beta_power: f64) -> (u8, f64, bool) {
+    caps: CapCfg, table: &ObsTable, param_prior_const: f64, bl_rate: Option<f64>, trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
     const MT: u8 = 56;
-    let bp = beta_power; // F4.4 betaPower exponent (FBD-SA toggle is a term-op ⇒ TS β-scales its accept delta)
     let root = m2.root;
     // Enumerate fossils = SAs ∪ serial-tips (degree≤1, age>tol), ASCENDING node-id (the pick is rng-indexed).
     let mut nodes: Vec<Node> = get_tree_nodes(&history.tree).into_iter().collect();
@@ -799,7 +798,7 @@ pub(crate) fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &
     // electric-monk, the mixfrag Override, else Rates — NOT hardcoded Rates; #89A). For a RESIDENT owner
     // (gy94/gtr/raser/mutsel, q folded) + base TKF92 indel this is byte-identical to the old Folded{q}+Rates.
     let new_ll = engine_likelihood(&hp, &owner.sub_factor(q, pi, sub.mix), indel_factor, table, trait_ref);
-    let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+    let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     let accepted = accept_draw < log_accept && respects_length_cap(&hp, &caps);
     if accepted {
@@ -3815,6 +3814,11 @@ mod bd_slide_recovery_tests {
         c.band_width = f64::INFINITY; c.max_seq_length = f64::INFINITY; c.max_branch_length = f64::INFINITY;
         c.slide_reach = f64::INFINITY; c.bmtr_reach = f64::INFINITY;
         c.beta_power = 0.0; // prior-only; the fixture has no sequences anyway, so this is belt AND braces
+        // ⛔ `indel_off` is REQUIRED alongside β=0 since 2026-12-16: β is the SUBSTITUTION
+        //    temperature now, so it no longer removes logIndel — and EMPTY SEQUENCES DO NOT
+        //    EITHER (TKF92 still scores the empty→empty alignment per branch, and that score
+        //    depends on the branch length, i.e. on the very quantity these cells recover).
+        c.indel_off = true;
         c.temperature_sub = 1.0; c.temperature_indel = 1.0;
         c.subtree_expansion_prob = 0.5; c.reattach_attach_beta = 0.1;
         c.record_trace = true; c.thinning = 20;
@@ -3968,6 +3972,11 @@ mod phylodynamic_db_tests {
         c.band_width = f64::INFINITY; c.max_seq_length = f64::INFINITY; c.max_branch_length = f64::INFINITY;
         c.slide_reach = f64::INFINITY; c.bmtr_reach = f64::INFINITY;
         c.beta_power = 0.0;
+        // ⛔ `indel_off` is REQUIRED alongside β=0 since 2026-12-16: β is the SUBSTITUTION
+        //    temperature now, so it no longer removes logIndel — and EMPTY SEQUENCES DO NOT
+        //    EITHER (TKF92 still scores the empty→empty alignment per branch, and that score
+        //    depends on the branch length, i.e. on the very quantity these cells recover).
+        c.indel_off = true;
         c.temperature_sub = 1.0; c.temperature_indel = 1.0;
         c.subtree_expansion_prob = 0.5; c.reattach_attach_beta = 0.1;
         c.record_trace = true; c.thinning = thinning;
@@ -4196,6 +4205,11 @@ mod phylodynamic_db_tests {
         );
         let mut c = base_cfg(4517, 480_000, 48, m2);
         c.beta_power = 0.0;
+        // ⛔ `indel_off` is REQUIRED alongside β=0 since 2026-12-16: β is the SUBSTITUTION
+        //    temperature now, so it no longer removes logIndel — and EMPTY SEQUENCES DO NOT
+        //    EITHER (TKF92 still scores the empty→empty alignment per branch, and that score
+        //    depends on the branch length, i.e. on the very quantity these cells recover).
+        c.indel_off = true;
         let pi = vec![0.25; 4];
         let mut q = vec![0.0f64; 16];
         for i in 0..4 { for j in 0..4 { q[i * 4 + j] = if i == j { -1.0 } else { 1.0 / 3.0 }; } }
@@ -4414,6 +4428,11 @@ mod epiinf_growth_db_tests {
         c.band_width = f64::INFINITY; c.max_seq_length = f64::INFINITY; c.max_branch_length = f64::INFINITY;
         c.slide_reach = f64::INFINITY; c.bmtr_reach = f64::INFINITY;
         c.beta_power = 0.0;
+        // ⛔ `indel_off` is REQUIRED alongside β=0 since 2026-12-16: β is the SUBSTITUTION
+        //    temperature now, so it no longer removes logIndel — and EMPTY SEQUENCES DO NOT
+        //    EITHER (TKF92 still scores the empty→empty alignment per branch, and that score
+        //    depends on the branch length, i.e. on the very quantity these cells recover).
+        c.indel_off = true;
         c.temperature_sub = 1.0; c.temperature_indel = 1.0;
         c.subtree_expansion_prob = 0.5; c.reattach_attach_beta = 0.1;
         c.record_trace = true; c.thinning = thinning;
@@ -4769,6 +4788,11 @@ mod bdmm_db_tests {
         c.band_width = f64::INFINITY; c.max_seq_length = f64::INFINITY; c.max_branch_length = f64::INFINITY;
         c.slide_reach = f64::INFINITY; c.bmtr_reach = f64::INFINITY;
         c.beta_power = 0.0;
+        // ⛔ `indel_off` is REQUIRED alongside β=0 since 2026-12-16: β is the SUBSTITUTION
+        //    temperature now, so it no longer removes logIndel — and EMPTY SEQUENCES DO NOT
+        //    EITHER (TKF92 still scores the empty→empty alignment per branch, and that score
+        //    depends on the branch length, i.e. on the very quantity these cells recover).
+        c.indel_off = true;
         c.temperature_sub = 1.0; c.temperature_indel = 1.0;
         c.subtree_expansion_prob = 0.5; c.reattach_attach_beta = 0.1;
         c.record_trace = true; c.thinning = thinning;

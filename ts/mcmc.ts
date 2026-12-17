@@ -10,7 +10,7 @@ import {
 } from "./cache/column-memo";
 import { columnLeafKeyPacked } from "./cache/canonical-hash";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates, observedInternalNodes } from "./history";
-import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel, getTempCoup } from "./tkf";
+import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel, getTempCoup, temperSubLogL } from "./tkf";
 import { ComposeSmideStatePaths, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { BranchExpCache, ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 import type { RateMatrix } from "./submat";
@@ -1106,6 +1106,11 @@ export function makeTargetLogLikelihood(
     }
     const T_sub = getTempSub(params);
     const invT_sub = T_sub === 1 ? 1 : 1 / T_sub;
+    // ⛔ `invT_sub === 0` (i.e. `T_sub = ∞`, reachable from `betaPower = 0`) must NOT be applied as
+    //    a multiply: `0 · (−∞)` is NaN, and a substitution log-likelihood CAN be −∞ (a column the
+    //    model gives zero mass).  `p_sub^0 = 1 ⇒ log = 0` is the value wanted, for every p_sub
+    //    including 0 — and it is exactly what the old `betaPower === 0 ⇒ 0` branch produced, so
+    //    this preserves that behaviour for the substitution half while leaving the indel half live.
     // F3.6: the discrete-trait phylogeography factor (Lemey trait CTMC).  An ADDITIVE data factor,
     // independent of substitution/indel, so add it up front (it is then included in BOTH the
     // override early-return below and the default path).  Tempered on the `'trait'` axis, falling
@@ -1140,11 +1145,11 @@ export function makeTargetLogLikelihood(
     if (subOverride !== undefined || coupOverride !== undefined) {
       const extraArg = config?.boundExtra ?? new Map();
       if (subOverride !== undefined) {
-        logSub += invT_sub * await subOverride(history, params, extraArg);
+        logSub += temperSubLogL(invT_sub, await subOverride(history, params, extraArg));
       } else {
         // Defensive: a coupling-excess override without a sub override would mean
         // the base substitution factor was not overridden — score it the default way.
-        logSub += invT_sub * await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels);
+        logSub += temperSubLogL(invT_sub, await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels));
       }
       if (coupOverride !== undefined) {
         const T_coup = getTempCoup(params);
@@ -1198,10 +1203,10 @@ export function makeTargetLogLikelihood(
           v = ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, rootNode);
           colCache.store(key, v);
         }
-        logSub += invT_sub * v;
+        logSub += temperSubLogL(invT_sub, v);
       }
     } else {
-      logSub += invT_sub * await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels);
+      logSub += temperSubLogL(invT_sub, await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels));
     }
     // Combine the SEPARATE sums as (logSub + logIndel + logTrait).  At T=1, no override, no trait
     // this is EXACTLY computeLogSub + computeLogIndel (same canonical orders, same 2-term association)

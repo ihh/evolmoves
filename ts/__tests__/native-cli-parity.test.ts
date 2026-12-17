@@ -61,6 +61,8 @@ type Mod = {
   engine_run_mcmc_minimal_gamma?: (...a: unknown[]) => string;
   engine_run_mcmc_minimal_mix?: (...a: unknown[]) => string;
   engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+  /** Needed by the F4.4 stepping-stone cell: the statistic is `log p_sub`, re-peeled per sampled history. */
+  engine_log_sub?: (historyJson: string, q: Float64Array, pi: Float64Array, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
   engine_history_to_stockholm?: (hJson: string, aJson: string, nJson: string, g: string, w: string) => string;
   engine_builtin_protein_matrix?: (name: string) => string;
 };
@@ -2240,10 +2242,27 @@ describe('N-marginal-likelihood: native subcommand == wasm stepping-stone (engin
           record_trace: true, thinning: THIN, burn_in: BURN, alphabet,
         };
         const out = JSON.parse(mod!.engine_run_mcmc_native!(histJson, q, pi, JSON.stringify(cfg))) as {
-          log_likelihood_thinned: number[]; log_likelihood_untempered_thinned: number[];
+          log_likelihood_thinned: number[];
+          sampled_histories: { edges: unknown; branch_length: unknown; seq_len: unknown; seqs: unknown;
+                               pairwise: [number, number, number[][]][] }[];
         };
-        if (betas[k] > 0) { const inv = 1 / betas[k]; perRung.push(out.log_likelihood_thinned.map((v) => v * inv)); }
-        else perRung.push(out.log_likelihood_untempered_thinned.slice());
+        // ⛔⛔ THE STATISTIC IS `log p_sub`, re-peeled per sampled history — NOT the recorded total
+        //    divided by β, which is what this leg used to do.  β became the SUBSTITUTION
+        //    temperature on 2026-12-16 (owner decision), so the recorded series is now
+        //    `β·logSub + logIndel` and dividing it by β recovers NOTHING.
+        //    ★ This is the SECOND time this leg has had to be re-matched to the subject it
+        //    compares against (the first was the `engine_suppress_degree2_nodes` removal), and the
+        //    lesson is the same: a two-hop gate is only as right as the leg it is matched to, so a
+        //    change to the driver must be mirrored HERE in the same commit or the cell silently
+        //    certifies the old behaviour.
+        //    ⚠ `HistoryRecord` → `HistoryData` is a field copy except `pairwise`, which is a TUPLE
+        //      on the wire and a STRUCT in `engine_log_sub`'s input — the one transform
+        //      `run.rs::to_history_data` performs.
+        perRung.push(out.sampled_histories.map((rec) => mod!.engine_log_sub!(
+          JSON.stringify({
+            edges: rec.edges, branch_length: rec.branch_length, seq_len: rec.seq_len, seqs: rec.seqs,
+            pairwise: rec.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+          }), q, pi, new Uint32Array(0), new Uint32Array(0))));
       }
       const flat = new Float64Array(perRung.flat());
       const lens = new Uint32Array(perRung.map((r) => r.length));

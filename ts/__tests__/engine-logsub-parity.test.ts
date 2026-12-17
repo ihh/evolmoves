@@ -1127,9 +1127,13 @@ describe('P2 slice 4 — Rust engine indel-rate sampling == real runMCMC (--samp
 
 // ============================================================================
 // F4.4 betaPower (linear likelihood tempering, `π_β ∝ p(D|θ)^β · p(θ)`) — the stepping-stone /
-// power-posterior knob.  The engine's resident `cur_ll` stays UN-tempered; `temper(β,·)` is applied
-// ONLY where TS reads the β-scaled `currentLL`: the term-op / treeScale / branchSlide accept deltas
-// (the `(β·new − β·cur)` form, NOT `β·(new−cur)`), the ESJD jump, and the recorded logL.  β=1 ⇒ no-op
+// power-posterior knob.  ⛔ β IS THE SUBSTITUTION TEMPERATURE (owner decision, 2026-12-16): it enters
+// at exactly ONE place, `temper_logsub` inside `engine_likelihood` via `mix.t_sub = T_sub/β`, so the
+// resident `cur_ll` IS already β-tempered and NO accept site multiplies again.  There is no `temper()`
+// any more — a term-op arm cannot bypass β by forgetting to call it, which is how the ~39 arms here
+// kept the retired TOTAL-likelihood semantics after the CLI path had moved (the chain this gate drives
+// is treeScale + branchSlide + 3 INDEL slides, so it reaches those arms; `marginal-likelihood` samples
+// no parameters and therefore could not).  β=1 ⇒ no-op
 // (byte-identical — covered by every other gate, which all pass betaPower:1 / no x5 betaPower).  This
 // gate drives the SAME chain as slice-4 (treeScale + branchSlide + 3 indel slides — exercising BOTH
 // `apply_score_accept` [TS/BS] AND the run_move term-op deltas [indel]) at β<1, and requires the engine
@@ -1144,12 +1148,14 @@ describe('P2 F4.4 — Rust engine betaPower (β<1 likelihood tempering) == real 
     return;
   }
   const SEED = 2718, N = 130, H = 1; // same chain as slice-4 (N>99 ⇒ σ adaptation fires)
+  const mod2 = getWasmModuleSync() as unknown as { engine_log_sub?: (j: string, q: Float64Array, pi: Float64Array, a: Uint32Array, b: Uint32Array) => number };
   const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
   // Run the engine chain at a given β via the x5_json betaPower channel; returns the parsed MoveChainOut.
   const engineAt = (beta: number, h0: History, q: Float64Array, pi: Float64Array) =>
     JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', JSON.stringify({ beta_power: beta }), '', '')) as {
       trace: { move_type: number; log_hr: number; accepted: boolean }[];
       final_indel_rates: [number, number, number];
+      log_likelihoods: number[];
     };
   for (const cse of CASES) {
     for (const BETA of [0.3, 0.7, 0.0]) {
@@ -1189,50 +1195,105 @@ describe('P2 F4.4 — Rust engine betaPower (β<1 likelihood tempering) == real 
         console.log(`[betaPower ${cse.name} β=${BETA}] N=${N} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxRateΔ=${maxRate.toExponential(2)}`);
         expect(mtMismatch).toBe(0);   // β does not touch move SELECTION (no extra rng)
         expect(accMismatch).toBe(0);  // every β-tempered accept decision matches runMCMC
-        expect(maxHR).toBe(0);        // the full β-scaled logAccept matches (β·new − β·cur, not β·(new−cur))
+        expect(maxHR).toBe(0);        // the β-sub-tempered logAccept matches: BOTH tiers temper logSub ONLY
         expect(maxRate).toBe(0);      // final sampled [λ,μ,r] bit-identical ⇒ the tempered chain path matched
       });
     }
-    // Non-vacuity: betaPower actually CHANGES the chain (β=0.3 accept pattern ≠ β=1 on this fixture).
-    test(`${cse.name}: betaPower is non-vacuous (β=0.3 chain differs from β=1)`, () => {
+    // Non-vacuity.  ⛔⛔ THE ACCEPT-LEVEL WITNESS IS UNAVAILABLE ON THIS FIXTURE, and that is a
+    // MEASURED PROPERTY OF THE FIXTURE rather than a weakness of the change.  Every branch's
+    // pairwise alignment is EMPTY (`pairs: []` on every branch of all three cases), so every MSA
+    // column is a SINGLETON and `logSub == Σ_residues log π(residue)` — a CONSTANT, independent of
+    // branch lengths, of the tree, and of everything this chain (treeScale + branchSlide + three
+    // indel slides) moves.  ✔ MEASURED: `engine_log_sub` is BIT-IDENTICAL at 0.01× / 1× / 1.5× /
+    // 100× branch lengths on all three fixtures.
+    // ⇒ β, which is now the SUBSTITUTION temperature, cannot flip an accept here BY CONSTRUCTION.
+    // ★ And the cell that used to assert one was witnessing the DEFECT: it passed only because β
+    //   multiplied the TOTAL likelihood, so it scaled `Δ logIndel`, which this chain DOES move —
+    //   i.e. the old green came from exactly the behaviour the owner asked to remove.
+    // ★ WHAT IS AVAILABLE IS SHARPER THAN "some accept differed": the EXACT FUNCTIONAL FORM.
+    //   `cur_ll(β) = β·logSub + logIndel`, so `cur_ll(1) − cur_ll(β) = (1−β)·logSub`, checked against a
+    //   Σ log π computed HERE from the fixture's own residues — sharing no code with the engine.
+    //   That fails if β never reaches the likelihood (Δ = 0), if β tempers the TOTAL (Δ would carry
+    //   logIndel too), or if β tempers the indel half.  ✔ BOTH discriminators are ARITHMETIC, not
+    //   hopeful: on gapped DNA `cur_ll(1) = −64.614` and `logSub = −33.374`, so `logIndel = −31.239`
+    //   — the RETIRED total-tempering would put Δ(β=0.3) at `0.7·(−64.614) = −45.230` against the
+    //   measured −23.362, and β-never-arriving would put it at 0.  The bound is 1e-9.
+    // ⚠ SCOPE, stated rather than implied: because logSub is constant here, the nine CROSS-TIER cells
+    //   above also compare two tiers scaling a CONSTANT.  The validation that β agrees cross-tier on a
+    //   chain whose logSub genuinely MOVES is `native-cli-marginal-likelihood-cross-tier`, whose
+    //   realigning movers build homology (its own non-vacuity cell pins them at 78.9 nats above
+    //   movers-off) — not this gate.
+    test(`${cse.name}: betaPower is non-vacuous (cur_ll(β) = β·logSub + logIndel, exactly)`, () => {
       const h0 = cse.hist(); const rm = cse.rm(); const { q, pi } = qFlatAndPi(rm);
-      const a = engineAt(1.0, h0, q, pi), b = engineAt(0.3, h0, q, pi);
-      let diffs = 0;
-      for (let i = 0; i < N; i++) if (a.trace[i].accepted !== b.trace[i].accepted) diffs++;
-      // eslint-disable-next-line no-console
-      console.log(`[betaPower ${cse.name} non-vacuity] accept-decision differences β=1 vs β=0.3: ${diffs}/${N}`);
-      expect(diffs).toBeGreaterThan(0);
+      const hj = JSON.parse(serializeHistory(h0)) as {
+        seqs: [number, number[]][]; pairwise: { lo: number; hi: number; pairs: number[][] }[];
+      };
+      // (i) the fixture PRECONDITION this cell's reasoning rests on.  If a future edit gives the
+      //     fixture real homology this FAILS — at which point logSub becomes branch-length-dependent,
+      //     the accept-level witness becomes available, and this cell should be UPGRADED to assert it
+      //     rather than relaxed.
+      const matchPairs = hj.pairwise.reduce((t, e) => t + e.pairs.length, 0);
+      expect(matchPairs).toBe(0);
+      // (ii) the independent logSub: Σ log π over every residue in the fixture.
+      let sumLogPi = 0, nres = 0;
+      for (const [, seq] of hj.seqs) for (const r of seq) { sumLogPi += Math.log(pi[r]); nres++; }
+      expect(nres).toBeGreaterThan(8);              // non-vacuity: a real residue population
+      expect(Math.abs(sumLogPi)).toBeGreaterThan(1); // … and a logSub β can actually scale
+      const engineSub = mod2.engine_log_sub!(JSON.stringify(hj), q, pi, new Uint32Array(0), new Uint32Array(0));
+      expect(Math.abs(engineSub - sumLogPi)).toBeLessThan(1e-9);
+      // (iii) the tempering law itself, at three β incl. the β=0 `inv == 0` branch.
+      const ll1 = engineAt(1.0, h0, q, pi).log_likelihoods[0];
+      for (const BETA of [0.0, 0.3, 0.7]) {
+        const llB = engineAt(BETA, h0, q, pi).log_likelihoods[0];
+        const want = (1 - BETA) * sumLogPi;
+        // eslint-disable-next-line no-console
+        console.log(`[betaPower ${cse.name} non-vacuity] β=${BETA}: cur_ll(1)−cur_ll(β)=${(ll1 - llB).toFixed(9)} want (1−β)·logSub=${want.toFixed(9)} (logSub=${sumLogPi.toFixed(6)}, ${nres} residues, matchPairs=0)`);
+        expect(Math.abs((ll1 - llB) - want)).toBeLessThan(1e-9);
+      }
     });
   }
 });
 
 // ============================================================================
 // F4.4 2b — the STEPPING-STONE marginal-likelihood pipeline (the `marginal-likelihood` subcommand's core):
-// K+1 β-tempered rungs via engine_move_chain (β = betaLadder(K,α)[k]) + the Rust estimator
-// (`stepping_stone_estimate`) must reproduce TS `runSteppingStone` bit-for-bit (logML / logIncrements /
-// logSE).  The per-rung UNTEMPERED logL is recovered the SAME way TS does: β>0 ⇒ the β·LL thinned series
-// ÷ β (the engine records β·LL via the 2a temper); β=0 ⇒ the engine's UNTEMPERED thinned series (= TS's
-// `makeTKFLogLikelihood` re-eval, since the resident `cur_ll` IS `engine_likelihood` of the snapshot).
+// K+1 β-tempered rungs via the config-struct entry `engine_run_mcmc_native` (β = betaLadder(K,α)[k]) +
+// the Rust estimator (`stepping_stone_estimate`) must reproduce TS `runSteppingStone` bit-for-bit
+// (logML / logIncrements / logSE).
+// ⛔⛔ THE STATISTIC IS `log p_sub`, RE-PEELED per sampled history — NOT the recorded total divided by
+//    β.  β became the SUBSTITUTION temperature on 2026-12-16 (owner decision), so a rung samples
+//    `p_sub^β·p_indel·p(θ)`, the recorded series is `β·logSub + logIndel`, and dividing THAT by β
+//    recovers nothing.  ★ This leg previously reimplemented the retired two-route recovery
+//    (`÷β` for β>0, a second series for β=0) IN TYPESCRIPT, so it kept certifying the old semantics
+//    after both tiers had moved — the THIRD two-hop leg this month to need re-matching to its own
+//    subject.  A two-hop gate is only as right as the leg it is matched to.
 // Chain = treeScale+branchSlide+bl-prior (NO indel sampling): the only evolving state is branch lengths
-// (in the History), so BOTH sides score the β=0 rung with the FIXED base sub+indel ⇒ byte-identical (the
+// (in the History), so BOTH sides score every rung with the FIXED base sub+indel ⇒ byte-identical (the
 // indel/param term-op temper per rung is separately gated by the 2a "P2 F4.4 — betaPower" gate above).
 // ============================================================================
 describe('P2 F4.4 2b — stepping-stone marginal likelihood (engine rungs + Rust estimator) == runSteppingStone', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (...a: unknown[]) => string;
+    engine_run_mcmc_native?: (historyJson: string, q: Float64Array, pi: Float64Array, configJson: string) => string;
+    engine_log_sub?: (j: string, q: Float64Array, pi: Float64Array, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
     stepping_stone_ladder?: (k: number, alpha: number) => string;
     stepping_stone_estimate?: (flat: Float64Array, lens: Uint32Array, betas: Float64Array, bootReps: number, bootSeed: number) => string;
   } | null;
-  if (!mod || typeof mod.engine_move_chain !== 'function' || typeof mod.stepping_stone_estimate !== 'function' || typeof mod.stepping_stone_ladder !== 'function') {
+  if (!mod || typeof mod.engine_run_mcmc_native !== 'function' || typeof mod.engine_log_sub !== 'function'
+      || typeof mod.stepping_stone_estimate !== 'function' || typeof mod.stepping_stone_ladder !== 'function') {
     test.skip('WASM stepping-stone exports unavailable — build with `npm run build:wasm`', () => {});
     return;
   }
   const K = 4, ALPHA = 0.3, ITERS = 30, BURN = 10, THIN = 1, SEED_BASE = 20260610, BOOT = 50, BOOT_SEED = SEED_BASE + 0x12345, RATE = 10;
-  // One β-tempered rung: treeScale+branchSlide (indelH=0 ⇒ no indel sampling), bl-prior=RATE, n=BURN+ITERS,
-  // x5{thinning, burn_in, beta_power}.  Returns the tempered + untempered thinned logL series.
+  // One β-tempered rung through the SAME config-struct entry the `marginal-likelihood` subcommand
+  // drives (`run_mcmc_native`): treeScale+branchSlide, bl-prior=RATE, n=BURN+ITERS, `record_trace` so
+  // the thinned post-burn-in sampled histories come back — those are what the statistic is peeled from.
   const engineRung = (h0: History, q: Float64Array, pi: Float64Array, beta: number, seed: number) =>
-    JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, seed, BURN + ITERS, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '', Infinity, false, 0, false, '', JSON.stringify({ thinning: THIN, burn_in: BURN, beta_power: beta }), '', '')) as {
-      log_likelihood_thinned: number[]; log_likelihood_untempered_thinned: number[];
+    JSON.parse(mod.engine_run_mcmc_native!(serializeHistory(h0), q, pi, JSON.stringify({
+      lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r, seed, n: BURN + ITERS,
+      w_tree_scale: 1, w_branch_slide: 1, log_scale_bound: 0.1, bl_prior_rate: RATE,
+      beta_power: beta, record_trace: true, thinning: THIN, burn_in: BURN,
+    }))) as {
+      sampled_histories: { edges: unknown; branch_length: unknown; seq_len: unknown; seqs: unknown;
+                           pairwise: [number, number, number[][]][] }[];
     };
   for (const cse of CASES) {
     test(`${cse.name}: engine stepping-stone logML/logIncrements/logSE bit-identical to runSteppingStone`, async () => {
@@ -1241,12 +1302,17 @@ describe('P2 F4.4 2b — stepping-stone marginal likelihood (engine rungs + Rust
       const betas = betaLadder(K, ALPHA);
       // (1) the ladder itself byte-matches.
       expect(JSON.parse(mod.stepping_stone_ladder!(K, ALPHA)) as number[]).toEqual(betas);
-      // (2) engine per-rung UNTEMPERED logL (β>0: β·LL ÷ β with 1/β FIRST; β=0: the untempered series).
+      // (2) the engine's per-rung statistic: `log p_sub` of each sampled history, peeled by the SAME
+      //     `engine_log_sub` the subcommand calls.  ⚠ `HistoryRecord` → `HistoryData` is a field copy
+      //     except `pairwise`, which is a TUPLE on the wire and a STRUCT in `engine_log_sub`'s input.
       const perRung: number[][] = [];
       for (let k = 0; k <= K; k++) {
         const out = engineRung(h0, q, pi, betas[k], SEED_BASE + k * 1_000_003);
-        if (betas[k] > 0) { const inv = 1 / betas[k]; perRung.push(out.log_likelihood_thinned.map((v) => v * inv)); }
-        else perRung.push(out.log_likelihood_untempered_thinned.slice());
+        perRung.push(out.sampled_histories.map((rec) => mod.engine_log_sub!(
+          JSON.stringify({
+            edges: rec.edges, branch_length: rec.branch_length, seq_len: rec.seq_len, seqs: rec.seqs,
+            pairwise: rec.pairwise.map(([lo, hi, pairs]) => ({ lo, hi, pairs })),
+          }), q, pi, new Uint32Array(0), new Uint32Array(0))));
       }
       const lens = perRung.map((r) => r.length);
       const flat = new Float64Array(perRung.flat());

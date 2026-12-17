@@ -114,6 +114,14 @@ pub(crate) fn run(cmd: Cmd) {
     // on each side of the ladder loop and only printed.  ⚠ It also makes the `--json` object
     // non-deterministic, exactly as the reference's is — which is why the cross-tier gate compares
     // the KEY SET and the deterministic fields, never the whole blob.
+    // The SAME obs table `run.rs:689` builds for the chain, so the re-peel below scores each
+    // sampled history under the table the chain actually ran with.  ⛔ Deriving a different one
+    // here would silently score the rungs against a different observation model.
+    let obs_table = if parsed.uses_extended {
+        evolmoves::engine::ObsTable::iupac(&alphabet)
+    } else {
+        evolmoves::engine::ObsTable::legacy()
+    };
     let started = std::time::Instant::now();
     // Per-rung (accepted, proposed) totals, the reference's `perRungAcceptanceTotals`: it sums
     // EVERY entry of each rung's acceptance table, builtins and the lumped termOperator alike.
@@ -168,12 +176,24 @@ pub(crate) fn run(cmd: Cmd) {
             ..Default::default()
         };
         let out = run_mcmc_native(&parsed.history, &q, &pi, cfg);
-        let rung = if beta > 0.0 {
-            let inv = 1.0 / beta;
-            out.log_likelihood_thinned.iter().map(|&v| v * inv).collect::<Vec<f64>>()
-        } else {
-            out.log_likelihood_untempered_thinned.clone()
-        };
+        // ★★ THE STATISTIC IS `log p_sub`, NOT THE TOTAL LIKELIHOOD — because β is now the
+        //    SUBSTITUTION temperature (owner decision, 2026-12-16).  Rung k samples
+        //    `p_sub^{β_k} · p_indel · p(θ)`, so `r_k = E[f^{Δβ}]` has `f = p_sub`.  Feeding it the
+        //    total would be the estimator for a tempering scheme the chain no longer runs.
+        //
+        //    ⛔ THIS ALSO RETIRES THE TWO-ROUTE ACQUISITION, which was its own defect: rungs with
+        //    β>0 divided the chain's RECORDED total by β while β=0 used a different recorded
+        //    series — and the reference went further and re-PEELED each sampled history at β=0.
+        //    Two routes for one quantity is the carried-vs-recomputed seam, and it is the live
+        //    suspect for the ~7e-16 cross-tier `logSE` difference (port-debt I-1 tail), which the
+        //    estimate absorbed and a resampled multiset did not.  ONE route now, both tiers:
+        //    re-peel the UNTEMPERED substitution likelihood on each sampled history, which is
+        //    exactly what `makeTKFLogLikelihoodComponents(...).logSub` does on the reference side.
+        //    ⚠ `sampled_histories` is already populated: `run.rs:811` sets `record_sampled` from
+    //      `record_trace`, which this subcommand already enables.  No config change, no rng moved.
+        let rung: Vec<f64> = out.sampled_histories.iter()
+            .map(|rec| evolmoves::engine::engine_log_sub(&rec.to_history_data(), &q, &pi, &obs_table))
+            .collect();
         {
             let a = &out.acceptance;
             let acc: u32 = a.builtin.values().map(|v| v[0]).sum::<u32>() + a.term_operator[0];

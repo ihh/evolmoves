@@ -97,9 +97,26 @@ impl SubFactor<'_> {
         match self {
             // C2a: RESULT-LEVEL substitution tempering `logSub·(1/T_sub)` (`ts/mcmc.ts` `invT_sub·felsenstein`,
             // line 1147) for the common replica substitution models (base / +Γ / +I / GTR — all Folded).
-            // `mix.t_sub == 1` ⇒ byte-identical.  The per-column OWNER variants below carry their own residents
-            // (not `mix`), so their result-level T_sub tempering is DEFERRED-BY-NAME (replica × per-column-owner
-            // — an exotic combination; the Folded path covers every default replica model).
+            // `mix.t_sub == 1` ⇒ byte-identical.
+            //
+            // ⛔⛔ THE NINE OWNER ARMS BELOW DO **NOT** TEMPER, and the reference DOES
+            // (`ts/mcmc.ts` wraps the subOverride in `temperSubLogL(invT_sub, …)`).  So an owner
+            // that reached a non-1 `T_sub` would make the native silently ignore the tempering
+            // while the reference applied it — a cross-tier disagreement with no error anywhere.
+            //
+            // ⚠ This comment used to call that "an exotic combination", which UNDERSTATES it and
+            // invites someone to lift a refusal without noticing.  It is not exotic: it is
+            // UNREACHABLE, by two independent refusals, and that is now a CHECKED fact —
+            // `move_classes.rs::sub_tempering_reachability`.  There are exactly two routes to a
+            // non-1 `T_sub`: `--replica` (per-rung `temperature_sub`) and `betaPower` (which has
+            // written this same axis since 2026-12-16).  Replica refuses all nine via
+            // `carried_across_replica_blocks: false`; `marginal-likelihood` accepts none of them.
+            // ⇒ the three owners replica DOES carry (`--sample-raser`, `--sample-mutsel`,
+            // `--sample-gy-omega`) are exactly the three that own the generator by MUTATING `q`/
+            // `pi`, so they take THIS arm and are tempered correctly.
+            //
+            // ⛔ IF YOU LIFT EITHER REFUSAL for one of the nine, you must temper its arm in the
+            // same change — the guard above will go red until you do.
             SubFactor::Folded { q, pi, mix } => temper_logsub(log_sub_history_mix(h, q, pi, *mix, table), mix.t_sub),
             SubFactor::SiteOmega(rs) => rs.log_sub(h, table),
             SubFactor::BranchOmega(rs) => rs.log_sub(h, table),
@@ -491,8 +508,7 @@ pub(crate) fn apply_score_accept(
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     bl_prior_rate: Option<f64>, indel_prior_h: Option<(f64, f64)>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
     indel_factor: &IndelFactor, owner: SubOwnerRef, owner_prior: f64,
-    trait_ref: Option<&TraitModel>, beta_power: f64) -> (f64, f64, bool) {
-    let bp = beta_power; // F4.4 betaPower (treeScale/branchSlide accept delta is β-scaled, like TS evalLL)
+    trait_ref: Option<&TraitModel>) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     // `owner_prior` = the active substitution-OWNER term's prior NOT already inside `engine_prior` (site-ω /
     // branch-ω / mutsel / raser; GY94 & GTR ride in engine_prior via their args; 0 when none active).  A
@@ -517,7 +533,11 @@ pub(crate) fn apply_score_accept(
     // ColumnLLCache); else the ordinary folded generator.
     let new_ll = engine_likelihood(h, &owner.sub_factor(q, pi, sub.mix), indel_factor, table, trait_ref);
     let new_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate) + trait_c; // bl AFTER owner (CLI order; task #83), trait AFTER bl (W6.A-9)
-    let log_accept = hr + (temper(bp, new_ll) - temper(bp, cur_ll)) + (new_prior - cur_prior);
+    // ⛔ β is NOT applied here any more.  It used to scale the TOTAL likelihood at this one site
+    //    (and its two siblings), which tempered the INDEL model and reached only treeScale /
+    //    branchSlide / the term-op arm — so a rung at β<1 mixed kernels reversible w.r.t. DIFFERENT
+    //    laws.  β is now the `'sub'` temperature on `mix.t_sub` (`engine/run.rs`), applied inside
+    let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     // treeScale/branchSlide change only branch lengths ⇒ respectsLengthCap can trip only on the
     // branch-length cap (seqLen unchanged); applied post-accept exactly as the runner does.
@@ -542,9 +562,8 @@ pub(crate) fn apply_score_accept(
 pub(crate) fn apply_score_accept_mixdom(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, md: &MixDomResident, sub: SubModel, lambda: f64, mu: f64, r: f64,
-    bl_prior_rate: Option<f64>, caps: CapCfg, table: &ObsTable, beta_power: f64,
+    bl_prior_rate: Option<f64>, caps: CapCfg, table: &ObsTable,
 ) -> (f64, f64, bool) {
-    let bp = beta_power; // F4.4 betaPower (treeScale/branchSlide accept delta is β-scaled, like TS evalLL)
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     // CLI order: mixdomTrain (owns the sub factor, registered ~975) BEFORE exponentialBranchLength (bl, 1159).
     // engine_prior(bl=None) is 0 here (MixDom's sub is trivial — no gtr/α/β/indel/gy94), then the OWNER prior
@@ -557,7 +576,11 @@ pub(crate) fn apply_score_accept_mixdom(
     }
     let new_ll = mixdom_forward_logz_ordered(h, &md.params, &md.psi, &md.leaf_names, table);
     let new_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + mixdom_param_prior(md) + log_bl_prior(h, bl_prior_rate);
-    let log_accept = hr + (temper(bp, new_ll) - temper(bp, cur_ll)) + (new_prior - cur_prior);
+    // ⛔ β is NOT applied here any more.  It used to scale the TOTAL likelihood at this one site
+    //    (and its two siblings), which tempered the INDEL model and reached only treeScale /
+    //    branchSlide / the term-op arm — so a rung at β<1 mixed kernels reversible w.r.t. DIFFERENT
+    //    laws.  β is now the `'sub'` temperature on `mix.t_sub` (`engine/run.rs`), applied inside
+    let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     let accepted = accept_draw < log_accept && respects_length_cap(h, &caps);
     let new_cur = if accepted {
@@ -579,9 +602,8 @@ pub(crate) fn apply_score_accept_mixdom(
 pub(crate) fn apply_score_accept_summed_out(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, so: &SummedOutResident, sub: SubModel, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
-    bl_prior_rate: Option<f64>, caps: CapCfg, beta_power: f64,
+    bl_prior_rate: Option<f64>, caps: CapCfg,
 ) -> (f64, f64, bool) {
-    let bp = beta_power;
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     let cur_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + log_bl_prior(h, bl_prior_rate);
     for &(bk, nl) in changes {
@@ -589,7 +611,11 @@ pub(crate) fn apply_score_accept_summed_out(
     }
     let new_ll = summed_out_ell(h, so, &so.anc, q, pi, lambda, mu, r);
     let new_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + log_bl_prior(h, bl_prior_rate);
-    let log_accept = hr + (temper(bp, new_ll) - temper(bp, cur_ll)) + (new_prior - cur_prior);
+    // ⛔ β is NOT applied here any more.  It used to scale the TOTAL likelihood at this one site
+    //    (and its two siblings), which tempered the INDEL model and reached only treeScale /
+    //    branchSlide / the term-op arm — so a rung at β<1 mixed kernels reversible w.r.t. DIFFERENT
+    //    laws.  β is now the `'sub'` temperature on `mix.t_sub` (`engine/run.rs`), applied inside
+    let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     let accepted = accept_draw < log_accept && respects_length_cap(h, &caps);
     let new_cur = if accepted {

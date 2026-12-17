@@ -80,9 +80,14 @@ fn mode2_json(t_p: f64, t_r: f64, ne: f64, m: Movers, log_mean: f64, log_sd: f64
     )
 }
 
-/// ⛔ `beta_power = 0` switches the LIKELIHOOD off, so the chain samples the PRIOR alone.  That is
-/// what makes a closed-form comparison possible at all — with the likelihood live there is no
-/// analytic answer to compare against on any tree this small.
+/// ⛔ `beta_power = 0` + `indel_off` switch the LIKELIHOOD off, so the chain samples the PRIOR
+/// alone.  That is what makes a closed-form comparison possible at all — with the likelihood live
+/// there is no analytic answer to compare against on any tree this small.
+/// ⚠ **BOTH are required, and β=0 alone is NOT enough.**  Since 2026-12-16 β IS the substitution
+/// temperature, so β=0 removes `logSub` and leaves `logIndel` — and TKF92 scores the empty→empty
+/// alignment per branch at a cost that depends on the BRANCH LENGTH, which under a time tree is
+/// `ρ·duration`: exactly the ages and rates these cells recover.  This file read β=0 as "likelihood
+/// off" and went RED the day that stopped being true.
 fn run(t_p: f64, t_r: f64, ne: f64, m: Movers, n: usize, seed: u32, thinning: usize)
     -> evolmoves::engine::MoveChainOut
 {
@@ -107,7 +112,8 @@ fn run(t_p: f64, t_r: f64, ne: f64, m: Movers, n: usize, seed: u32, thinning: us
     c.max_branch_length = f64::INFINITY;
     c.slide_reach = f64::INFINITY;
     c.bmtr_reach = f64::INFINITY;
-    c.beta_power = 0.0; // prior-only
+    c.beta_power = 0.0; // prior-only — with `indel_off` below; β alone leaves logIndel live
+    c.indel_off = true;
     c.temperature_sub = 1.0;
     c.temperature_indel = 1.0;
     c.subtree_expansion_prob = 0.5;

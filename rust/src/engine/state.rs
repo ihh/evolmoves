@@ -212,10 +212,6 @@ pub struct EngineState {
     pub(crate) mu: f64,
     pub(crate) r: f64,
     pub(crate) cur_ll: f64,
-    /// F4.4 betaPower — the likelihood-tempering exponent β∈[0,1] (`cur_ll` itself stays UN-tempered;
-    /// `temper(beta_power, ll)` is applied only where TS reads the β-scaled `currentLL`: the term-op /
-    /// treeScale / branchSlide accept deltas, the ESJD jump, and the logL trace).  1.0 ⇒ no-op.
-    pub(crate) beta_power: f64,
     /// C2a replica MC³ two-axis temperatures for THIS rung.  `t_sub` scales the substitution
     /// emissions + Felsenstein logSub result-level; `t_indel` scales every TKF92 pair-HMM transition
     /// per-transition + the marginal-length prob.  Both 1.0 (default) ⇒ untempered ⇒ byte-identical.
@@ -545,7 +541,20 @@ impl EngineState {
         // move's proposal + the Felsenstein logSub) so `sub.mix.t_sub`/`t_indel` reach all substitution sites;
         // the alpha/pInv slides preserve them via `..sub_snap.mix` struct-update.  1.0/1.0 ⇒ byte-identical.
         let mut sub = sub;
-        sub.mix.t_sub = x5.temperature_sub;
+        // ★ F4.4 β folds into the substitution temperature HERE, the one place `mix.t_sub` is set.
+        //   `T_sub = T_axis / β` ⇒ `invT_sub = β/T_axis`, so β scales the SUBSTITUTION likelihood
+        //   only, inside `engine_likelihood`, for EVERY move (owner decision, 2026-12-16 — it used
+        //   to be a multiplier on the TOTAL at three accept sites, which tempered indel too and
+        //   reached only treeScale/branchSlide/term-ops).  β=0 ⇒ ∞, reconstructed here rather than
+        //   carried, because JSON has no non-finite f64 (`run.rs` sends β itself).
+        //   ⚠ β=1 leaves this at the axis value ⇒ byte-identical for every non-stepping-stone run.
+        sub.mix.t_sub = if x5.beta_power == 1.0 {
+            x5.temperature_sub
+        } else if x5.beta_power == 0.0 {
+            f64::INFINITY
+        } else {
+            x5.temperature_sub / x5.beta_power
+        };
         sub.mix.t_indel = x5.temperature_indel;
         let tkfdp = x5.tkfdp.take().and_then(build_tkfdp_resident); // §A1 Inc 2: cap-2 TkfDp resident from x5_json
         // CO-3 summed-out-MSA resident from the x5 channel (model selector only; anc seeded below).  `None` ⇒
@@ -824,7 +833,6 @@ impl EngineState {
             mu,
             r,
             cur_ll,
-            beta_power: x5.beta_power,
             t_sub: x5.temperature_sub,
             t_indel: x5.temperature_indel,
             log_scale_bound,
@@ -1632,7 +1640,7 @@ impl EngineState {
         // §X4a: snapshot the log-target (logL + full prior) BEFORE the move, to score its squared jump
         // (ESJD).  Pure read, no rng/state touched — matches ts/mcmc-runner.ts:4456 `currentLL+currentPrior`
         // (computed after selectMove, but selectMove doesn't change the state ⇒ computing it here is identical).
-        let adapt_t_before = if self.adapt.is_some() { temper(self.beta_power, self.cur_ll) + self.log_prior_full() } else { 0.0 }; // F4.4: ESJD jump uses the β-scaled target (TS `_targetBefore = currentLL(β·LL)+currentPrior`)
+        let adapt_t_before = if self.adapt.is_some() { self.cur_ll + self.log_prior_full() } else { 0.0 }; // F4.4: ESJD jump uses the β-scaled target (TS `_targetBefore = currentLL(β·LL)+currentPrior`)
         // §X4b (mixed objective only): snapshot the PRE-move tree, so an accepted topology move's RF jump
         // (pre vs post) can be scored (ts/mcmc-runner.ts:4621-4624 — `current` is still the old tree there).
         let adapt_mixed = self.adapt.as_ref().map(|a| a.objective == 1).unwrap_or(false);
@@ -1798,7 +1806,7 @@ impl EngineState {
         // on reject (history + cur_ll unchanged).  No rng consumed ⇒ the weight change is deterministic; the
         // retuned weights feed selectMove on the NEXT step.
         if self.adapt.is_some() {
-            let dt = (temper(self.beta_power, self.cur_ll) + self.log_prior_full()) - adapt_t_before; // F4.4: β-scaled target delta (matches TS `_targetAfter − _targetBefore`)
+            let dt = (self.cur_ll + self.log_prior_full()) - adapt_t_before; // F4.4: β-scaled target delta (matches TS `_targetAfter − _targetBefore`)
             // §X4b (mixed): RF² for an ACCEPTED topology move (pre vs post tree), computed BEFORE borrowing
             // adapt mutably; + the current chain-state signature for the trace-ESS ring (pushed EVERY iter).
             let rf_sq: Option<(u8, f64)> = if adapt_mixed && out.2 && self.adapt.as_ref().unwrap().is_topo_code(out.0) {
@@ -2109,10 +2117,9 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     pub(crate) fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, final_target, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_state_keys: _, record_proposals: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, beta_power, t_sub: _, t_indel, base_memo,
+            history, rng, q, pi, scorer_q, scorer_pi, final_target, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_state_keys: _, record_proposals: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, t_sub: _, t_indel, base_memo,
         } = self;
         let caps = *caps;
-        let bp = *beta_power; // F4.4 betaPower exponent (1.0 ⇒ temper no-op ⇒ byte-identical)
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
         let attach_likelihood = *attach_likelihood;
         // BMTR (MT=116): copy the five scalar fields by value (external_carried/realign bool, reach/beta f64).
@@ -2442,7 +2449,6 @@ impl EngineState {
             band_width,
             param_prior_const,
             owner_prior_const: sub_owner_prior,
-            beta_power: bp,
             trait_ref: trait_model.as_ref(),
             // Cluster A: the owner descriptor the move fns dispatch their TARGET factor through.  `cat` /
             // `branch_site_omega` are zeroed because the realign arms below take them as `&mut` and divert
@@ -2890,18 +2896,18 @@ impl EngineState {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
             // CO-3 summed-out-MSA: the target is ell(h, anc) (anc unchanged by a bl move).
             if let Some(so) = summed_out.as_ref() {
-                let (nc, la, acc) = apply_score_accept_summed_out(history, &changes, hr, *cur_ll, rng, so, sub_snap, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps, bp);
+                let (nc, la, acc) = apply_score_accept_summed_out(history, &changes, hr, *cur_ll, rng, so, sub_snap, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps);
                 *cur_ll = nc;
                 return (0, la, acc);
             }
             // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
             if let Some(md) = mixdom_term.as_ref() {
-                let (nc, la, acc) = apply_score_accept_mixdom(history, &changes, hr, *cur_ll, rng, md, sub_snap, *lambda, *mu, *r, *bl_prior_rate, caps, obs_table, bp);
+                let (nc, la, acc) = apply_score_accept_mixdom(history, &changes, hr, *cur_ll, rng, md, sub_snap, *lambda, *mu, *r, *bl_prior_rate, caps, obs_table);
                 *cur_ll = nc;
                 return (0, la, acc);
             }
             let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, sub_owner, owner_prior, trait_model.as_ref(), bp);
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, sub_owner, owner_prior, trait_model.as_ref());
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -2912,18 +2918,18 @@ impl EngineState {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
                     // CO-3 summed-out-MSA: the target is ell(h, anc) (anc unchanged by a bl move).
                     if let Some(so) = summed_out.as_ref() {
-                        let (nc, la, a) = apply_score_accept_summed_out(history, &changes, 0.0, *cur_ll, rng, so, sub_snap, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps, bp);
+                        let (nc, la, a) = apply_score_accept_summed_out(history, &changes, 0.0, *cur_ll, rng, so, sub_snap, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps);
                         *cur_ll = nc;
                         return (1, la, a);
                     }
                     // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
                     if let Some(md) = mixdom_term.as_ref() {
-                        let (nc, la, a) = apply_score_accept_mixdom(history, &changes, 0.0, *cur_ll, rng, md, sub_snap, *lambda, *mu, *r, *bl_prior_rate, caps, obs_table, bp);
+                        let (nc, la, a) = apply_score_accept_mixdom(history, &changes, 0.0, *cur_ll, rng, md, sub_snap, *lambda, *mu, *r, *bl_prior_rate, caps, obs_table);
                         *cur_ll = nc;
                         return (1, la, a);
                     }
                     let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, sub_owner, owner_prior, trait_model.as_ref(), bp);
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, sub_owner, owner_prior, trait_model.as_ref());
                     *cur_ll = nc;
                     (1, la, a)
                 }
@@ -3053,7 +3059,7 @@ impl EngineState {
                 // No-op (returns the engine_prior value) in Mode-1 ⇒ §A0/Mode-1 arms bit-identical.
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, nlam, nmu, nr, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 // Post-accept length-cap flip (runner's respectsLengthCap on the structurally-unchanged
                 // history — matters only if the current history already violates a cap).
@@ -3087,7 +3093,7 @@ impl EngineState {
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, new_sub, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -3114,7 +3120,7 @@ impl EngineState {
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, new_sub, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -3164,7 +3170,7 @@ impl EngineState {
                 };
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((&gm.exch, &gm.freq, a_rho, b_rho, gm.a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((&exch_new, &gm.freq, a_rho, b_rho, gm.a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -3212,7 +3218,7 @@ impl EngineState {
                 };
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((gm.exch.as_slice(), pi.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((gm.exch.as_slice(), pi_new.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -3251,7 +3257,7 @@ impl EngineState {
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_cur), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_new), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -3279,7 +3285,7 @@ impl EngineState {
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_cur), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_new), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -3312,7 +3318,7 @@ impl EngineState {
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior = full_prior_from_param(e_prior + raser_scalar_prior(cur_nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(e_prior + raser_scalar_prior(new_nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -3339,7 +3345,7 @@ impl EngineState {
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior = full_prior_from_param(e_prior + raser_scalar_prior(rs.nu, cur_alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(e_prior + raser_scalar_prior(rs.nu, new_alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -3371,7 +3377,7 @@ impl EngineState {
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&new_fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior); // op logHR 0 (additive symmetric)
+                let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (additive symmetric)
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -3397,7 +3403,7 @@ impl EngineState {
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, cur_kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, new_kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -3422,7 +3428,7 @@ impl EngineState {
                 site_omega_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (two-phase rng order)
                 let new_ll = engine_likelihood(history, &SubFactor::SiteOmega(rs), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior_so = full_prior_from_param(e_prior + site_omega_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_hr = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior_so - cur_prior_so);
+                let log_hr = (new_ll - *cur_ll) + (new_prior_so - cur_prior_so);
                 *cur_ll = new_ll;
                 (65, log_hr, true)
             }
@@ -3455,7 +3461,7 @@ impl EngineState {
                 site_nu_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (two-phase rng order)
                 let new_ll = engine_likelihood(history, &SubFactor::SiteNu(rs), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior_sn = full_prior_from_param(e_prior + site_nu_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_hr = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior_sn - cur_prior_sn);
+                let log_hr = (new_ll - *cur_ll) + (new_prior_sn - cur_prior_sn);
                 *cur_ll = new_ll;
                 (112, log_hr, true)
             }
@@ -3495,7 +3501,7 @@ impl EngineState {
                 let mixfrag_prior_new = mixfrag_log_prior(&proposed, cfg.weight_conc);
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior - mixfrag_prior_cur + mixfrag_prior_new, *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     *mixfrag.as_mut().unwrap() = proposed;
@@ -3531,7 +3537,7 @@ impl EngineState {
                 let mixfrag_prior_new = mixfrag_log_prior(&proposed, cfg.weight_conc);
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior - mixfrag_prior_cur + mixfrag_prior_new, *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     *mixfrag.as_mut().unwrap() = proposed;
@@ -3569,7 +3575,7 @@ impl EngineState {
                 rs.grid_omegas[c] = new_omega;
                 let new_ll = engine_likelihood(history, &SubFactor::BranchOmega(rs), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None) + branch_omega_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -3589,7 +3595,7 @@ impl EngineState {
                 branch_site_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (two-phase rng)
                 let new_ll = engine_likelihood(history, &SubFactor::BranchSiteOmega(rs), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior_bs = full_prior_from_param(e_prior + branch_site_omega_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_hr = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior_bs - cur_prior_bs);
+                let log_hr = (new_ll - *cur_ll) + (new_prior_bs - cur_prior_bs);
                 *cur_ll = new_ll;
                 (71, log_hr, true)
             }
@@ -3621,7 +3627,7 @@ impl EngineState {
                 if is_omega2 { rs.omega2 = new; } else { rs.omega0 = new; }
                 let new_ll = engine_likelihood(history, &SubFactor::BranchSiteOmega(rs), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior_bs = full_prior_from_param(e_prior + branch_site_omega_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref()); // −∞ if new ω2<1
-                let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior_bs - cur_prior_bs);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior_bs - cur_prior_bs);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -3644,7 +3650,7 @@ impl EngineState {
                 mutsel_sites_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (one draw/column, build_msa order)
                 let new_ll = engine_likelihood(history, &SubFactor::MutSelSites(rs), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior_ms = full_prior_from_param(e_prior + mutsel_sites_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_hr = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior_ms - cur_prior_ms);
+                let log_hr = (new_ll - *cur_ll) + (new_prior_ms - cur_prior_ms);
                 *cur_ll = new_ll;
                 (75, log_hr, true)
             }
@@ -3682,7 +3688,7 @@ impl EngineState {
                 rs.profiles[kk][a] = cur_val + sigma * z;
                 let new_ll = engine_likelihood(history, &SubFactor::MutSelSites(rs), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior_ms = full_prior_from_param(e_prior + mutsel_sites_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior_ms - cur_prior_ms); // op logHR 0 (additive symmetric)
+                let log_accept = (new_ll - *cur_ll) + (new_prior_ms - cur_prior_ms); // op logHR 0 (additive symmetric)
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -3703,7 +3709,7 @@ impl EngineState {
                 cat_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map + rs.profiles (Neal Alg-8 rng order)
                 let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_hr = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_hr = (new_ll - *cur_ll) + (new_prior - cur_prior);
                 *cur_ll = new_ll;
                 (78, log_hr, true)
             }
@@ -3762,7 +3768,7 @@ impl EngineState {
                         rs.profiles[c] = pi_new;
                         let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table, trait_model.as_ref());
                         let new_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                        let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                        let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                         let ad = rng.random().dln();
                         let accepted = ad < log_accept && respects_length_cap(history, &caps);
                         if accepted {
@@ -3830,7 +3836,7 @@ impl EngineState {
                             rs.profiles[c] = pi_new;
                             let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table, trait_model.as_ref());
                             let new_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                            let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                            let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                             let ad = rng.random().dln();
                             let accepted = ad < log_accept && respects_length_cap(history, &caps);
                             if accepted {
@@ -3869,7 +3875,7 @@ impl EngineState {
                             rs.rho = Some(s_new);
                             let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table, trait_model.as_ref());
                             let new_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                            let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                            let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                             let ad = rng.random().dln();
                             let accepted = ad < log_accept && respects_length_cap(history, &caps);
                             if accepted {
@@ -3906,7 +3912,7 @@ impl EngineState {
                         rs.q = q_new;
                         let new_ll = engine_likelihood(history, &SubFactor::Partition(rs), &indel_factor, obs_table, trait_model.as_ref());
                         let new_prior = full_prior_from_param(e_prior + partition_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                        let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                        let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                         let ad = rng.random().dln();
                         let accepted = ad < log_accept && respects_length_cap(history, &caps);
                         if accepted {
@@ -3952,7 +3958,7 @@ impl EngineState {
                             if is_exch { rs.exch[kk] = v_new; } else { rs.freqs[kk] = v_new; }
                             let new_ll = engine_likelihood(history, &SubFactor::Partition(rs), &indel_factor, obs_table, trait_model.as_ref());
                             let new_prior = full_prior_from_param(e_prior + partition_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                            let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                            let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                             let ad = rng.random().dln();
                             let accepted = ad < log_accept && respects_length_cap(history, &caps);
                             if accepted {
@@ -3988,7 +3994,7 @@ impl EngineState {
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
                 let new_ll = engine_likelihood(history, &SubFactor::CMixture(rs), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior = full_prior_from_param(e_prior + cmixture_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = ad < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -4030,7 +4036,7 @@ impl EngineState {
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
                 let new_ll = engine_likelihood(history, &SubFactor::CMixture(rs), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior = full_prior_from_param(e_prior + cmixture_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = ad < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -4092,7 +4098,7 @@ impl EngineState {
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
                 let new_ll = engine_likelihood(history, &SubFactor::CMixture(rs), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior = full_prior_from_param(e_prior + cmixture_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let log_accept = op + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = ad < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -4129,7 +4135,7 @@ impl EngineState {
                     let mut new_psi = md.psi.clone();
                     new_psi.insert(bk, new_canon);
                     let new_ll = mixdom_forward_logz_ordered(history, &md.params, &new_psi, &md.leaf_names, obs_table);
-                    let log_accept = (log_q_old - log_q_new) + (temper(bp, new_ll) - temper(bp, *cur_ll));
+                    let log_accept = (log_q_old - log_q_new) + (new_ll - *cur_ll);
                     let ad = rng.random().dln();
                     // History structurally unchanged (ψ only) ⇒ respects_length_cap is the current state's
                     // (always true in a valid chain), kept for parity with the other term-op arms.
@@ -4166,7 +4172,7 @@ impl EngineState {
                 let op_raw = crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_cur_p, &b, md.freq_s, &alpha_rev) - crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_new_p, &b, md.freq_s, &alpha_fwd);
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
                 let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
-                let log_accept = op + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = ad < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -4228,7 +4234,7 @@ impl EngineState {
                 let op_raw = log_q_rev - log_q_fwd;
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
                 let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
-                let log_accept = op + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = ad < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -4269,7 +4275,7 @@ impl EngineState {
                 md.params.domains[d].del_rate = mu_n;
                 let new_prior = full_prior_from_param(mixdom_param_prior(md), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
-                let log_accept = op + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = ad < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -4296,7 +4302,7 @@ impl EngineState {
                 let op_raw = crate::kernels::block_gibbs::log_dirichlet_density(&nu_cur, &a_r) - crate::kernels::block_gibbs::log_dirichlet_density(&nu_new, &a_f);
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
                 let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
-                let log_accept = op + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = ad < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -4323,7 +4329,7 @@ impl EngineState {
                 let op_raw = crate::kernels::block_gibbs::log_beta_pdf(kap_cur, a_r, b_f) - crate::kernels::block_gibbs::log_beta_pdf(kap_new, a_f, b_f);
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
                 let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
-                let log_accept = op + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = ad < log_accept && respects_length_cap(history, &caps);
                 if accepted {
@@ -4560,7 +4566,7 @@ impl EngineState {
                     with_mode2_bl_proposal(history, m2_new, tree_root, |history, m2_new| {
                         let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, Some(&m2_new));
                         let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
-                        let log_accept = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior); // op_log_hr = 0 (symmetric)
+                        let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op_log_hr = 0 (symmetric)
                         let accept_draw = rng.random().dln();
                         let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                         if accepted {
@@ -5136,7 +5142,7 @@ impl EngineState {
                     with_mode2_bl_proposal(history, m2_new, tree_root, |history, m2_new| {
                         let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, Some(&m2_new));
                         let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
-                        let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                        let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                         let accept_draw = rng.random().dln();
                         let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                         if accepted {
@@ -5152,7 +5158,7 @@ impl EngineState {
                 // observed-internal likelihood).  Its own function (tree/pairwise/seq_len surgery + the full
                 // engine_likelihood ΔLL — unlike the tree-prior-only slides).  Consumes the fossil-pick +
                 // (sa→leaf) t_p + accept draws internally; returns (56, log_accept, accepted).
-                fbd_sa_toggle_move(history, cur_ll, rng, mode2.as_mut().unwrap(), q, pi, *lambda, *mu, *r, sub_snap, SubOwnerRef { tkfdp: None, site_nu: None, ..sub_owner }, &indel_factor, caps, obs_table, param_prior_const, *bl_prior_rate, trait_model.as_ref(), bp)
+                fbd_sa_toggle_move(history, cur_ll, rng, mode2.as_mut().unwrap(), q, pi, *lambda, *mu, *r, sub_snap, SubOwnerRef { tkfdp: None, site_nu: None, ..sub_owner }, &indel_factor, caps, obs_table, param_prior_const, *bl_prior_rate, trait_model.as_ref())
             }
             57 => {
                 // mascot.NeSlide (PositiveVectorSlide): σ stored DIRECTLY (NOT log-round-tripped); z=σ·N;
@@ -5318,7 +5324,7 @@ impl EngineState {
                     if is_exch { tm.exch = new_vec; } else { tm.freq = new_vec; }
                     let new_prior = full_prior_from_param(e_prior, *bl_prior_rate, trait_prior(tm), history, mode2.as_ref());
                     let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
-                    let log_accept = op_log_hr + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                    let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                     let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                     if accepted {
                         *cur_ll = new_ll;
@@ -5342,7 +5348,7 @@ impl EngineState {
                 tm.rate = old * z.dexp();
                 let new_prior = full_prior_from_param(e_prior, *bl_prior_rate, trait_prior(tm), history, mode2.as_ref());
                 let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
-                let log_accept = z + (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = z + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
@@ -5365,7 +5371,7 @@ impl EngineState {
                 tm.indicators.as_mut().unwrap()[i] = if old_bit > 0 { 0 } else { 1 };
                 let new_prior = full_prior_from_param(e_prior, *bl_prior_rate, trait_prior(tm), history, mode2.as_ref());
                 let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
-                let log_accept = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior); // op logHR 0 (symmetric)
+                let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (symmetric)
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
@@ -5386,7 +5392,7 @@ impl EngineState {
                     let new_anc = sample_ancestral_sequences(history, q, pi, obs_table, rng);
                     let log_q_new = log_ancestral_sequences_prob(history, &new_anc, q, pi, obs_table);
                     let new_ll = summed_out_ell(history, so, &new_anc, q, pi, *lambda, *mu, *r);
-                    let log_accept = (log_q_old - log_q_new) + (temper(bp, new_ll) - temper(bp, *cur_ll));
+                    let log_accept = (log_q_old - log_q_new) + (new_ll - *cur_ll);
                     let accepted = rng.random().dln() < log_accept; // history unchanged ⇒ no length-cap flip
                     if accepted {
                         so.anc = new_anc;
@@ -5419,7 +5425,7 @@ impl EngineState {
                 tkfdp_reassign_sweep(history, &rs.cmix, &mut rs.partition, &rs.potts_slot, rs.alpha_z, rs.leaf_names.as_ref(), rs.subsample_fraction, rng);
                 let new_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_ll = engine_likelihood(history, &SubFactor::TkfDp(&*rs), &indel_factor, obs_table, trait_model.as_ref());
-                let log_accept = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior);
+                let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior);
                 *cur_ll = new_ll; // gibbs ⇒ deterministic accept
                 (109, log_accept, true)
             }
@@ -5443,7 +5449,7 @@ impl EngineState {
                 rs.potts_slot[idx] = old + z;
                 let new_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_ll = engine_likelihood(history, &SubFactor::TkfDp(&*rs), &indel_factor, obs_table, trait_model.as_ref());
-                let log_accept = (temper(bp, new_ll) - temper(bp, *cur_ll)) + (new_prior - cur_prior); // op logHR 0 (symmetric)
+                let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (symmetric)
                 let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     *cur_ll = new_ll;

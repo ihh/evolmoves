@@ -172,6 +172,12 @@ describe('marginal-likelihood agrees with the reference on log p(D)', () => {
     expect(plain.stdout.trim()).not.toBe(json.stdout.trim());
     const ref = referenceRaw(['-s', '42']);
     expect(ref.status).toBe(0);
+    // ⚠ A BYTE comparison of a RENDERED float, and the OWNER DECISION (2026-12-16) is that the
+    //   RUST rendering is CANONICAL: `{:.4}` rounds half-to-EVEN, JS `toFixed` half-AWAY, so on an
+    //   exact `.00005` tie the two disagree by one digit.  ⛔ If this ever fails on a tie, the
+    //   REFERENCE is the tier that differs and the fix is to RE-BASELINE this cell — never to bend
+    //   the native's formatting to JS's convention.  The agreement asserted here is a property of
+    //   this fixture, not a contract that the two renderings coincide everywhere.
     expect(plain.stdout.trim()).toBe(ref.stdout.trim());
     // ...and that shared line is the documented shape, not two tiers agreeing on something empty.
     expect(plain.stdout.trim()).toMatch(/^log p\(D\) = -?\d+\.\d{4} ± \d+\.\d{4} \(bootstrap SE, 20 replicates\)$/);
@@ -188,6 +194,7 @@ describe('marginal-likelihood agrees with the reference on log p(D)', () => {
                                 { encoding: 'utf-8', timeout: 600000, cwd: REPO });
     expect(plainNoBoot.status).toBe(0);
     expect(refNoBoot.status).toBe(0);
+    // ⚠ Same canonicalisation caveat as above: Rust's rendering is canonical on a tie.
     expect(plainNoBoot.stdout.trim()).toBe(refNoBoot.stdout.trim());
     expect(plainNoBoot.stdout.trim()).toMatch(/^log p\(D\) = -?\d+\.\d{4}$/);
   }, 900000);

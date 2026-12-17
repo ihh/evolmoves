@@ -1595,3 +1595,70 @@ mod weight_path_generator_agreement {
         }
     }
 }
+
+#[cfg(test)]
+mod sub_tempering_reachability {
+    use super::*;
+
+    /// **Every substitution OWNER whose `SubFactor` arm does NOT apply `T_sub` must be REFUSED on
+    /// both routes that can set it.**
+    ///
+    /// ⛔ WHY THIS EXISTS.  `SubFactor::log_sub` applies `temper_logsub(..., mix.t_sub)` on the
+    /// `Folded` arm ONLY; the nine per-column / per-branch / cluster OWNER arms return an
+    /// UNTEMPERED substitution log-likelihood.  The reference does NOT have that gap — `ts/mcmc.ts`
+    /// wraps the subOverride result in `temperSubLogL(invT_sub, ...)` — so if an owner could ever
+    /// reach a non-1 `T_sub`, the native would silently ignore the tempering and the two tiers
+    /// would disagree with no error anywhere.
+    ///
+    /// ★ It is UNREACHABLE today, and that is a property worth CHECKING rather than commenting.
+    /// There are exactly two routes to a non-1 `T_sub`: `--replica` (per-rung `temperature_sub`)
+    /// and `betaPower` (the stepping-stone ladder, which writes the same axis since 2026-12-16).
+    /// Replica refuses all nine via `carried_across_replica_blocks: false`, and
+    /// `marginal-likelihood` accepts none of them ("advanced models … are deferred-by-name").
+    ///
+    /// ⚠ The deferral comment on `SubFactor::log_sub` used to call this "an exotic combination",
+    /// which understates it and invites someone to lift a refusal without noticing.  It is not
+    /// exotic — it is FENCED, here.  Lifting either refusal for one of these owners must ALSO
+    /// temper its arm, and this cell is what turns that into a red test instead of a wrong number.
+    #[test]
+    fn every_untempered_sub_owner_is_refused_by_replica() {
+        // SubFactor arm → the OWNER_CAPS flag(s) that select it.  ⛔ An arm added without a row
+        // here is a HARD failure, not a silent pass: a new owner that forgets to temper and is
+        // also replica-carried is exactly the defect this cell exists to catch.
+        const UNTEMPERED_ARMS: &[(&str, &[&str])] = &[
+            ("SubFactor::SiteOmega",        &["--sample-site-omega"]),
+            ("SubFactor::BranchOmega",      &["--branch-omega"]),
+            ("SubFactor::BranchSiteOmega",  &["--branch-site-omega", "--branch-site-omega-moving"]),
+            ("SubFactor::MutSelSites",      &["--sample-mutsel-sites"]),
+            ("SubFactor::Cat",              &["--sample-cat"]),
+            ("SubFactor::Partition",        &["--partition"]),
+            ("SubFactor::CMixture",         &["--sample-cmixture"]),
+            ("SubFactor::TkfDp",            &["--sample-tkfdp"]),
+            ("SubFactor::SiteNu",           &["--sample-raser-persite"]),
+        ];
+        let src = include_str!("target.rs");
+        for (arm, flags) in UNTEMPERED_ARMS {
+            assert!(src.contains(arm), "{arm} is gone from target.rs — this census is STALE; \
+                either the arm was renamed (update the row) or it now temper_logsub's (drop the row)");
+            for flag in *flags {
+                let caps = OWNER_CAPS.iter().find(|c| c.flag == *flag)
+                    .unwrap_or_else(|| panic!("no OWNER_CAPS row for {flag}"));
+                assert!(!caps.carried_across_replica_blocks,
+                    "{flag} takes the UNTEMPERED {arm} but is replica-carried: a rung at \
+                     temperature_sub != 1 would silently ignore it, where the reference \
+                     (ts/mcmc.ts temperSubLogL on the subOverride) does not.  Either temper \
+                     that arm or keep the owner out of replica.");
+            }
+        }
+        // ⛔ NON-VACUITY: the three owners replica DOES carry must all take the Folded arm, which
+        //   IS tempered.  Without this the cell would pass on a build where replica carried
+        //   nothing at all, asserting a fence around an empty set.
+        for flag in ["--sample-raser", "--sample-mutsel", "--sample-gy-omega"] {
+            let caps = OWNER_CAPS.iter().find(|c| c.flag == flag).expect("row");
+            assert!(caps.carried_across_replica_blocks,
+                "{flag} is no longer replica-carried — this cell's non-vacuity premise is stale");
+            assert!(!UNTEMPERED_ARMS.iter().any(|(_, fs)| fs.contains(&flag)),
+                "{flag} is replica-carried AND takes an untempered arm");
+        }
+    }
+}

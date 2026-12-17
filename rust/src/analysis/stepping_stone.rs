@@ -88,18 +88,12 @@ pub fn stepping_stone_bootstrap_se(per_rung: &[Vec<f64>], betas: &[f64], b: usiz
     (var_sum / (b as f64 - 1.0)).sqrt()
 }
 
-/// Recover a rung's UNTEMPERED logL samples from the engine's recorded series.  For `β>0`, TS divides
-/// the β-scaled `logLikelihoodThinned` back out as `v · (1/β)` (the `1/β` computed FIRST — match the
-/// IEEE op order exactly).  For `β=0` the tempered series is all 0; the UNTEMPERED thinned series
-/// (the engine's raw `cur_ll`, == TS's `makeTKFLogLikelihood` re-eval on the sampled history) is used.
-pub fn recover_untempered_rung(beta: f64, tempered_thinned: &[f64], untempered_thinned: &[f64]) -> Vec<f64> {
-    if beta > 0.0 {
-        let inv = 1.0 / beta;
-        tempered_thinned.iter().map(|&v| v * inv).collect()
-    } else {
-        untempered_thinned.to_vec()
-    }
-}
+// ⛔ `recover_untempered_rung` is DELETED, not merely unused.  It recovered a rung's statistic by
+//    DIVIDING the recorded total by β (β>0) or reading a second series (β=0) — the two-route
+//    carried-vs-recomputed seam.  Since 2026-12-16 β is the SUBSTITUTION temperature, so the recorded
+//    series is `β·logSub + logIndel` and dividing it by β recovers NOTHING.  The statistic is
+//    `log p_sub`, RE-PEELED per sampled history (`engine_log_sub`) by the one caller that needs it.
+//    Keeping a dead helper that encodes the retired route is how a future caller reintroduces it.
 
 #[cfg(test)]
 mod tests {
@@ -122,15 +116,6 @@ mod tests {
         assert!((ml - 3.0).abs() < 1e-15);
         assert_eq!(inc.len(), 1);
         assert!((inc[0] - 3.0).abs() < 1e-15);
-    }
-
-    #[test]
-    fn recover_beta0_uses_untempered() {
-        let r = recover_untempered_rung(0.0, &[0.0, 0.0], &[-5.0, -6.0]);
-        assert_eq!(r, vec![-5.0, -6.0]);
-        // β>0: divide back out with 1/β first.
-        let r2 = recover_untempered_rung(0.5, &[-2.5, -3.0], &[0.0, 0.0]);
-        assert_eq!(r2, vec![-2.5 * 2.0, -3.0 * 2.0]);
     }
 
     // ========================================================================
@@ -227,5 +212,41 @@ mod tests {
         // A DIFFERENT seed must give a different draw, or the seed is not reaching the resampler.
         let c = stepping_stone_bootstrap_se(&spread, &betas, 32, 12);
         assert_ne!(a.to_bits(), c.to_bits(), "the bootstrap ignores its seed");
+    }
+}
+
+#[cfg(test)]
+mod se_localisation {
+    use super::*;
+
+    /// **Given the SAME per-rung samples, the two tiers' estimator AND bootstrap SE agree to the
+    /// BIT.**  Frozen from the live reference (`steppingStoneEstimator` /
+    /// `steppingStoneBootstrapSE` with `mersenneTwisterRNG(42)`) on the synthetic ladder below.
+    ///
+    /// ⛔ This exists to LOCALISE a cross-tier SE disagreement, which is otherwise expensive to
+    /// chase: `marginal-likelihood` reported a ~7e-16 relative difference in `logSE` while its
+    /// ESTIMATE was bit-identical, and the obvious reading — "float-order inside the resample
+    /// reduction" — was WRONG.  With this cell green, a future SE divergence is upstream in the
+    /// per-rung SAMPLES and the search starts there, not here.
+    ///
+    /// ⚠ The duplicates are deliberate: the real bootstrap resamples WITH REPLACEMENT, so a
+    /// multiset with repeated values is what stresses `log_sum_exp`'s max path.  A fixture of
+    /// distinct values would not exercise the thing the reduction is suspected of.
+    #[test]
+    fn the_reduction_is_bit_identical_to_the_reference_given_the_same_samples() {
+        let betas = [0.0, 0.0625, 0.25, 0.5625, 1.0];
+        let per_rung: Vec<Vec<f64>> = (0..=4)
+            .map(|k| (0..40).map(|i| -100.0 - (k as f64) * 10.0 - ((i % 7) as f64) * 0.5).collect())
+            .collect();
+        // Frozen from the reference, transcribed WHILE IT STILL EXISTS.
+        assert_eq!(stepping_stone_estimator(&per_rung, &betas).0.to_bits(), 0xc05e_a218_3695_b48e,
+            "estimator diverged from the reference on identical samples");
+        assert_eq!(stepping_stone_bootstrap_se(&per_rung, &betas, 20, 42).to_bits(), 0x3fbc_bce2_51d4_40ab,
+            "bootstrap SE diverged from the reference on identical samples - the divergence IS in the \
+             reduction, which is the branch the I-1 tail had ruled out");
+        // ⛔ NON-VACUITY: a fixture whose rungs carry no spread makes the SE exactly 0, and then
+        //   both assertions above would pass against a reduction that does nothing.
+        assert!(stepping_stone_bootstrap_se(&per_rung, &betas, 20, 42) > 1e-3,
+            "fixture is degenerate: the SE must be resolvably positive for this cell to assert anything");
     }
 }

@@ -617,6 +617,23 @@ export function getTempAxis(
     return 1;
 }
 
+/** Apply a substitution-side inverse temperature to a substitution log-likelihood.
+ *
+ *  ⛔ `invT === 0` (i.e. `T_sub = ∞`, reachable from `betaPower = 0`) must NOT be applied as a
+ *  multiply: `0 · (−∞)` is NaN, and `logSub` CAN be −∞ (a column the model gives zero mass).  The
+ *  value wanted is `log(p_sub^0) = 0` for EVERY `p_sub`, including 0 — which is also exactly what
+ *  the retired `betaPower === 0 ⇒ 0` branch produced for the substitution half.
+ *
+ *  ⚠ `invT === 1` returns `x` BY IDENTITY, performing no multiply at all, so an untempered chain
+ *  (every ordinary run) is byte-identical to the code this replaced.
+ *
+ *  A plain keyed function rather than a captured lambda: the HARD RULE wants params readable at
+ *  the call site, and `invT` is the whole configuration here.
+ */
+export function temperSubLogL(invT: Real, x: Real): Real {
+  return invT === 0 ? 0 : invT === 1 ? x : invT * x;
+}
+
 /** Resolves the effective substitution-side temperature from a TKF92Params
  *  object: prefers `temperatures.get('sub')`, then `temperatureSub`, falls
  *  back to `temperature`, else 1. */

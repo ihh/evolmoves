@@ -30,6 +30,7 @@ import {
 import { nodeHeightSlideOp, timesScalingOp, upDownOp, clockRateSlideOp, clockRateSwapOp } from '../timetree/moves';
 import { constantCoalescentTermFixedNe } from '../timetree/coalescent';
 import { uclnClockTerm } from '../timetree/clocks';
+import { electricMonkIndelTarget } from '../substmodels/electric-monk';
 
 describe('Mode-2 coalescent×UCLN prior recovery (betaPower=0); pins up-down + clock-rate slide', () => {
     const alphabet: Alphabet = ['0', '1'];
@@ -79,7 +80,13 @@ describe('Mode-2 coalescent×UCLN prior recovery (betaPower=0); pins up-down + c
             bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
             moveWeights: { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
             resumeExtra: slots,
-            priorTerms: [constantCoalescentTermFixedNe(Ne), uclnClockTerm({ logMean: M, logSd: sigma }), moves],
+            // ⛔⛔ `electricMonkIndelTarget()` is REQUIRED alongside `betaPower: 0` since
+            //    2026-12-16: β is the SUBSTITUTION temperature now, so it zeroes logSub and leaves
+            //    logIndel LIVE.  ⚠ EMPTY SEQUENCES DO NOT remove it either — TKF92 still scores the
+            //    empty→empty alignment per branch, and that score depends on the BRANCH LENGTH,
+            //    i.e. on the very ages/rates this cell recovers.  Turning a model off is not a
+            //    tempering question; this is the honest switch (a constant-zero indel factor).
+            priorTerms: [electricMonkIndelTarget(), constantCoalescentTermFixedNe(Ne), uclnClockTerm({ logMean: M, logSd: sigma }), moves],
             onSampleState: (_h: History, extra: Map<string, StateSlot>, iter: number) => {
                 if (iter < BURN) return;
                 const nt = nodeTimesFromState(extra)!;

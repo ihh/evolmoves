@@ -1476,27 +1476,42 @@ export interface MCMCConfig {
      *  `runReplicaMCMC` throws if an override is active (its swap criterion is
      *  base-TKF only). */
     finalTarget?: PluggableFinalTarget;
-    /** Roadmap F4.4 — stepping-stone β-power.  When set, the chain targets
-     *  the power posterior `π_β(θ) ∝ p(D|θ)^β · p(θ)` by scaling the
-     *  untempered TKF92 log-likelihood by `β` before adding the prior:
+    /** Roadmap F4.4 — stepping-stone β-power, applied as the **substitution** temperature.
      *
-     *      logTarget_β(h) = β · logL(h) + Σ_t term[t].logProb(state)
+     *  The chain targets `π_β ∝ p_sub(D|θ)^β · p_indel · p(θ)` — β scales the SUBSTITUTION
+     *  likelihood ONLY, and does so for EVERY move:
      *
-     *  `β = 1` (default) is the untempered posterior, identical to leaving
-     *  this field unset.  `β = 0` is the prior (likelihood term drops out).
+     *      logTarget_β(h) = β·logSub(h) + logIndel(h) + logTrait(h) + Σ_t term[t].logProb(state)
      *
-     *  The `logLikelihoods` / `logLikelihoodThinned` recorded in
-     *  `MCMCResult` store the **scaled** value `β · logL(h)`; divide by
-     *  β to recover the untempered likelihood (β=0 is degenerate — the
-     *  stored value is always 0 and the caller must re-evaluate
-     *  `makeTKFLogLikelihood(params)(h)` to recover untempered logL).
+     *  ⛔⛔ IT IS NOT A MULTIPLIER ON THE TOTAL LIKELIHOOD, and the difference is not cosmetic.
+     *  Until 2026-12-16 it was exactly that, applied at the single `evalLL` site — which tempered
+     *  the INDEL model (the design says tempering is substitution-only) and reached only
+     *  `treeScale` / `branchSlide` / the term-op arm, because every alignment and topology kernel
+     *  builds its own target from `iterParams`.  A rung at β<1 therefore mixed kernels reversible
+     *  w.r.t. DIFFERENT laws and had no single stationary distribution.
      *
-     *  Distinct from `temperatureSub` / `temperatureIndel` on `params`
-     *  (per-component model tempering, not a linear β-power on the total
-     *  likelihood).  Setting both is rejected — the two knobs serve
-     *  different sampling regimes (replica exchange vs stepping-stone
-     *  marginal-likelihood) and combining them is almost certainly a
-     *  configuration mistake. */
+     *  ⇒ β is now injected ONCE, as `temperatureSub = 1/β` on the chain's base params, so the
+     *  EXISTING per-component axis (`ts/mcmc.ts` `invT_sub · logSub`) carries it.  Both properties
+     *  then hold by construction rather than by discipline: substitution-only, and universal.
+     *  This is the same mechanism `runReplicaMCMC` already drives per rung.
+     *
+     *  `β = 1` (default) is the untempered posterior and is BYTE-IDENTICAL to leaving this unset
+     *  (`T_sub = 1` takes the identity fast path; no multiply is performed).
+     *
+     *  `β = 0` is the INDEL PRIOR `p_indel · p(θ)` — not the bare prior.  That is deliberate and
+     *  load-bearing: `p_indel` is a normalised generative law, so `∫ p_indel·p(θ) = 1` and the
+     *  stepping-stone identity `∏ r_k = p(D)` survives.  It is also a far better reference than
+     *  the retired β=0, which dropped the indel model too and left alignments random-walking
+     *  under no model at all.
+     *
+     *  ⚠ `logLikelihoods` / `logLikelihoodThinned` record `β·logSub + logIndel + logTrait`, so
+     *  they CANNOT be divided by β to recover a component.  A consumer that wants `logSub` — the
+     *  statistic the stepping-stone estimator needs — must evaluate
+     *  `makeTKFLogLikelihoodComponents(params)(h).logSub`, which forces all temperature axes to 1.
+     *  `runSteppingStone` does exactly that, for every rung, by one route.
+     *
+     *  Setting this AND an explicit `temperatureSub`/`temperatureIndel` is rejected: β now writes
+     *  that axis, so the two would silently compose. */
     betaPower?: Real;
     /** Hard cap on internal sequence lengths, expressed as a multiplier of
      *  max-leaf-length.  Default 2.  Mathematically this IS a prior: it places
@@ -3938,6 +3953,22 @@ export async function runMCMC(
             );
         }
     }
+    // ★★ β ENTERS AS THE `'sub'` TEMPERATURE AXIS, ONCE, HERE — the single place the chain's base
+    //    params are established.  `T_sub = 1/β` ⇒ `invT_sub = β` ⇒ `β · logSub` inside
+    //    `makeTargetLogLikelihood`, which is what every move's target is built from.  Two
+    //    properties follow BY CONSTRUCTION rather than by discipline:
+    //      (a) SUBSTITUTION-ONLY — `logIndel` and the trait factor are untouched;
+    //      (b) UNIVERSAL — a realign or regraft kernel that builds its own target from these params
+    //          gets the same β as `treeScale` does, so a rung has ONE stationary law.
+    //    ⚠ β=1 leaves the object UNTOUCHED (identity), so an ordinary run is byte-identical: the
+    //      `T_sub === 1` fast path in `ts/mcmc.ts` is the same branch it took before.
+    //    ⚠ β=0 ⇒ T_sub=∞ ⇒ `invT_sub = 0`, and the reference distribution is the INDEL PRIOR
+    //      `p_indel(alignment, lengths | tree) · p(θ)` — a NORMALISED generative law, which is what
+    //      keeps the stepping-stone identity `∏ r_k = p(D)` valid.  (The old scheme's β=0 dropped
+    //      the indel model too, leaving alignments to random-walk under no model at all.)
+    const baseParams: TKF92Params = betaPower === 1
+        ? config.params
+        : { ...config.params, temperatureSub: 1 / betaPower };
     // `evalLL` re-derives the live TKF92Params from `currentExtra` on every
     // call via {@link tkf92ParamsFromState} (zero-cost fast path = object
     // identity when no canonical sampled-param slot is present).  The
@@ -3945,17 +3976,23 @@ export async function runMCMC(
     // unchanged at call sites — sites still pass a History; the params
     // come implicitly through the chain's extra-state.
     const evalLLCore = async (h: History): Promise<Real> => {
-        const params = tkf92ParamsFromState(currentExtra, config.params);
+        const params = tkf92ParamsFromState(currentExtra, baseParams);
         // #157: bind the LIVE `currentExtra` (read fresh each call — it is updated
         // on accept, incl. just before the post-move `currentLL` refresh) so a
         // target owning extra state scores `h` against the current owned slots.
         return makeTargetLogLikelihood(params, bindExtra(targetConfig, currentExtra))(h);
     };
-    const evalLL: (h: History) => Promise<Real> = betaPower === 1
-        ? evalLLCore
-        : betaPower === 0
-            ? async (_h: History) => 0
-            : async (h: History) => betaPower * await evalLLCore(h);
+    // ⛔⛔ betaPower is NOT applied here any more, and that is the point.  It used to multiply the
+    // TOTAL likelihood (substitution + indel + trait) at this ONE site, which had two consequences
+    // the owner identified as wrong (2026-12-16): it tempered the INDEL model, and because only
+    // `treeScale` / `branchSlide` / the term-op arm read `evalLL`, every alignment and topology
+    // kernel built its own UNTEMPERED target from `iterParams` — so a rung at β<1 mixed kernels
+    // reversible w.r.t. DIFFERENT laws and had no single stationary distribution.
+    // ⇒ β is now injected as the `'sub'` TEMPERATURE axis (`T_sub = 1/β`) on the params, below.
+    // That axis is applied inside `makeTargetLogLikelihood` (`ts/mcmc.ts` `invT_sub · logSub`), so
+    // it is SUBSTITUTION-ONLY by construction and reaches EVERY move automatically — the same
+    // mechanism `runReplicaMCMC` already uses per rung (`temperatureSub: Tsub[c]`).
+    const evalLL: (h: History) => Promise<Real> = evalLLCore;
     resetTierUsage(); // run-scoped tier tally (one chain per worker process in the campaign)
 
     // Snapshot configuration validation.  A snapshot is written when EITHER a
@@ -4070,7 +4107,7 @@ export async function runMCMC(
     // `makeTargetLogLikelihood`), not on the prior.  The helper stays general so a
     // future tempered-prior term would be divided by its axis temperature here.  The
     // lookup reads the chain's fixed tempering from `config.params`.
-    const tempLookup = (axisName: string): Real => getTempAxis(config.params, axisName);
+    const tempLookup = (axisName: string): Real => getTempAxis(baseParams, axisName);
     const sumPrior = (state: ChainState): Real => sumTermLogProbsTempered(terms, state, tempLookup);
     // priorLogProb reads `currentExtra` via closure — when the runner accepts
     // a topology move whose `onHistoryProposed` hook patched extra-state, the
@@ -4603,7 +4640,7 @@ export async function runMCMC(
         // zero overhead for legacy chains).  Used by every move-kernel call
         // below; the accept block re-derives independently via evalLL when
         // the move's proposedExtra changes currentExtra.
-        const iterParams = tkf92ParamsFromState(currentExtra, config.params);
+        const iterParams = tkf92ParamsFromState(currentExtra, baseParams);
         const sel = selectMove(rng() * totalWeight);
         // For wall-clock + perIterMoveType + onProposal callbacks, lumped
         // term-ops report as `'termOperator'`; per-op detail goes into
@@ -4651,7 +4688,7 @@ export async function runMCMC(
             // a canonical sampled-param slot (e.g. GTR exchangeabilities)
             // scores its proposal under the changed Q matrix.  Identity
             // fast path when nothing canonical changed.
-            const newParams = tkf92ParamsFromState(proposedState.extra, config.params);
+            const newParams = tkf92ParamsFromState(proposedState.extra, baseParams);
             // #157: bind the PROPOSED extra so an owned-state operator (e.g. a
             // pluggable target's gap-mixture move) scores its proposal under the
             // changed slot value the target's override reads — the analogue, for
@@ -4660,11 +4697,9 @@ export async function runMCMC(
             const newLogLikelihood = newParams === iterParams
                 ? makeTargetLogLikelihood(iterParams, newTargetConfig)  // same factory either way; cached identity
                 : makeTargetLogLikelihood(newParams, newTargetConfig);
-            const newLL = await (betaPower === 1
-                ? newLogLikelihood(proposedState.history)
-                : betaPower === 0
-                    ? Promise.resolve(0)
-                    : (async () => betaPower * await newLogLikelihood(proposedState.history))());
+            // β is on the params now (the `'sub'` axis), so this is the plain target — see the
+            // `evalLL` note above for why the old total-likelihood multiplier is gone.
+            const newLL = await newLogLikelihood(proposedState.history);
             const newPrior = sumPrior(proposedState);
             const logAccept = opLogHR + (newLL - currentLL) + (newPrior - currentPrior);
             // F5.5 framework extension E: Gibbs operators accept

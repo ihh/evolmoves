@@ -24,6 +24,7 @@ import {
 import { nodeHeightSlideOp, timesScalingOp, timeTreeMovesTerm } from '../timetree/moves';
 import { constantCoalescentTermFixedNe } from '../timetree/coalescent';
 import { seededRNG } from '../rng';
+import { electricMonkIndelTarget } from '../substmodels/electric-monk';
 
 const mk = makeBranchKey;
 // 3-leaf timed tree: leaves 0,1,2 @ age 0; node 3 = parent(0,1) @ 0.5; root 4 @ 1.0.
@@ -155,11 +156,13 @@ describe('Mode-2 prior-only chain runs end-to-end (increment-3 runner plumbing)'
         const N = 400;
         const res = await runMCMC(h0, {
             seed: 20260617, numIterations: N, params: dnaParams(),
-            betaPower: 0, // prior-only: likelihood ≡ 1
+            betaPower: 0, // prior-only — with electricMonkIndelTarget() below.  ⛔ β=0 removes the
+            // SUBSTITUTION half ONLY (β is the sub temperature since 2026-12-16); TKF92 still scores
+            // the empty→empty alignment per branch, at a BRANCH-LENGTH-dependent cost.
             bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
             moveWeights: { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
             resumeExtra: mode2Slots(),
-            priorTerms: [constantCoalescentTermFixedNe(1.0), timeTreeMovesTerm()],
+            priorTerms: [electricMonkIndelTarget(), constantCoalescentTermFixedNe(1.0), timeTreeMovesTerm()],
         } as any);
         expect(res.acceptanceCounts.termOperator.proposed).toBe(N);
         // The async runner re-throws any move-kernel exception, so reaching here

@@ -39,6 +39,7 @@
  * instead of the prior to reduce the integration distance.  Tracked
  * under F4.4 in `doc/plans/roadmap.md`.
  */
+import { makeTKFLogLikelihoodComponents } from '../mcmc';
 import { Real, Integer, RandomNumberGenerator, logSumExp , Util } from '../mathutil';
 import { History } from '../history';
 import { runMCMC, MCMCConfig, MCMCResult } from '../mcmc-runner';
@@ -300,24 +301,27 @@ export async function runSteppingStone(
         // dividing, so we re-evaluate the untempered likelihood on the
         // sampled histories.  See runMCMC implementation of betaPower for
         // the storage convention.
-        const samples = res.logLikelihoodThinned;
-        if (betas[k] > 0) {
-            const inv = 1 / betas[k];
-            perRungLogL[k] = samples.map(v => v * inv);
-        } else {
-            // β=0: re-evaluate. The runner exposes the unwrapped factory
-            // when betaPower=0, but here we use the simpler convention
-            // that runMCMC always stores β·logL in logLikelihoodThinned —
-            // so at β=0 the stored values are 0 and we need untempered logL
-            // separately.  We re-build the untempered factory.
-            const { makeTKFLogLikelihood } = await import('../mcmc');
-            const ll = makeTKFLogLikelihood(baseConfig.params);
-            const out: Real[] = new Array(res.sampledHistories.length);
-            for (let i = 0; i < out.length; i++) {
-                out[i] = await ll(res.sampledHistories[i]);
-            }
-            perRungLogL[k] = out;
-        }
+        // ★★ THE STATISTIC IS `log p_sub`, NOT THE TOTAL LIKELIHOOD — because β is now the
+        //    SUBSTITUTION temperature (owner decision, 2026-12-16).  Rung k samples
+        //    `p_sub^{β_k} · p_indel · p(θ)`, so the stepping-stone ratio `r_k = E[f^{Δβ}]` has
+        //    `f = p_sub`.  Feeding it the total would be the estimator for a tempering scheme the
+        //    chain no longer runs.
+        //
+        //    ⛔ THIS ALSO RETIRES THE β=0 SPECIAL CASE, which was its own defect: the old code
+        //    recovered rung k>0 by dividing the chain's RECORDED total by β, but at β=0 had to
+        //    re-evaluate `makeTKFLogLikelihood` on each sampled history instead — a FRESH PEEL
+        //    where every other rung used the chain's CARRIED value.  Two acquisition routes for
+        //    one quantity is the carried-vs-recomputed seam this repo keeps `recomputeCurLL` for,
+        //    and it is the live suspect for the ~7e-16 cross-tier `logSE` difference (port-debt
+        //    I-1 tail): the estimate absorbed it, a resampled multiset did not.  ONE route now,
+        //    for every rung, on both tiers.
+        //
+        //    ⚠ `makeTKFLogLikelihoodComponents` forces all three temperature axes to 1, so what is
+        //      recorded is the UNTEMPERED `logSub` whatever β the rung ran at.
+        const comps = makeTKFLogLikelihoodComponents(baseConfig.params);
+        const out: Real[] = new Array(res.sampledHistories.length);
+        for (let i = 0; i < out.length; i++) out[i] = comps(res.sampledHistories[i]).logSub;
+        perRungLogL[k] = out;
     }
 
     const { logMarginalLikelihood, logIncrements } =

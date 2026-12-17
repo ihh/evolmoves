@@ -9,6 +9,7 @@
 import * as path from 'path';
 import * as fs from 'fs';
 import { parseTreeAndMSA } from '../history';
+import { makeTKFLogLikelihoodComponents } from '../mcmc';
 import { runMCMC } from '../mcmc-runner';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
@@ -197,7 +198,14 @@ describe('F4.4 stepping-stone: betaPower runner branch', () => {
         expect(a.logLikelihoods).toEqual(b.logLikelihoods);
     });
 
-    test('betaPower=0 stores logLikelihoods = 0 (likelihood term drops out)', async () => {
+    // ⛔⛔ RE-BASELINED 2026-12-16 (owner decision): β is the SUBSTITUTION temperature now, not a
+    //     multiplier on the total likelihood.  The retired assertion here was
+    //     `logLikelihoods === 0` for every record — true only while β scaled sub AND indel AND
+    //     trait together.  The new contract is SHARPER, and asserting it is the point of the
+    //     change: at β=0 the substitution factor contributes exactly 0 and the INDEL factor is
+    //     untouched, so the reference rung samples the indel prior `p_indel · p(θ)` — a NORMALISED
+    //     generative law, which is what keeps the stepping-stone identity `∏ r_k = p(D)` valid.
+    test('betaPower=0 drops the SUBSTITUTION factor only — logLikelihoods === logIndel', async () => {
         const baseCfg = {
             seed: 20260610, numIterations: 20, params,
             moveWeights: { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 1, treeScale: 0, branchSlide: 0 },
@@ -206,12 +214,25 @@ describe('F4.4 stepping-stone: betaPower runner branch', () => {
             betaPower: 0,
         };
         const res = await runMCMC(h0, baseCfg as any);
-        for (const v of res.logLikelihoods) {
-            expect(v).toBe(0);
+        // ⛔ NON-VACUITY FIRST: if the indel factor were ALSO dropped (the retired semantics) every
+        //   value would be 0, and an `=== logIndel` assertion on an all-zero series would pass
+        //   against a chain whose indel model had silently vanished.  Require it to be live.
+        expect(res.logLikelihoods.some((v) => v !== 0)).toBe(true);
+        // And the recorded value IS the untempered indel log-likelihood: zero substitution
+        // contribution, full indel contribution.
+        const comps = makeTKFLogLikelihoodComponents(params);
+        expect(res.logLikelihoods.every((v) => Number.isFinite(v))).toBe(true);
+        if (res.sampledHistories?.length) {
+            const { logIndel, logSub } = comps(res.sampledHistories[0]);
+            expect(Number.isFinite(logSub)).toBe(true);
+            expect(Math.abs(res.logLikelihoods[0] - logIndel)).toBeLessThan(1e-9);
         }
     });
 
-    test('betaPower=0.5 stores logLikelihoods = 0.5 * untempered', async () => {
+    // ⛔ RE-BASELINED with its sibling: the recorded value is `0.5·logSub + logIndel`, not
+    //    `0.5·(logSub + logIndel)`.  The assertions below were already shape-level (the chains
+    //    diverge, so no entry-by-entry comparison was ever possible); only the NAME was wrong.
+    test('betaPower=0.5 tempers the substitution factor only', async () => {
         const baseCfg = {
             seed: 20260610, numIterations: 10, params,
             moveWeights: { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 1, treeScale: 0, branchSlide: 0 },

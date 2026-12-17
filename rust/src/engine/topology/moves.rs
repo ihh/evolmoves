@@ -1542,10 +1542,6 @@ pub struct MoveChainOut {
     /// (a pure selection of `log_likelihoods`/`log_priors`), + `burn_in_records` (TS `result.burnInRecords`
     /// = count of thinned records with `iter<burnIn`).  thinning=1/burnIn=0 ⇒ thinned == per-iter.
     pub log_likelihood_thinned: Vec<f64>,
-    /// F4.4 — the UNTEMPERED thinned logL (raw `cur_ll`, parallel to `log_likelihood_thinned`).  At β=1 it
-    /// equals the tempered series; the stepping-stone β=0 rung uses it directly (== TS's `makeTKFLogLikelihood`
-    /// re-eval on the sampled history, since `cur_ll` IS `engine_likelihood` of the resident state).
-    pub log_likelihood_untempered_thinned: Vec<f64>,
     pub log_prior_thinned: Vec<f64>,
     pub burn_in_records: usize,
     /// §I1 R3 — the thinned post-burn-in sampled-History snapshots (TS `result.sampledHistories`), in

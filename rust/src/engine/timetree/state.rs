@@ -2740,6 +2740,11 @@ mod calibration_recovery_tests {
         c.slide_reach = f64::INFINITY;
         c.bmtr_reach = f64::INFINITY;
         c.beta_power = 0.0;
+        // ⛔ β=0 removes the SUBSTITUTION half ONLY (it is the sub temperature since
+        //    2026-12-16).  TKF92 still scores the empty→empty alignment per branch, and that score
+        //    depends on the BRANCH LENGTH — i.e. on the ages/rates this cell recovers — so the
+        //    indel model must be switched off EXPLICITLY for the chain to be prior-only.
+        c.indel_off = true;
         c.temperature_sub = 1.0;
         c.temperature_indel = 1.0;
         c.subtree_expansion_prob = 0.5;
