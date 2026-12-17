@@ -180,10 +180,10 @@ pub(crate) fn cat_block_sizes(rs: &CatResident, h: &History) -> Vec<usize> {
     let dir = directed_topology(&h.tree, root);
     let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
-    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    let canon = canonicalize_tree(&h.tree, root, rs.cfg.leaf_names.as_ref());
     let mut counts: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
     for col in &msa {
-        let cid = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        let cid = *rs.sampled.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
         *counts.entry(cid).or_insert(0) += 1;
     }
     counts.into_values().collect()
@@ -198,10 +198,10 @@ pub(crate) fn cat_occupied_classes(rs: &CatResident, h: &History) -> Vec<usize> 
     let dir = directed_topology(&h.tree, root);
     let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
-    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    let canon = canonicalize_tree(&h.tree, root, rs.cfg.leaf_names.as_ref());
     let mut set: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
     for col in &msa {
-        set.insert(*rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0));
+        set.insert(*rs.sampled.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0));
     }
     set.into_iter().collect()
 }
@@ -218,11 +218,11 @@ pub(crate) fn cat_occupied_first_appearance(rs: &CatResident, h: &History) -> Ve
     let dir = directed_topology(&h.tree, root);
     let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
-    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    let canon = canonicalize_tree(&h.tree, root, rs.cfg.leaf_names.as_ref());
     let mut seen: FxHashSet<usize> = FxHashSet::default();
     let mut out: Vec<usize> = Vec::new();
     for col in &msa {
-        let cid = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        let cid = *rs.sampled.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
         if seen.insert(cid) {
             out.push(cid);
         }
@@ -242,12 +242,12 @@ pub(crate) fn cat_block_sizes_first_appearance(rs: &CatResident, h: &History) ->
     let dir = directed_topology(&h.tree, root);
     let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
-    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    let canon = canonicalize_tree(&h.tree, root, rs.cfg.leaf_names.as_ref());
     // Insertion-ordered map: first-appearance class-id → count (TS `new Map()` value order).
     let mut idx: FxHashMap<usize, usize> = FxHashMap::default();
     let mut counts: Vec<usize> = Vec::new();
     for col in &msa {
-        let cid = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        let cid = *rs.sampled.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
         match idx.get(&cid) {
             Some(&i) => counts[i] += 1,
             None => { idx.insert(cid, counts.len()); counts.push(1); }
@@ -303,19 +303,19 @@ pub(crate) fn slice_sample<F: Fn(f64) -> f64>(g: &F, x0: f64, w: f64, m: i64, rn
 /// ascending} logDirichlet(π^(c); a_π·1) + logGamma(α; shape, rate) [+ (CAT-GTR) logDirichlet(ρ/Σρ; a_ρ·1)]`,
 /// in EXACTLY that accumulation order (the FP order is bit-critical).
 pub(crate) fn cat_log_prior(rs: &CatResident, h: &History) -> f64 {
-    let a = rs.base_eqm.len();
+    let a = rs.cfg.base_eqm.len();
     let mut block_sizes = cat_block_sizes(rs, h);
     block_sizes.sort_unstable();
-    let mut lp = crp_log_density(&block_sizes, rs.alpha_z);
-    let a_vec = vec![rs.a_pi; a];
+    let mut lp = crp_log_density(&block_sizes, rs.sampled.alpha_z);
+    let a_vec = vec![rs.prior.a_pi; a];
     for cid in cat_occupied_classes(rs, h) {
-        let pi: &[f64] = rs.profiles.get(cid).map(|p| p.as_slice()).unwrap_or(&rs.base_eqm);
+        let pi: &[f64] = rs.sampled.profiles.get(cid).map(|p| p.as_slice()).unwrap_or(&rs.cfg.base_eqm);
         lp += crate::kernels::block_gibbs::log_dirichlet_density(pi, &a_vec);
     }
-    lp += crate::kernels::block_gibbs::log_gamma_density(rs.alpha_z, rs.alpha_shape, rs.alpha_rate);
-    if let Some(rho) = rs.rho.as_ref() {
+    lp += crate::kernels::block_gibbs::log_gamma_density(rs.sampled.alpha_z, rs.prior.alpha_shape, rs.prior.alpha_rate);
+    if let Some(rho) = rs.sampled.rho.as_ref() {
         let n_exch = a * (a - 1) / 2;
-        lp += crate::kernels::block_gibbs::log_dirichlet_density(&cat_normalise_simplex(rho), &vec![rs.a_rho; n_exch]);
+        lp += crate::kernels::block_gibbs::log_dirichlet_density(&cat_normalise_simplex(rho), &vec![rs.prior.a_rho; n_exch]);
     }
     lp
 }
@@ -386,13 +386,13 @@ pub(crate) fn cat_column_changing_repair(
     fn occ_get(occ: &[(usize, usize)], c: usize) -> usize {
         occ.iter().find(|(k, _)| *k == c).map(|(_, n)| *n).unwrap_or(0)
     }
-    let a = rs.base_eqm.len();
-    let a_vec = vec![rs.a_pi; a];
-    let alpha_z = rs.alpha_z;
-    let z = &rs.z_map;
+    let a = rs.cfg.base_eqm.len();
+    let a_vec = vec![rs.prior.a_pi; a];
+    let alpha_z = rs.sampled.alpha_z;
+    let z = &rs.sampled.z_map;
 
-    let old_keys_vec = cat_coord_keys(history, rs.leaf_names.as_ref());
-    let new_keys_vec = cat_coord_keys(h_prime, rs.leaf_names.as_ref());
+    let old_keys_vec = cat_coord_keys(history, rs.cfg.leaf_names.as_ref());
+    let new_keys_vec = cat_coord_keys(h_prime, rs.cfg.leaf_names.as_ref());
     let old_set: FxHashSet<&String> = old_keys_vec.iter().collect();
 
     // Column diff by the injective coord key, in build_msa order of h' (= TS newKeys insertion order).
@@ -410,9 +410,9 @@ pub(crate) fn cat_column_changing_repair(
     // Working assignment over the NEW columns; occ is INSERTION-ordered (TS `occ` Map value order — fixes
     // both the serialized profiles order AND the ascending-relabelled cat_log_prior summation order).
     let mut z_prime: FxHashMap<String, usize> = FxHashMap::default();
-    let mut work_profiles: Vec<Vec<f64>> = rs.profiles.clone();
+    let mut work_profiles: Vec<Vec<f64>> = rs.sampled.profiles.clone();
     if work_profiles.is_empty() {
-        work_profiles.push(rs.base_eqm.clone());
+        work_profiles.push(rs.cfg.base_eqm.clone());
     }
     let mut occ: Vec<(usize, usize)> = Vec::new();
     for h in &persisting {
@@ -461,15 +461,15 @@ pub(crate) fn cat_column_changing_repair(
     let mut rev_draws = 0.0f64;
     for (c, n) in &occ_old {
         if *n > 0 && occ_get(&occ, *c) == 0 {
-            let pi_old: &[f64] = rs.profiles.get(*c).map(|p| p.as_slice()).unwrap_or(&rs.base_eqm);
+            let pi_old: &[f64] = rs.sampled.profiles.get(*c).map(|p| p.as_slice()).unwrap_or(&rs.cfg.base_eqm);
             rev_draws += crate::kernels::block_gibbs::log_dirichlet_density(pi_old, &a_vec);
         }
     }
 
     // Class-aware CAT substitution logL (working ids; label-invariant in value) — new under z'/work_profiles,
     // old = the resident's own log_sub.
-    let l_cat_new = cat_log_sub_h(h_prime, &work_profiles, &rs.base_eqm, rs.rho.as_deref(), rs.normalize, rs.leaf_names.as_ref(), Some(&z_prime), None, table);
-    let l_cat_old = cat_log_sub_h(history, &rs.profiles, &rs.base_eqm, rs.rho.as_deref(), rs.normalize, rs.leaf_names.as_ref(), Some(&rs.z_map), None, table);
+    let l_cat_new = cat_log_sub_h(h_prime, &work_profiles, &rs.cfg.base_eqm, rs.sampled.rho.as_deref(), rs.cfg.normalize, rs.cfg.leaf_names.as_ref(), Some(&z_prime), None, table);
+    let l_cat_old = cat_log_sub_h(history, &rs.sampled.profiles, &rs.cfg.base_eqm, rs.sampled.rho.as_deref(), rs.cfg.normalize, rs.cfg.leaf_names.as_ref(), Some(&rs.sampled.z_map), None, table);
 
     // CRP projectivity ratio: crp(z over old) − crp(z' over new), each over ASCENDING-sorted counts >0.
     let mut co: Vec<usize> = occ_old.iter().filter(|(_, n)| *n > 0).map(|(_, n)| *n).collect();
@@ -511,19 +511,19 @@ pub(crate) fn cat_reassign_sweep(h: &History, rs: &mut CatResident, rng: &mut Me
     let dir = directed_topology(&h.tree, root);
     let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
-    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
-    let a = rs.base_eqm.len();
-    let alpha_z = rs.alpha_z;
-    let m = rs.aux_classes;
-    let rho = rs.rho.clone();
+    let canon = canonicalize_tree(&h.tree, root, rs.cfg.leaf_names.as_ref());
+    let a = rs.cfg.base_eqm.len();
+    let alpha_z = rs.sampled.alpha_z;
+    let m = rs.cfg.aux_classes;
+    let rho = rs.sampled.rho.clone();
     // Working assignment (coord-key → class-id, growable) + profiles (class-id → π).
-    let mut assign: FxHashMap<String, usize> = rs.z_map.clone();
+    let mut assign: FxHashMap<String, usize> = rs.sampled.z_map.clone();
     let mut profiles: FxHashMap<usize, Vec<f64>> = FxHashMap::default();
-    for (c, p) in rs.profiles.iter().enumerate() {
+    for (c, p) in rs.sampled.profiles.iter().enumerate() {
         profiles.insert(c, p.clone());
     }
     if profiles.is_empty() {
-        profiles.insert(0, rs.base_eqm.clone());
+        profiles.insert(0, rs.cfg.base_eqm.clone());
     }
     // Per-column coord keys + peel data (build_msa order); the columns are static across the sweep.
     let col_keys: Vec<String> = msa.iter().map(|col| column_coords_key(col, &canon)).collect();
@@ -552,16 +552,16 @@ pub(crate) fn cat_reassign_sweep(h: &History, rs: &mut CatResident, rng: &mut Me
     }
     // A prefels cache (a class's π is static once created ⇒ built once); scratch sized from any prefels.
     let mut prefels_cache: FxHashMap<usize, (crate::kernels::felsenstein::FelsensteinParams, ProbspaceBranchMatrices)> = FxHashMap::default();
-    let seed_q = build_cat_class_q(&rs.base_eqm, rho.as_deref(), rs.normalize);
-    let seed_pf = build_felsenstein_params(h, root, &seed_q, &rs.base_eqm, obs_table);
+    let seed_q = build_cat_class_q(&rs.cfg.base_eqm, rho.as_deref(), rs.cfg.normalize);
+    let seed_pf = build_felsenstein_params(h, root, &seed_q, &rs.cfg.base_eqm, obs_table);
     let n_nodes = seed_pf.0.n_nodes;
     let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
     let mut next_id = profiles.keys().copied().max().unwrap_or(0) + 1;
     // PHASE 1 — the subsample filter over ALL columns FIRST (build_msa order), exactly as TS `ctx.msa.filter`.
-    let swept: Vec<bool> = if rs.subsample >= 1.0 {
+    let swept: Vec<bool> = if rs.cfg.subsample >= 1.0 {
         vec![true; msa.len()]
     } else {
-        (0..msa.len()).map(|_| rng.random() < rs.subsample).collect()
+        (0..msa.len()).map(|_| rng.random() < rs.cfg.subsample).collect()
     };
     for i in 0..msa.len() {
         if !swept[i] {
@@ -583,7 +583,7 @@ pub(crate) fn cat_reassign_sweep(h: &History, rs: &mut CatResident, rng: &mut Me
                 continue;
             }
             let pf = prefels_cache.entry(c).or_insert_with(|| {
-                let q = build_cat_class_q(&profiles[&c], rho.as_deref(), rs.normalize);
+                let q = build_cat_class_q(&profiles[&c], rho.as_deref(), rs.cfg.normalize);
                 build_felsenstein_params(h, root, &q, &profiles[&c], obs_table)
             });
             let ll = column_log_prob_probspace(&pf.0, &pf.1, nodes, residues, *sroot, &mut scratch);
@@ -592,7 +592,7 @@ pub(crate) fn cat_reassign_sweep(h: &History, rs: &mut CatResident, rng: &mut Me
             cand_pi.push(profiles[&c].clone());
         }
         // Auxiliaries: reuse the vacated singleton's π as aux 1 (Neal-8), else all m fresh from G_0.
-        let a_vec = vec![rs.a_pi; a];
+        let a_vec = vec![rs.prior.a_pi; a];
         let mut aux_pis: Vec<Vec<f64>> = Vec::new();
         if was_singleton {
             aux_pis.push(profiles[&ci].clone());
@@ -601,7 +601,7 @@ pub(crate) fn cat_reassign_sweep(h: &History, rs: &mut CatResident, rng: &mut Me
             aux_pis.push(crate::kernels::block_gibbs::sample_dirichlet(&a_vec, rng));
         }
         for pi in &aux_pis {
-            let q = build_cat_class_q(pi, rho.as_deref(), rs.normalize);
+            let q = build_cat_class_q(pi, rho.as_deref(), rs.cfg.normalize);
             let pf = build_felsenstein_params(h, root, &q, pi, obs_table);
             let ll = column_log_prob_probspace(&pf.0, &pf.1, nodes, residues, *sroot, &mut scratch);
             log_w.push((alpha_z / m as f64).dln() + ll);
@@ -641,8 +641,8 @@ pub(crate) fn cat_reassign_sweep(h: &History, rs: &mut CatResident, rng: &mut Me
         new_z.insert(key.clone(), *relabel.get(&c).unwrap());
     }
     let new_profiles: Vec<Vec<f64>> = occupied.iter().map(|c| profiles[c].clone()).collect();
-    rs.z_map = new_z;
-    rs.profiles = new_profiles;
+    rs.sampled.z_map = new_z;
+    rs.sampled.profiles = new_profiles;
 }
 
 // ============================================================================
@@ -854,11 +854,9 @@ mod cat_informed_occupancy_tests {
             })
             .collect();
         CatResident {
-            z_map, profiles, alpha_z: 1.0, rho: None, base_eqm: vec![0.25; 4], a_pi: 1.0,
-            alpha_shape: 1.0, alpha_rate: 1.0, a_rho: 1.0, normalize: true, leaf_names: None,
-            aux_classes: 3, subsample: 1.0, profile_kappa: 50.0, rho_kappa: 50.0, slice_width: 1.0,
-            w_reassign: 0.0, w_alpha: 0.0, w_profile: 0.0, w_rho: 0.0,
-            w_profile_informed: 0.0, profile_informed_conc: 1.0,
+            sampled: CatSampled { z_map: z_map, profiles: profiles, alpha_z: 1.0, rho: None },
+            prior: CatPrior { a_pi: 1.0, alpha_shape: 1.0, alpha_rate: 1.0, a_rho: 1.0 },
+            cfg: CatCfg { base_eqm: vec![0.25; 4], normalize: true, leaf_names: None, aux_classes: 3, subsample: 1.0, profile_kappa: 50.0, rho_kappa: 50.0, slice_width: 1.0, w_reassign: 0.0, w_alpha: 0.0, w_profile: 0.0, w_rho: 0.0, w_profile_informed: 0.0, profile_informed_conc: 1.0 },
         }
     }
 
@@ -884,9 +882,9 @@ mod cat_informed_occupancy_tests {
         assert_eq!(out.rev_draws.to_bits(), 0.0f64.to_bits(), "a column died on an unchanged history");
 
         // Every column keeps its class, up to the contiguous relabelling.
-        assert_eq!(out.new_z_map.len(), rs.z_map.len(), "the z-map changed size");
+        assert_eq!(out.new_z_map.len(), rs.sampled.z_map.len(), "the z-map changed size");
         let mut relabel: FxHashMap<usize, usize> = FxHashMap::default();
-        for (key, &old_c) in rs.z_map.iter() {
+        for (key, &old_c) in rs.sampled.z_map.iter() {
             let new_c = *out.new_z_map.get(key).expect("a column lost its entry");
             match relabel.get(&old_c) {
                 Some(&m) => assert_eq!(m, new_c, "class {old_c} mapped to two different new ids"),
@@ -961,7 +959,7 @@ mod cat_informed_occupancy_tests {
         //    reverse profile draw. That is the term a dropped refund would zero.
         assert!(back.rev_draws != 0.0, "a closing class paid no reverse draw");
         assert!(back.rev_draws.is_finite(), "rev_draws = {}", back.rev_draws);
-        assert!(back.new_profiles.len() < rs5.profiles.len(), "the closed class was not removed");
+        assert!(back.new_profiles.len() < rs5.sampled.profiles.len(), "the closed class was not removed");
     }
 }
 

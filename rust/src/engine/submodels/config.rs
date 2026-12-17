@@ -226,25 +226,25 @@ impl crate::engine::slots::SampledSlots for CMixtureResident {
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
         vec![
-            ("cmixture.weights".to_string(), SlotValue::RealArray(self.weights.clone())),
+            ("cmixture.weights".to_string(), SlotValue::RealArray(self.sampled.weights.clone())),
             (
                 "cmixture.frequencies".to_string(),
-                SlotValue::RealArray(self.frequencies.iter().flatten().copied().collect()),
+                SlotValue::RealArray(self.sampled.frequencies.iter().flatten().copied().collect()),
             ),
             (
                 "cmixture.exchangeabilities".to_string(),
-                SlotValue::RealArray(self.exchangeabilities.clone()),
+                SlotValue::RealArray(self.sampled.exchangeabilities.clone()),
             ),
         ]
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         let mut out: Vec<(String, f64)> = self
-            .weights.iter().enumerate().map(|(k, w)| (format!("cmixture.weight{k}"), *w)).collect();
-        for (k, f) in self.frequencies.iter().enumerate() {
+            .sampled.weights.iter().enumerate().map(|(k, w)| (format!("cmixture.weight{k}"), *w)).collect();
+        for (k, f) in self.sampled.frequencies.iter().enumerate() {
             out.extend(f.iter().enumerate().map(|(a, v)| (format!("cmixture.freq{k}_{a}"), *v)));
         }
         out.extend(
-            self.exchangeabilities.iter().enumerate().map(|(i, v)| (format!("cmixture.exch{i}"), *v)),
+            self.sampled.exchangeabilities.iter().enumerate().map(|(i, v)| (format!("cmixture.exch{i}"), *v)),
         );
         out
     }
@@ -288,12 +288,12 @@ impl crate::engine::slots::SampledSlots for CatResident {
         use crate::engine::slots::SlotValue;
         vec![(
             "cat.profiles".to_string(),
-            SlotValue::RealArray(self.profiles.iter().flatten().copied().collect()),
+            SlotValue::RealArray(self.sampled.profiles.iter().flatten().copied().collect()),
         )]
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         let mut out = Vec::new();
-        for (c, prof) in self.profiles.iter().enumerate() {
+        for (c, prof) in self.sampled.profiles.iter().enumerate() {
             out.extend(prof.iter().enumerate().map(|(a, v)| (format!("cat.p{c}_{a}"), *v)));
         }
         out
@@ -368,16 +368,16 @@ pub struct CatResumeState {
 
 impl CatResumeState {
     pub fn from_model(cr: &CatResident) -> Self {
-        let mut z_map: Vec<(String, usize)> = cr.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        let mut z_map: Vec<(String, usize)> = cr.sampled.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
         z_map.sort_unstable();
-        CatResumeState { z_map, profiles: cr.profiles.clone(), alpha_z: cr.alpha_z, rho: cr.rho.clone() }
+        CatResumeState { z_map, profiles: cr.sampled.profiles.clone(), alpha_z: cr.sampled.alpha_z, rho: cr.sampled.rho.clone() }
     }
     /// Restore the drifted DP state into a freshly-constructed `CatResident` (leaving its fixed config intact).
     pub fn apply_to(&self, cr: &mut CatResident) {
-        cr.z_map = self.z_map.iter().cloned().collect();
-        cr.profiles = self.profiles.clone();
-        cr.alpha_z = self.alpha_z;
-        cr.rho = self.rho.clone();
+        cr.sampled.z_map = self.z_map.iter().cloned().collect();
+        cr.sampled.profiles = self.profiles.clone();
+        cr.sampled.alpha_z = self.alpha_z;
+        cr.sampled.rho = self.rho.clone();
     }
 }
 
@@ -410,51 +410,51 @@ pub struct MixDomResumeState {
 impl MixDomResumeState {
     pub fn from_resident(md: &MixDomResident) -> Self {
         let domains = md
-            .params
+            .sampled.params
             .domains
             .iter()
             .map(|dm| (dm.freq.clone(), dm.exch.clone(), dm.ins_rate, dm.del_rate))
             .collect();
         let mut psi: Vec<(Node, Node, Vec<u8>)> =
-            md.psi.iter().map(|(&bk, p)| { let (lo, hi) = parse_branch(bk); (lo, hi, p.clone()) }).collect();
+            md.sampled.psi.iter().map(|(&bk, p)| { let (lo, hi) = parse_branch(bk); (lo, hi, p.clone()) }).collect();
         psi.sort_unstable_by_key(|&(a, b, _)| (a, b));
         MixDomResumeState {
             domains,
-            dom_dist: md.params.dom_dist.clone(),
-            kappa_main: md.params.kappa_main,
+            dom_dist: md.sampled.params.dom_dist.clone(),
+            kappa_main: md.sampled.params.kappa_main,
             psi,
-            freq_k: md.freq_k,
-            freq_s: md.freq_s,
-            freq_nadapt: md.freq_nadapt,
-            freq_last_tput: md.freq_last_tput,
-            freq_kdir: md.freq_kdir,
-            exch_k: md.exch_k,
-            kappa_sigma: md.kappa_sigma,
-            rate_sigma: md.rate_sigma,
-            train_window: md.train_window,
+            freq_k: md.adapt.freq_k,
+            freq_s: md.adapt.freq_s,
+            freq_nadapt: md.adapt.freq_nadapt,
+            freq_last_tput: md.adapt.freq_last_tput,
+            freq_kdir: md.adapt.freq_kdir,
+            exch_k: md.adapt.exch_k,
+            kappa_sigma: md.adapt.kappa_sigma,
+            rate_sigma: md.adapt.rate_sigma,
+            train_window: md.adapt.train_window,
         }
     }
     /// Restore the drifted params + ψ + adaptation into a freshly-constructed `MixDomResident` (leaving its
     /// fixed config — ext/frag/leaf_names/a/f/weights/priors — intact).
     pub fn apply_to(&self, md: &mut MixDomResident) {
-        for (dm, (freq, exch, ins_rate, del_rate)) in md.params.domains.iter_mut().zip(self.domains.iter()) {
+        for (dm, (freq, exch, ins_rate, del_rate)) in md.sampled.params.domains.iter_mut().zip(self.domains.iter()) {
             dm.freq = freq.clone();
             dm.exch = exch.clone();
             dm.ins_rate = *ins_rate;
             dm.del_rate = *del_rate;
         }
-        md.params.dom_dist = self.dom_dist.clone();
-        md.params.kappa_main = self.kappa_main;
-        md.psi = self.psi.iter().map(|(lo, hi, p)| (make_branch_key(*lo, *hi), p.clone())).collect();
-        md.freq_k = self.freq_k;
-        md.freq_s = self.freq_s;
-        md.freq_nadapt = self.freq_nadapt;
-        md.freq_last_tput = self.freq_last_tput;
-        md.freq_kdir = self.freq_kdir;
-        md.exch_k = self.exch_k;
-        md.kappa_sigma = self.kappa_sigma;
-        md.rate_sigma = self.rate_sigma;
-        md.train_window = self.train_window;
+        md.sampled.params.dom_dist = self.dom_dist.clone();
+        md.sampled.params.kappa_main = self.kappa_main;
+        md.sampled.psi = self.psi.iter().map(|(lo, hi, p)| (make_branch_key(*lo, *hi), p.clone())).collect();
+        md.adapt.freq_k = self.freq_k;
+        md.adapt.freq_s = self.freq_s;
+        md.adapt.freq_nadapt = self.freq_nadapt;
+        md.adapt.freq_last_tput = self.freq_last_tput;
+        md.adapt.freq_kdir = self.freq_kdir;
+        md.adapt.exch_k = self.exch_k;
+        md.adapt.kappa_sigma = self.kappa_sigma;
+        md.adapt.rate_sigma = self.rate_sigma;
+        md.adapt.train_window = self.train_window;
     }
 }
 
@@ -1518,15 +1518,36 @@ pub fn parse_mutsel_sites_json(s: &str) -> Option<MutSelSitesResident> {
 /// (Dirichlet-RW).  FIXED-alignment (z column-keyed) ⇒ align/topology guarded off.  NOT `Copy`.
 #[derive(Clone)]
 pub struct CatResident {
+    /// This term's sampler state — the fields this term's moves MUTATE.
+    pub sampled: CatSampled,
+    /// This term's prior hyperparameters — fixed for a run.
+    pub prior: CatPrior,
+    /// This term's fixed configuration, including move WEIGHTS (a weight is not in the density).
+    pub cfg: CatCfg,
+}
+
+/// `CatResident`'s sampler state — the fields this term's moves MUTATE.
+#[derive(Clone)]
+pub struct CatSampled {
     pub z_map: FxHashMap<String, usize>, // coord-key → class-id 0..K-1 (absent ⇒ 0); growable across reassign
     pub profiles: Vec<Vec<f64>>,         // K × A profiles (class c = profiles[c]); K grows/shrinks with the DP
     pub alpha_z: f64,                    // DP concentration (mutated by the α slice)
     pub rho: Option<Vec<f64>>,           // CAT-GTR shared exchangeabilities (None ⇒ F81/Poisson; bit-identical)
-    pub base_eqm: Vec<f64>,              // base equilibrium (absent-class guard + the alphabet size A)
+}
+
+/// `CatResident`'s prior hyperparameters — fixed for a run.
+#[derive(Clone)]
+pub struct CatPrior {
     pub a_pi: f64,                       // symmetric Dirichlet base-measure concentration on each profile
     pub alpha_shape: f64,                // α ~ Gamma(shape, rate) prior
     pub alpha_rate: f64,
     pub a_rho: f64,                      // CAT-GTR: symmetric Dirichlet concentration on the shared ρ simplex
+}
+
+/// `CatResident`'s fixed configuration, including move WEIGHTS (a weight is not in the density).
+#[derive(Clone)]
+pub struct CatCfg {
+    pub base_eqm: Vec<f64>,              // base equilibrium (absent-class guard + the alphabet size A)
     pub normalize: bool,
     pub leaf_names: Option<FxHashMap<Node, String>>,
     pub aux_classes: usize,              // Neal Alg-8 auxiliary count m
@@ -1538,9 +1559,6 @@ pub struct CatResident {
     pub w_alpha: f64,
     pub w_profile: f64,
     pub w_rho: f64,
-    /// T2.3 (data-informed profile move, `--weight-cat-profile-informed`): selection weight (0 ⇒ the
-    /// operator is NOT registered in the pool ⇒ shipped CAT byte-identical) + the Dir(δ) base-measure
-    /// pseudo-count floor δ (TS `profileInformedConc ?? aPi` — defaults to `a_pi`).
     pub w_profile_informed: f64,
     pub profile_informed_conc: f64,
 }
@@ -1548,7 +1566,7 @@ pub struct CatResident {
 impl CatResident {
     /// The per-column CAT profile-mixture log-sub reading the resident z-map (the SubFactor::Cat dispatch).
     pub(crate) fn log_sub(&self, h: &History, obs_table: &ObsTable) -> f64 {
-        cat_log_sub_h(h, &self.profiles, &self.base_eqm, self.rho.as_deref(), self.normalize, self.leaf_names.as_ref(), Some(&self.z_map), None, obs_table)
+        cat_log_sub_h(h, &self.sampled.profiles, &self.cfg.base_eqm, self.sampled.rho.as_deref(), self.cfg.normalize, self.cfg.leaf_names.as_ref(), Some(&self.sampled.z_map), None, obs_table)
     }
 }
 
@@ -1590,15 +1608,9 @@ impl CatWire {
     pub fn to_resident(self) -> CatResident {
         let profile_informed_conc = self.profile_informed_conc.unwrap_or(self.a_pi);
         CatResident {
-            z_map: self.z_map.into_iter().collect(), profiles: self.profiles, alpha_z: self.alpha_z,
-            rho: if self.rho.is_empty() { None } else { Some(self.rho) },
-            base_eqm: self.base_eqm, a_pi: self.a_pi, alpha_shape: self.alpha_shape, alpha_rate: self.alpha_rate,
-            a_rho: self.a_rho, normalize: self.normalize,
-            leaf_names: if self.leaf_names.is_empty() { None } else { Some(self.leaf_names.into_iter().collect()) },
-            aux_classes: self.aux_classes, subsample: self.subsample, profile_kappa: self.profile_kappa,
-            rho_kappa: self.rho_kappa, slice_width: self.slice_width,
-            w_reassign: self.w_reassign, w_alpha: self.w_alpha, w_profile: self.w_profile, w_rho: self.w_rho,
-            w_profile_informed: self.w_profile_informed, profile_informed_conc,
+            sampled: CatSampled { z_map: self.z_map.into_iter().collect(), profiles: self.profiles, alpha_z: self.alpha_z, rho: if self.rho.is_empty() { None } else { Some(self.rho) } },
+            prior: CatPrior { a_pi: self.a_pi, alpha_shape: self.alpha_shape, alpha_rate: self.alpha_rate, a_rho: self.a_rho },
+            cfg: CatCfg { base_eqm: self.base_eqm, normalize: self.normalize, leaf_names: if self.leaf_names.is_empty() { None } else { Some(self.leaf_names.into_iter().collect()) }, aux_classes: self.aux_classes, subsample: self.subsample, profile_kappa: self.profile_kappa, rho_kappa: self.rho_kappa, slice_width: self.slice_width, w_reassign: self.w_reassign, w_alpha: self.w_alpha, w_profile: self.w_profile, w_rho: self.w_rho, w_profile_informed: self.w_profile_informed, profile_informed_conc: profile_informed_conc },
         }
     }
 }
@@ -1620,21 +1632,49 @@ pub fn parse_cat_json(s: &str) -> Option<CatResident> {
 /// FIXED-alignment (labels column-keyed) ⇒ align/topology guarded off.  NOT `Copy`.
 #[derive(Clone)]
 pub struct PartitionResident {
-    pub labels: Vec<usize>,      // per build_msa column → category 0..K-1 (GIVEN, fixed; build_msa order)
-    pub p: Vec<f64>,             // category column-proportions p_k = m_k/m (fixed, derived from labels)
+    /// This term's sampler state — the fields this term's moves MUTATE.
+    pub sampled: PartitionSampled,
+    /// This term's adaptation machinery — tuning the moves keep about themselves, NOT the chain's position.
+    pub adapt: PartitionAdapt,
+    /// This term's prior hyperparameters — fixed for a run.
+    pub prior: PartitionPrior,
+    /// This term's fixed configuration, including move WEIGHTS (a weight is not in the density).
+    pub cfg: PartitionCfg,
+}
+
+/// `PartitionResident`'s sampler state — the fields this term's moves MUTATE.
+#[derive(Clone)]
+pub struct PartitionSampled {
     pub q: Vec<f64>,             // rate-mass simplex (length K; q_k=p_k·r_k; mutated by rateSlide); r_k=q_k/p_k
-    pub unlinked: bool,          // unlinked-gtr ⇒ per-category own GTR; else linked-rate (shared base Q)
-    pub base_q: Vec<f64>,        // the base generator (row-major A², linked-rate); unused under unlinked
-    pub base_pi: Vec<f64>,       // the base equilibrium (length A)
     pub freqs: Vec<Vec<f64>>,    // unlinked: per-category π_k (K×A); mutated by freqSlide
     pub exch: Vec<Vec<f64>>,     // unlinked: per-category ρ_k (K×E, scale-free); mutated by exchSlide
+}
+
+/// `PartitionResident`'s adaptation machinery — tuning the moves keep about themselves, NOT the chain's position.
+#[derive(Clone)]
+pub struct PartitionAdapt {
+    pub freq_kappa: f64,
+    pub exch_kappa: f64,
+}
+
+/// `PartitionResident`'s prior hyperparameters — fixed for a run.
+#[derive(Clone)]
+pub struct PartitionPrior {
     pub delta: f64,              // symmetric Dirichlet concentration on q
     pub a_freq: f64,             // unlinked: Dirichlet concentration on each π_k
     pub a_exch: f64,             // unlinked: Dirichlet concentration on each normalised ρ_k
+}
+
+/// `PartitionResident`'s fixed configuration, including move WEIGHTS (a weight is not in the density).
+#[derive(Clone)]
+pub struct PartitionCfg {
+    pub labels: Vec<usize>,      // per build_msa column → category 0..K-1 (GIVEN, fixed; build_msa order)
+    pub p: Vec<f64>,             // category column-proportions p_k = m_k/m (fixed, derived from labels)
+    pub unlinked: bool,          // unlinked-gtr ⇒ per-category own GTR; else linked-rate (shared base Q)
+    pub base_q: Vec<f64>,        // the base generator (row-major A², linked-rate); unused under unlinked
+    pub base_pi: Vec<f64>,       // the base equilibrium (length A)
     pub normalize: bool,
     pub rate_kappa: f64,         // rateSlide Dirichlet-RW proposal concentration
-    pub freq_kappa: f64,
-    pub exch_kappa: f64,
     pub w_rate: f64,
     pub w_freq: f64,
     pub w_exch: f64,
@@ -1649,18 +1689,18 @@ impl crate::engine::slots::SampledSlots for PartitionResident {
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
         vec![
-            ("partition.q".to_string(), SlotValue::RealArray(self.q.clone())),
-            ("partition.freqs".to_string(), SlotValue::RealArray(self.freqs.iter().flatten().copied().collect())),
-            ("partition.exch".to_string(), SlotValue::RealArray(self.exch.iter().flatten().copied().collect())),
+            ("partition.q".to_string(), SlotValue::RealArray(self.sampled.q.clone())),
+            ("partition.freqs".to_string(), SlotValue::RealArray(self.sampled.freqs.iter().flatten().copied().collect())),
+            ("partition.exch".to_string(), SlotValue::RealArray(self.sampled.exch.iter().flatten().copied().collect())),
         ]
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         let mut out: Vec<(String, f64)> =
-            (0..self.q.len()).map(|k| (format!("partition.q{k}"), self.q[k])).collect();
-        for (k, f) in self.freqs.iter().enumerate() {
+            (0..self.sampled.q.len()).map(|k| (format!("partition.q{k}"), self.sampled.q[k])).collect();
+        for (k, f) in self.sampled.freqs.iter().enumerate() {
             out.extend(f.iter().enumerate().map(|(a, v)| (format!("partition.freq{k}_{a}"), *v)));
         }
-        for (k, e) in self.exch.iter().enumerate() {
+        for (k, e) in self.sampled.exch.iter().enumerate() {
             out.extend(e.iter().enumerate().map(|(a, v)| (format!("partition.exch{k}_{a}"), *v)));
         }
         out
@@ -1675,7 +1715,7 @@ impl PartitionResident {
         partition_log_sub_h(h, self, obs_table)
     }
     pub(crate) fn k(&self) -> usize {
-        self.p.len()
+        self.cfg.p.len()
     }
 }
 
@@ -1707,10 +1747,10 @@ pub struct PartitionWire {
 impl PartitionWire {
     pub fn to_resident(self) -> PartitionResident {
         PartitionResident {
-            labels: self.labels, p: self.p, q: self.q, unlinked: self.unlinked, base_q: self.base_q, base_pi: self.base_pi,
-            freqs: self.freqs, exch: self.exch, delta: self.delta, a_freq: self.a_freq, a_exch: self.a_exch,
-            normalize: self.normalize, rate_kappa: self.rate_kappa, freq_kappa: self.freq_kappa, exch_kappa: self.exch_kappa,
-            w_rate: self.w_rate, w_freq: self.w_freq, w_exch: self.w_exch,
+            sampled: PartitionSampled { q: self.q, freqs: self.freqs, exch: self.exch },
+            adapt: PartitionAdapt { freq_kappa: self.freq_kappa, exch_kappa: self.exch_kappa },
+            prior: PartitionPrior { delta: self.delta, a_freq: self.a_freq, a_exch: self.a_exch },
+            cfg: PartitionCfg { labels: self.labels, p: self.p, unlinked: self.unlinked, base_q: self.base_q, base_pi: self.base_pi, normalize: self.normalize, rate_kappa: self.rate_kappa, w_rate: self.w_rate, w_freq: self.w_freq, w_exch: self.w_exch },
         }
     }
 }
@@ -1816,33 +1856,54 @@ pub(crate) fn parse_partition_spec(spec: &str, n_cols: usize) -> Result<(Vec<usi
 /// substitution owners.  NOT `Copy`.
 #[derive(Clone)]
 pub struct CMixtureResident {
+    /// This term's sampler state — the fields this term's moves MUTATE.
+    pub sampled: CMixtureSampled,
+    /// This term's adaptation machinery — tuning the moves keep about themselves, NOT the chain's position.
+    pub adapt: CMixtureAdapt,
+    /// This term's prior hyperparameters — fixed for a run.
+    pub prior: CMixturePrior,
+    /// This term's fixed configuration, including move WEIGHTS (a weight is not in the density).
+    pub cfg: CMixtureCfg,
+}
+
+/// `CMixtureResident`'s sampler state — the fields this term's moves MUTATE.
+#[derive(Clone)]
+pub struct CMixtureSampled {
     pub weights: Vec<f64>,           // C class weights (mutated by weightGibbs)
     pub frequencies: Vec<Vec<f64>>,  // C × A per-class equilibria π^(c) (mutated by profileGibbs)
     pub exchangeabilities: Vec<f64>, // shared ρ, length A(A−1)/2 (mutated by exchGibbs)
-    pub normalize: bool,             // per-class unit-rate normalisation
-    pub a: usize,                    // alphabet size A
-    pub alpha_w: f64,                // symmetric Dirichlet prior concentration on the weights
-    pub a_pi: f64,                   // Dirichlet prior pseudocount on each class's π^(c)
-    pub a_rho: f64,                  // Gamma prior shape on each shared exchangeability
-    pub b_rho: f64,                  // Gamma prior rate on each shared exchangeability
-    pub w_weight: f64,
-    pub w_profile: f64,
-    pub w_exch: f64,
-    // Adaptive block-move state (profileGibbs K/S hill-climb; exchGibbs K) — mutated by the adapt hooks.
+}
+
+/// `CMixtureResident`'s adaptation machinery — tuning the moves keep about themselves, NOT the chain's position.
+#[derive(Clone)]
+pub struct CMixtureAdapt {
     pub profile_k: usize,
     pub profile_s: f64,
     pub profile_n_adapt: i64,
     pub profile_last_tput: f64,
     pub profile_k_dir: i64,
     pub exch_k: usize,
-    // (proposed, accepted) acceptance windows since the last adapt (profileGibbs / exchGibbs).
     pub profile_win: (u32, u32),
     pub exch_win: (u32, u32),
-    // OPTIONAL loaded-RAW per-class Q (row-major), bit-matching TS's `blockyRateMatrixFromJSON` →
-    // `denseRateMatrixFromJSON(subrate)` `getClassDense(c)`.  EMPTY ⇒ rebuild each Q via
-    // `build_gtr_q(exch, π^(c))` (the sampling path — `--sample-cmixture`, where both tiers round-trip).
-    // NON-empty ⇒ use these directly: a FIXED-cmixture base (e.g. `--sample-tkfdp -m lg-c10`) where TS scores
-    // with the LOADED raw Q, and the extract→rebuild round-trip differs ~1e-15 (the lg-c10 TKF-DP canary).
+}
+
+/// `CMixtureResident`'s prior hyperparameters — fixed for a run.
+#[derive(Clone)]
+pub struct CMixturePrior {
+    pub alpha_w: f64,                // symmetric Dirichlet prior concentration on the weights
+    pub a_pi: f64,                   // Dirichlet prior pseudocount on each class's π^(c)
+    pub a_rho: f64,                  // Gamma prior shape on each shared exchangeability
+    pub b_rho: f64,                  // Gamma prior rate on each shared exchangeability
+}
+
+/// `CMixtureResident`'s fixed configuration, including move WEIGHTS (a weight is not in the density).
+#[derive(Clone)]
+pub struct CMixtureCfg {
+    pub normalize: bool,             // per-class unit-rate normalisation
+    pub a: usize,                    // alphabet size A
+    pub w_weight: f64,
+    pub w_profile: f64,
+    pub w_exch: f64,
     pub class_q_raw: Vec<Vec<f64>>,
 }
 
@@ -1854,19 +1915,19 @@ impl CMixtureResident {
         cmixture_log_sub_h(h, self, obs_table)
     }
     pub(crate) fn c(&self) -> usize {
-        self.weights.len()
+        self.sampled.weights.len()
     }
     /// The per-class generators.  With a loaded-RAW `class_q_raw` (fixed-cmixture base) return it verbatim —
     /// bit-matching TS's loaded `getClassDense(c)` (the extract→`build_gtr_q` rebuild is ~1e-15 off the loaded
     /// raw Q for empirical mixtures like lg-c10).  Else (sampling path) rebuild `Q_c = build_gtr_q(ρ, π^(c),
     /// normalize)` — == TS `mixtureRateMatrixFromSlots` `buildGtrRateMatrix(exch, π^(c), normalize)`.
     pub(crate) fn class_qs(&self) -> Vec<Vec<f64>> {
-        if !self.class_q_raw.is_empty() {
-            return self.class_q_raw.clone();
+        if !self.cfg.class_q_raw.is_empty() {
+            return self.cfg.class_q_raw.clone();
         }
-        self.frequencies
+        self.sampled.frequencies
             .iter()
-            .map(|pi_c| crate::kernels::block_gibbs::build_gtr_q(&self.exchangeabilities, pi_c, self.normalize))
+            .map(|pi_c| crate::kernels::block_gibbs::build_gtr_q(&self.sampled.exchangeabilities, pi_c, self.cfg.normalize))
             .collect()
     }
 }
@@ -1905,14 +1966,10 @@ impl CMixtureWire {
         let a = self.a;
         let num_pairs = (a * (a.saturating_sub(1)) / 2).max(1);
         CMixtureResident {
-            weights: self.weights, frequencies: self.frequencies, exchangeabilities: self.exchangeabilities,
-            normalize: self.normalize, a, alpha_w: self.alpha_w, a_pi: self.a_pi, a_rho: self.a_rho, b_rho: self.b_rho,
-            w_weight: self.w_weight, w_profile: self.w_profile, w_exch: self.w_exch,
-            profile_k: self.profile_k.clamp(2, a.max(2)), profile_s: self.profile_s.max(2.0),
-            profile_n_adapt: 0, profile_last_tput: -1.0, profile_k_dir: 1,
-            exch_k: self.exch_k.clamp(1, num_pairs),
-            profile_win: (0, 0), exch_win: (0, 0),
-            class_q_raw: self.class_q,
+            sampled: CMixtureSampled { weights: self.weights, frequencies: self.frequencies, exchangeabilities: self.exchangeabilities },
+            adapt: CMixtureAdapt { profile_k: self.profile_k.clamp(2, a.max(2)), profile_s: self.profile_s.max(2.0), profile_n_adapt: 0, profile_last_tput: -1.0, profile_k_dir: 1, exch_k: self.exch_k.clamp(1, num_pairs), profile_win: (0, 0), exch_win: (0, 0) },
+            prior: CMixturePrior { alpha_w: self.alpha_w, a_pi: self.a_pi, a_rho: self.a_rho, b_rho: self.b_rho },
+            cfg: CMixtureCfg { normalize: self.normalize, a: a, w_weight: self.w_weight, w_profile: self.w_profile, w_exch: self.w_exch, class_q_raw: self.class_q },
         }
     }
 }

@@ -3067,18 +3067,18 @@ fn tkfdp_and_mixfrag_own_separate_factors_and_compose_orthogonally() {
     //   ⚠ Built explicitly rather than via `SubFactor::Folded`: the row's claim is about TKF-DP's
     //   OWNERSHIP of the substitution factor, and a folded stand-in would be testing a different arm.
     let cmix = CMixtureResident {
-        weights: vec![1.0], frequencies: vec![pi.clone()], exchangeabilities: exch.clone(),
-        normalize: true, a: 4, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
-        w_weight: 0.0, w_profile: 0.0, w_exch: 0.0,
-        profile_k: 1, profile_s: 8.0, profile_n_adapt: 0, profile_last_tput: 0.0, profile_k_dir: 1,
-        exch_k: 1, profile_win: (0, 0), exch_win: (0, 0), class_q_raw: Vec::new(),
-    };
+                   sampled: CMixtureSampled { weights: vec![1.0], frequencies: vec![pi.clone()], exchangeabilities: exch.clone() },
+                   adapt: CMixtureAdapt { profile_k: 1, profile_s: 8.0, profile_n_adapt: 0, profile_last_tput: 0.0, profile_k_dir: 1, exch_k: 1, profile_win: (0, 0), exch_win: (0, 0) },
+                   prior: CMixturePrior { alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0 },
+                   cfg: CMixtureCfg { normalize: true, a: 4, w_weight: 0.0, w_profile: 0.0, w_exch: 0.0, class_q_raw: Vec::new() },
+               };
     let dp = TkfDpResident {
-        cmix, partition: FxHashMap::default(), potts_slot: vec![0.0; 10],
-        alpha_z: 1.0, sigma_h: 1.0, alphaz_weight: 0.0, alphaz_shape: 1.0, alphaz_rate: 1.0,
-        leaf_names: None, w_reassign: 0.0, w_potts: 0.0, w_alphaz: 0.0,
-        potts_sigma: 0.3, potts_win: (0, 0), subsample_fraction: 1.0, alphaz_slice_width: 1.0,
-    };
+                 cmix: cmix,
+                 sampled: TkfDpSampled { partition: FxHashMap::default(), potts_slot: vec![0.0; 10], alpha_z: 1.0 },
+                 adapt: TkfDpAdapt { potts_sigma: 0.3, potts_win: (0, 0) },
+                 prior: TkfDpPrior { alphaz_shape: 1.0, alphaz_rate: 1.0 },
+                 cfg: TkfDpCfg { leaf_names: None, sigma_h: 1.0, alphaz_weight: 0.0, w_reassign: 0.0, w_potts: 0.0, w_alphaz: 0.0, subsample_fraction: 1.0, alphaz_slice_width: 1.0 },
+             };
     let dp_sub = SubFactor::TkfDp(&dp);
     let rates = IndelFactor::Rates { lambda: 0.05, mu: 0.06, r: 0.4, temp_indel: 1.0 };
     let mf = crate::models::mixfrag::MixFragMixture { exts: vec![0.2, 0.7], weights: vec![0.6, 0.4] };

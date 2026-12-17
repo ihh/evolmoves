@@ -41,34 +41,24 @@ pub struct MixDomParamsR {
 /// PROPOSAL densities + the ψ proposal; `params` (the domain mixture) scores the TARGET via the ordered
 /// forward.  FIXED-TOPOLOGY v1 (align + branch-length moves only).  `psi` stored canonical lo→hi per branch.
 pub struct MixDomResident {
+    /// This term's sampler state — the per-domain parameters and the indel ORDERING ψ.
+    pub sampled: MixDomSampled,
+    /// This term's adaptation machinery.  ⚠ INCOMPLETE BY CONSTRUCTION: the LIVE adapted step sizes live in `EngineState::guarded_log_sigma`, a flat per-OP array outside every resident; these are the SEEDS.
+    pub adapt: MixDomAdapt,
+    /// This term's prior hyperparameters — fixed for a run.
+    pub prior: MixDomPrior,
+    /// This term's fixed configuration, including move WEIGHTS.
+    pub cfg: MixDomCfg,
+}
+
+/// `MixDomResident`'s sampler state — the per-domain parameters and the indel ORDERING ψ.
+pub struct MixDomSampled {
     pub params: MixDomParamsR,
-    pub leaf_names: FxHashMap<Node, String>,
-    /// ψ = the within-gap ordering, per branch, stored canonical (lo→hi).  Seeded at construction via a
-    /// whole-tree `sample_paths` in `d.edges` ARRAY order (= TS `history.tree` Set order).
     pub psi: FxHashMap<BranchKey, Vec<u8>>,
-    /// `indel.resampleOrdering` selection weight (TS default 1); 0 ⇒ the op is absent.
-    pub w_resample: f64,
-    // ── Slice 4 parameter-training (mixdomTrainTarget).  `params.domains[d].{freq,exch,ins_rate,del_rate}`,
-    //    `params.dom_dist` (ν) and `params.kappa_main` are MUTATED by the train moves (the mixdom.* slots);
-    //    the forward + E-step re-read them.  Move weights (0 ⇒ the move is absent from selectMove).
-    pub w_freq: f64,
-    pub w_exch: f64,
-    pub w_indel_kappa: f64,
-    pub w_indel_rate: f64,
-    pub w_nu: f64,
-    pub w_kappa_main: f64,
-    /// Parameter priors (TS `MixDomTrainOpts`): `h`=λ-prior Exp rate; `a_pi` Dirichlet π^(d) pseudocount;
-    /// `(a_s,b_s)` Gamma on S^(d); `alpha_nu` Dirichlet ν pseudocount; `(a_kap,b_kap)` Beta on κ_main.
-    pub h: f64,
-    pub a_pi: f64,
-    pub a_s: f64,
-    pub b_s: f64,
-    pub alpha_nu: f64,
-    pub a_kap: f64,
-    pub b_kap: f64,
-    /// Adaptation state (mutated at iter 99).  freq: block size `freq_k` + concentration `freq_s` + the
-    /// K-throughput tuner (`freq_nadapt`/`freq_last_tput`/`freq_kdir`); exch: block size `exch_k`; the two
-    /// indel slides: `kappa_sigma` / `rate_sigma`.
+}
+
+/// `MixDomResident`'s adaptation machinery.  ⚠ INCOMPLETE BY CONSTRUCTION: the LIVE adapted step sizes live in `EngineState::guarded_log_sigma`, a flat per-OP array outside every resident; these are the SEEDS.
+pub struct MixDomAdapt {
     pub freq_k: usize,
     pub freq_s: f64,
     pub freq_nadapt: u32,
@@ -77,9 +67,30 @@ pub struct MixDomResident {
     pub exch_k: usize,
     pub kappa_sigma: f64,
     pub rate_sigma: f64,
-    /// Per-adapting-move acceptance windows `(proposed, accepted)` since the last adapt: indices
-    /// [0]=freq, [1]=exch, [2]=indelKappa, [3]=indelRate (the step() finalise reads them at iter 99).
     pub train_window: [(u32, u32); 4],
+}
+
+/// `MixDomResident`'s prior hyperparameters — fixed for a run.
+pub struct MixDomPrior {
+    pub h: f64,
+    pub a_pi: f64,
+    pub a_s: f64,
+    pub b_s: f64,
+    pub alpha_nu: f64,
+    pub a_kap: f64,
+    pub b_kap: f64,
+}
+
+/// `MixDomResident`'s fixed configuration, including move WEIGHTS.
+pub struct MixDomCfg {
+    pub leaf_names: FxHashMap<Node, String>,
+    pub w_resample: f64,
+    pub w_freq: f64,
+    pub w_exch: f64,
+    pub w_indel_kappa: f64,
+    pub w_indel_rate: f64,
+    pub w_nu: f64,
+    pub w_kappa_main: f64,
 }
 
 /// MixDom: the per-domain indel/substitution parameters.  ⚠ The deepest rendering in the writer —
@@ -91,24 +102,24 @@ impl crate::engine::slots::SampledSlots for MixDomResident {
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
         let mut flat: Vec<f64> = Vec::new();
-        for d in self.params.domains.iter() {
+        for d in self.sampled.params.domains.iter() {
             flat.push(d.ins_rate);
             flat.push(d.del_rate);
             flat.extend(d.freq.iter().copied());
             flat.extend(d.exch.iter().copied());
         }
         vec![
-            ("mixdom.kappaMain".to_string(), SlotValue::scalar(self.params.kappa_main)),
-            ("mixdom.domDist".to_string(), SlotValue::RealArray(self.params.dom_dist.clone())),
+            ("mixdom.kappaMain".to_string(), SlotValue::scalar(self.sampled.params.kappa_main)),
+            ("mixdom.domDist".to_string(), SlotValue::RealArray(self.sampled.params.dom_dist.clone())),
             ("mixdom.domains".to_string(), SlotValue::RealArray(flat)),
         ]
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
-        let mut out = vec![("mixdom.kappaMain".to_string(), self.params.kappa_main)];
+        let mut out = vec![("mixdom.kappaMain".to_string(), self.sampled.params.kappa_main)];
         out.extend(
-            self.params.dom_dist.iter().enumerate().map(|(d, v)| (format!("mixdom.nu{d}"), *v)),
+            self.sampled.params.dom_dist.iter().enumerate().map(|(d, v)| (format!("mixdom.nu{d}"), *v)),
         );
-        for (d, dom) in self.params.domains.iter().enumerate() {
+        for (d, dom) in self.sampled.params.domains.iter().enumerate() {
             out.push((format!("mixdom.lambda{d}"), dom.ins_rate));
             out.push((format!("mixdom.mu{d}"), dom.del_rate));
             out.extend(dom.freq.iter().enumerate().map(|(a, f)| (format!("mixdom.freq{d}_{a}"), *f)));
@@ -594,33 +605,11 @@ impl MixDomTermWire {
     let freq_s = freq_s0.max(2.0);
     let exch_k = (exch_k0.round() as usize).clamp(1, n_exch.max(1));
     Some(MixDomResident {
-        params,
-        leaf_names,
-        psi: FxHashMap::default(),
-        w_resample: w.w_resample,
-        w_freq: w.w_freq,
-        w_exch: w.w_exch,
-        w_indel_kappa: w.w_indel_kappa,
-        w_indel_rate: w.w_indel_rate,
-        w_nu: w.w_nu,
-        w_kappa_main: w.w_kappa_main,
-        h: w.h.unwrap_or(1.0),
-        a_pi: w.a_pi.unwrap_or(1.0),
-        a_s: w.a_s.unwrap_or(1.0),
-        b_s: w.b_s.unwrap_or(1.0),
-        alpha_nu: w.alpha_nu.unwrap_or(1.0),
-        a_kap: w.a_kap.unwrap_or(2.0),
-        b_kap: w.b_kap.unwrap_or(2.0),
-        freq_k,
-        freq_s,
-        freq_nadapt: 0,
-        freq_last_tput: -1.0,
-        freq_kdir: 1,
-        exch_k,
-        kappa_sigma: w.kappa_sigma0.unwrap_or(0.3),
-        rate_sigma: w.rate_sigma0.unwrap_or(0.3),
-        train_window: [(0, 0); 4],
-    })
+             sampled: MixDomSampled { params: params, psi: FxHashMap::default() },
+             adapt: MixDomAdapt { freq_k: freq_k, freq_s: freq_s, freq_nadapt: 0, freq_last_tput: -1.0, freq_kdir: 1, exch_k: exch_k, kappa_sigma: w.kappa_sigma0.unwrap_or(0.3), rate_sigma: w.rate_sigma0.unwrap_or(0.3), train_window: [(0, 0); 4] },
+             prior: MixDomPrior { h: w.h.unwrap_or(1.0), a_pi: w.a_pi.unwrap_or(1.0), a_s: w.a_s.unwrap_or(1.0), b_s: w.b_s.unwrap_or(1.0), alpha_nu: w.alpha_nu.unwrap_or(1.0), a_kap: w.a_kap.unwrap_or(2.0), b_kap: w.b_kap.unwrap_or(2.0) },
+             cfg: MixDomCfg { leaf_names: leaf_names, w_resample: w.w_resample, w_freq: w.w_freq, w_exch: w.w_exch, w_indel_kappa: w.w_indel_kappa, w_indel_rate: w.w_indel_rate, w_nu: w.w_nu, w_kappa_main: w.w_kappa_main },
+         })
     }
 }
 
@@ -723,11 +712,11 @@ pub(crate) fn mixdom_estep_core(
 /// `log h − hλ + log λ − 2 log μ`, −∞ unless `0<κ<1 ∧ λ,μ>0`; π^(d)~Dir(a_pi)] + Σ-over-all-domains
 /// exch S~Gamma(a_s,b_s) + ν~Dir(alpha_nu) + κ_main~Beta(a_kap,b_kap).  Summation order = TS (domain-major).
 pub(crate) fn mixdom_param_prior(md: &MixDomResident) -> f64 {
-    let p = &md.params;
+    let p = &md.sampled.params;
     let a = p.a;
     let ndom = p.domains.len();
-    let freq_alpha = vec![md.a_pi; a];
-    let nu_alpha = vec![md.alpha_nu; ndom];
+    let freq_alpha = vec![md.prior.a_pi; a];
+    let nu_alpha = vec![md.prior.alpha_nu; ndom];
     let mut lp = 0.0f64;
     for dom in &p.domains {
         let lam = dom.ins_rate;
@@ -736,16 +725,16 @@ pub(crate) fn mixdom_param_prior(md: &MixDomResident) -> f64 {
         if !(lam > 0.0 && mu > 0.0 && kappa > 0.0 && kappa < 1.0) {
             return f64::NEG_INFINITY;
         }
-        lp += md.h.dln() - md.h * lam + lam.dln() - 2.0 * mu.dln();
+        lp += md.prior.h.dln() - md.prior.h * lam + lam.dln() - 2.0 * mu.dln();
         lp += crate::kernels::block_gibbs::log_dirichlet_density(&dom.freq, &freq_alpha);
     }
     for dom in &p.domains {
         for &s in &dom.exch {
-            lp += crate::kernels::block_gibbs::log_gamma_pdf(s, md.a_s, md.b_s);
+            lp += crate::kernels::block_gibbs::log_gamma_pdf(s, md.prior.a_s, md.prior.b_s);
         }
     }
     lp += crate::kernels::block_gibbs::log_dirichlet_density(&p.dom_dist, &nu_alpha);
-    lp += crate::kernels::block_gibbs::log_beta_pdf(p.kappa_main, md.a_kap, md.b_kap);
+    lp += crate::kernels::block_gibbs::log_beta_pdf(p.kappa_main, md.prior.a_kap, md.prior.b_kap);
     lp
 }
 
@@ -1397,9 +1386,9 @@ mod train_recovery_tests {
         let mut rr = MersenneTwister::new(20_270_701);
         let mut resident = wire(true).to_resident().expect("the wire must build a resident");
         let target = |res: &mut MixDomResident, p: &MixDomParamsR| -> f64 {
-            let saved = std::mem::replace(&mut res.params, clone_params(p));
+            let saved = std::mem::replace(&mut res.sampled.params, clone_params(p));
             let lp = mixdom_param_prior(res);
-            res.params = saved;
+            res.sampled.params = saved;
             if !lp.is_finite() {
                 return f64::NEG_INFINITY;
             }
@@ -1689,7 +1678,7 @@ mod joint_target_tests {
         let d = data();
         let names: Vec<(u32, String)> =
             leaf_names().into_iter().map(|(n, s)| (n as u32, s)).collect();
-        let params = wire().to_resident().expect("resident").params;
+        let params = wire().to_resident().expect("resident").sampled.params;
 
         let (lambda, mu, r_frag) = (0.05f64, 0.06f64, 0.4f64);
         let mut q = vec![0.0f64; A * A];

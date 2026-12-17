@@ -274,13 +274,10 @@ mod slot_census {
     /// A minimal C-mixture, needed only because TKF-DP embeds one as its profile VOCABULARY.
     fn cmix_stub() -> CMixtureResident {
         CMixtureResident {
-            weights: vec![0.5, 0.5], frequencies: vec![vec![0.25; 4]; 2],
-            exchangeabilities: vec![1.0; 6], normalize: true, a: 4,
-            alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
-            w_weight: 1.0, w_profile: 1.0, w_exch: 1.0,
-            profile_k: 2, profile_s: 8.0, profile_n_adapt: 0, profile_last_tput: 0.0,
-            profile_k_dir: 1, exch_k: 1, profile_win: (0, 0), exch_win: (0, 0),
-            class_q_raw: Vec::new(),
+            sampled: crate::engine::CMixtureSampled { weights: vec![0.5, 0.5], frequencies: vec![vec![0.25; 4]; 2], exchangeabilities: vec![1.0; 6] },
+            adapt: crate::engine::CMixtureAdapt { profile_k: 2, profile_s: 8.0, profile_n_adapt: 0, profile_last_tput: 0.0, profile_k_dir: 1, exch_k: 1, profile_win: (0, 0), exch_win: (0, 0) },
+            prior: crate::engine::CMixturePrior { alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0 },
+            cfg: crate::engine::CMixtureCfg { normalize: true, a: 4, w_weight: 1.0, w_profile: 1.0, w_exch: 1.0, class_q_raw: Vec::new() },
         }
     }
 
@@ -288,21 +285,10 @@ mod slot_census {
     fn tkfdp() -> TkfDpResident {
         TkfDpResident {
             cmix: cmix_stub(),
-            partition: Default::default(),
-            potts_slot: vec![0.0; 4],
-            alpha_z: 1.0,
-            sigma_h: 1.0,
-            alphaz_weight: 1.0,
-            alphaz_shape: 1.0,
-            alphaz_rate: 1.0,
-            leaf_names: None,
-            w_reassign: 1.0,
-            w_potts: 1.0,
-            w_alphaz: 1.0,
-            potts_sigma: 0.3,
-            potts_win: (0, 0),
-            subsample_fraction: 1.0,
-            alphaz_slice_width: 1.0,
+            sampled: crate::engine::TkfDpSampled { partition: Default::default(), potts_slot: vec![0.0; 4], alpha_z: 1.0 },
+            adapt: crate::engine::TkfDpAdapt { potts_sigma: 0.3, potts_win: (0, 0) },
+            prior: crate::engine::TkfDpPrior { alphaz_shape: 1.0, alphaz_rate: 1.0 },
+            cfg: crate::engine::TkfDpCfg { leaf_names: None, sigma_h: 1.0, alphaz_weight: 1.0, w_reassign: 1.0, w_potts: 1.0, w_alphaz: 1.0, subsample_fraction: 1.0, alphaz_slice_width: 1.0 },
         }
     }
     fn raser() -> RaserModel {

@@ -187,6 +187,26 @@ decline stands for what it declined.
 
 ⬜ Increment 4 changes the checkpoint format (versioned — `Snapshot.version` already exists).
 
+⛔⛔ **SIZING CORRECTION, measured while executing increment 1: `Mode2State` is not a resident that
+needs splitting — it is TWELVE TERMS FLATTENED INTO ONE STRUCT.**  ✔ MEASURED: 196 fields, ~10×
+any other resident, and they decompose cleanly by TREE PRIOR — `seir` 27, `bdmm` 25, `bdsir` 15,
+`masco` 13, `phydyn` 12, `epiinf` 11, `bdsky` 11, `growth` 9, `bd` 7, `fbd` 4, `yule` 3, plus the
+clock and the dated move weights.  ★ And TS already has them as **12 separate `LogTargetTerm`s**
+(`ts/timetree/tree-prior-registry.ts`: `yule-tree-prior`, `birth-death-tree-prior`, `fbd-`, `bdsky-`,
+`bdsir-`, `bdmm-`, `masco-`, `phydyn-`, `seir-phydyn-`, `epiinf-`, `growth-coalescent-exp/-logistic`),
+selected by `selectTreePrior`.
+⇒ the right treatment is NOT a 4-way field split of one struct; it is **one `Term` per tree prior**,
+which is what the abstraction is for and what makes the 196 fields stop being one object.  That is
+its own increment, sized separately, and is DEFERRED out of increment 1 rather than absorbed.
+
+⚠ **A SECOND MEASURED LIMIT on "separate adaptation state per resident": part of it is not IN a
+resident.**  ✔ The LIVE adapted step sizes live in `EngineState::guarded_log_sigma`, a flat array
+indexed by OP CODE (37 references in `state.rs`); a resident's `sigma` field is only the SEED that
+array is initialised from (`config.rs:564`/`:704` say so).  ⇒ a resident's `adapt` group is
+incomplete by construction, and the natural home for a per-op adapted σ is the term that owns that
+op — i.e. **increment 6 absorbs `guarded_log_sigma`**, and until then `adapt` means "the adaptation
+state this resident holds", not "all of this term's adaptation state".
+
 ## 7. Obligations
 
 - ⛔ **Byte-neutral, measured per increment.** Trace column ORDER is observable output; term order

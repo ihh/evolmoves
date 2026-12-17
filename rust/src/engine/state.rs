@@ -182,7 +182,7 @@ pub(crate) fn canonical_peel_blocks(
     mix: &MixtureCfg,
 ) -> usize {
     match profile_mixture_owner(cmixture, tkfdp_present) {
-        Some(rs) => rs.weights.len(),
+        Some(rs) => rs.sampled.weights.len(),
         None => mix.peel_blocks(),
     }
 }
@@ -760,7 +760,7 @@ impl EngineState {
                 let (lo, hi) = parse_branch(bk);
                 psi.insert(bk, orient_psi_path(&ad, lo, anc(lo, hi, &dir)));
             }
-            md.psi = psi;
+            md.sampled.psi = psi;
         }
         // CO-3 summed-out anc seed — `sampleInitial` draws the initial ancestral residues (consuming chain
         // rng in the SAME `sample_ancestral_sequences` order op-108 uses), right after the MixDom ψ seed point,
@@ -799,7 +799,7 @@ impl EngineState {
             // CO-3: the both-factors summed-out target `ell(h, anc0)` (overlay anc0 → seqLogLik + logServiceA).
             summed_out_ell(&history, so, &so.anc, &q_res, &pi_res, lambda, mu, r)
         } else if let Some(md) = &mixdom_term {
-            mixdom_forward_logz_ordered(&history, &md.params, &md.psi, &md.leaf_names, &obs_table)
+            mixdom_forward_logz_ordered(&history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, &obs_table)
         } else {
             let init_indel = if let Some(mf) = &mixfrag {
                 IndelFactor::Override { lambda, mu, mixture: mf, temp_indel: x5.temperature_indel }
@@ -1755,9 +1755,9 @@ impl EngineState {
         // §A1 pottsSlide(110): accumulate the (proposed, accepted) window for the σ-adapt at iter 99.
         if out.0 == 110 {
             if let Some(rs) = self.tkfdp.as_mut() {
-                rs.potts_win.0 += 1;
+                rs.adapt.potts_win.0 += 1;
                 if out.2 {
-                    rs.potts_win.1 += 1;
+                    rs.adapt.potts_win.1 += 1;
                 }
             }
         }
@@ -1765,16 +1765,16 @@ impl EngineState {
         // (MixProfileOperator / MixExchOperator have no isBurnIn guard; mixWeightGibbs does NOT adapt).
         if out.0 == 86 {
             if let Some(cm) = self.cmixture.as_mut() {
-                cm.profile_win.0 += 1;
+                cm.adapt.profile_win.0 += 1;
                 if out.2 {
-                    cm.profile_win.1 += 1;
+                    cm.adapt.profile_win.1 += 1;
                 }
             }
         } else if out.0 == 87 {
             if let Some(cm) = self.cmixture.as_mut() {
-                cm.exch_win.0 += 1;
+                cm.adapt.exch_win.0 += 1;
                 if out.2 {
-                    cm.exch_win.1 += 1;
+                    cm.adapt.exch_win.1 += 1;
                 }
             }
         }
@@ -1783,9 +1783,9 @@ impl EngineState {
         if (89..=92).contains(&out.0) {
             if let Some(md) = self.mixdom_term.as_mut() {
                 let wi = (out.0 - 89) as usize;
-                md.train_window[wi].0 += 1;
+                md.adapt.train_window[wi].0 += 1;
                 if out.2 {
-                    md.train_window[wi].1 += 1;
+                    md.adapt.train_window[wi].1 += 1;
                 }
             }
         }
@@ -2006,41 +2006,41 @@ impl EngineState {
             // §A1 pottsSlide σ-adapt (TS `PottsSlideOperator.adapt`): `σ=clamp(σ·exp(acc−0.44), 1e-3, 10)`,
             // fired at the hundred-boundary (iter 99 even burnIn=0, like the trait rate-slide).
             if let Some(rs) = self.tkfdp.as_mut() {
-                let (pp, pa) = rs.potts_win;
+                let (pp, pa) = rs.adapt.potts_win;
                 if pp > 0 {
                     let rate = pa as f64 / pp as f64;
-                    rs.potts_sigma = (rs.potts_sigma * (rate - 0.44).dexp()).clamp(1e-3, 10.0);
-                    rs.potts_win = (0, 0);
+                    rs.adapt.potts_sigma = (rs.adapt.potts_sigma * (rate - 0.44).dexp()).clamp(1e-3, 10.0);
+                    rs.adapt.potts_win = (0, 0);
                 }
             }
             // C-mixture profileGibbs K/S + exchGibbs K adaptation (ports of MixProfileOperator.adapt /
             // MixExchOperator.adapt — IDENTICAL arithmetic to the GTR freq/exch adapt above).
             if let Some(cm) = self.cmixture.as_mut() {
                 // profileGibbs: S → 30% accept EVERY adapt; K → throughput hill-climb every 4th (clamp 2..A).
-                let (pp, pa) = cm.profile_win;
+                let (pp, pa) = cm.adapt.profile_win;
                 if pp > 0 {
                     let rate = pa as f64 / pp as f64;
-                    cm.profile_s = (cm.profile_s * (0.4 * (0.30 - rate)).dexp()).clamp(2.0, 5000.0);
-                    cm.profile_n_adapt += 1;
-                    if cm.profile_n_adapt % 4 == 0 {
-                        let tput = cm.profile_k as f64 * rate;
-                        if tput < cm.profile_last_tput {
-                            cm.profile_k_dir = -cm.profile_k_dir;
+                    cm.adapt.profile_s = (cm.adapt.profile_s * (0.4 * (0.30 - rate)).dexp()).clamp(2.0, 5000.0);
+                    cm.adapt.profile_n_adapt += 1;
+                    if cm.adapt.profile_n_adapt % 4 == 0 {
+                        let tput = cm.adapt.profile_k as f64 * rate;
+                        if tput < cm.adapt.profile_last_tput {
+                            cm.adapt.profile_k_dir = -cm.adapt.profile_k_dir;
                         }
-                        let a = cm.a as i64;
-                        cm.profile_k = (cm.profile_k as i64 + cm.profile_k_dir).clamp(2, a.max(2)) as usize;
-                        cm.profile_last_tput = tput;
+                        let a = cm.cfg.a as i64;
+                        cm.adapt.profile_k = (cm.adapt.profile_k as i64 + cm.adapt.profile_k_dir).clamp(2, a.max(2)) as usize;
+                        cm.adapt.profile_last_tput = tput;
                     }
-                    cm.profile_win = (0, 0);
+                    cm.adapt.profile_win = (0, 0);
                 }
                 // exchGibbs: K → 30% accept EVERY adapt (clamp 1..numPairs; `f64::round` == JS Math.round here).
-                let (ep, ea) = cm.exch_win;
+                let (ep, ea) = cm.adapt.exch_win;
                 if ep > 0 {
                     let rate = ea as f64 / ep as f64;
-                    let num_pairs = (cm.a * (cm.a.saturating_sub(1)) / 2).max(1) as i64;
-                    cm.exch_k = ((cm.exch_k as f64 * (0.5 * (rate - 0.30)).dexp()).round() as i64)
+                    let num_pairs = (cm.cfg.a * (cm.cfg.a.saturating_sub(1)) / 2).max(1) as i64;
+                    cm.adapt.exch_k = ((cm.adapt.exch_k as f64 * (0.5 * (rate - 0.30)).dexp()).round() as i64)
                         .clamp(1, num_pairs) as usize;
-                    cm.exch_win = (0, 0);
+                    cm.adapt.exch_win = (0, 0);
                 }
             }
             // MixDom train adapt (ports of MixDomFreqOperator/MixDomExchOperator/MixDomIndelSlide.adapt):
@@ -2048,40 +2048,40 @@ impl EngineState {
             // indel slides' σ IDENTICAL to the indel-rate adapt (clamp 1e-3..5).  Each op adapts its own
             // state (order-independent).  nu/kappaMain do NOT adapt.
             if let Some(md) = self.mixdom_term.as_mut() {
-                let a = md.params.a;
-                let (fp, fa) = md.train_window[0];
+                let a = md.sampled.params.a;
+                let (fp, fa) = md.adapt.train_window[0];
                 if fp > 0 {
                     let rate = fa as f64 / fp as f64;
-                    md.freq_s = (md.freq_s * (0.4 * (0.30 - rate)).dexp()).clamp(2.0, 5000.0);
-                    md.freq_nadapt += 1;
-                    if md.freq_nadapt % 4 == 0 {
-                        let tput = md.freq_k as f64 * rate;
-                        if tput < md.freq_last_tput {
-                            md.freq_kdir = -md.freq_kdir;
+                    md.adapt.freq_s = (md.adapt.freq_s * (0.4 * (0.30 - rate)).dexp()).clamp(2.0, 5000.0);
+                    md.adapt.freq_nadapt += 1;
+                    if md.adapt.freq_nadapt % 4 == 0 {
+                        let tput = md.adapt.freq_k as f64 * rate;
+                        if tput < md.adapt.freq_last_tput {
+                            md.adapt.freq_kdir = -md.adapt.freq_kdir;
                         }
-                        md.freq_k = (md.freq_k as i64 + md.freq_kdir).clamp(2, (a as i64).max(2)) as usize;
-                        md.freq_last_tput = tput;
+                        md.adapt.freq_k = (md.adapt.freq_k as i64 + md.adapt.freq_kdir).clamp(2, (a as i64).max(2)) as usize;
+                        md.adapt.freq_last_tput = tput;
                     }
-                    md.train_window[0] = (0, 0);
+                    md.adapt.train_window[0] = (0, 0);
                 }
-                let (ep, ea) = md.train_window[1];
+                let (ep, ea) = md.adapt.train_window[1];
                 if ep > 0 {
                     let rate = ea as f64 / ep as f64;
                     let n_exch = (a * a.saturating_sub(1) / 2).max(1) as i64;
-                    md.exch_k = ((md.exch_k as f64 * (0.5 * (rate - 0.30)).dexp()).round() as i64).clamp(1, n_exch) as usize;
-                    md.train_window[1] = (0, 0);
+                    md.adapt.exch_k = ((md.adapt.exch_k as f64 * (0.5 * (rate - 0.30)).dexp()).round() as i64).clamp(1, n_exch) as usize;
+                    md.adapt.train_window[1] = (0, 0);
                 }
-                let (kp, ka) = md.train_window[2];
+                let (kp, ka) = md.adapt.train_window[2];
                 if kp > 0 {
                     let rate = ka as f64 / kp as f64;
-                    md.kappa_sigma = (md.kappa_sigma * (rate - 0.44).dexp()).clamp(1e-3, 5.0);
-                    md.train_window[2] = (0, 0);
+                    md.adapt.kappa_sigma = (md.adapt.kappa_sigma * (rate - 0.44).dexp()).clamp(1e-3, 5.0);
+                    md.adapt.train_window[2] = (0, 0);
                 }
-                let (rp, ra) = md.train_window[3];
+                let (rp, ra) = md.adapt.train_window[3];
                 if rp > 0 {
                     let rate = ra as f64 / rp as f64;
-                    md.rate_sigma = (md.rate_sigma * (rate - 0.44).dexp()).clamp(1e-3, 5.0);
-                    md.train_window[3] = (0, 0);
+                    md.adapt.rate_sigma = (md.adapt.rate_sigma * (rate - 0.44).dexp()).clamp(1e-3, 5.0);
+                    md.adapt.train_window[3] = (0, 0);
                 }
             }
             // CO-4 Tier B: the GUARDED scalar log-slides (`LogSlideOperator.adapt` guards `if(!isBurnIn) return`)
@@ -2214,19 +2214,19 @@ impl EngineState {
         // [+ (CAT-GTR) rhoSlide(81)], in the catPoissonPrior operator[] order.  (profileInformed is default-off
         // ⇒ absent from the pool.)  reassign/alpha arms land in slices 3/4 (unreachable until then — w=0-gated).
         let (has_cat, w_reassign_cat, w_alpha_cat, w_profile_cat, w_profile_informed_cat, w_rho_cat, cat_is_gtr) = match cat {
-            Some(rs) => (true, rs.w_reassign, rs.w_alpha, rs.w_profile, rs.w_profile_informed, rs.w_rho, rs.rho.is_some()),
+            Some(rs) => (true, rs.cfg.w_reassign, rs.cfg.w_alpha, rs.cfg.w_profile, rs.cfg.w_profile_informed, rs.cfg.w_rho, rs.sampled.rho.is_some()),
             None => (false, 0.0, 0.0, 0.0, 0.0, 0.0, false),
         };
         // Partition term-ops (`--partition`): rateSlide(82) [+ (unlinked-gtr) freqSlide(83) + exchSlide(84)],
         // in the partitionRatePrior operator[] order.  All Dirichlet-RW MH (the CAT profile/rho-slide pattern).
         let (has_part, w_rate_part, w_freq_part, w_exch_part, part_unlinked) = match partition {
-            Some(rs) => (true, rs.w_rate, rs.w_freq, rs.w_exch, rs.unlinked),
+            Some(rs) => (true, rs.cfg.w_rate, rs.cfg.w_freq, rs.cfg.w_exch, rs.cfg.unlinked),
             None => (false, 0.0, 0.0, 0.0, false),
         };
         // C-mixture term-ops (`--sample-cmixture`): mixWeightGibbs(85), mixProfileGibbs(86), mixExchGibbs(87),
         // in the cMixtureBlockGibbsPrior operator[] order (weights, profiles, exch; exch default weight 0).
         let (has_cmix, w_weight_cm, w_profile_cm, w_exch_cm) = match cmixture {
-            Some(rs) => (true, rs.w_weight, rs.w_profile, rs.w_exch),
+            Some(rs) => (true, rs.cfg.w_weight, rs.cfg.w_profile, rs.cfg.w_exch),
             None => (false, 0.0, 0.0, 0.0),
         };
         // MixDom (`--sample-mixdom`) term-ops: resampleOrdering(88) + the slice-4 train moves freq(89)/
@@ -2235,7 +2235,7 @@ impl EngineState {
         let (w_resample, w_mix_freq, w_mix_exch, w_mix_ik, w_mix_ir, w_mix_nu, w_mix_km) = mixdom_term
             .as_ref()
             .map_or((0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), |md| {
-                (md.w_resample, md.w_freq, md.w_exch, md.w_indel_kappa, md.w_indel_rate, md.w_nu, md.w_kappa_main)
+                (md.cfg.w_resample, md.cfg.w_freq, md.cfg.w_exch, md.cfg.w_indel_kappa, md.cfg.w_indel_rate, md.cfg.w_nu, md.cfg.w_kappa_main)
             });
         // The active substitution-OWNER prior term NOT already in engine_prior (site-ω / branch-ω / mutsel /
         // raser; GY94 & GTR ride in engine_prior) — Cluster A's single `owner_log_prior` tag dispatch, shared
@@ -2401,7 +2401,7 @@ impl EngineState {
         // it is a property of the code rather than of a guard somewhere else.
         let cmix_classes: Option<(Vec<Vec<f64>>, &[Vec<f64>], &[f64])> =
             profile_mixture_owner(cmixture.as_ref(), tkfdp.is_some())
-                .map(|rs| (rs.class_qs(), rs.frequencies.as_slice(), rs.weights.as_slice()));
+                .map(|rs| (rs.class_qs(), rs.sampled.frequencies.as_slice(), rs.sampled.weights.as_slice()));
         let cmix_profile: Option<ProfileMix> = cmix_classes
             .as_ref()
             .map(|(cq, cpi, w)| ProfileMix { class_q: cq.as_slice(), class_pi: cpi, weights: w });
@@ -2708,14 +2708,14 @@ impl EngineState {
         //                                                 tree_height ALREADY differs at iteration 2
         // Both tiers exit 0 throughout — a SILENT WRONG ANSWER, the worst shape.
         if let Some(rs) = tkfdp.as_ref() {
-            if rs.w_reassign > 0.0 {
-                term_axes.push((109, rs.w_reassign));
+            if rs.cfg.w_reassign > 0.0 {
+                term_axes.push((109, rs.cfg.w_reassign));
             }
-            if rs.w_potts > 0.0 {
-                term_axes.push((110, rs.w_potts));
+            if rs.cfg.w_potts > 0.0 {
+                term_axes.push((110, rs.cfg.w_potts));
             }
-            if rs.w_alphaz > 0.0 {
-                term_axes.push((111, rs.w_alphaz));
+            if rs.cfg.w_alphaz > 0.0 {
+                term_axes.push((111, rs.cfg.w_alphaz));
             }
         }
         if let Some(m2) = mode2.as_ref() {
@@ -3722,17 +3722,17 @@ impl EngineState {
                 // catBlockSizes, unsorted) — DISTINCT from cat_log_prior's sorted crp.
                 let rs = cat.as_mut().unwrap();
                 let bs_fa = cat_block_sizes_first_appearance(rs, history);
-                let shape = rs.alpha_shape;
-                let rate = rs.alpha_rate;
-                let width = rs.slice_width;
+                let shape = rs.prior.alpha_shape;
+                let rate = rs.prior.alpha_rate;
+                let width = rs.cfg.slice_width;
                 let g = |t: f64| -> f64 { let al = t.dexp(); crp_log_density(&bs_fa, al) + (shape - 1.0) * t - rate * al + t };
-                let t0 = rs.alpha_z.dln();
+                let t0 = rs.sampled.alpha_z.dln();
                 let t_new = slice_sample(&g, t0, width, 50, rng);
                 let alpha_new = t_new.dexp();
                 // Reported logHR = full sumPrior diff (gibbs, ΔLL=0): e_prior cancels + Δ(cat prior over α).
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                rs.alpha_z = alpha_new;
+                rs.sampled.alpha_z = alpha_new;
                 let new_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 (79, new_prior - cur_prior, true) // gibbs: deterministic accept; cur_ll unchanged (α ∉ likelihood)
             }
@@ -3747,7 +3747,7 @@ impl EngineState {
                 let occupied = cat_occupied_first_appearance(rs, history);
                 let n = occupied.len();
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
-                if n == 0 || rs.profiles.is_empty() {
+                if n == 0 || rs.sampled.profiles.is_empty() {
                     // TS no-op proposal (logHR 0, state unchanged); the runner still draws the accept.
                     let ad = rng.random().dln();
                     let accepted = ad < 0.0 && respects_length_cap(history, &caps);
@@ -3755,17 +3755,17 @@ impl EngineState {
                 } else {
                     let pick = ((rng.random() * n as f64).floor() as usize).min(n - 1);
                     let c = occupied[pick];
-                    let pi_old = rs.profiles[c].clone();
-                    let alpha_fwd: Vec<f64> = pi_old.iter().map(|&p| rs.profile_kappa * p).collect();
+                    let pi_old = rs.sampled.profiles[c].clone();
+                    let alpha_fwd: Vec<f64> = pi_old.iter().map(|&p| rs.cfg.profile_kappa * p).collect();
                     let pi_new = crate::kernels::block_gibbs::sample_dirichlet(&alpha_fwd, rng);
-                    let alpha_rev: Vec<f64> = pi_new.iter().map(|&p| rs.profile_kappa * p).collect();
+                    let alpha_rev: Vec<f64> = pi_new.iter().map(|&p| rs.cfg.profile_kappa * p).collect();
                     let op_log_hr = crate::kernels::block_gibbs::log_dirichlet_density(&pi_old, &alpha_rev) - crate::kernels::block_gibbs::log_dirichlet_density(&pi_new, &alpha_fwd);
                     if !op_log_hr.is_finite() {
                         let _ad = rng.random().dln(); // accept draw still consumed (TS logHR=-∞ ⇒ reject)
                         (80, f64::NEG_INFINITY, false)
                     } else {
                         let cur_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                        rs.profiles[c] = pi_new;
+                        rs.sampled.profiles[c] = pi_new;
                         let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table, trait_model.as_ref());
                         let new_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                         let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -3774,7 +3774,7 @@ impl EngineState {
                         if accepted {
                             *cur_ll = new_ll;
                         } else {
-                            rs.profiles[c] = pi_old; // revert
+                            rs.sampled.profiles[c] = pi_old; // revert
                         }
                         (80, log_accept, accepted)
                     }
@@ -3796,34 +3796,34 @@ impl EngineState {
                 let cdir = directed_topology(&history.tree, croot);
                 let cpost = crate::tree::postorder_from_dir(&cdir, croot);
                 let cmsa = build_msa(history, croot, &cdir, &cpost);
-                let ccanon = canonicalize_tree(&history.tree, croot, rs.leaf_names.as_ref());
+                let ccanon = canonicalize_tree(&history.tree, croot, rs.cfg.leaf_names.as_ref());
                 let mut occupied: Vec<usize> = Vec::new();
                 let mut cols_by_class: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
                 for (i, col) in cmsa.iter().enumerate() {
-                    let c = *rs.z_map.get(&column_coords_key(col, &ccanon)).unwrap_or(&0);
+                    let c = *rs.sampled.z_map.get(&column_coords_key(col, &ccanon)).unwrap_or(&0);
                     if !cols_by_class.contains_key(&c) {
                         occupied.push(c);
                     }
                     cols_by_class.entry(c).or_default().push(i);
                 }
                 let n = occupied.len();
-                if n == 0 || rs.profiles.is_empty() {
+                if n == 0 || rs.sampled.profiles.is_empty() {
                     // TS no-op (occupied/profiles empty) — logHR 0, NO class-pick draw; the runner draws accept.
                     let ad = rng.random().dln();
                     (117, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
                 } else {
                     let pick = ((rng.random() * n as f64).floor() as usize).min(n - 1);
                     let c = occupied[pick];
-                    if c >= rs.profiles.len() {
+                    if c >= rs.sampled.profiles.len() {
                         // TS `piOld === undefined` ⇒ return state, logHR 0 (no Dirichlet draw); runner draws accept.
                         let ad = rng.random().dln();
                         (117, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
                     } else {
                         let col_idx = cols_by_class.get(&c).cloned().unwrap_or_default();
-                        let pi_old = rs.profiles[c].clone();
-                        let delta = rs.profile_informed_conc;
-                        let rho = rs.rho.clone();
-                        let normalize = rs.normalize;
+                        let pi_old = rs.sampled.profiles[c].clone();
+                        let delta = rs.cfg.profile_informed_conc;
+                        let rho = rs.sampled.rho.clone();
+                        let normalize = rs.cfg.normalize;
                         let alpha_fwd = cat_profile_informed_occupancy(history, croot, &cmsa, &col_idx, &pi_old, rho.as_deref(), normalize, delta, obs_table);
                         let pi_new = crate::kernels::block_gibbs::sample_dirichlet(&alpha_fwd, rng);
                         let alpha_rev = cat_profile_informed_occupancy(history, croot, &cmsa, &col_idx, &pi_new, rho.as_deref(), normalize, delta, obs_table);
@@ -3833,7 +3833,7 @@ impl EngineState {
                             (117, f64::NEG_INFINITY, false)
                         } else {
                             let cur_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                            rs.profiles[c] = pi_new;
+                            rs.sampled.profiles[c] = pi_new;
                             let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table, trait_model.as_ref());
                             let new_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                             let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -3842,7 +3842,7 @@ impl EngineState {
                             if accepted {
                                 *cur_ll = new_ll;
                             } else {
-                                rs.profiles[c] = pi_old;
+                                rs.sampled.profiles[c] = pi_old;
                             }
                             (117, log_accept, accepted)
                         }
@@ -3856,23 +3856,23 @@ impl EngineState {
                 // = the full CAT override under s'.  rng order: sample_dirichlet(nExch) → accept(1).
                 let rs = cat.as_mut().unwrap();
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
-                match rs.rho.clone() {
+                match rs.sampled.rho.clone() {
                     None => {
                         let ad = rng.random().dln();
                         (81, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
                     }
                     Some(rho_old) => {
                         let s = cat_normalise_simplex(&rho_old);
-                        let alpha_fwd: Vec<f64> = s.iter().map(|&p| rs.rho_kappa * p).collect();
+                        let alpha_fwd: Vec<f64> = s.iter().map(|&p| rs.cfg.rho_kappa * p).collect();
                         let s_new = crate::kernels::block_gibbs::sample_dirichlet(&alpha_fwd, rng);
-                        let alpha_rev: Vec<f64> = s_new.iter().map(|&p| rs.rho_kappa * p).collect();
+                        let alpha_rev: Vec<f64> = s_new.iter().map(|&p| rs.cfg.rho_kappa * p).collect();
                         let op_log_hr = crate::kernels::block_gibbs::log_dirichlet_density(&s, &alpha_rev) - crate::kernels::block_gibbs::log_dirichlet_density(&s_new, &alpha_fwd);
                         if !op_log_hr.is_finite() {
                             let _ad = rng.random().dln();
                             (81, f64::NEG_INFINITY, false)
                         } else {
                             let cur_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                            rs.rho = Some(s_new);
+                            rs.sampled.rho = Some(s_new);
                             let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table, trait_model.as_ref());
                             let new_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                             let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -3881,7 +3881,7 @@ impl EngineState {
                             if accepted {
                                 *cur_ll = new_ll;
                             } else {
-                                rs.rho = Some(rho_old); // revert
+                                rs.sampled.rho = Some(rho_old); // revert
                             }
                             (81, log_accept, accepted)
                         }
@@ -3899,17 +3899,17 @@ impl EngineState {
                     let ad = rng.random().dln();
                     (82, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
                 } else {
-                    let q_old = rs.q.clone();
-                    let alpha_fwd: Vec<f64> = q_old.iter().map(|&x| rs.rate_kappa * x).collect();
+                    let q_old = rs.sampled.q.clone();
+                    let alpha_fwd: Vec<f64> = q_old.iter().map(|&x| rs.cfg.rate_kappa * x).collect();
                     let q_new = crate::kernels::block_gibbs::sample_dirichlet(&alpha_fwd, rng);
-                    let alpha_rev: Vec<f64> = q_new.iter().map(|&x| rs.rate_kappa * x).collect();
+                    let alpha_rev: Vec<f64> = q_new.iter().map(|&x| rs.cfg.rate_kappa * x).collect();
                     let op_log_hr = crate::kernels::block_gibbs::log_dirichlet_density(&q_old, &alpha_rev) - crate::kernels::block_gibbs::log_dirichlet_density(&q_new, &alpha_fwd);
                     if !op_log_hr.is_finite() {
                         let _ad = rng.random().dln();
                         (82, f64::NEG_INFINITY, false)
                     } else {
                         let cur_prior = full_prior_from_param(e_prior + partition_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                        rs.q = q_new;
+                        rs.sampled.q = q_new;
                         let new_ll = engine_likelihood(history, &SubFactor::Partition(rs), &indel_factor, obs_table, trait_model.as_ref());
                         let new_prior = full_prior_from_param(e_prior + partition_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
                         let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -3918,7 +3918,7 @@ impl EngineState {
                         if accepted {
                             *cur_ll = new_ll;
                         } else {
-                            rs.q = q_old;
+                            rs.sampled.q = q_old;
                         }
                         (82, log_accept, accepted)
                     }
@@ -3932,20 +3932,20 @@ impl EngineState {
                 let is_exch = axis == 84;
                 let rs = partition.as_mut().unwrap();
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
-                let k_count = if is_exch { rs.exch.len() } else { rs.freqs.len() };
+                let k_count = if is_exch { rs.sampled.exch.len() } else { rs.sampled.freqs.len() };
                 if k_count == 0 {
                     // TS early-return (slot absent/empty): logHR 0, state unchanged, NO pick rng; runner draws accept.
                     let ad = rng.random().dln();
                     (axis, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
                 } else {
                     let kk = ((rng.random() * k_count as f64).floor() as usize).min(k_count - 1);
-                    let v_old = if is_exch { rs.exch[kk].clone() } else { rs.freqs[kk].clone() };
+                    let v_old = if is_exch { rs.sampled.exch[kk].clone() } else { rs.sampled.freqs[kk].clone() };
                     if v_old.len() < 2 {
                         // 1-component simplex ⇒ nothing to move (TS logHR 0; the pick rng was consumed); accept draw.
                         let ad = rng.random().dln();
                         (axis, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
                     } else {
-                        let kappa = if is_exch { rs.exch_kappa } else { rs.freq_kappa };
+                        let kappa = if is_exch { rs.adapt.exch_kappa } else { rs.adapt.freq_kappa };
                         let alpha_fwd: Vec<f64> = v_old.iter().map(|&x| kappa * x).collect();
                         let v_new = crate::kernels::block_gibbs::sample_dirichlet(&alpha_fwd, rng);
                         let alpha_rev: Vec<f64> = v_new.iter().map(|&x| kappa * x).collect();
@@ -3955,7 +3955,7 @@ impl EngineState {
                             (axis, f64::NEG_INFINITY, false)
                         } else {
                             let cur_prior = full_prior_from_param(e_prior + partition_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                            if is_exch { rs.exch[kk] = v_new; } else { rs.freqs[kk] = v_new; }
+                            if is_exch { rs.sampled.exch[kk] = v_new; } else { rs.sampled.freqs[kk] = v_new; }
                             let new_ll = engine_likelihood(history, &SubFactor::Partition(rs), &indel_factor, obs_table, trait_model.as_ref());
                             let new_prior = full_prior_from_param(e_prior + partition_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
                             let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -3964,9 +3964,9 @@ impl EngineState {
                             if accepted {
                                 *cur_ll = new_ll;
                             } else if is_exch {
-                                rs.exch[kk] = v_old;
+                                rs.sampled.exch[kk] = v_old;
                             } else {
-                                rs.freqs[kk] = v_old;
+                                rs.sampled.freqs[kk] = v_old;
                             }
                             (axis, log_accept, accepted)
                         }
@@ -3982,13 +3982,13 @@ impl EngineState {
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let rs = cmixture.as_mut().unwrap();
                 let (_, _pc, mass_cur) = cmixture_estep(rs, history);
-                let a_f: Vec<f64> = mass_cur.iter().map(|&n| rs.alpha_w + n).collect();
+                let a_f: Vec<f64> = mass_cur.iter().map(|&n| rs.prior.alpha_w + n).collect();
                 let w_new = crate::kernels::block_gibbs::sample_dirichlet(&a_f, rng);
                 let cur_prior = full_prior_from_param(e_prior + cmixture_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let w_old = rs.weights.clone();
-                rs.weights = w_new.clone();
+                let w_old = rs.sampled.weights.clone();
+                rs.sampled.weights = w_new.clone();
                 let (_, _pc2, mass_rev) = cmixture_estep(rs, history);
-                let a_r: Vec<f64> = mass_rev.iter().map(|&n| rs.alpha_w + n).collect();
+                let a_r: Vec<f64> = mass_rev.iter().map(|&n| rs.prior.alpha_w + n).collect();
                 let op_raw = crate::kernels::block_gibbs::log_dirichlet_density(&w_old, &a_r)
                     - crate::kernels::block_gibbs::log_dirichlet_density(&w_new, &a_f);
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
@@ -4000,7 +4000,7 @@ impl EngineState {
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
-                    rs.weights = w_old;
+                    rs.sampled.weights = w_old;
                 }
                 (85, log_accept, accepted)
             }
@@ -4011,25 +4011,25 @@ impl EngineState {
                 // freqSubSimplexLogQ(qNew,B,S,αFwd), αRev from the E-step at the PROPOSED state (firewall).
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let rs = cmixture.as_mut().unwrap();
-                let a = rs.a;
+                let a = rs.cfg.a;
                 let (_, pc_cur, _) = cmixture_estep(rs, history);
                 let c = ((rng.random() * rs.c() as f64).floor() as usize).min(rs.c() - 1);
-                let pi_cur = rs.frequencies[c].clone();
-                let blk = crate::kernels::block_gibbs::pick_block(a, rs.profile_k, rng);
+                let pi_cur = rs.sampled.frequencies[c].clone();
+                let blk = crate::kernels::block_gibbs::pick_block(a, rs.adapt.profile_k, rng);
                 let q_class = rs.class_qs(); // Q_c at CURRENT state (== blocky.getClassDense(c))
                 let alpha_fwd = crate::kernels::block_gibbs::uniformization_alpha(
-                    a, rs.a_pi, &pc_cur[c].ti, &pc_cur[c].root_occ, &pc_cur[c].nij, &q_class[c], &pi_cur,
+                    a, rs.prior.a_pi, &pc_cur[c].ti, &pc_cur[c].root_occ, &pc_cur[c].nij, &q_class[c], &pi_cur,
                 );
-                let s_conc = rs.profile_s;
+                let s_conc = rs.adapt.profile_s;
                 let (pi_new, q_cur, q_new) =
                     crate::kernels::block_gibbs::propose_freq_sub_simplex(&pi_cur, &blk, s_conc, &alpha_fwd, rng);
                 let cur_prior = full_prior_from_param(e_prior + cmixture_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let pi_old = rs.frequencies[c].clone();
-                rs.frequencies[c] = pi_new.clone();
+                let pi_old = rs.sampled.frequencies[c].clone();
+                rs.sampled.frequencies[c] = pi_new.clone();
                 let (_, pc_rev, _) = cmixture_estep(rs, history);
                 let q_class_new = rs.class_qs(); // Q_c at the PROPOSED state
                 let alpha_rev = crate::kernels::block_gibbs::uniformization_alpha(
-                    a, rs.a_pi, &pc_rev[c].ti, &pc_rev[c].root_occ, &pc_rev[c].nij, &q_class_new[c], &pi_new,
+                    a, rs.prior.a_pi, &pc_rev[c].ti, &pc_rev[c].root_occ, &pc_rev[c].nij, &q_class_new[c], &pi_new,
                 );
                 let op_raw = crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_cur, &blk, s_conc, &alpha_rev)
                     - crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_new, &blk, s_conc, &alpha_fwd);
@@ -4042,7 +4042,7 @@ impl EngineState {
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
-                    rs.frequencies[c] = pi_old;
+                    rs.sampled.frequencies[c] = pi_old;
                 }
                 (86, log_accept, accepted)
             }
@@ -4053,12 +4053,12 @@ impl EngineState {
                 // π^(c)); op logHR = gammaBlockLogQ(e_old; cond_rev) − gammaBlockLogQ(e_new; cond_fwd).
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let rs = cmixture.as_mut().unwrap();
-                let a = rs.a;
-                let a_rho = rs.a_rho;
-                let b_rho = rs.b_rho;
+                let a = rs.cfg.a;
+                let a_rho = rs.prior.a_rho;
+                let b_rho = rs.prior.b_rho;
                 let pairs = crate::kernels::block_gibbs::exch_pairs(a);
                 let (_, pc_cur, _) = cmixture_estep(rs, history);
-                let pis_cur = rs.frequencies.clone();
+                let pis_cur = rs.sampled.frequencies.clone();
                 // Pooled fwd Gamma conditional for every pair (c-ascending sum, == TS MixExch.cond).
                 let cond_fwd: Vec<(f64, f64)> = (0..pairs.len())
                     .map(|e| {
@@ -4072,14 +4072,14 @@ impl EngineState {
                         (sh, rt)
                     })
                     .collect();
-                let blk = crate::kernels::block_gibbs::pick_block(pairs.len(), rs.exch_k, rng);
-                let e_old = rs.exchangeabilities.clone();
+                let blk = crate::kernels::block_gibbs::pick_block(pairs.len(), rs.adapt.exch_k, rng);
+                let e_old = rs.sampled.exchangeabilities.clone();
                 let mut e_new = e_old.clone();
                 crate::kernels::block_gibbs::sample_gamma_block_into(&mut e_new, &blk, |e| cond_fwd[e], rng);
                 let cur_prior = full_prior_from_param(e_prior + cmixture_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                rs.exchangeabilities = e_new.clone();
+                rs.sampled.exchangeabilities = e_new.clone();
                 let (_, pc_rev, _) = cmixture_estep(rs, history);
-                let pis_rev = rs.frequencies.clone();
+                let pis_rev = rs.sampled.frequencies.clone();
                 let cond_rev: Vec<(f64, f64)> = (0..pairs.len())
                     .map(|e| {
                         let (i, j) = pairs[e];
@@ -4104,7 +4104,7 @@ impl EngineState {
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
-                    rs.exchangeabilities = e_old;
+                    rs.sampled.exchangeabilities = e_old;
                 }
                 (87, log_accept, accepted)
             }
@@ -4127,21 +4127,21 @@ impl EngineState {
                     let (lo, hi) = parse_branch(bk);
                     let anc_node = anc(lo, hi, &dir);
                     // Reverse density of the CURRENT ψ(bk) (rng-free, FIRST), oriented anc→desc per the root.
-                    let old_anc_desc = orient_psi_path(md.psi.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]), lo, anc_node);
+                    let old_anc_desc = orient_psi_path(md.sampled.psi.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]), lo, anc_node);
                     let log_q_old = log_sampled_paths_prob(&[bk], root, history, &[(bk, old_anc_desc)], *lambda, *mu, *r, *t_indel);
                     // Forward: fresh ψ'(bk) draw + its density (consumes rng).
                     let (drawn, log_q_new) = sample_paths(&mut || rng.random(), &[bk], root, history, *lambda, *mu, *r, *t_indel);
                     let new_canon = orient_psi_path(&drawn[0].1, lo, anc_node);
-                    let mut new_psi = md.psi.clone();
+                    let mut new_psi = md.sampled.psi.clone();
                     new_psi.insert(bk, new_canon);
-                    let new_ll = mixdom_forward_logz_ordered(history, &md.params, &new_psi, &md.leaf_names, obs_table);
+                    let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &new_psi, &md.cfg.leaf_names, obs_table);
                     let log_accept = (log_q_old - log_q_new) + (new_ll - *cur_ll);
                     let ad = rng.random().dln();
                     // History structurally unchanged (ψ only) ⇒ respects_length_cap is the current state's
                     // (always true in a valid chain), kept for parity with the other term-op arms.
                     let accepted = ad < log_accept && respects_length_cap(history, &caps);
                     if accepted {
-                        md.psi = new_psi;
+                        md.sampled.psi = new_psi;
                         *cur_ll = new_ll;
                     }
                     (88, log_accept, accepted)
@@ -4153,32 +4153,32 @@ impl EngineState {
                 // = TS: eStep(cur) [rng-free] → domain pick (1) → pickBlock(A,K) (K) → proposeFreqSubSimplex
                 // (sample_dirichlet) → eStep(new) [rng-free] → accept.
                 let md = mixdom_term.as_mut().unwrap();
-                let a = md.params.a;
-                let ndom = md.params.domains.len();
-                let (per_cur, _m, _ed, _en) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let a = md.sampled.params.a;
+                let ndom = md.sampled.params.domains.len();
+                let (per_cur, _m, _ed, _en) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let d = ((rng.random() * ndom as f64).floor() as usize).min(ndom - 1);
-                let pi_cur = md.params.domains[d].freq.clone();
-                let q_cur = crate::kernels::block_gibbs::build_gtr_q(&md.params.domains[d].exch, &pi_cur, false);
-                let b = crate::kernels::block_gibbs::pick_block(a, md.freq_k, rng);
-                let alpha_fwd = crate::kernels::block_gibbs::uniformization_alpha(a, md.a_pi, &per_cur[d].ti, &per_cur[d].root_occ, &per_cur[d].nij, &q_cur, &pi_cur);
-                let (pi_new, q_cur_p, q_new_p) = crate::kernels::block_gibbs::propose_freq_sub_simplex(&pi_cur, &b, md.freq_s, &alpha_fwd, rng);
+                let pi_cur = md.sampled.params.domains[d].freq.clone();
+                let q_cur = crate::kernels::block_gibbs::build_gtr_q(&md.sampled.params.domains[d].exch, &pi_cur, false);
+                let b = crate::kernels::block_gibbs::pick_block(a, md.adapt.freq_k, rng);
+                let alpha_fwd = crate::kernels::block_gibbs::uniformization_alpha(a, md.prior.a_pi, &per_cur[d].ti, &per_cur[d].root_occ, &per_cur[d].nij, &q_cur, &pi_cur);
+                let (pi_new, q_cur_p, q_new_p) = crate::kernels::block_gibbs::propose_freq_sub_simplex(&pi_cur, &b, md.adapt.freq_s, &alpha_fwd, rng);
                 let cur_prior = full_prior_from_param(mixdom_param_prior(md), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                md.params.domains[d].freq = pi_new;
+                md.sampled.params.domains[d].freq = pi_new;
                 let new_prior = full_prior_from_param(mixdom_param_prior(md), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let (per_new, _m2, _ed2, _en2) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
-                let pi_new2 = md.params.domains[d].freq.clone();
-                let q_new = crate::kernels::block_gibbs::build_gtr_q(&md.params.domains[d].exch, &pi_new2, false);
-                let alpha_rev = crate::kernels::block_gibbs::uniformization_alpha(a, md.a_pi, &per_new[d].ti, &per_new[d].root_occ, &per_new[d].nij, &q_new, &pi_new2);
-                let op_raw = crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_cur_p, &b, md.freq_s, &alpha_rev) - crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_new_p, &b, md.freq_s, &alpha_fwd);
+                let (per_new, _m2, _ed2, _en2) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
+                let pi_new2 = md.sampled.params.domains[d].freq.clone();
+                let q_new = crate::kernels::block_gibbs::build_gtr_q(&md.sampled.params.domains[d].exch, &pi_new2, false);
+                let alpha_rev = crate::kernels::block_gibbs::uniformization_alpha(a, md.prior.a_pi, &per_new[d].ti, &per_new[d].root_occ, &per_new[d].nij, &q_new, &pi_new2);
+                let op_raw = crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_cur_p, &b, md.adapt.freq_s, &alpha_rev) - crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_new_p, &b, md.adapt.freq_s, &alpha_fwd);
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
-                let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = ad < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
-                    md.params.domains[d].freq = pi_cur;
+                    md.sampled.params.domains[d].freq = pi_cur;
                 }
                 (89, log_accept, accepted)
             }
@@ -4187,26 +4187,26 @@ impl EngineState {
                 // move (data-informed MH, reverse-E-step firewall).  RNG: eStep(cur) → domain pick (1) →
                 // pickBlock(nExch,K) (K) → sampleGammaBlockInto (K) → eStep(new) → accept.
                 let md = mixdom_term.as_mut().unwrap();
-                let a = md.params.a;
-                let ndom = md.params.domains.len();
-                let (a_s, b_s) = (md.a_s, md.b_s);
-                let (per_cur, _m, _ed, _en) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let a = md.sampled.params.a;
+                let ndom = md.sampled.params.domains.len();
+                let (a_s, b_s) = (md.prior.a_s, md.prior.b_s);
+                let (per_cur, _m, _ed, _en) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let d = ((rng.random() * ndom as f64).floor() as usize).min(ndom - 1);
-                let pi_cur = md.params.domains[d].freq.clone();
+                let pi_cur = md.sampled.params.domains[d].freq.clone();
                 let pairs = crate::kernels::block_gibbs::exch_pairs(a);
                 let n_exch = pairs.len();
-                let blk = crate::kernels::block_gibbs::pick_block(n_exch, md.exch_k, rng);
+                let blk = crate::kernels::block_gibbs::pick_block(n_exch, md.adapt.exch_k, rng);
                 // TS `MixDomExchOperator` reads the "current exchangeabilities" via
                 // `mixDomSlotsFromParams(stCur.params)` = `extractExchFlat(Q)` = `Q[i][j]/π[j]` — a 1-ULP
                 // round-trip through the built `Q=S·π` (`S·π[j]/π[j] ≈ S`), and writes `exNew` =
                 // extractExchFlat over ALL domains with domain `d`'s `blk` resampled.  Match it exactly:
                 // round-trip every domain (`dom-rt`), resample `d`'s block into the round-tripped `d`.
                 // (`doc/findings/rust-port-mixdom-exch-roundtrip-1ulp-2026-10-01.md`.)
-                let orig_exch: Vec<Vec<f64>> = md.params.domains.iter().map(|dm| dm.exch.clone()).collect();
+                let orig_exch: Vec<Vec<f64>> = md.sampled.params.domains.iter().map(|dm| dm.exch.clone()).collect();
                 let rt_all: Vec<Vec<f64>> = (0..ndom)
                     .map(|dd| {
-                        let fr = &md.params.domains[dd].freq;
-                        let q = crate::kernels::block_gibbs::build_gtr_q(&md.params.domains[dd].exch, fr, false);
+                        let fr = &md.sampled.params.domains[dd].freq;
+                        let q = crate::kernels::block_gibbs::build_gtr_q(&md.sampled.params.domains[dd].exch, fr, false);
                         pairs.iter().map(|&(i, j)| q[i * a + j] / fr[j]).collect::<Vec<f64>>()
                     })
                     .collect();
@@ -4220,11 +4220,11 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(mixdom_param_prior(md), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 // proposed slot = ALL domains round-tripped (`exNew`), domain `d` with its `blk` resampled.
                 for dd in 0..ndom {
-                    md.params.domains[dd].exch = if dd == d { dom_exch_new.clone() } else { rt_all[dd].clone() };
+                    md.sampled.params.domains[dd].exch = if dd == d { dom_exch_new.clone() } else { rt_all[dd].clone() };
                 }
                 let new_prior = full_prior_from_param(mixdom_param_prior(md), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let (per_new, _m2, _ed2, _en2) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
-                let pi_new = md.params.domains[d].freq.clone(); // freq unchanged ⇒ = pi_cur
+                let (per_new, _m2, _ed2, _en2) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
+                let pi_new = md.sampled.params.domains[d].freq.clone(); // freq unchanged ⇒ = pi_cur
                 let cond_rev = |e: usize| -> (f64, f64) {
                     let (i, j) = pairs[e];
                     (a_s + per_new[d].nij[i * a + j] + per_new[d].nij[j * a + i], b_s + per_new[d].ti[i] * pi_new[j] + per_new[d].ti[j] * pi_new[i])
@@ -4233,7 +4233,7 @@ impl EngineState {
                 let log_q_rev = crate::kernels::block_gibbs::gamma_block_log_q(&blk, &dom_exch_cur, &cond_rev);
                 let op_raw = log_q_rev - log_q_fwd;
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
-                let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = ad < log_accept && respects_length_cap(history, &caps);
@@ -4243,7 +4243,7 @@ impl EngineState {
                     // TS keeps the OLD slot on reject (it only patches `exNew` on accept) ⇒ revert every
                     // domain to the pre-move snapshot, NOT the round-tripped `dom_exch_cur`.
                     for (dd, ex) in orig_exch.into_iter().enumerate() {
-                        md.params.domains[dd].exch = ex;
+                        md.sampled.params.domains[dd].exch = ex;
                     }
                 }
                 (90, log_accept, accepted)
@@ -4254,13 +4254,13 @@ impl EngineState {
                 // 92 = mixdomIndelRateScale (scale λ,μ by s=e^{σz}; Jacobian 2·log s).  Prior-Metropolis: the
                 // op logHR is the Jacobian; the target ratio + the param-prior delta are added here.
                 let md = mixdom_term.as_mut().unwrap();
-                let ndom = md.params.domains.len();
+                let ndom = md.sampled.params.domains.len();
                 let is_kappa = axis == 91;
-                let sigma = if is_kappa { md.kappa_sigma } else { md.rate_sigma };
+                let sigma = if is_kappa { md.adapt.kappa_sigma } else { md.adapt.rate_sigma };
                 let d = ((rng.random() * ndom as f64).floor() as usize).min(ndom - 1);
                 let z = sample_normal(rng);
-                let lam = md.params.domains[d].ins_rate;
-                let mu = md.params.domains[d].del_rate;
+                let lam = md.sampled.params.domains[d].ins_rate;
+                let mu = md.sampled.params.domains[d].del_rate;
                 let (lam_n, mu_n, op) = if is_kappa {
                     let kappa = lam / mu;
                     let kappa_n = 1.0 / (1.0 + (-((kappa / (1.0 - kappa)).dln() + sigma * z)).dexp()); // expit(logit(κ)+σz)
@@ -4271,18 +4271,18 @@ impl EngineState {
                     (lam * s, mu * s, 2.0 * s.dln())
                 };
                 let cur_prior = full_prior_from_param(mixdom_param_prior(md), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                md.params.domains[d].ins_rate = lam_n;
-                md.params.domains[d].del_rate = mu_n;
+                md.sampled.params.domains[d].ins_rate = lam_n;
+                md.sampled.params.domains[d].del_rate = mu_n;
                 let new_prior = full_prior_from_param(mixdom_param_prior(md), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = ad < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
-                    md.params.domains[d].ins_rate = lam;
-                    md.params.domains[d].del_rate = mu;
+                    md.sampled.params.domains[d].ins_rate = lam;
+                    md.sampled.params.domains[d].del_rate = mu;
                 }
                 (axis, log_accept, accepted)
             }
@@ -4290,25 +4290,25 @@ impl EngineState {
                 // MixDom mixdomNuGibbs (slice 4): domain distribution ν ~ Dirichlet(α_ν + E[n^dom])
                 // (data-informed MH; sampleDirichlet = the CLAMPED gtr gamma).  ν enters log_v in the forward.
                 let md = mixdom_term.as_mut().unwrap();
-                let (_p, _m, _ed, en_cur) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
-                let a_f: Vec<f64> = en_cur.iter().map(|&n| md.alpha_nu + n).collect();
+                let (_p, _m, _ed, en_cur) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
+                let a_f: Vec<f64> = en_cur.iter().map(|&n| md.prior.alpha_nu + n).collect();
                 let nu_new = crate::kernels::block_gibbs::sample_dirichlet(&a_f, rng);
                 let cur_prior = full_prior_from_param(mixdom_param_prior(md), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let nu_cur = md.params.dom_dist.clone();
-                md.params.dom_dist = nu_new.clone();
+                let nu_cur = md.sampled.params.dom_dist.clone();
+                md.sampled.params.dom_dist = nu_new.clone();
                 let new_prior = full_prior_from_param(mixdom_param_prior(md), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let (_p2, _m2, _ed2, en_new) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
-                let a_r: Vec<f64> = en_new.iter().map(|&n| md.alpha_nu + n).collect();
+                let (_p2, _m2, _ed2, en_new) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
+                let a_r: Vec<f64> = en_new.iter().map(|&n| md.prior.alpha_nu + n).collect();
                 let op_raw = crate::kernels::block_gibbs::log_dirichlet_density(&nu_cur, &a_r) - crate::kernels::block_gibbs::log_dirichlet_density(&nu_new, &a_f);
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
-                let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = ad < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
-                    md.params.dom_dist = nu_cur;
+                    md.sampled.params.dom_dist = nu_cur;
                 }
                 (93, log_accept, accepted)
             }
@@ -4316,26 +4316,26 @@ impl EngineState {
                 // MixDom mixdomKappaMainGibbs (slice 4): κ_main ~ Beta(a_κ + E[D], b_κ + 1) (data-informed MH;
                 // sampleBeta = two UNCLAMPED block-gibbs gammas).  κ_main enters log_kappa in the forward.
                 let md = mixdom_term.as_mut().unwrap();
-                let (_p, _m, ed_cur, _en) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
-                let a_f = md.a_kap + ed_cur;
-                let b_f = md.b_kap + 1.0;
+                let (_p, _m, ed_cur, _en) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
+                let a_f = md.prior.a_kap + ed_cur;
+                let b_f = md.prior.b_kap + 1.0;
                 let kap_new = crate::kernels::block_gibbs::sample_beta(a_f, b_f, rng);
                 let cur_prior = full_prior_from_param(mixdom_param_prior(md), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let kap_cur = md.params.kappa_main;
-                md.params.kappa_main = kap_new;
+                let kap_cur = md.sampled.params.kappa_main;
+                md.sampled.params.kappa_main = kap_new;
                 let new_prior = full_prior_from_param(mixdom_param_prior(md), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let (_p2, _m2, ed_new, _en2) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
-                let a_r = md.a_kap + ed_new;
+                let (_p2, _m2, ed_new, _en2) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
+                let a_r = md.prior.a_kap + ed_new;
                 let op_raw = crate::kernels::block_gibbs::log_beta_pdf(kap_cur, a_r, b_f) - crate::kernels::block_gibbs::log_beta_pdf(kap_new, a_f, b_f);
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
-                let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = ad < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
-                    md.params.kappa_main = kap_cur;
+                    md.sampled.params.kappa_main = kap_cur;
                 }
                 (94, log_accept, accepted)
             }
@@ -5422,7 +5422,7 @@ impl EngineState {
                 let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args);
                 let cur_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                tkfdp_reassign_sweep(history, &rs.cmix, &mut rs.partition, &rs.potts_slot, rs.alpha_z, rs.leaf_names.as_ref(), rs.subsample_fraction, rng);
+                tkfdp_reassign_sweep(history, &rs.cmix, &mut rs.sampled.partition, &rs.sampled.potts_slot, rs.sampled.alpha_z, rs.cfg.leaf_names.as_ref(), rs.cfg.subsample_fraction, rng);
                 let new_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_ll = engine_likelihood(history, &SubFactor::TkfDp(&*rs), &indel_factor, obs_table, trait_model.as_ref());
                 let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -5442,11 +5442,11 @@ impl EngineState {
                 let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args);
                 let cur_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let len = rs.potts_slot.len();
+                let len = rs.sampled.potts_slot.len();
                 let idx = ((rng.random() * len as f64).floor() as usize).min(len - 1);
-                let old = rs.potts_slot[idx];
-                let z = rs.potts_sigma * sample_normal(rng);
-                rs.potts_slot[idx] = old + z;
+                let old = rs.sampled.potts_slot[idx];
+                let z = rs.adapt.potts_sigma * sample_normal(rng);
+                rs.sampled.potts_slot[idx] = old + z;
                 let new_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_ll = engine_likelihood(history, &SubFactor::TkfDp(&*rs), &indel_factor, obs_table, trait_model.as_ref());
                 let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (symmetric)
@@ -5454,7 +5454,7 @@ impl EngineState {
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
-                    rs.potts_slot[idx] = old;
+                    rs.sampled.potts_slot[idx] = old;
                 }
                 (110, log_accept, accepted)
             }
@@ -5469,14 +5469,14 @@ impl EngineState {
                 let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args);
                 let cur_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let block_sizes = tkfdp_block_sizes(history, &rs.partition, rs.leaf_names.as_ref());
-                let shape = rs.alphaz_shape;
-                let rate = rs.alphaz_rate;
-                let width = rs.alphaz_slice_width;
+                let block_sizes = tkfdp_block_sizes(history, &rs.sampled.partition, rs.cfg.leaf_names.as_ref());
+                let shape = rs.prior.alphaz_shape;
+                let rate = rs.prior.alphaz_rate;
+                let width = rs.cfg.alphaz_slice_width;
                 let g = |t: f64| -> f64 { let al = t.dexp(); crp_log_density(&block_sizes, al) + (shape - 1.0) * t - rate * al + t };
-                let t0 = rs.alpha_z.dln();
+                let t0 = rs.sampled.alpha_z.dln();
                 let t_new = slice_sample(&g, t0, width, 50, rng);
-                rs.alpha_z = t_new.dexp();
+                rs.sampled.alpha_z = t_new.dexp();
                 let new_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = new_prior - cur_prior; // Δll = 0 (α_z is prior-only); op logHR 0
                 (111, log_accept, true) // gibbs ⇒ deterministic accept

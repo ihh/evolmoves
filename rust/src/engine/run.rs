@@ -1030,7 +1030,7 @@ pub fn run_mcmc_native_with_stop(
         }
         let ll = {
             let md = s.mixdom_term.as_ref().expect("resume_mixdom without a mixdom resident");
-            mixdom_forward_logz_ordered(&s.history, &md.params, &md.psi, &md.leaf_names, &s.obs_table)
+            mixdom_forward_logz_ordered(&s.history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, &s.obs_table)
         };
         s.cur_ll = ll;
     }
@@ -1352,7 +1352,7 @@ pub(crate) fn engine_move_chain_inner_with_stop(
                     // of the model).
                     if let Some(md) = s.mixdom_term.as_ref() {
                         let mut rows: Vec<(Node, Node, Vec<u8>)> = md
-                            .psi
+                            .sampled.psi
                             .iter()
                             .map(|(bk, path)| {
                                 let (lo, hi) = crate::tree::parse_branch(*bk);
@@ -1449,7 +1449,7 @@ pub(crate) fn engine_move_chain_inner_with_stop(
                             // owners above, CAT's class COUNT grows and shrinks with the DP, so the
                             // ids here are not drawn from a fixed set; a consumer must compare
                             // class EQUALITY between columns rather than read an id as a label.
-                            .or_else(|| s.cat.as_ref().map(|r| &r.z_map))
+                            .or_else(|| s.cat.as_ref().map(|r| &r.sampled.z_map))
                             // W5-36 — MutSel-sites.  ⚠ Back to a FIXED grid: its K profiles are a
                             // constant of the run, so unlike CAT the id IS a label here.
                             .or_else(|| s.mutsel_sites.as_ref().map(|r| &r.z_map))
@@ -1580,26 +1580,26 @@ pub(crate) fn engine_move_chain_inner_with_stop(
         (zm, ms.weights.clone(), flat)
     });
     let final_cat = s.cat.as_ref().map(|cr| {
-        let mut zm: Vec<(String, usize)> = cr.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        let mut zm: Vec<(String, usize)> = cr.sampled.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
         zm.sort_unstable();
-        let flat: Vec<f64> = cr.profiles.iter().flatten().copied().collect();
-        (zm, cr.profiles.len(), flat, cr.alpha_z, cr.rho.clone().unwrap_or_default())
+        let flat: Vec<f64> = cr.sampled.profiles.iter().flatten().copied().collect();
+        (zm, cr.sampled.profiles.len(), flat, cr.sampled.alpha_z, cr.sampled.rho.clone().unwrap_or_default())
     });
-    let final_tkfdp_potts = s.tkfdp.as_ref().map(|rs| rs.potts_slot.clone());
+    let final_tkfdp_potts = s.tkfdp.as_ref().map(|rs| rs.sampled.potts_slot.clone());
     let final_tkfdp_partition = s.tkfdp.as_ref().map(|rs| {
-        let mut v: Vec<(String, String)> = rs.partition.iter().map(|(k, c)| (k.clone(), c.clone())).collect();
+        let mut v: Vec<(String, String)> = rs.sampled.partition.iter().map(|(k, c)| (k.clone(), c.clone())).collect();
         v.sort(); // deterministic read-out from the FxHashMap
         v
     });
-    let final_tkfdp_alphaz = s.tkfdp.as_ref().map(|rs| rs.alpha_z);
+    let final_tkfdp_alphaz = s.tkfdp.as_ref().map(|rs| rs.sampled.alpha_z);
     let final_partition = s.partition.as_ref().map(|pr| {
-        let freqs_flat: Vec<f64> = pr.freqs.iter().flatten().copied().collect();
-        let exch_flat: Vec<f64> = pr.exch.iter().flatten().copied().collect();
-        (pr.q.clone(), freqs_flat, exch_flat)
+        let freqs_flat: Vec<f64> = pr.sampled.freqs.iter().flatten().copied().collect();
+        let exch_flat: Vec<f64> = pr.sampled.exch.iter().flatten().copied().collect();
+        (pr.sampled.q.clone(), freqs_flat, exch_flat)
     });
     let final_cmixture = s.cmixture.as_ref().map(|cm| {
-        let freqs_flat: Vec<f64> = cm.frequencies.iter().flatten().copied().collect();
-        (cm.weights.clone(), freqs_flat, cm.exchangeabilities.clone())
+        let freqs_flat: Vec<f64> = cm.sampled.frequencies.iter().flatten().copied().collect();
+        (cm.sampled.weights.clone(), freqs_flat, cm.sampled.exchangeabilities.clone())
     });
     let mut final_seqs: Vec<(Node, Vec<u32>)> = s.history.seqs.iter().map(|(&n, v)| (n, v.clone())).collect();
     final_seqs.sort_unstable_by_key(|&(n, _)| n);
@@ -1620,15 +1620,15 @@ pub(crate) fn engine_move_chain_inner_with_stop(
         None => Vec::new(),
     };
     let final_psi = s.mixdom_term.as_ref().map(|md| {
-        let mut rows: Vec<(Node, Node, Vec<u8>)> = md.psi.iter().map(|(&bk, p)| { let (lo, hi) = parse_branch(bk); (lo, hi, p.clone()) }).collect();
+        let mut rows: Vec<(Node, Node, Vec<u8>)> = md.sampled.psi.iter().map(|(&bk, p)| { let (lo, hi) = parse_branch(bk); (lo, hi, p.clone()) }).collect();
         rows.sort_unstable_by_key(|&(a, b, _)| (a, b));
         rows
     });
     let final_mixdom = s.mixdom_term.as_ref().map(|md| {
-        let freq: Vec<f64> = md.params.domains.iter().flat_map(|dm| dm.freq.iter().copied()).collect();
-        let exch: Vec<f64> = md.params.domains.iter().flat_map(|dm| dm.exch.iter().copied()).collect();
-        let indel: Vec<f64> = md.params.domains.iter().flat_map(|dm| [dm.ins_rate, dm.del_rate]).collect();
-        (freq, exch, indel, md.params.dom_dist.clone(), md.params.kappa_main)
+        let freq: Vec<f64> = md.sampled.params.domains.iter().flat_map(|dm| dm.freq.iter().copied()).collect();
+        let exch: Vec<f64> = md.sampled.params.domains.iter().flat_map(|dm| dm.exch.iter().copied()).collect();
+        let indel: Vec<f64> = md.sampled.params.domains.iter().flat_map(|dm| [dm.ins_rate, dm.del_rate]).collect();
+        (freq, exch, indel, md.sampled.params.dom_dist.clone(), md.sampled.params.kappa_main)
     });
     let acceptance = crate::runner::summarize_acceptance(&trace);
     let final_move_weights = s.adapt.as_ref().map(|a| a.active.iter().copied().zip(a.raw.iter().copied()).collect::<Vec<_>>());

@@ -574,7 +574,7 @@ pub(crate) fn apply_score_accept_mixdom(
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = mixdom_forward_logz_ordered(h, &md.params, &md.psi, &md.leaf_names, table);
+    let new_ll = mixdom_forward_logz_ordered(h, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, table);
     let new_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + mixdom_param_prior(md) + log_bl_prior(h, bl_prior_rate);
     // ⛔ β is NOT applied here any more.  It used to scale the TOTAL likelihood at this one site
     //    (and its two siblings), which tempered the INDEL model and reached only treeScale /

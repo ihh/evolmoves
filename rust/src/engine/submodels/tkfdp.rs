@@ -206,7 +206,7 @@ pub(crate) fn pair_column_log_prob_partial(
 /// applies `getClassWeight` exactly once, HERE.  Do NOT feed this path the pre-folded
 /// `CMixtureLoaded::seed_weights()` used by `--sample-cmixture`: that would apply the `Σπ≠1` factor twice.
 pub(crate) fn tkfdp_class_weight(rs: &CMixtureResident, c: usize) -> f64 {
-    crate::engine::class_weight(rs.weights[c], &rs.frequencies[c][..rs.a])
+    crate::engine::class_weight(rs.sampled.weights[c], &rs.sampled.frequencies[c][..rs.cfg.a])
 }
 
 /// Port of TS `pPmarg`: `logSumExp_{n1,n2} [logW[n1] + logW[n2] + pair_column_log_prob(...)]`,
@@ -227,7 +227,7 @@ pub(crate) fn tkfdp_ppmarg(
     rs: &CMixtureResident, class_q: &[Vec<f64>], log_w: &[f64], h_full: &[f64], use_prune: bool,
 ) -> f64 {
     let c = rs.c();
-    let k = rs.a;
+    let k = rs.cfg.a;
     // Same-presence gate (symmetric, mirrors ts/wasm/felsenstein-paired-wasm.ts `pairColumnLogProbWasm`):
     // identical present-node sets AND every present node observed in BOTH columns.
     let p_i: FxHashSet<Node> = col_i.iter().map(|&(n, _)| n).collect();
@@ -277,7 +277,7 @@ pub(crate) fn tkfdp_ppmarg(
         for n1 in 0..c {
             for n2 in 0..c {
                 let p = crate::kernels::felsenstein_paired::pair_column_log_prob(
-                    &class_q[n1], &rs.frequencies[n1], &class_q[n2], &rs.frequencies[n2], h_full, k,
+                    &class_q[n1], &rs.sampled.frequencies[n1], &class_q[n2], &rs.sampled.frequencies[n2], h_full, k,
                     n_nodes, &postorder, &children_of, &branch_lengths, &column_nodes, &leaf_joint_obs, pair_root,
                 );
                 terms.push(log_w[n1] + log_w[n2] + p);
@@ -287,7 +287,7 @@ pub(crate) fn tkfdp_ppmarg(
         for n1 in 0..c {
             for n2 in 0..c {
                 let p = pair_column_log_prob_partial(
-                    h, root, dir, col_i, col_j, &class_q[n1], &rs.frequencies[n1], &class_q[n2], &rs.frequencies[n2], h_full, k,
+                    h, root, dir, col_i, col_j, &class_q[n1], &rs.sampled.frequencies[n1], &class_q[n2], &rs.sampled.frequencies[n2], h_full, k,
                 );
                 terms.push(log_w[n1] + log_w[n2] + p);
             }
@@ -365,10 +365,10 @@ pub(crate) fn tkfdp_sub_logl(
     h: &History, rs: &CMixtureResident, partition: &FxHashMap<String, String>, h_slot: &[f64],
     leaf_names: Option<&FxHashMap<Node, String>>,
 ) -> f64 {
-    if h.tree.is_empty() || rs.weights.is_empty() {
+    if h.tree.is_empty() || rs.sampled.weights.is_empty() {
         return 0.0;
     }
-    let k = rs.a;
+    let k = rs.cfg.a;
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
     let post = crate::tree::postorder_from_dir(&dir, root);
@@ -379,8 +379,8 @@ pub(crate) fn tkfdp_sub_logl(
     let h_full = tkfdp_slot_to_potts(h_slot, k);
     let log_w: Vec<f64> = (0..rs.c()).map(|c| tkfdp_class_weight(rs, c).dln()).collect();
     // fSub + per-column pSmarg (profile-mixture per-column Felsenstein; identical to cmixture_log_sub_h).
-    let (params, branch) = build_felsenstein_params_profile_mixture(&h, root, &class_q, &rs.frequencies, &rs.weights, &empty);
-    let aug = rs.c() * rs.a;
+    let (params, branch) = build_felsenstein_params_profile_mixture(&h, root, &class_q, &rs.sampled.frequencies, &rs.sampled.weights, &empty);
+    let aug = rs.c() * rs.cfg.a;
     let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, aug);
     let mut p_smarg = vec![0.0f64; msa.len()];
     let mut f_sub = 0.0f64;
@@ -514,10 +514,10 @@ pub(crate) fn tkfdp_reassign_sweep(
     h: &History, cmix: &CMixtureResident, partition: &mut FxHashMap<String, String>, potts_slot: &[f64],
     alpha_z: f64, leaf_names: Option<&FxHashMap<Node, String>>, subsample: f64, rng: &mut MersenneTwister,
 ) {
-    if h.tree.is_empty() || cmix.weights.is_empty() {
+    if h.tree.is_empty() || cmix.sampled.weights.is_empty() {
         return;
     }
-    let k = cmix.a;
+    let k = cmix.cfg.a;
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
     let post = crate::tree::postorder_from_dir(&dir, root);
@@ -528,8 +528,8 @@ pub(crate) fn tkfdp_reassign_sweep(
     let log_w: Vec<f64> = (0..cmix.c()).map(|c| tkfdp_class_weight(cmix, c).dln()).collect();
     // Precompute per-column pSmarg (profile-mixture per-column Felsenstein) + the lossless coord-keys.
     let empty = ObsTable::default();
-    let (params, branch) = build_felsenstein_params_profile_mixture(h, root, &class_q, &cmix.frequencies, &cmix.weights, &empty);
-    let aug = cmix.c() * cmix.a;
+    let (params, branch) = build_felsenstein_params_profile_mixture(h, root, &class_q, &cmix.sampled.frequencies, &cmix.sampled.weights, &empty);
+    let aug = cmix.c() * cmix.cfg.a;
     let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, aug);
     let mut p_smarg: Vec<f64> = Vec::with_capacity(msa.len());
     let mut col_key: Vec<String> = Vec::with_capacity(msa.len());
@@ -643,27 +643,50 @@ pub fn tkfdp_log_prior_from_data(d: &HistoryData, w: &TkfDpWire) -> f64 {
 /// its Gamma hyperparams + σ_H, and the canonical leaf-names (L16).  `w_reassign`/`w_potts`/`w_alphaz` are
 /// parsed but UNUSED in Inc 2 (the reassign/pottsSlide/alphaZSlice MOVES are Inc 3-5 — DEFERRED-BY-NAME).
 pub struct TkfDpResident {
+    /// ★ A NESTED RESIDENT, not a field class: it has its own sampled/adapt/prior/cfg.
     pub cmix: CMixtureResident,
+    /// This term's sampler state — the fields this term's moves MUTATE.
+    pub sampled: TkfDpSampled,
+    /// This term's adaptation machinery — tuning the moves keep about themselves, NOT the chain's position.
+    pub adapt: TkfDpAdapt,
+    /// This term's prior hyperparameters — fixed for a run.
+    pub prior: TkfDpPrior,
+    /// This term's fixed configuration, including move WEIGHTS (a weight is not in the density).
+    pub cfg: TkfDpCfg,
+}
+
+/// `TkfDpResident`'s sampler state — the fields this term's moves MUTATE.
+#[derive(Clone)]
+pub struct TkfDpSampled {
     pub partition: FxHashMap<String, String>,
     pub potts_slot: Vec<f64>,
     pub alpha_z: f64,
-    pub sigma_h: f64,
-    pub alphaz_weight: f64,
+}
+
+/// `TkfDpResident`'s adaptation machinery — tuning the moves keep about themselves, NOT the chain's position.
+#[derive(Clone)]
+pub struct TkfDpAdapt {
+    pub potts_sigma: f64,
+    pub potts_win: (usize, usize),
+}
+
+/// `TkfDpResident`'s prior hyperparameters — fixed for a run.
+#[derive(Clone)]
+pub struct TkfDpPrior {
     pub alphaz_shape: f64,
     pub alphaz_rate: f64,
+}
+
+/// `TkfDpResident`'s fixed configuration, including move WEIGHTS (a weight is not in the density).
+#[derive(Clone)]
+pub struct TkfDpCfg {
     pub leaf_names: Option<FxHashMap<Node, String>>,
+    pub sigma_h: f64,
+    pub alphaz_weight: f64,
     pub w_reassign: f64,
     pub w_potts: f64,
     pub w_alphaz: f64,
-    // §A1 Inc 3 pottsSlide: the RW step σ (init 0.3 = TS `opts.pottsSlideSigma ?? 0.3`) + its (proposed,
-    // accepted) adaptation window.  σ adapts at the hundred-boundary (iter 99 even burnIn=0, like the
-    // trait/SEIR/indel slides): `σ ← clamp(σ·exp(accepted/proposed − 0.44), 1e-3, 10)`.
-    pub potts_sigma: f64,
-    pub potts_win: (usize, usize),
-    /// §A1 Inc 4 reassign-Gibbs sweep: the UNFLAGGED-column subsample fraction (TS `subsampleFraction`,
-    /// default 0.01; the DB/parity gate uses 1.0 = a full systematic Gibbs sweep with ZERO filter draws).
     pub subsample_fraction: f64,
-    /// §A1 Inc 5 alphaZSlice: the log-α_z stepping-out slice width (TS `alphaZSliceWidth`, default 1).
     pub alphaz_slice_width: f64,
 }
 
@@ -692,20 +715,20 @@ impl crate::engine::slots::SampledSlots for TkfDpResident {
         // float sum / rng draw downstream becomes build-history dependent
         // ([[canonical-enumeration-ledger-reproducibility]]).
         let mut part: Vec<(String, String)> =
-            self.partition.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            self.sampled.partition.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         part.sort();
         vec![
             ("column.partition".to_string(), SlotValue::StringMap(part)),
-            ("cluster.pottsMatrix".to_string(), SlotValue::RealArray(self.potts_slot.clone())),
-            ("cluster.alphaZ".to_string(), SlotValue::scalar(self.alpha_z)),
+            ("cluster.pottsMatrix".to_string(), SlotValue::RealArray(self.sampled.potts_slot.clone())),
+            ("cluster.alphaZ".to_string(), SlotValue::scalar(self.sampled.alpha_z)),
         ]
     }
     /// ⚠ The slot prefix (`cluster.` / `column.`) is RENAMED to `tkfdp.` by the writer, and the
     /// per-column partition — a StringMap — has no scalar column at all.
     fn trace_entries(&self) -> Vec<(String, f64)> {
-        let mut out = vec![("tkfdp.alphaZ".to_string(), self.alpha_z)];
+        let mut out = vec![("tkfdp.alphaZ".to_string(), self.sampled.alpha_z)];
         out.extend(
-            self.potts_slot.iter().enumerate().map(|(i, v)| (format!("tkfdp.potts{i}"), *v)),
+            self.sampled.potts_slot.iter().enumerate().map(|(i, v)| (format!("tkfdp.potts{i}"), *v)),
         );
         out
     }
@@ -714,11 +737,11 @@ impl TkfDpResident {
     /// The cluster-aware substitution log-likelihood (the Inc-1 kernel) on the CURRENT history — so
     /// treeScale/branchSlide re-score through the cap-2 factor as the branch lengths change.
     pub(crate) fn log_sub(&self, h: &History) -> f64 {
-        tkfdp_sub_logl(h, &self.cmix, &self.partition, &self.potts_slot, self.leaf_names.as_ref())
+        tkfdp_sub_logl(h, &self.cmix, &self.sampled.partition, &self.sampled.potts_slot, self.cfg.leaf_names.as_ref())
     }
     /// The owner prior (crp + Potts-normal + α_z-Gamma = TS `columnCRPCap2Prior.logProb`).
     pub(crate) fn owner_log_prior(&self, h: &History) -> f64 {
-        tkfdp_log_prior(h, &self.partition, &self.potts_slot, self.alpha_z, self.sigma_h, self.alphaz_weight, self.alphaz_shape, self.alphaz_rate, self.leaf_names.as_ref())
+        tkfdp_log_prior(h, &self.sampled.partition, &self.sampled.potts_slot, self.sampled.alpha_z, self.cfg.sigma_h, self.cfg.alphaz_weight, self.prior.alphaz_shape, self.prior.alphaz_rate, self.cfg.leaf_names.as_ref())
     }
 }
 
@@ -760,23 +783,12 @@ pub(crate) fn tkfdp_subsample() -> f64 { 0.01 } // TS `ReassignConfig.subsampleF
 pub(crate) fn build_tkfdp_resident(t: X5TkfDp) -> Option<TkfDpResident> {
     let cmix = parse_cmixture_json(&t.cmixture_json)?;
     Some(TkfDpResident {
-        cmix,
-        partition: t.partition.into_iter().collect(),
-        potts_slot: t.potts_slot,
-        alpha_z: t.alpha_z,
-        sigma_h: t.sigma_h,
-        alphaz_weight: t.alphaz_weight,
-        alphaz_shape: t.alphaz_shape,
-        alphaz_rate: t.alphaz_rate,
-        leaf_names: if t.leaf_names.is_empty() { None } else { Some(t.leaf_names.into_iter().collect()) },
-        w_reassign: t.w_reassign,
-        w_potts: t.w_potts,
-        w_alphaz: t.w_alphaz,
-        potts_sigma: t.potts_sigma,
-        potts_win: (0, 0),
-        subsample_fraction: t.subsample_fraction,
-        alphaz_slice_width: t.alphaz_slice_width,
-    })
+             cmix: cmix,
+             sampled: TkfDpSampled { partition: t.partition.into_iter().collect(), potts_slot: t.potts_slot, alpha_z: t.alpha_z },
+             adapt: TkfDpAdapt { potts_sigma: t.potts_sigma, potts_win: (0, 0) },
+             prior: TkfDpPrior { alphaz_shape: t.alphaz_shape, alphaz_rate: t.alphaz_rate },
+             cfg: TkfDpCfg { leaf_names: if t.leaf_names.is_empty() { None } else { Some(t.leaf_names.into_iter().collect()) }, sigma_h: t.sigma_h, alphaz_weight: t.alphaz_weight, w_reassign: t.w_reassign, w_potts: t.w_potts, w_alphaz: t.w_alphaz, subsample_fraction: t.subsample_fraction, alphaz_slice_width: t.alphaz_slice_width },
+         })
 }
 
 /// §A1 Inc-5 block sizes in msa-first-encounter order (EXACTLY TS `blockSizesFromSlot` as used by both
@@ -972,18 +984,11 @@ mod tkfdp_prior_tests {
         let exch = vec![1.0, 2.0, 0.8, 1.3, 0.9, 1.7];
         let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
         let rs = CMixtureResident {
-            weights: vec![1.0],
-            frequencies: vec![pi.clone()],
-            exchangeabilities: exch,
-            normalize: true,
-            a: 4,
-            alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
-            w_weight: 0.0, w_profile: 0.0, w_exch: 0.0,
-            profile_k: 1, profile_s: 8.0, profile_n_adapt: 0, profile_last_tput: 0.0, profile_k_dir: 1,
-            exch_k: 1,
-            profile_win: (0, 0), exch_win: (0, 0),
-            class_q_raw: Vec::new(),
-        };
+                     sampled: CMixtureSampled { weights: vec![1.0], frequencies: vec![pi.clone()], exchangeabilities: exch },
+                     adapt: CMixtureAdapt { profile_k: 1, profile_s: 8.0, profile_n_adapt: 0, profile_last_tput: 0.0, profile_k_dir: 1, exch_k: 1, profile_win: (0, 0), exch_win: (0, 0) },
+                     prior: CMixturePrior { alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0 },
+                     cfg: CMixtureCfg { normalize: true, a: 4, w_weight: 0.0, w_profile: 0.0, w_exch: 0.0, class_q_raw: Vec::new() },
+                 };
         (rs, q, pi)
     }
 

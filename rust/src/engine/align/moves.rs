@@ -585,8 +585,8 @@ pub(crate) fn mixdom_realign_fold(
         kernel_log_hr = f64::NEG_INFINITY;
     }
     // Reconcile ψ (fresh draws — the hook's rng, AFTER the proposal draws, BEFORE the accept draw).
-    let (new_psi, psi_hr) = reconcile_ordering(history, &md.psi, &h_prime, child, lambda, mu, r_frag, mix.t_indel);
-    let mixdom_new = mixdom_forward_logz_ordered(&h_prime, &md.params, &new_psi, &md.leaf_names, table);
+    let (new_psi, psi_hr) = reconcile_ordering(history, &md.sampled.psi, &h_prime, child, lambda, mu, r_frag, mix.t_indel);
+    let mixdom_new = mixdom_forward_logz_ordered(&h_prime, &md.sampled.params, &new_psi, &md.cfg.leaf_names, table);
     let mixdom_old = *cur_ll;
     // hookLogHR = psiHR + (losNew − losOld), losNew = mixdom(h',ψ') − baseOwnedLL(h'), losOld = mixdom(h,ψ)
     // − baseOwnedLL(h), baseOwnedLL = base_new/base_old.  logAccept = kernel + hook (priorDelta = 0.0).
@@ -599,7 +599,7 @@ pub(crate) fn mixdom_realign_fold(
     if accepted {
         *history = h_prime;
         *cur_ll = mixdom_new;
-        md.psi = new_psi;
+        md.sampled.psi = new_psi;
     }
     (log_hr, accepted)
 }
@@ -785,8 +785,8 @@ pub(crate) fn cat_realign_fold(
     let trait_c = trait_ref.map_or(0.0, trait_prior);
     let cur_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), bl_prior_rate, trait_c, history, mode2);
     let mut patched = rs.clone();
-    patched.z_map = rep.new_z_map.clone();
-    patched.profiles = rep.new_profiles.clone();
+    patched.sampled.z_map = rep.new_z_map.clone();
+    patched.sampled.profiles = rep.new_profiles.clone();
     let new_prior = full_prior_from_param(e_prior + cat_log_prior(&patched, &h_prime), bl_prior_rate, trait_c, &h_prime, mode2);
     let prior_delta = new_prior - cur_prior;
     // TS buildAlignProposal fold: logAccept = (logHR + priorDelta) + hookLogHR; accept draw LAST.
@@ -797,8 +797,8 @@ pub(crate) fn cat_realign_fold(
         let new_cat_ll = engine_likelihood(&h_prime, &SubFactor::Cat(&patched), indel_factor, table, trait_ref);
         *history = h_prime;
         *cur_ll = new_cat_ll;
-        rs.z_map = rep.new_z_map;
-        rs.profiles = rep.new_profiles;
+        rs.sampled.z_map = rep.new_z_map;
+        rs.sampled.profiles = rep.new_profiles;
     }
     (log_accept, accepted)
 }

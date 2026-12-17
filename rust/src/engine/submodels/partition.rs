@@ -17,35 +17,35 @@ use crate::engine::*;
 /// unlinked ⇒ the category's own GTR).  `labels[j]` is the category of the j-th build_msa column (fixed-align
 /// ⇒ stable order == TS BuildMSA).
 pub(crate) fn partition_log_sub_h(h: &History, rs: &PartitionResident, table: &ObsTable) -> f64 {
-    if h.tree.is_empty() || rs.p.is_empty() {
+    if h.tree.is_empty() || rs.cfg.p.is_empty() {
         return 0.0;
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
     let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
-    let a = rs.base_pi.len();
+    let a = rs.cfg.base_pi.len();
     let k_count = rs.k();
-    let rates: Vec<f64> = (0..k_count).map(|k| rs.q[k] / rs.p[k]).collect();
+    let rates: Vec<f64> = (0..k_count).map(|k| rs.sampled.q[k] / rs.cfg.p[k]).collect();
     // One prefels per DISTINCT category (built lazily from the r_k-scaled branch lengths).
     let mut prefels_by_cat: FxHashMap<usize, (crate::kernels::felsenstein::FelsensteinParams, ProbspaceBranchMatrices)> = FxHashMap::default();
     // scratch sized from the base generator (n_nodes is topology-derived, class-independent).
-    let seed = build_felsenstein_params(h, root, &rs.base_q, &rs.base_pi, table);
+    let seed = build_felsenstein_params(h, root, &rs.cfg.base_q, &rs.cfg.base_pi, table);
     let n_nodes = seed.0.n_nodes;
     let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
     let mut total = 0.0f64;
     for (j, col) in msa.iter().enumerate() {
-        let k = rs.labels.get(j).copied().unwrap_or(0);
+        let k = rs.cfg.labels.get(j).copied().unwrap_or(0);
         if !prefels_by_cat.contains_key(&k) {
             // Scale the branch lengths by r_k (a fresh History clone; reuses the base eigendecomp path).
             let mut hs = h.clone();
             for v in hs.branch_length.values_mut() {
                 *v *= rates[k];
             }
-            let (q, pi): (Vec<f64>, Vec<f64>) = if rs.unlinked {
-                (crate::kernels::block_gibbs::build_gtr_q(&rs.exch[k], &rs.freqs[k], rs.normalize), rs.freqs[k].clone())
+            let (q, pi): (Vec<f64>, Vec<f64>) = if rs.cfg.unlinked {
+                (crate::kernels::block_gibbs::build_gtr_q(&rs.sampled.exch[k], &rs.sampled.freqs[k], rs.cfg.normalize), rs.sampled.freqs[k].clone())
             } else {
-                (rs.base_q.clone(), rs.base_pi.clone())
+                (rs.cfg.base_q.clone(), rs.cfg.base_pi.clone())
             };
             prefels_by_cat.insert(k, build_felsenstein_params(&hs, root, &q, &pi, table));
         }
@@ -61,13 +61,13 @@ pub(crate) fn partition_log_sub_h(h: &History, rs: &PartitionResident, table: &O
 /// (p/labels are fixed) ⇒ takes only the resident.
 pub(crate) fn partition_log_prior(rs: &PartitionResident) -> f64 {
     let k = rs.k();
-    let mut lp = crate::kernels::block_gibbs::log_dirichlet_density(&rs.q, &vec![rs.delta; k]);
-    if rs.unlinked {
-        let a = rs.base_pi.len();
+    let mut lp = crate::kernels::block_gibbs::log_dirichlet_density(&rs.sampled.q, &vec![rs.prior.delta; k]);
+    if rs.cfg.unlinked {
+        let a = rs.cfg.base_pi.len();
         let n_exch = a * (a - 1) / 2;
         for ki in 0..k {
-            lp += crate::kernels::block_gibbs::log_dirichlet_density(&rs.freqs[ki], &vec![rs.a_freq; a]);
-            lp += crate::kernels::block_gibbs::log_dirichlet_density(&cat_normalise_simplex(&rs.exch[ki]), &vec![rs.a_exch; n_exch]);
+            lp += crate::kernels::block_gibbs::log_dirichlet_density(&rs.sampled.freqs[ki], &vec![rs.prior.a_freq; a]);
+            lp += crate::kernels::block_gibbs::log_dirichlet_density(&cat_normalise_simplex(&rs.sampled.exch[ki]), &vec![rs.prior.a_exch; n_exch]);
         }
     }
     lp
@@ -134,24 +134,10 @@ mod partition_reduction_tests {
         }
         let m = labels.len() as f64;
         PartitionResident {
-            p: counts.iter().map(|&c| c as f64 / m).collect(),
-            labels,
-            q,
-            unlinked: false,
-            base_q,
-            base_pi,
-            freqs: Vec::new(),
-            exch: Vec::new(),
-            delta: 1.0,
-            a_freq: 1.0,
-            a_exch: 1.0,
-            normalize: true,
-            rate_kappa: 100.0,
-            freq_kappa: 100.0,
-            exch_kappa: 100.0,
-            w_rate: 1.0,
-            w_freq: 0.0,
-            w_exch: 0.0,
+            sampled: PartitionSampled { q: q, freqs: Vec::new(), exch: Vec::new() },
+            adapt: PartitionAdapt { freq_kappa: 100.0, exch_kappa: 100.0 },
+            prior: PartitionPrior { delta: 1.0, a_freq: 1.0, a_exch: 1.0 },
+            cfg: PartitionCfg { labels: labels, p: counts.iter().map(|&c| c as f64 / m).collect(), unlinked: false, base_q: base_q, base_pi: base_pi, normalize: true, rate_kappa: 100.0, w_rate: 1.0, w_freq: 0.0, w_exch: 0.0 },
         }
     }
 
@@ -184,7 +170,7 @@ mod partition_reduction_tests {
         let rs3 = resident(labels, vec![1.0 / 3.0; 3], q.clone(), pi.clone());
         // ...and the rates really are exactly 1, which is the premise the bit-identity rests on.
         for k in 0..3 {
-            assert_eq!((rs3.q[k] / rs3.p[k]).to_bits(), 1.0f64.to_bits(), "r_{k} is not exactly 1");
+            assert_eq!((rs3.sampled.q[k] / rs3.cfg.p[k]).to_bits(), 1.0f64.to_bits(), "r_{k} is not exactly 1");
         }
         let got3 = partition_log_sub_h(&h, &rs3, &table);
         assert_eq!(got3.to_bits(), base.to_bits(), "K=3 all r=1: {got3} vs base {base}");
@@ -222,13 +208,13 @@ mod partition_reduction_tests {
         let (q, pi) = dna();
         for qq in [vec![1.0 / 3.0; 3], vec![0.2, 0.25, 0.55], vec![0.7, 0.2, 0.1], vec![0.01, 0.01, 0.98]] {
             let rs = resident(labels.clone(), qq.clone(), q.clone(), pi.clone());
-            let total: f64 = (0..3).map(|k| rs.p[k] * (rs.q[k] / rs.p[k])).sum();
+            let total: f64 = (0..3).map(|k| rs.cfg.p[k] * (rs.sampled.q[k] / rs.cfg.p[k])).sum();
             assert!((total - 1.0).abs() < 1e-12, "q={qq:?}: Σ p_k r_k = {total}");
             // ⚠ And the proportions must be the MEASURED category sizes, not assumed equal: a `p`
             // derived as `1/K` would satisfy the identity above and mis-weight every category.
-            assert!((rs.p[0] - 4.0 / 9.0).abs() < 1e-15, "p_0 = {} not 4/9", rs.p[0]);
-            assert!((rs.p[1] - 3.0 / 9.0).abs() < 1e-15, "p_1 = {} not 3/9", rs.p[1]);
-            assert!((rs.p[2] - 2.0 / 9.0).abs() < 1e-15, "p_2 = {} not 2/9", rs.p[2]);
+            assert!((rs.cfg.p[0] - 4.0 / 9.0).abs() < 1e-15, "p_0 = {} not 4/9", rs.cfg.p[0]);
+            assert!((rs.cfg.p[1] - 3.0 / 9.0).abs() < 1e-15, "p_1 = {} not 3/9", rs.cfg.p[1]);
+            assert!((rs.cfg.p[2] - 2.0 / 9.0).abs() < 1e-15, "p_2 = {} not 2/9", rs.cfg.p[2]);
         }
     }
 
@@ -251,8 +237,8 @@ mod partition_reduction_tests {
 
         // δ ≠ 1 ⇒ the density must genuinely depend on q, and a concentrated δ must PREFER the centre.
         let (mut f2, mut s2) = (flat, skew);
-        f2.delta = 4.0;
-        s2.delta = 4.0;
+        f2.prior.delta = 4.0;
+        s2.prior.delta = 4.0;
         let (lf, ls) = (partition_log_prior(&f2), partition_log_prior(&s2));
         assert!(lf > ls, "δ=4 does not prefer the simplex centre ({lf} vs {ls})");
     }

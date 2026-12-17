@@ -43,7 +43,7 @@ pub fn class_weight(w: f64, pi: &[f64]) -> f64 {
 /// `sub`: `Σ_col log Σ_c w_c·f_c(col)` over the C class generators (the C-block augmented peel, marginalised
 /// per column).
 pub(crate) fn cmixture_log_sub_h(h: &History, rs: &CMixtureResident, table: &ObsTable) -> f64 {
-    if h.tree.is_empty() || rs.weights.is_empty() {
+    if h.tree.is_empty() || rs.sampled.weights.is_empty() {
         return 0.0;
     }
     let root = canonical_root(&h.tree);
@@ -51,10 +51,10 @@ pub(crate) fn cmixture_log_sub_h(h: &History, rs: &CMixtureResident, table: &Obs
     let post = crate::tree::postorder_from_dir(&dir, root);
     let msa = build_msa(h, root, &dir, &post);
     let class_q = rs.class_qs();
-    let (params, branch) = build_felsenstein_params_profile_mixture(h, root, &class_q, &rs.frequencies, &rs.weights, table);
+    let (params, branch) = build_felsenstein_params_profile_mixture(h, root, &class_q, &rs.sampled.frequencies, &rs.sampled.weights, table);
     // Cluster C: this WAS a verbatim copy of `log_sub_history_mixture`'s per-column loop; both now share
     // `peel_columns_sum`.  (The `aug` assert records the invariant the old local `aug` encoded.)
-    debug_assert_eq!(params.alphabet_size, rs.c() * rs.a);
+    debug_assert_eq!(params.alphabet_size, rs.c() * rs.cfg.a);
     peel_columns_sum(h, root, &dir, &msa, &params, &branch)
 }
 
@@ -63,13 +63,13 @@ pub(crate) fn cmixture_log_sub_h(h: &History, rs: &CMixtureResident, table: &Obs
 /// e-ascending).  The exch prior is on the RAW ρ values (Gamma, scale-free) — NOT a normalised simplex.
 pub(crate) fn cmixture_log_prior(rs: &CMixtureResident) -> f64 {
     let c = rs.c();
-    let mut lp = crate::kernels::block_gibbs::log_dirichlet_density(&rs.weights, &vec![rs.alpha_w; c]);
-    let a_vec = vec![rs.a_pi; rs.a];
+    let mut lp = crate::kernels::block_gibbs::log_dirichlet_density(&rs.sampled.weights, &vec![rs.prior.alpha_w; c]);
+    let a_vec = vec![rs.prior.a_pi; rs.cfg.a];
     for ci in 0..c {
-        lp += crate::kernels::block_gibbs::log_dirichlet_density(&rs.frequencies[ci], &a_vec);
+        lp += crate::kernels::block_gibbs::log_dirichlet_density(&rs.sampled.frequencies[ci], &a_vec);
     }
-    for &x in &rs.exchangeabilities {
-        lp += crate::kernels::block_gibbs::log_gamma_pdf(x, rs.a_rho, rs.b_rho);
+    for &x in &rs.sampled.exchangeabilities {
+        lp += crate::kernels::block_gibbs::log_gamma_pdf(x, rs.prior.a_rho, rs.prior.b_rho);
     }
     lp
 }
@@ -101,7 +101,7 @@ pub(crate) fn cmixture_estep(
     rs: &CMixtureResident,
     h: &History,
 ) -> (f64, Vec<crate::kernels::holmes_rubin::HrResult>, Vec<f64>) {
-    let a = rs.a;
+    let a = rs.cfg.a;
     let class_q = rs.class_qs();
     let nodes = get_tree_nodes(&h.tree);
     let n_nodes = (nodes.iter().copied().max().unwrap_or(0) as usize) + 1;
@@ -150,9 +150,9 @@ pub(crate) fn cmixture_estep(
     // cancel it, which masked it in the GTR/+Γ gates — see
     // doc/findings/rust-port-cmixture-estep-eigensolve-1ulp-2026-09-30.md).  The i-order/mult-first fold
     // lives once, in [`class_weight`].
-    let class_w: Vec<f64> = (0..rs.c()).map(|k| class_weight(rs.weights[k], &rs.frequencies[k])).collect();
+    let class_w: Vec<f64> = (0..rs.c()).map(|k| class_weight(rs.sampled.weights[k], &rs.sampled.frequencies[k])).collect();
     crate::kernels::holmes_rubin::holmes_rubin_mixture_estep(
-        a, &class_q, &class_w, &rs.frequencies, n_nodes, &parent_of, &branch_len, &col_offsets,
+        a, &class_q, &class_w, &rs.sampled.frequencies, n_nodes, &parent_of, &branch_len, &col_offsets,
         &col_nodes, &res_offsets, &res_nodes, &res_obs, n_columns,
     )
 }
@@ -259,11 +259,10 @@ mod class_weight_tests {
 
     fn resident(weights: Vec<f64>, freqs: Vec<Vec<f64>>, exch: Vec<f64>) -> CMixtureResident {
         CMixtureResident {
-            weights, frequencies: freqs, exchangeabilities: exch, normalize: true, a: 4,
-            alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
-            w_weight: 0.0, w_profile: 0.0, w_exch: 0.0,
-            profile_k: 1, profile_s: 8.0, profile_n_adapt: 0, profile_last_tput: 0.0, profile_k_dir: 1,
-            exch_k: 1, profile_win: (0, 0), exch_win: (0, 0), class_q_raw: Vec::new(),
+            sampled: CMixtureSampled { weights: weights, frequencies: freqs, exchangeabilities: exch },
+            adapt: CMixtureAdapt { profile_k: 1, profile_s: 8.0, profile_n_adapt: 0, profile_last_tput: 0.0, profile_k_dir: 1, exch_k: 1, profile_win: (0, 0), exch_win: (0, 0) },
+            prior: CMixturePrior { alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0 },
+            cfg: CMixtureCfg { normalize: true, a: 4, w_weight: 0.0, w_profile: 0.0, w_exch: 0.0, class_q_raw: Vec::new() },
         }
     }
 
@@ -340,7 +339,7 @@ mod class_weight_tests {
         assert!(lp.is_finite(), "a valid C-mixture prior is {lp}");
 
         // It is a SUM over the three families: recompute it from the parts.
-        let want = crate::kernels::block_gibbs::log_dirichlet_density(&rs.weights, &vec![1.0; 2])
+        let want = crate::kernels::block_gibbs::log_dirichlet_density(&rs.sampled.weights, &vec![1.0; 2])
             + crate::kernels::block_gibbs::log_dirichlet_density(&pi, &vec![1.0; 4]) * 2.0
             + exch.iter().map(|&x| crate::kernels::block_gibbs::log_gamma_pdf(x, 1.0, 1.0)).sum::<f64>();
         assert!((lp - want).abs() < 1e-12, "prior {lp} != reassembled {want}");
@@ -349,7 +348,7 @@ mod class_weight_tests {
         let mut bad_exch = exch.clone();
         bad_exch[0] = 0.0;
         let mut bad = resident(vec![0.6, 0.4], vec![pi.clone(), pi.clone()], bad_exch);
-        bad.a_rho = 0.5;
+        bad.prior.a_rho = 0.5;
         assert_eq!(
             cmixture_log_prior(&bad), f64::INFINITY,
             "the unguarded ρ density no longer gives +inf at shape<1, x=0 — if that was deliberate, the \
@@ -357,7 +356,7 @@ mod class_weight_tests {
         );
         // ⛔ The CLI's own shape is 1.0, where the same input is NaN, not +inf — a different wrong
         //    answer, and the one actually reachable if an exactly-zero exchangeability ever appeared.
-        bad.a_rho = 1.0;
+        bad.prior.a_rho = 1.0;
         assert!(cmixture_log_prior(&bad).is_nan(), "at shape 1.0 a zero exchangeability is no longer NaN");
         // ⚠ And at a POSITIVE exchangeability the prior is ordinary and finite, so the two pins above
         //   are about the BOUNDARY rather than about the density being broken everywhere.
