@@ -158,8 +158,8 @@ pub(crate) fn branch_omega_log_sub_h(
 /// one. Now routed to [`crate::kernels::block_gibbs::log_gamma_density`], whose doc carries the census.
 pub(crate) fn branch_omega_log_prior(rs: &BranchOmegaResident) -> f64 {
     let mut lp = 0.0f64;
-    for &w in &rs.grid_omegas {
-        lp += crate::kernels::block_gibbs::log_gamma_density(w, rs.omega_shape, rs.omega_rate);
+    for &w in &rs.sampled.grid_omegas {
+        lp += crate::kernels::block_gibbs::log_gamma_density(w, rs.prior.omega_shape, rs.prior.omega_rate);
     }
     lp
 }

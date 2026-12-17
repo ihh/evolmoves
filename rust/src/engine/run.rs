@@ -917,8 +917,8 @@ pub fn run_mcmc_native_with_stop(
     if let Some(gs) = cfg.resume_gtr.as_ref() {
         if let Some(gm) = s.gtr.as_mut() {
             gs.apply_to(gm);
-            s.q = crate::kernels::block_gibbs::build_gtr_q(&gm.exch, &gm.freq, gm.normalize);
-            s.pi = gm.freq.clone();
+            s.q = crate::kernels::block_gibbs::build_gtr_q(&gm.sampled.exch, &gm.sampled.freq, gm.cfg.normalize);
+            s.pi = gm.sampled.freq.clone();
         }
         s.recompute_cur_ll();
     }
@@ -927,9 +927,9 @@ pub fn run_mcmc_native_with_stop(
     // NON-adapting ⇒ (ω,κ) are the only drifted state (no window to carry).
     if let Some((om, ka)) = cfg.resume_gy94 {
         if let Some(gy) = s.gy94.as_mut() {
-            gy.omega = om;
-            gy.kappa = ka;
-            let (q_new, pi_new) = crate::models::codon::build_gy94_rate_matrix(gy.omega, gy.kappa, &gy.codon_freqs, gy.normalize)
+            gy.sampled.omega = om;
+            gy.sampled.kappa = ka;
+            let (q_new, pi_new) = crate::models::codon::build_gy94_rate_matrix(gy.sampled.omega, gy.sampled.kappa, &gy.cfg.codon_freqs, gy.cfg.normalize)
                 .expect("gy94 resume codon matrix build");
             s.q = q_new;
             s.pi = pi_new;
@@ -963,8 +963,8 @@ pub fn run_mcmc_native_with_stop(
     // rebuilt q/pi — which is the correct factor for it.
     if let Some((nu, alpha)) = cfg.resume_raser {
         if let Some(rs) = s.raser.as_mut() {
-            rs.nu = nu;
-            rs.alpha = alpha;
+            rs.sampled.nu = nu;
+            rs.sampled.alpha = alpha;
             s.q = rs.compound().0;
         }
         s.recompute_cur_ll();
@@ -974,9 +974,9 @@ pub fn run_mcmc_native_with_stop(
     // resolves to `SubFactor::Folded` on the rebuilt q/pi.
     if let Some((fitness, kappa)) = cfg.resume_mutsel.as_ref() {
         if let Some(ms) = s.mutsel.as_mut() {
-            ms.fitness = fitness.clone();
-            ms.kappa = *kappa;
-            let (q_new, pi_new) = ms.build_q(&ms.fitness, ms.kappa);
+            ms.sampled.fitness = fitness.clone();
+            ms.sampled.kappa = *kappa;
+            let (q_new, pi_new) = ms.build_q(&ms.sampled.fitness, ms.sampled.kappa);
             s.q = q_new;
             s.pi = pi_new;
         }
@@ -994,7 +994,7 @@ pub fn run_mcmc_native_with_stop(
     }
     if let Some(grid) = cfg.resume_branch_omega.as_ref() {
         if let Some(bo) = s.branch_omega.as_mut() {
-            bo.grid_omegas = grid.clone();
+            bo.sampled.grid_omegas = grid.clone();
         }
         s.recompute_cur_ll();
     }
@@ -1542,16 +1542,16 @@ pub(crate) fn engine_move_chain_inner_with_stop(
         })
         .collect();
     final_pairwise.sort_unstable_by_key(|&(a, b, _)| (a, b));
-    let final_gtr = s.gtr.as_ref().map(|gm| (gm.exch.clone(), gm.freq.clone()));
-    let final_gy94 = s.gy94.as_ref().map(|gy| (gy.omega, gy.kappa));
-    let final_raser = s.raser.as_ref().map(|rs| (rs.nu, rs.alpha));
+    let final_gtr = s.gtr.as_ref().map(|gm| (gm.sampled.exch.clone(), gm.sampled.freq.clone()));
+    let final_gy94 = s.gy94.as_ref().map(|gy| (gy.sampled.omega, gy.sampled.kappa));
+    let final_raser = s.raser.as_ref().map(|rs| (rs.sampled.nu, rs.sampled.alpha));
     let final_trait = s.trait_model.as_ref().map(|tm| (tm.exch.clone(), tm.freq.clone(), tm.rate, tm.indicators.clone()));
     let final_ancestral = s.ancestral_resident.as_ref().map(|anc| {
         let mut v: Vec<(Node, Vec<u32>)> = anc.iter().map(|(&n, seq)| (n, seq.clone())).collect();
         v.sort_by_key(|&(n, _)| n); // ascending node order (deterministic read-out from the FxHashMap)
         v
     });
-    let final_mutsel = s.mutsel.as_ref().map(|ms| (ms.fitness.clone(), ms.kappa));
+    let final_mutsel = s.mutsel.as_ref().map(|ms| (ms.sampled.fitness.clone(), ms.sampled.kappa));
     let final_site_omega = s.site_omega.as_ref().map(|so| {
         let mut zm: Vec<(String, usize)> = so.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
         zm.sort_unstable();
@@ -1567,7 +1567,7 @@ pub(crate) fn engine_move_chain_inner_with_stop(
     } else {
         None
     };
-    let final_branch_omega = s.branch_omega.as_ref().map(|bo| bo.grid_omegas.clone());
+    let final_branch_omega = s.branch_omega.as_ref().map(|bo| bo.sampled.grid_omegas.clone());
     let final_branch_site_omega = s.branch_site_omega.as_ref().map(|bs| {
         let mut zm: Vec<(String, usize)> = bs.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
         zm.sort_unstable();

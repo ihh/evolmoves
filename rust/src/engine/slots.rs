@@ -253,18 +253,22 @@ mod slot_census {
 
     fn gy94() -> Gy94Model {
         Gy94Model {
-            omega: 0.3, kappa: 2.0, codon_freqs: vec![1.0 / 61.0; 61], normalize: true,
-            w_omega: 1.0, w_kappa: 1.0, sample_kappa: true, sigma: 0.3,
-            omega_shape: 1.0, omega_rate: 1.0, kappa_shape: 1.0, kappa_rate: 1.0,
+            sampled: crate::engine::Gy94Sampled { omega: 0.3, kappa: 2.0 },
+            adapt: crate::engine::Gy94Adapt { sigma: 0.3 },
+            prior: crate::engine::Gy94Prior { omega_shape: 1.0, omega_rate: 1.0, kappa_shape: 1.0, kappa_rate: 1.0 },
+            cfg: crate::engine::Gy94Cfg { codon_freqs: vec![1.0 / 61.0; 61], normalize: true, w_omega: 1.0, w_kappa: 1.0, sample_kappa: true },
         }
     }
     /// A=4 (DNA): 6 exchangeabilities, 4 frequencies — so the flattening is observable.
     fn gtr() -> GtrModel {
         GtrModel {
-            exch: vec![1.0; 6], freq: vec![0.25; 4], normalize: true,
-            w_freq: 1.0, freq_k: 2, freq_s: 8.0, a_pi: 1.0, freq_n_adapt: 0,
-            freq_last_tput: 0.0, freq_k_dir: 1, freq_win: (0, 0),
-            w_exch: 1.0, exch_k: 1, a_rho: 1.0, b_rho: 1.0, exch_win: (0, 0),
+            sampled: crate::engine::GtrSampled { exch: vec![1.0; 6], freq: vec![0.25; 4] },
+            adapt: crate::engine::GtrAdapt {
+                freq_k: 2, freq_s: 8.0, freq_n_adapt: 0, freq_last_tput: 0.0,
+                freq_k_dir: 1, freq_win: (0, 0), exch_k: 1, exch_win: (0, 0),
+            },
+            prior: crate::engine::GtrPrior { a_pi: 1.0, a_rho: 1.0, b_rho: 1.0 },
+            cfg: crate::engine::GtrCfg { normalize: true, w_freq: 1.0, w_exch: 1.0 },
         }
     }
     /// A minimal C-mixture, needed only because TKF-DP embeds one as its profile VOCABULARY.
@@ -303,9 +307,10 @@ mod slot_census {
     }
     fn raser() -> RaserModel {
         RaserModel {
-            base_q: vec![0.0; 16], base_pi: vec![0.25; 4], m: 2, nu: 0.5, alpha: 1.0,
-            sample_alpha: true, sigma: 0.3, w_nu: 1.0, w_alpha: 1.0,
-            nu_shape: 1.0, nu_rate: 1.0, alpha_shape: 2.0, alpha_rate: 1.0,
+            sampled: crate::engine::RaserSampled { nu: 0.5, alpha: 1.0 },
+            adapt: crate::engine::RaserAdapt { sigma: 0.3 },
+            prior: crate::engine::RaserPrior { nu_shape: 1.0, nu_rate: 1.0, alpha_shape: 2.0, alpha_rate: 1.0 },
+            cfg: crate::engine::RaserCfg { base_q: vec![0.0; 16], base_pi: vec![0.25; 4], m: 2, sample_alpha: true, w_nu: 1.0, w_alpha: 1.0 },
         }
     }
 
@@ -423,8 +428,8 @@ mod slot_census {
         }
         // the declared values are the residents' LIVE fields, not constants
         let g = gy94();
-        assert_eq!(g.sampled_slots()[0].1, SlotValue::scalar(g.omega));
-        assert_eq!(g.trace_entries()[0].1, g.omega);
+        assert_eq!(g.sampled_slots()[0].1, SlotValue::scalar(g.sampled.omega));
+        assert_eq!(g.trace_entries()[0].1, g.sampled.omega);
     }
 
     /// ⛔ A STATED TEST COUNT.  ✔ MEASURED: refactoring this module once deleted two tests — the

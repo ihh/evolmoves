@@ -717,7 +717,7 @@ impl EngineState {
         // (`ObsTable::compound` records `aug = m·a` + `ObsSource::Compound`, so the m·A table can no longer
         // be mistaken for a base-A one at a peel-params build.)
         let obs_table = if let Some(rs) = &raser {
-            ObsTable::compound(rs.m, rs.base_pi.len())
+            ObsTable::compound(rs.cfg.m, rs.cfg.base_pi.len())
         } else if let Some(rs) = &site_nu {
             // RASER per-site ν peels over the SAME m·A compound alphabet ⇒ the SAME m·A leaf-broadcast CSR.
             ObsTable::compound(rs.m, rs.a)
@@ -732,11 +732,11 @@ impl EngineState {
         let (q_res, pi_res): (Vec<f64>, Vec<f64>) = if let Some(rs) = &raser {
             rs.compound()
         } else if let Some(ms) = &mutsel {
-            ms.build_q(&ms.fitness, ms.kappa)
+            ms.build_q(&ms.sampled.fitness, ms.sampled.kappa)
         } else {
             match (&gtr, &gy94) {
-                (Some(gm), _) => (crate::kernels::block_gibbs::build_gtr_q(&gm.exch, &gm.freq, gm.normalize), gm.freq.clone()),
-                (_, Some(gy)) => crate::models::codon::build_gy94_rate_matrix(gy.omega, gy.kappa, &gy.codon_freqs, gy.normalize)
+                (Some(gm), _) => (crate::kernels::block_gibbs::build_gtr_q(&gm.sampled.exch, &gm.sampled.freq, gm.cfg.normalize), gm.sampled.freq.clone()),
+                (_, Some(gy)) => crate::models::codon::build_gy94_rate_matrix(gy.sampled.omega, gy.sampled.kappa, &gy.cfg.codon_freqs, gy.cfg.normalize)
                     .expect("engine: initial GY94 codon matrix build"),
                 (None, None) => (q_row_major.to_vec(), pi.to_vec()),
             }
@@ -1538,11 +1538,11 @@ impl EngineState {
         let gtr_args = self
             .gtr
             .as_ref()
-            .map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+            .map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
         let gy94_args = self
             .gy94
             .as_ref()
-            .map(|gy| (gy.omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
+            .map(|gy| (gy.sampled.omega, gy.sampled.kappa, gy.prior.omega_shape, gy.prior.omega_rate, gy.prior.kappa_shape, gy.prior.kappa_rate, gy.cfg.sample_kappa));
         // MixDom (slice 4): the term's logProb is `base.logProb(0) + paramPrior`, so the full target is
         // `cur_ll (the ordered forward) + the MixDom param prior` (engine_prior is 0 — no bl/indel/sub/gtr).
         let mixdom_prior = self.mixdom_term.as_ref().map_or(0.0, mixdom_param_prior);
@@ -1568,11 +1568,11 @@ impl EngineState {
         let gtr_args = self
             .gtr
             .as_ref()
-            .map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+            .map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
         let gy94_args = self
             .gy94
             .as_ref()
-            .map(|gy| (gy.omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
+            .map(|gy| (gy.sampled.omega, gy.sampled.kappa, gy.prior.omega_shape, gy.prior.omega_rate, gy.prior.kappa_shape, gy.prior.kappa_rate, gy.cfg.sample_kappa));
         // The one active substitution-OWNER term's prior (mutually exclusive) + the MixDom param prior —
         // PRE-COMPUTED scalars for `full_prior_of`, which folds them + bl + the dated terms in the CLI
         // registration order (task #83).  Cluster A: `owner_log_prior` is the SINGLE tag dispatch shared
@@ -1671,14 +1671,14 @@ impl EngineState {
         // Accumulate the GTR freq(15)/exch(14) acceptance windows.
         if let Some(gm) = self.gtr.as_mut() {
             if out.0 == 15 {
-                gm.freq_win.0 += 1;
+                gm.adapt.freq_win.0 += 1;
                 if out.2 {
-                    gm.freq_win.1 += 1;
+                    gm.adapt.freq_win.1 += 1;
                 }
             } else if out.0 == 14 {
-                gm.exch_win.0 += 1;
+                gm.adapt.exch_win.0 += 1;
                 if out.2 {
-                    gm.exch_win.1 += 1;
+                    gm.adapt.exch_win.1 += 1;
                 }
             }
         }
@@ -1884,33 +1884,33 @@ impl EngineState {
             // ExchBlockOperator.adapt).  Independent of the indel adapt (each op adapts its own state).
             if let Some(gm) = self.gtr.as_mut() {
                 // freqBlockGibbs: S → target 30% accept EVERY adapt; K → throughput hill-climb every 4th.
-                let (fp, fa) = gm.freq_win;
+                let (fp, fa) = gm.adapt.freq_win;
                 if fp > 0 {
                     let rate = fa as f64 / fp as f64;
-                    gm.freq_s = (gm.freq_s * (0.4 * (0.30 - rate)).dexp()).clamp(2.0, 5000.0);
-                    gm.freq_n_adapt += 1;
-                    if gm.freq_n_adapt % 4 == 0 {
-                        let tput = gm.freq_k as f64 * rate;
-                        if tput < gm.freq_last_tput {
-                            gm.freq_k_dir = -gm.freq_k_dir;
+                    gm.adapt.freq_s = (gm.adapt.freq_s * (0.4 * (0.30 - rate)).dexp()).clamp(2.0, 5000.0);
+                    gm.adapt.freq_n_adapt += 1;
+                    if gm.adapt.freq_n_adapt % 4 == 0 {
+                        let tput = gm.adapt.freq_k as f64 * rate;
+                        if tput < gm.adapt.freq_last_tput {
+                            gm.adapt.freq_k_dir = -gm.adapt.freq_k_dir;
                         }
-                        let a = gm.freq.len() as i64;
-                        gm.freq_k = (gm.freq_k as i64 + gm.freq_k_dir).clamp(2, a) as usize;
-                        gm.freq_last_tput = tput;
+                        let a = gm.sampled.freq.len() as i64;
+                        gm.adapt.freq_k = (gm.adapt.freq_k as i64 + gm.adapt.freq_k_dir).clamp(2, a) as usize;
+                        gm.adapt.freq_last_tput = tput;
                     }
-                    gm.freq_win = (0, 0);
+                    gm.adapt.freq_win = (0, 0);
                 }
                 // exchBlockGibbs: K → target 30% accept EVERY adapt.  `f64::round` here matches JS
                 // `Math.round` (the arg `K·exp(·)` is strictly positive, and both round half up for
                 // positive values — the only case where they'd diverge, negative halves, never arises).
-                let (ep, ea) = gm.exch_win;
+                let (ep, ea) = gm.adapt.exch_win;
                 if ep > 0 {
                     let rate = ea as f64 / ep as f64;
-                    let a = gm.freq.len();
+                    let a = gm.sampled.freq.len();
                     let num_pairs = (a * (a - 1) / 2) as i64;
-                    gm.exch_k = ((gm.exch_k as f64 * (0.5 * (rate - 0.30)).dexp()).round() as i64)
+                    gm.adapt.exch_k = ((gm.adapt.exch_k as f64 * (0.5 * (rate - 0.30)).dexp()).round() as i64)
                         .clamp(1, num_pairs.max(1)) as usize;
-                    gm.exch_win = (0, 0);
+                    gm.adapt.exch_win = (0, 0);
                 }
             }
             // BDMM mig-slide σ adaptation (mascot.ts PositiveVectorSlide.adapt): sigma = clamp(sigma·
@@ -2154,27 +2154,27 @@ impl EngineState {
         // GTR term-ops: exchBlockGibbs (pool order FIRST — the gtr term's operator[0]) then freqBlockGibbs.
         // Present ⟺ the gtr term is in `terms[]` (both ops pooled regardless of weight).
         let (has_gtr, w_exch, w_freq) = match gtr {
-            Some(gm) => (true, gm.w_exch, gm.w_freq),
+            Some(gm) => (true, gm.cfg.w_exch, gm.cfg.w_freq),
             None => (false, 0.0, 0.0),
         };
         // GY94 term-ops: omegaSlide (pool order FIRST — the goldman-yang term's operator[0]) then
         // kappaSlide (only when sample_kappa).  Present ⟺ the goldman-yang term is in `terms[]`.
         let (has_gy94, w_omega, w_kappa_gy, sample_kappa_gy) = match gy94 {
-            Some(gy) => (true, gy.w_omega, if gy.sample_kappa { gy.w_kappa } else { 0.0 }, gy.sample_kappa),
+            Some(gy) => (true, gy.cfg.w_omega, if gy.cfg.sample_kappa { gy.cfg.w_kappa } else { 0.0 }, gy.cfg.sample_kappa),
             None => (false, 0.0, 0.0, false),
         };
         // RASER term-ops (`--sample-raser`, mutually exclusive with GY94): nuSlide (pool order FIRST —
         // the raser term's operator[0]) then alphaSlide (only when sample_alpha).  Present ⟺ the raser
         // term is in `terms[]`.  Codes 59 (nuSlide) / 60 (alphaSlide), above the Mode-2 range (≤58).
         let (has_raser, w_nu_r, w_alpha_r, sample_alpha_r) = match raser {
-            Some(rs) => (true, rs.w_nu, if rs.sample_alpha { rs.w_alpha } else { 0.0 }, rs.sample_alpha),
+            Some(rs) => (true, rs.cfg.w_nu, if rs.cfg.sample_alpha { rs.cfg.w_alpha } else { 0.0 }, rs.cfg.sample_alpha),
             None => (false, 0.0, 0.0, false),
         };
         // MutSel term-ops (`--sample-mutsel`, mutually exclusive with GY94/GTR/RASER): fitnessSlide (pool
         // order FIRST — the mutsel term's operator[0]) then kappaSlide (only when sample_kappa).  Codes
         // 63 (fitnessSlide) / 64 (kappaSlide).
         let (has_mutsel, w_fit_m, w_kappa_m, sample_kappa_m) = match mutsel {
-            Some(ms) => (true, ms.w_fitness, if ms.sample_kappa { ms.w_kappa } else { 0.0 }, ms.sample_kappa),
+            Some(ms) => (true, ms.cfg.w_fitness, if ms.cfg.sample_kappa { ms.cfg.w_kappa } else { 0.0 }, ms.cfg.sample_kappa),
             None => (false, 0.0, 0.0, false),
         };
         // codon-site-ω term-ops (`--sample-site-omega`, subst owner, mutually exclusive with GY94/GTR/
@@ -2195,7 +2195,7 @@ impl EngineState {
         // branch-ω term-ops (`--branch-omega`, subst owner): C `ClassOmegaSlide` ops (omegaSlide0..C-1), each
         // a `kind:'mh'` multiplicative log-space RW with the SAME selection weight `w_omega`.  Codes 67..67+C.
         let (has_branch_omega, w_bo, c_bo) = match branch_omega {
-            Some(rs) => (true, rs.w_omega, rs.c()),
+            Some(rs) => (true, rs.cfg.w_omega, rs.c()),
             None => (false, 0.0, 0usize),
         };
         // branch-site-ω term-ops (`--branch-site-omega`, subst owner): reassignGibbs(71) + weightGibbs(72) +
@@ -2277,13 +2277,13 @@ impl EngineState {
         // treeScale/branchSlide + the topology weight sites); the ω/κ arms build their own cur/new tuples.
         let gy94_args: Gy94PriorArgs = gy94
             .as_ref()
-            .map(|gy| (gy.omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
+            .map(|gy| (gy.sampled.omega, gy.sampled.kappa, gy.prior.omega_shape, gy.prior.omega_rate, gy.prior.kappa_shape, gy.prior.kappa_rate, gy.cfg.sample_kappa));
         // The GTR exch/freq prior args — threaded into the topology movers' reattach-WEIGHT priors so each
         // K-trial's prior_prime/prior_hist carries the (constant) GTR prior exactly as TS's flat priorLogProb
         // does.  Dropping it (gtr=None) cancels in the ∝W SELECTION (logSumExp max-subtraction removes the
         // constant) but NOT in the accept log-ratio `(gtr+a)−(gtr+b)` ⇒ a ULP under --gtr (#89B, prior-sum
         // class of #83/#88).  None for a non-GTR chain ⇒ byte-identical.
-        let ga: GtrPriorArgs = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+        let ga: GtrPriorArgs = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
         // The RESIDENT param-family prior subtotal (engine_prior + owner + mixdom) — the accumulation SEED a
         // MODE-2 move folds the dated terms onto (`mode2_log_prior_onto`), so the engine reproduces TS's flat
         // `sumPrior = ((paramPrior + treePrior) + clock + …)` for the dated move's accept (the params are
@@ -2292,7 +2292,7 @@ impl EngineState {
         // Mode-1 (mode2 == None) never reads this.  See `full_prior_from_param` for why the per-family delta
         // diverges ~1e-14 in a combined chain.
         let param_prior_const: f64 = {
-            let ga_r = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+            let ga_r = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
             let mixdom_prior_r = mixdom_term.as_ref().map_or(0.0, mixdom_param_prior);
             // CLI order: substitution/indel (NO bl) + owner + mixdom.  The branch-length prior is NOT baked
             // here: in Mode-2 a dated move DERIVES new branch lengths, so a pre-baked bl-prior would be STALE
@@ -2906,7 +2906,7 @@ impl EngineState {
                 *cur_ll = nc;
                 return (0, la, acc);
             }
-            let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+            let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
             let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, sub_owner, owner_prior, trait_model.as_ref());
             *cur_ll = nc;
             return (0, la, acc);
@@ -2928,7 +2928,7 @@ impl EngineState {
                         *cur_ll = nc;
                         return (1, la, a);
                     }
-                    let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                    let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                     let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, sub_owner, owner_prior, trait_model.as_ref());
                     *cur_ll = nc;
                     (1, la, a)
@@ -3032,7 +3032,7 @@ impl EngineState {
                 // (in newLL) + the indel-rates prior (in newPrior); logSub, sub/gtr/bl priors are unchanged
                 // ⇒ cancel.  Recomputing the (cheap) prior on the RESIDENT state matches the runner's carried
                 // `currentPrior` bit-for-bit.  gtr rides in the prior when a GTR chain co-samples indel.
-                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 // new_ll's SUBSTITUTION factor must be the ACTIVE owner's (dispatch via `sub_owner.sub_factor`), NOT a
                 // hardcoded Folded{base q}: an indel slide does not touch the sub factor, so for an OVERRIDE owner
                 // (cat/cmixture/mutsel_sites/site_omega/branch_omega/branch_site_omega/partition) the logSub stays
@@ -3089,7 +3089,7 @@ impl EngineState {
                 };
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +I slide changes logSub (via the
                 // proposed mix, in newLL) + the Beta prior (in newPrior); gtr/indel/bl cancel.
-                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, new_sub, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
@@ -3116,7 +3116,7 @@ impl EngineState {
                 };
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +Γ slide changes logSub (via the
                 // proposed mix) + the Exp(α) prior; gtr/indel/bl cancel.
-                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, new_sub, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
@@ -3135,21 +3135,21 @@ impl EngineState {
                 // Hastings = the reverse-E-step firewall `logQ_rev(cur; stats')−logQ_fwd(new; stats)`.
                 let gm = gtr.as_mut().unwrap();
                 let a = pi.len();
-                let (a_rho, b_rho) = (gm.a_rho, gm.b_rho);
+                let (a_rho, b_rho) = (gm.prior.a_rho, gm.prior.b_rho);
                 let pairs = crate::kernels::block_gibbs::exch_pairs(a);
                 let st = hr_estep_gated(history, q, pi, &sub_snap.mix);
-                let blk = crate::kernels::block_gibbs::pick_block(pairs.len(), gm.exch_k, rng);
+                let blk = crate::kernels::block_gibbs::pick_block(pairs.len(), gm.adapt.exch_k, rng);
                 // exch cond given E-step stats + frequencies π (freq unchanged by an exch move ⇒ π'=π).
                 let cond = |e: usize, ti: &[f64], nij: &[f64], pv: &[f64]| -> (f64, f64) {
                     let (i, j) = pairs[e];
                     (a_rho + nij[i * a + j] + nij[j * a + i], b_rho + ti[i] * pv[j] + ti[j] * pv[i])
                 };
-                let mut exch_new = gm.exch.clone();
+                let mut exch_new = gm.sampled.exch.clone();
                 crate::kernels::block_gibbs::sample_gamma_block_into(&mut exch_new, &blk, |e| cond(e, &st.ti, &st.nij, pi), rng);
-                let q_prime = crate::kernels::block_gibbs::build_gtr_q(&exch_new, &gm.freq, gm.normalize);
+                let q_prime = crate::kernels::block_gibbs::build_gtr_q(&exch_new, &gm.sampled.freq, gm.cfg.normalize);
                 let st_new = hr_estep_gated(history, &q_prime, pi, &sub_snap.mix);
                 let log_q_fwd = crate::kernels::block_gibbs::gamma_block_log_q(&blk, &exch_new, |e| cond(e, &st.ti, &st.nij, pi));
-                let log_q_rev = crate::kernels::block_gibbs::gamma_block_log_q(&blk, &gm.exch, |e| cond(e, &st_new.ti, &st_new.nij, pi));
+                let log_q_rev = crate::kernels::block_gibbs::gamma_block_log_q(&blk, &gm.sampled.exch, |e| cond(e, &st_new.ti, &st_new.nij, pi));
                 let raw_hr = log_q_rev - log_q_fwd;
                 let op_log_hr = if raw_hr.is_finite() { raw_hr } else { f64::NEG_INFINITY };
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior).  newLL uses Q' (new exch); the GTR
@@ -3168,13 +3168,13 @@ impl EngineState {
                 } else {
                     engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref())
                 };
-                let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((&gm.exch, &gm.freq, a_rho, b_rho, gm.a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((&exch_new, &gm.freq, a_rho, b_rho, gm.a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
+                let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((&gm.sampled.exch, &gm.sampled.freq, a_rho, b_rho, gm.prior.a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
+                let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((&exch_new, &gm.sampled.freq, a_rho, b_rho, gm.prior.a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
-                    gm.exch = exch_new;
+                    gm.sampled.exch = exch_new;
                     *q = q_prime; // resident generator := Q' (freq/π unchanged)
                     *cur_ll = new_ll;
                 }
@@ -3186,15 +3186,15 @@ impl EngineState {
                 // `Dirichlet(S·α̂_B)`; Hastings = the reverse-E-step firewall (α̂ from the proposed stats).
                 let gm = gtr.as_mut().unwrap();
                 let a = pi.len();
-                let a_pi = gm.a_pi;
-                let s_conc = gm.freq_s;
+                let a_pi = gm.prior.a_pi;
+                let s_conc = gm.adapt.freq_s;
                 let st = hr_estep_gated(history, q, pi, &sub_snap.mix);
-                let blk = crate::kernels::block_gibbs::pick_block(a, gm.freq_k, rng);
+                let blk = crate::kernels::block_gibbs::pick_block(a, gm.adapt.freq_k, rng);
                 let alpha_fwd =
                     crate::kernels::block_gibbs::uniformization_alpha(a, a_pi, &st.ti, &st.root_occ, &st.nij, q, pi);
                 let (pi_new, q_cur_prop, q_new_prop) =
                     crate::kernels::block_gibbs::propose_freq_sub_simplex(pi, &blk, s_conc, &alpha_fwd, rng);
-                let q_prime = crate::kernels::block_gibbs::build_gtr_q(&gm.exch, &pi_new, gm.normalize);
+                let q_prime = crate::kernels::block_gibbs::build_gtr_q(&gm.sampled.exch, &pi_new, gm.cfg.normalize);
                 let st_new = hr_estep_gated(history, &q_prime, &pi_new, &sub_snap.mix);
                 let alpha_rev = crate::kernels::block_gibbs::uniformization_alpha(
                     a, a_pi, &st_new.ti, &st_new.root_occ, &st_new.nij, &q_prime, &pi_new,
@@ -3216,13 +3216,13 @@ impl EngineState {
                 } else {
                     engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_new, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref())
                 };
-                let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((gm.exch.as_slice(), pi.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((gm.exch.as_slice(), pi_new.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
+                let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((gm.sampled.exch.as_slice(), pi.as_slice(), gm.prior.a_rho, gm.prior.b_rho, a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
+                let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((gm.sampled.exch.as_slice(), pi_new.as_slice(), gm.prior.a_rho, gm.prior.b_rho, a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
-                    gm.freq = pi_new.clone();
+                    gm.sampled.freq = pi_new.clone();
                     *q = q_prime; // resident generator := Q'
                     *pi = pi_new; // resident eqm := freq'
                     *cur_ll = new_ll;
@@ -3235,25 +3235,25 @@ impl EngineState {
                 // `log(xNew/x)` — the two differ in the last ULP).  σ is FIXED (the adapt is burn-in-only ⇒
                 // never fires for the engine's burnIn=0).  Rebuilds the resident codon Q on accept (π fixed).
                 let gy = gy94.as_mut().unwrap();
-                let cur_omega = gy.omega;
+                let cur_omega = gy.sampled.omega;
                 // TS ScalarLogSlideOperator stores `logSigma = ln(initialSigma)` at construction and
                 // computes `sigma = exp(logSigma)` on EVERY propose — a ln→exp round-trip that shifts
                 // initialSigma (e.g. 0.3) by up to 1 ULP.  Replicate it (σ is FIXED for GY94: the adapt
                 // is burn-in-only ⇒ never fires for the engine's burnIn=0) so ω' is bit-identical — else
                 // a 1-ULP σ ⇒ 1-ULP ω' ⇒ a ~1e-13 logSub drift that COMPOUNDS through the carried cur_ll.
-                let sigma = guarded_slide_sigma(guarded_log_sigma, 16, gy.sigma);
+                let sigma = guarded_slide_sigma(guarded_log_sigma, 16, gy.adapt.sigma);
                 let z = sample_normal(rng);
                 let new_omega = cur_omega * (sigma * z).dexp();
                 let op_log_hr = new_omega.dln() - cur_omega.dln();
                 // Proposed codon Q from the new ω (κ + freqs unchanged); the returned π == the resident pi
                 // (both = normalized codon_freqs) ⇒ reuse `pi`.  ω>0 always (product of positives) ⇒ Ok.
                 let (q_prime, _pi_prime) =
-                    crate::models::codon::build_gy94_rate_matrix(new_omega, gy.kappa, &gy.codon_freqs, gy.normalize)
+                    crate::models::codon::build_gy94_rate_matrix(new_omega, gy.sampled.kappa, &gy.cfg.codon_freqs, gy.cfg.normalize)
                         .expect("gy94 omegaSlide codon matrix build");
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior): only logSub (via Q', in newLL) + the
                 // ω Gamma prior (in newPrior) change; gtr is None (mutually exclusive), indel/+I/+Γ/bl cancel.
-                let gy_cur: Gy94PriorArgs = Some((cur_omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
-                let gy_new: Gy94PriorArgs = Some((new_omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
+                let gy_cur: Gy94PriorArgs = Some((cur_omega, gy.sampled.kappa, gy.prior.omega_shape, gy.prior.omega_rate, gy.prior.kappa_shape, gy.prior.kappa_rate, gy.cfg.sample_kappa));
+                let gy_new: Gy94PriorArgs = Some((new_omega, gy.sampled.kappa, gy.prior.omega_shape, gy.prior.omega_rate, gy.prior.kappa_shape, gy.prior.kappa_rate, gy.cfg.sample_kappa));
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_cur), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_new), *bl_prior_rate, trait_c, history, mode2.as_ref());
@@ -3261,7 +3261,7 @@ impl EngineState {
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
-                    gy.omega = new_omega;
+                    gy.sampled.omega = new_omega;
                     *q = q_prime; // resident codon generator := Q' (π unchanged)
                     *cur_ll = new_ll;
                 }
@@ -3271,17 +3271,17 @@ impl EngineState {
                 // kappaSlide (goldman-yang ScalarLogSlideOperator on codon.kappa): same multiplicative
                 // log-space RW on κ; op logHR = `ln(κ') − ln(κ)`.  Only pooled when sample_kappa.
                 let gy = gy94.as_mut().unwrap();
-                let cur_kappa = gy.kappa;
+                let cur_kappa = gy.sampled.kappa;
                 // Same ln→exp σ round-trip as omegaSlide (see the comment there) — bit-identical to TS.
-                let sigma = guarded_slide_sigma(guarded_log_sigma, 17, gy.sigma);
+                let sigma = guarded_slide_sigma(guarded_log_sigma, 17, gy.adapt.sigma);
                 let z = sample_normal(rng);
                 let new_kappa = cur_kappa * (sigma * z).dexp();
                 let op_log_hr = new_kappa.dln() - cur_kappa.dln();
                 let (q_prime, _pi_prime) =
-                    crate::models::codon::build_gy94_rate_matrix(gy.omega, new_kappa, &gy.codon_freqs, gy.normalize)
+                    crate::models::codon::build_gy94_rate_matrix(gy.sampled.omega, new_kappa, &gy.cfg.codon_freqs, gy.cfg.normalize)
                         .expect("gy94 kappaSlide codon matrix build");
-                let gy_cur: Gy94PriorArgs = Some((gy.omega, cur_kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
-                let gy_new: Gy94PriorArgs = Some((gy.omega, new_kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
+                let gy_cur: Gy94PriorArgs = Some((gy.sampled.omega, cur_kappa, gy.prior.omega_shape, gy.prior.omega_rate, gy.prior.kappa_shape, gy.prior.kappa_rate, gy.cfg.sample_kappa));
+                let gy_new: Gy94PriorArgs = Some((gy.sampled.omega, new_kappa, gy.prior.omega_shape, gy.prior.omega_rate, gy.prior.kappa_shape, gy.prior.kappa_rate, gy.cfg.sample_kappa));
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_cur), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_new), *bl_prior_rate, trait_c, history, mode2.as_ref());
@@ -3289,7 +3289,7 @@ impl EngineState {
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
-                    gy.kappa = new_kappa;
+                    gy.sampled.kappa = new_kappa;
                     *q = q_prime;
                     *cur_ll = new_ll;
                 }
@@ -3303,26 +3303,26 @@ impl EngineState {
                 // the m·A COMPOUND Q on accept; the compound stationary π(k,x)=w_k·base_pi is ν-INDEPENDENT ⇒
                 // reuse the resident `pi`.  Only logSub (compound at ν') + the ν Gamma prior change.
                 let rs = raser.as_mut().unwrap();
-                let cur_nu = rs.nu;
-                let sigma = guarded_slide_sigma(guarded_log_sigma, 59, rs.sigma);
+                let cur_nu = rs.sampled.nu;
+                let sigma = guarded_slide_sigma(guarded_log_sigma, 59, rs.adapt.sigma);
                 let z = sample_normal(rng);
                 let new_nu = cur_nu * (sigma * z).dexp();
                 let op_log_hr = new_nu.dln() - cur_nu.dln();
-                let rates = crate::numerics::gamma::yang_gamma_rates(rs.m, rs.alpha);
-                let sw = vec![1.0 / rs.m as f64; rs.m];
-                let (q_prime, _pi_prime) = crate::models::raser::build_raser_compound_q(&rs.base_q, &rs.base_pi, &rates, new_nu, &sw);
+                let rates = crate::numerics::gamma::yang_gamma_rates(rs.cfg.m, rs.sampled.alpha);
+                let sw = vec![1.0 / rs.cfg.m as f64; rs.cfg.m];
+                let (q_prime, _pi_prime) = crate::models::raser::build_raser_compound_q(&rs.cfg.base_q, &rs.cfg.base_pi, &rates, new_nu, &sw);
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 // FULL sumPrior (engine_prior[bl/indel] + own ν/α Gamma) so a co-registered const term (bl-prior)
                 // cancels bit-exactly with the runner's `sumPrior(proposed)−currentPrior` (Finding 1); engine_prior
                 // is ν-independent ⇒ identical cur/new ⇒ byte-identical when bl/indel are off (adds 0.0).
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
-                let cur_prior = full_prior_from_param(e_prior + raser_scalar_prior(cur_nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let new_prior = full_prior_from_param(e_prior + raser_scalar_prior(new_nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
+                let cur_prior = full_prior_from_param(e_prior + raser_scalar_prior(cur_nu, rs.sampled.alpha, rs.prior.nu_shape, rs.prior.nu_rate, rs.prior.alpha_shape, rs.prior.alpha_rate, rs.cfg.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
+                let new_prior = full_prior_from_param(e_prior + raser_scalar_prior(new_nu, rs.sampled.alpha, rs.prior.nu_shape, rs.prior.nu_rate, rs.prior.alpha_shape, rs.prior.alpha_rate, rs.cfg.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
-                    rs.nu = new_nu;
+                    rs.sampled.nu = new_nu;
                     *q = q_prime;
                     *cur_ll = new_ll;
                 }
@@ -3333,23 +3333,23 @@ impl EngineState {
                 // multiplicative log-space RW on α; op logHR = ln(α')−ln(α).  Rebuilds the compound (the
                 // yang Γ rates change with α); the compound stationary is α-INDEPENDENT ⇒ reuse `pi`.
                 let rs = raser.as_mut().unwrap();
-                let cur_alpha = rs.alpha;
-                let sigma = guarded_slide_sigma(guarded_log_sigma, 60, rs.sigma);
+                let cur_alpha = rs.sampled.alpha;
+                let sigma = guarded_slide_sigma(guarded_log_sigma, 60, rs.adapt.sigma);
                 let z = sample_normal(rng);
                 let new_alpha = cur_alpha * (sigma * z).dexp();
                 let op_log_hr = new_alpha.dln() - cur_alpha.dln();
-                let rates = crate::numerics::gamma::yang_gamma_rates(rs.m, new_alpha);
-                let sw = vec![1.0 / rs.m as f64; rs.m];
-                let (q_prime, _pi_prime) = crate::models::raser::build_raser_compound_q(&rs.base_q, &rs.base_pi, &rates, rs.nu, &sw);
+                let rates = crate::numerics::gamma::yang_gamma_rates(rs.cfg.m, new_alpha);
+                let sw = vec![1.0 / rs.cfg.m as f64; rs.cfg.m];
+                let (q_prime, _pi_prime) = crate::models::raser::build_raser_compound_q(&rs.cfg.base_q, &rs.cfg.base_pi, &rates, rs.sampled.nu, &sw);
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
-                let cur_prior = full_prior_from_param(e_prior + raser_scalar_prior(rs.nu, cur_alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let new_prior = full_prior_from_param(e_prior + raser_scalar_prior(rs.nu, new_alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
+                let cur_prior = full_prior_from_param(e_prior + raser_scalar_prior(rs.sampled.nu, cur_alpha, rs.prior.nu_shape, rs.prior.nu_rate, rs.prior.alpha_shape, rs.prior.alpha_rate, rs.cfg.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
+                let new_prior = full_prior_from_param(e_prior + raser_scalar_prior(rs.sampled.nu, new_alpha, rs.prior.nu_shape, rs.prior.nu_rate, rs.prior.alpha_shape, rs.prior.alpha_rate, rs.cfg.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
-                    rs.alpha = new_alpha;
+                    rs.sampled.alpha = new_alpha;
                     *q = q_prime;
                     *cur_ll = new_ll;
                 }
@@ -3362,26 +3362,26 @@ impl EngineState {
                 // (u1 then u2 inside sample_normal) — EXACTLY TS.  σ FIXED (adapt burn-in-only ⇒ never at
                 // burnIn=0), ln→exp round-trip.  π ∝ (∏φ)·e^{F} DEPENDS on F ⇒ rebuild BOTH q AND pi.
                 let ms = mutsel.as_mut().unwrap();
-                let len = ms.free_indices.len();
+                let len = ms.cfg.free_indices.len();
                 let idx_draw = rng.random();
                 let sel = ((idx_draw * len as f64).floor() as usize).min(len - 1);
-                let k = ms.free_indices[sel];
+                let k = ms.cfg.free_indices[sel];
                 let z = sample_normal(rng);
-                let sigma = guarded_slide_sigma(guarded_log_sigma, 63, ms.sigma_fitness);
-                let mut new_fitness = ms.fitness.clone();
-                new_fitness[k] = ms.fitness[k] + sigma * z;
-                let (q_prime, pi_prime) = ms.build_q(&new_fitness, ms.kappa);
+                let sigma = guarded_slide_sigma(guarded_log_sigma, 63, ms.adapt.sigma_fitness);
+                let mut new_fitness = ms.sampled.fitness.clone();
+                new_fitness[k] = ms.sampled.fitness[k] + sigma * z;
+                let (q_prime, pi_prime) = ms.build_q(&new_fitness, ms.sampled.kappa);
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_prime, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 // FULL sumPrior (engine_prior[bl/indel] + own fitness prior) — Finding 1; fitness-independent
                 // engine_prior cancels ⇒ byte-identical when bl/indel off.
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
-                let cur_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let new_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&new_fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
+                let cur_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&ms.sampled.fitness, &ms.cfg.free_indices, ms.prior.fitness_prior_sd, ms.sampled.kappa, ms.prior.kappa_shape, ms.prior.kappa_rate, ms.cfg.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
+                let new_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&new_fitness, &ms.cfg.free_indices, ms.prior.fitness_prior_sd, ms.sampled.kappa, ms.prior.kappa_shape, ms.prior.kappa_rate, ms.cfg.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (additive symmetric)
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
-                    ms.fitness = new_fitness;
+                    ms.sampled.fitness = new_fitness;
                     *q = q_prime;
                     *pi = pi_prime; // π changes with the fitness (UNLIKE GY94)
                     *cur_ll = new_ll;
@@ -3393,21 +3393,21 @@ impl EngineState {
                 // op logHR = ln(κ')−ln(κ).  π ∝ (∏φ)·e^{F} is κ-INDEPENDENT ⇒ reuse the resident `pi`
                 // (build recomputes the SAME π); rebuild only `q`.  σ FIXED, ln→exp round-trip.
                 let ms = mutsel.as_mut().unwrap();
-                let cur_kappa = ms.kappa;
-                let sigma = guarded_slide_sigma(guarded_log_sigma, 64, ms.sigma_kappa);
+                let cur_kappa = ms.sampled.kappa;
+                let sigma = guarded_slide_sigma(guarded_log_sigma, 64, ms.adapt.sigma_kappa);
                 let z = sample_normal(rng);
                 let new_kappa = cur_kappa * (sigma * z).dexp();
                 let op_log_hr = new_kappa.dln() - cur_kappa.dln();
-                let (q_prime, _pi_prime) = ms.build_q(&ms.fitness, new_kappa);
+                let (q_prime, _pi_prime) = ms.build_q(&ms.sampled.fitness, new_kappa);
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
-                let cur_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, cur_kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                let new_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, new_kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
+                let cur_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&ms.sampled.fitness, &ms.cfg.free_indices, ms.prior.fitness_prior_sd, cur_kappa, ms.prior.kappa_shape, ms.prior.kappa_rate, ms.cfg.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
+                let new_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&ms.sampled.fitness, &ms.cfg.free_indices, ms.prior.fitness_prior_sd, new_kappa, ms.prior.kappa_shape, ms.prior.kappa_rate, ms.cfg.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
-                    ms.kappa = new_kappa;
+                    ms.sampled.kappa = new_kappa;
                     *q = q_prime;
                     *cur_ll = new_ll;
                 }
@@ -3495,7 +3495,7 @@ impl EngineState {
                 let op_log_hr = { let l = ((r_n * (1.0 - r_n)) / (r_f * (1.0 - r_f))).dln(); if l.is_finite() { l } else { f64::NEG_INFINITY } };
                 let mut proposed = cur.clone();
                 proposed.exts[f] = r_n;
-                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 let new_indel = IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: &proposed, temp_indel: *t_indel };
                 let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
                 let mixfrag_prior_new = mixfrag_log_prior(&proposed, cfg.weight_conc);
@@ -3531,7 +3531,7 @@ impl EngineState {
                 let mut proposed = cur.clone();
                 proposed.weights[i] = s * p_n;
                 proposed.weights[j] = s * (1.0 - p_n);
-                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 let new_indel = IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: &proposed, temp_indel: *t_indel };
                 let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
                 let mixfrag_prior_new = mixfrag_log_prior(&proposed, cfg.weight_conc);
@@ -3560,8 +3560,8 @@ impl EngineState {
                 // for new_ll (the changed ω_c reshapes only its class's branches; other ω's cancel in Δprior).
                 let c = (bo_code - 67) as usize;
                 let rs = branch_omega.as_mut().unwrap();
-                let cur_omega = rs.grid_omegas[c];
-                let sigma = guarded_slide_sigma(guarded_log_sigma, bo_code as usize, rs.sigma[c]);
+                let cur_omega = rs.sampled.grid_omegas[c];
+                let sigma = guarded_slide_sigma(guarded_log_sigma, bo_code as usize, rs.adapt.sigma[c]);
                 let z = sample_normal(rng);
                 let new_omega = cur_omega * (sigma * z).dexp();
                 let op_log_hr = new_omega.dln() - cur_omega.dln();
@@ -3572,7 +3572,7 @@ impl EngineState {
                 // `branch_omega_log_prior`-only form when bl-prior/indel are off, since engine_prior==0 ⇒ (0+a)−(0+b)=a−b;
                 // correct when they are on — the shared prior no longer FP-fails to cancel).  branch-ω owns sub ⇒ gtr/gy94 None.
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None) + branch_omega_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
-                rs.grid_omegas[c] = new_omega;
+                rs.sampled.grid_omegas[c] = new_omega;
                 let new_ll = engine_likelihood(history, &SubFactor::BranchOmega(rs), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None) + branch_omega_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -3581,7 +3581,7 @@ impl EngineState {
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
-                    rs.grid_omegas[c] = cur_omega; // revert
+                    rs.sampled.grid_omegas[c] = cur_omega; // revert
                 }
                 (bo_code, log_accept, accepted)
             }
@@ -5307,7 +5307,7 @@ impl EngineState {
                 // op logHR = logDir(cur|κ·max(next)) − logDir(next|κ·max(cur)).  The ts `max(x,1e-12)` floor is
                 // LOAD-BEARING (distinct from the CAT profileSlide, which uses raw κ·p).  Non-finite HR ⇒ self-reject
                 // (accept draw still taken).  rng: sample_dirichlet(len) → accept(1).  κ adapted at iter 99 (step()).
-                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior;
                 let tm = trait_model.as_mut().unwrap();
                 let (kappa, is_exch) = if axis == 104 { (tm.exch_kappa, true) } else { (tm.freq_kappa, false) };
@@ -5339,7 +5339,7 @@ impl EngineState {
             106 => {
                 // trait.rateSlide — multiplicative log-RW on the trait clock rate: z=σ·N(0,1); rate'=rate·exp(z);
                 // op logHR = z.  rng: sample_normal(2) → accept(1).  σ adapted at iter 99 (step(), exp(acc−0.44)).
-                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior;
                 let tm = trait_model.as_mut().unwrap();
                 let z = tm.rate_sigma * sample_normal(rng);
@@ -5361,7 +5361,7 @@ impl EngineState {
                 // trait.indicatorFlip — BSSVS single-bit flip: i=min(len−1,floor(rng·len)); toggle; logHR=0.
                 // The flip changes Q (⇒ trait-LL) AND the bssvsLogPrior (⇒ −∞ if it disconnects the graph ⇒ clean
                 // reject).  rng: index(1) → accept(1).  No adaptation (stateless move).
-                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior;
                 let tm = trait_model.as_mut().unwrap();
                 let len = tm.indicators.as_ref().map_or(0, |v| v.len());
@@ -5419,7 +5419,7 @@ impl EngineState {
                 // fCoupExcess + the crp prior move).  rng: the subsample filter (ZERO draws at subsample>=1)
                 // then one `draw_categorical_log` per swept column.  Mirrors the CAT reassignGibbs arm (78).
                 let rs = tkfdp.as_mut().unwrap();
-                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args);
                 let cur_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 tkfdp_reassign_sweep(history, &rs.cmix, &mut rs.partition, &rs.potts_slot, rs.alpha_z, rs.leaf_names.as_ref(), rs.subsample_fraction, rng);
@@ -5439,7 +5439,7 @@ impl EngineState {
                 // constant across the slide).  σ adapts at the hundred-boundary in step() (exp(acc−0.44),
                 // clamp [1e-3,10]); the window accumulates there.
                 let rs = tkfdp.as_mut().unwrap();
-                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args);
                 let cur_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let len = rs.potts_slot.len();
@@ -5466,7 +5466,7 @@ impl EngineState {
                 // msa-first-encounter (== tkfdp_log_prior's order ⇒ same crp float-sum).  The owner prior's
                 // Gamma term is active only when alphaz_weight>0 (L14; the gate sets it).  Mirrors CAT 79.
                 let rs = tkfdp.as_mut().unwrap();
-                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let ga = gtr.as_ref().map(|gm| (gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, gm.prior.a_pi));
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args);
                 let cur_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let block_sizes = tkfdp_block_sizes(history, &rs.partition, rs.leaf_names.as_ref());

@@ -246,9 +246,9 @@ pub(crate) fn owner_log_prior(
     } else if let Some(rs) = o.site_nu {
         site_nu_log_prior(rs, h) // raserPerSite Dir(δ) weights + Σ n_g·ln w_g
     } else if let Some(ms) = mutsel {
-        mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa)
+        mutsel_scalar_prior(&ms.sampled.fitness, &ms.cfg.free_indices, ms.prior.fitness_prior_sd, ms.sampled.kappa, ms.prior.kappa_shape, ms.prior.kappa_rate, ms.cfg.sample_kappa)
     } else if let Some(rs) = raser {
-        raser_scalar_prior(rs.nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha)
+        raser_scalar_prior(rs.sampled.nu, rs.sampled.alpha, rs.prior.nu_shape, rs.prior.nu_rate, rs.prior.alpha_shape, rs.prior.alpha_rate, rs.cfg.sample_alpha)
     } else {
         0.0
     }

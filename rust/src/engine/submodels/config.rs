@@ -114,25 +114,55 @@ pub(crate) fn log_alpha_prior_exp(alpha: f64, rate: f64) -> f64 {
 /// fields); lives only in [`EngineState`] and is touched only by `run_move`'s freq/exch arms.
 #[derive(Clone)]
 pub struct GtrModel {
+    /// ★ THE SAMPLER STATE, and nothing else.  `slots()` returns exactly this field, so "which of
+    /// my fields are sampled" is a FIELD rather than a subset each consumer re-derives.
+    pub sampled: GtrSampled,
+    /// Adaptation machinery.  NOT sampler state: these are tuning counters the moves keep about
+    /// themselves, and a checkpoint that restored them into `sampled` would be restoring the
+    /// sampler's scratch pad as if it were the chain's position.
+    pub adapt: GtrAdapt,
+    /// Hyperparameters of this term's own prior.  Fixed for a run.
+    pub prior: GtrPrior,
+    /// Fixed configuration, including the two move weights.
+    pub cfg: GtrCfg,
+}
+
+/// GTR sampler state: the two vectors a `--gtr` chain actually moves.
+#[derive(Clone)]
+pub struct GtrSampled {
     pub exch: Vec<f64>, // upper-tri i<j lex, length A(A−1)/2
     pub freq: Vec<f64>, // length A (= the GTR Q's eqm)
-    pub normalize: bool,
-    // frequency block move (`freqBlockGibbs`, CLI default weight 1) + Dirichlet(a_pi) prior.
-    pub w_freq: f64,
+}
+
+/// GTR adaptation state: the freq K-throughput hill-climb + the S acceptance-target tuning.
+#[derive(Clone)]
+pub struct GtrAdapt {
     pub freq_k: usize, // adaptive block size (init clamp(round(K0),2,A))
     pub freq_s: f64,   // adaptive concentration (init max(2,S0))
-    pub a_pi: f64,
-    // freq K-throughput hill-climb + S acceptance-target adaptation state.
     pub freq_n_adapt: usize,
     pub freq_last_tput: f64,
     pub freq_k_dir: i64,
     pub freq_win: (u32, u32), // (proposed, accepted) since last adapt
-    // exchangeability block move (`exchBlockGibbs`, CLI default weight 0) + Gamma(a_rho,b_rho) prior.
-    pub w_exch: f64,
     pub exch_k: usize, // adaptive block size (init clamp(round(K0),1,numPairs))
+    pub exch_win: (u32, u32),
+}
+
+/// GTR prior hyperparameters: Dirichlet(a_pi) on the frequencies, Gamma(a_rho,b_rho) on the
+/// exchangeabilities.
+#[derive(Clone)]
+pub struct GtrPrior {
+    pub a_pi: f64,
     pub a_rho: f64,
     pub b_rho: f64,
-    pub exch_win: (u32, u32),
+}
+
+/// GTR fixed configuration.  ⚠ The two move WEIGHTS live here, not in `prior`: a weight selects how
+/// often a move is proposed and appears nowhere in the term's density.
+#[derive(Clone)]
+pub struct GtrCfg {
+    pub normalize: bool,
+    pub w_freq: f64, // frequency block move (`freqBlockGibbs`, CLI default weight 1)
+    pub w_exch: f64, // exchangeability block move (`exchBlockGibbs`, CLI default weight 0)
 }
 
 /// ⛔ The SAMPLED/FIXED split for GTR, and the case that shows SLOTS and TRACE COLUMNS are different
@@ -150,6 +180,16 @@ pub struct GtrModel {
 /// adaptation state NEVER may — each family's operator adapts to its own acceptance rate — and today
 /// nothing anywhere records that distinction.  Keeping `SampledSlots` to the TS slot vocabulary keeps
 /// the two channels apart, as the reference does.
+/// ⛔⛔ **`sampled_slots()` IS NOT `self.sampled`, and the difference is load-bearing.**  The slot
+/// MAP mirrors `ts/priors.ts`'s registration list, which is the cross-tier census contract — and TS
+/// registers `gtr.normalize` there even though it is CONFIGURATION, *"so the term reads it as a
+/// field rather than capturing it in a closure"* (its own words).  ⇒ the TS slot map is a
+/// serialization surface, NOT an answer to "what does this chain sample".
+///
+/// ★ Those are two different questions, and before the split this type could only answer the first.
+/// `self.sampled` answers the second: it is what a checkpoint restores as the chain's POSITION.
+/// ⚠ Increment 4 (`set_slot` → checkpoint) must therefore not assume `slots ≡ sampled`: a config-
+/// carried slot is writable at SEED time and must not be restorable as sampler state mid-chain.
 impl crate::engine::slots::SampledSlots for GtrModel {
     fn slot_names(&self) -> Vec<String> {
         ["gtr.exchangeabilities", "gtr.frequencies", "gtr.normalize"].iter().map(|s| s.to_string()).collect()
@@ -157,10 +197,10 @@ impl crate::engine::slots::SampledSlots for GtrModel {
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
         vec![
-            ("gtr.exchangeabilities".to_string(), SlotValue::RealArray(self.exch.clone())),
-            ("gtr.frequencies".to_string(), SlotValue::RealArray(self.freq.clone())),
+            ("gtr.exchangeabilities".to_string(), SlotValue::RealArray(self.sampled.exch.clone())),
+            ("gtr.frequencies".to_string(), SlotValue::RealArray(self.sampled.freq.clone())),
             // TS: `m.set('gtr.normalize', { kind: 'RealArray', value: [normalize ? 1 : 0] })`.
-            ("gtr.normalize".to_string(), SlotValue::scalar(if self.normalize { 1.0 } else { 0.0 })),
+            ("gtr.normalize".to_string(), SlotValue::scalar(if self.cfg.normalize { 1.0 } else { 0.0 })),
         ]
     }
     /// ⚠ NOT the identity: the writer FLATTENS each array into indexed columns under an ABBREVIATED
@@ -168,11 +208,11 @@ impl crate::engine::slots::SampledSlots for GtrModel {
     /// it is configuration carried in the slot map (TS seeds it `[normalize ? 1 : 0]` so the term
     /// reads it as a field rather than capturing it in a closure) and never changes.
     fn trace_entries(&self) -> Vec<(String, f64)> {
-        self.exch
+        self.sampled.exch
             .iter()
             .enumerate()
             .map(|(i, e)| (format!("gtr.exch{i}"), *e))
-            .chain(self.freq.iter().enumerate().map(|(a, f)| (format!("gtr.freq{a}"), *f)))
+            .chain(self.sampled.freq.iter().enumerate().map(|(a, f)| (format!("gtr.freq{a}"), *f)))
             .collect()
     }
 }
@@ -216,24 +256,24 @@ impl crate::engine::slots::SampledSlots for CMixtureResident {
 impl crate::engine::slots::SampledSlots for MutSelModel {
     fn slot_names(&self) -> Vec<String> {
         let mut v = vec!["mutsel.fitness".to_string()];
-        if self.sample_kappa {
+        if self.cfg.sample_kappa {
             v.push("mutsel.kappa".to_string());
         }
         v
     }
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
-        let mut v = vec![("mutsel.fitness".to_string(), SlotValue::RealArray(self.fitness.clone()))];
-        if self.sample_kappa {
-            v.push(("mutsel.kappa".to_string(), SlotValue::scalar(self.kappa)));
+        let mut v = vec![("mutsel.fitness".to_string(), SlotValue::RealArray(self.sampled.fitness.clone()))];
+        if self.cfg.sample_kappa {
+            v.push(("mutsel.kappa".to_string(), SlotValue::scalar(self.sampled.kappa)));
         }
         v
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         let mut out: Vec<(String, f64)> = self
-            .free_indices.iter().map(|&i| (format!("mutsel.f{i}"), self.fitness[i])).collect();
-        if self.sample_kappa {
-            out.push(("mutsel.kappa".into(), self.kappa));
+            .cfg.free_indices.iter().map(|&i| (format!("mutsel.f{i}"), self.sampled.fitness[i])).collect();
+        if self.cfg.sample_kappa {
+            out.push(("mutsel.kappa".into(), self.sampled.kappa));
         }
         out
     }
@@ -283,31 +323,31 @@ pub struct GtrResumeState {
 impl GtrResumeState {
     pub fn from_model(gm: &GtrModel) -> Self {
         GtrResumeState {
-            exch: gm.exch.clone(),
-            freq: gm.freq.clone(),
-            freq_k: gm.freq_k,
-            freq_s: gm.freq_s,
-            freq_n_adapt: gm.freq_n_adapt,
-            freq_last_tput: gm.freq_last_tput,
-            freq_k_dir: gm.freq_k_dir,
-            freq_win: gm.freq_win,
-            exch_k: gm.exch_k,
-            exch_win: gm.exch_win,
+            exch: gm.sampled.exch.clone(),
+            freq: gm.sampled.freq.clone(),
+            freq_k: gm.adapt.freq_k,
+            freq_s: gm.adapt.freq_s,
+            freq_n_adapt: gm.adapt.freq_n_adapt,
+            freq_last_tput: gm.adapt.freq_last_tput,
+            freq_k_dir: gm.adapt.freq_k_dir,
+            freq_win: gm.adapt.freq_win,
+            exch_k: gm.adapt.exch_k,
+            exch_win: gm.adapt.exch_win,
         }
     }
     /// Restore the drifted + adapted fields into a freshly-constructed `GtrModel` (leaving its fixed config —
     /// `normalize`/`w_freq`/`a_pi`/`w_exch`/`a_rho`/`b_rho` — intact).
     pub fn apply_to(&self, gm: &mut GtrModel) {
-        gm.exch = self.exch.clone();
-        gm.freq = self.freq.clone();
-        gm.freq_k = self.freq_k;
-        gm.freq_s = self.freq_s;
-        gm.freq_n_adapt = self.freq_n_adapt;
-        gm.freq_last_tput = self.freq_last_tput;
-        gm.freq_k_dir = self.freq_k_dir;
-        gm.freq_win = self.freq_win;
-        gm.exch_k = self.exch_k;
-        gm.exch_win = self.exch_win;
+        gm.sampled.exch = self.exch.clone();
+        gm.sampled.freq = self.freq.clone();
+        gm.adapt.freq_k = self.freq_k;
+        gm.adapt.freq_s = self.freq_s;
+        gm.adapt.freq_n_adapt = self.freq_n_adapt;
+        gm.adapt.freq_last_tput = self.freq_last_tput;
+        gm.adapt.freq_k_dir = self.freq_k_dir;
+        gm.adapt.freq_win = self.freq_win;
+        gm.adapt.exch_k = self.exch_k;
+        gm.adapt.exch_win = self.exch_win;
     }
 }
 
@@ -463,22 +503,19 @@ impl GtrModelWire {
         let freq_k = self.freq_k.clamp(2, a.max(2));
         let exch_k = self.exch_k.clamp(1, num_pairs.max(1));
         GtrModel {
-            exch: self.exch,
-            freq: self.freq,
-            normalize: self.normalize,
-            w_freq: self.w_freq,
-            freq_k,
-            freq_s: self.freq_s.max(2.0),
-            a_pi: self.a_pi,
-            freq_n_adapt: 0,
-            freq_last_tput: -1.0,
-            freq_k_dir: 1,
-            freq_win: (0, 0),
-            w_exch: self.w_exch,
-            exch_k,
-            a_rho: self.a_rho,
-            b_rho: self.b_rho,
-            exch_win: (0, 0),
+            sampled: GtrSampled { exch: self.exch, freq: self.freq },
+            adapt: GtrAdapt {
+                freq_k,
+                freq_s: self.freq_s.max(2.0),
+                freq_n_adapt: 0,
+                freq_last_tput: -1.0,
+                freq_k_dir: 1,
+                freq_win: (0, 0),
+                exch_k,
+                exch_win: (0, 0),
+            },
+            prior: GtrPrior { a_pi: self.a_pi, a_rho: self.a_rho, b_rho: self.b_rho },
+            cfg: GtrCfg { normalize: self.normalize, w_freq: self.w_freq, w_exch: self.w_exch },
         }
     }
 }
@@ -505,18 +542,46 @@ pub fn parse_gtr_model_json(s: &str) -> Option<GtrModel> {
 /// exclusive with `gtr` (both own the substitution generator).  NOT `Copy` (Vec field).
 #[derive(Clone)]
 pub struct Gy94Model {
-    pub omega: f64,            // current ω (mutated by omegaSlide on accept)
-    pub kappa: f64,            // current κ (mutated by kappaSlide on accept, if sample_kappa)
+    /// ★ THE SAMPLER STATE, and nothing else (see `GtrModel`'s note on why this is a FIELD).
+    pub sampled: Gy94Sampled,
+    pub adapt: Gy94Adapt,
+    pub prior: Gy94Prior,
+    pub cfg: Gy94Cfg,
+}
+
+/// GY94 sampler state: the two scalars the ω/κ slides move.
+/// ⚠ `kappa` is sampler state whenever `cfg.sample_kappa`; when that is false it is a fixed
+/// scalar that still lives here, because the SLOT it maps to does not change shape with a flag.
+#[derive(Clone)]
+pub struct Gy94Sampled {
+    pub omega: f64, // current ω (mutated by omegaSlide on accept)
+    pub kappa: f64, // current κ (mutated by kappaSlide on accept, if sample_kappa)
+}
+
+/// GY94 adaptation state.
+#[derive(Clone)]
+pub struct Gy94Adapt {
+    pub sigma: f64, // INITIAL log-space RW step σ (CO-4 Tier B: seeds guarded_log_sigma[16/17]; adapted during burn-in, fixed at burnIn=0)
+}
+
+/// GY94 prior hyperparameters: ω ~ Gamma(omega_shape, omega_rate), κ ~ Gamma(kappa_*).
+#[derive(Clone)]
+pub struct Gy94Prior {
+    pub omega_shape: f64,
+    pub omega_rate: f64,
+    pub kappa_shape: f64,
+    pub kappa_rate: f64,
+}
+
+/// GY94 fixed configuration.  ⚠ `codon_freqs` is the FIXED codon equilibrium — an input, not a
+/// sampled vector — so it is configuration however large it is.
+#[derive(Clone)]
+pub struct Gy94Cfg {
     pub codon_freqs: Vec<f64>, // length 61, STANDARD_CODON_ORDER order (FIXED — the codon eqm)
     pub normalize: bool,
-    pub w_omega: f64,          // omegaSlide selection weight
-    pub w_kappa: f64,          // kappaSlide selection weight (only pooled when sample_kappa)
+    pub w_omega: f64,     // omegaSlide selection weight
+    pub w_kappa: f64,     // kappaSlide selection weight (only pooled when sample_kappa)
     pub sample_kappa: bool,
-    pub sigma: f64,            // INITIAL log-space RW step σ (CO-4 Tier B: seeds guarded_log_sigma[16/17]; adapted during burn-in, fixed at burnIn=0)
-    pub omega_shape: f64,      // ω ~ Gamma(shape, rate) prior
-    pub omega_rate: f64,
-    pub kappa_shape: f64,      // κ ~ Gamma(shape, rate) prior
-    pub kappa_rate: f64,
 }
 
 /// ⛔ The SAMPLED/FIXED split for GY94, declared once.  Of this struct's 12 fields exactly TWO
@@ -534,12 +599,12 @@ impl crate::engine::slots::SampledSlots for Gy94Model {
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
         vec![
-            ("codon.omega".to_string(), SlotValue::scalar(self.omega)),
-            ("codon.kappa".to_string(), SlotValue::scalar(self.kappa)),
+            ("codon.omega".to_string(), SlotValue::scalar(self.sampled.omega)),
+            ("codon.kappa".to_string(), SlotValue::scalar(self.sampled.kappa)),
         ]
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
-        vec![("codon.omega".into(), self.omega), ("codon.kappa".into(), self.kappa)]
+        vec![("codon.omega".into(), self.sampled.omega), ("codon.kappa".into(), self.sampled.kappa)]
     }
 }
 
@@ -579,18 +644,21 @@ pub struct Gy94ModelWire {
 impl Gy94ModelWire {
     pub fn to_gy94_model(self) -> Gy94Model {
         Gy94Model {
-            omega: self.omega,
-            kappa: self.kappa,
-            codon_freqs: self.codon_freqs,
-            normalize: self.normalize,
-            w_omega: self.w_omega,
-            w_kappa: self.w_kappa,
-            sample_kappa: self.sample_kappa,
-            sigma: self.sigma,
-            omega_shape: self.omega_shape,
-            omega_rate: self.omega_rate,
-            kappa_shape: self.kappa_shape,
-            kappa_rate: self.kappa_rate,
+            sampled: Gy94Sampled { omega: self.omega, kappa: self.kappa },
+            adapt: Gy94Adapt { sigma: self.sigma },
+            prior: Gy94Prior {
+                omega_shape: self.omega_shape,
+                omega_rate: self.omega_rate,
+                kappa_shape: self.kappa_shape,
+                kappa_rate: self.kappa_rate,
+            },
+            cfg: Gy94Cfg {
+                codon_freqs: self.codon_freqs,
+                normalize: self.normalize,
+                w_omega: self.w_omega,
+                w_kappa: self.w_kappa,
+                sample_kappa: self.sample_kappa,
+            },
         }
     }
 }
@@ -616,19 +684,45 @@ pub fn parse_gy94_model_json(s: &str) -> Option<Gy94Model> {
 /// exclusive with `gtr`/`gy94` (all own the substitution generator).  NOT `Copy` (Vec fields).
 #[derive(Clone)]
 pub struct RaserModel {
-    pub base_q: Vec<f64>,   // A×A base generator (row-major, FIXED)
-    pub base_pi: Vec<f64>,  // A base eqm (FIXED)
-    pub m: usize,           // # Γ rate classes (FIXED)
-    pub nu: f64,            // current ν switching rate (mutated by nuSlide on accept)
-    pub alpha: f64,         // current Γ shape α (mutated by alphaSlide on accept, if sample_alpha)
-    pub sample_alpha: bool,
-    pub sigma: f64,         // INITIAL log-space RW step σ (CO-4 Tier B: seeds guarded_log_sigma[59 ν / 60 α]; adapted during burn-in, fixed at burnIn=0)
-    pub w_nu: f64,          // nuSlide selection weight
-    pub w_alpha: f64,       // alphaSlide selection weight (only pooled when sample_alpha)
-    pub nu_shape: f64,      // ν ~ Gamma(shape, rate) prior (raserPrior default {1,1})
+    /// ★ THE SAMPLER STATE, and nothing else (see `GtrModel`'s note).
+    pub sampled: RaserSampled,
+    pub adapt: RaserAdapt,
+    pub prior: RaserPrior,
+    pub cfg: RaserCfg,
+}
+
+/// RASER sampler state: the switching rate and (when sampled) the Γ shape.
+#[derive(Clone)]
+pub struct RaserSampled {
+    pub nu: f64,    // current ν switching rate (mutated by nuSlide on accept)
+    pub alpha: f64, // current Γ shape α (mutated by alphaSlide on accept, if sample_alpha)
+}
+
+/// RASER adaptation state.
+#[derive(Clone)]
+pub struct RaserAdapt {
+    pub sigma: f64, // INITIAL log-space RW step σ (CO-4 Tier B: seeds guarded_log_sigma[59 ν / 60 α]; adapted during burn-in, fixed at burnIn=0)
+}
+
+/// RASER prior hyperparameters.
+#[derive(Clone)]
+pub struct RaserPrior {
+    pub nu_shape: f64,    // ν ~ Gamma(shape, rate) prior (raserPrior default {1,1})
     pub nu_rate: f64,
-    pub alpha_shape: f64,   // α ~ Gamma(shape, rate) prior (raserPrior default {2,1})
+    pub alpha_shape: f64, // α ~ Gamma(shape, rate) prior (raserPrior default {2,1})
     pub alpha_rate: f64,
+}
+
+/// RASER fixed configuration.  ⚠ `base_q`/`base_pi` are the FIXED input generator the compound
+/// ν-process is built over — inputs, not sampled vectors.
+#[derive(Clone)]
+pub struct RaserCfg {
+    pub base_q: Vec<f64>,  // A×A base generator (row-major, FIXED)
+    pub base_pi: Vec<f64>, // A base eqm (FIXED)
+    pub m: usize,          // # Γ rate classes (FIXED)
+    pub sample_alpha: bool,
+    pub w_nu: f64,         // nuSlide selection weight
+    pub w_alpha: f64,      // alphaSlide selection weight (only pooled when sample_alpha)
 }
 
 /// ⛔ The SAMPLED/FIXED split for RASER, declared once.  Of this struct's 13 fields exactly TWO
@@ -645,12 +739,12 @@ impl crate::engine::slots::SampledSlots for RaserModel {
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
         vec![
-            ("raser.nu".to_string(), SlotValue::scalar(self.nu)),
-            ("raser.gammaAlpha".to_string(), SlotValue::scalar(self.alpha)),
+            ("raser.nu".to_string(), SlotValue::scalar(self.sampled.nu)),
+            ("raser.gammaAlpha".to_string(), SlotValue::scalar(self.sampled.alpha)),
         ]
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
-        vec![("raser.nu".into(), self.nu), ("raser.gammaAlpha".into(), self.alpha)]
+        vec![("raser.nu".into(), self.sampled.nu), ("raser.gammaAlpha".into(), self.sampled.alpha)]
     }
 }
 
@@ -658,9 +752,9 @@ impl RaserModel {
     /// The dense m·A compound generator + stationary at the CURRENT (ν, α), via the shared
     /// [`crate::models::raser::build_raser_compound_q`] (uniform switch weights 1/m).
     pub(crate) fn compound(&self) -> (Vec<f64>, Vec<f64>) {
-        let rates = crate::numerics::gamma::yang_gamma_rates(self.m, self.alpha);
-        let sw = vec![1.0 / self.m as f64; self.m];
-        crate::models::raser::build_raser_compound_q(&self.base_q, &self.base_pi, &rates, self.nu, &sw)
+        let rates = crate::numerics::gamma::yang_gamma_rates(self.cfg.m, self.sampled.alpha);
+        let sw = vec![1.0 / self.cfg.m as f64; self.cfg.m];
+        crate::models::raser::build_raser_compound_q(&self.cfg.base_q, &self.cfg.base_pi, &rates, self.sampled.nu, &sw)
     }
 }
 
@@ -695,9 +789,10 @@ pub struct RaserModelWire {
 impl RaserModelWire {
     pub fn to_raser_model(self) -> RaserModel {
         RaserModel {
-            base_q: self.base_q, base_pi: self.base_pi, m: self.m, nu: self.nu, alpha: self.alpha,
-            sample_alpha: self.sample_alpha, sigma: self.sigma, w_nu: self.w_nu, w_alpha: self.w_alpha,
-            nu_shape: self.nu_shape, nu_rate: self.nu_rate, alpha_shape: self.alpha_shape, alpha_rate: self.alpha_rate,
+            sampled: RaserSampled { nu: self.nu, alpha: self.alpha },
+            adapt: RaserAdapt { sigma: self.sigma },
+            prior: RaserPrior { nu_shape: self.nu_shape, nu_rate: self.nu_rate, alpha_shape: self.alpha_shape, alpha_rate: self.alpha_rate },
+            cfg: RaserCfg { base_q: self.base_q, base_pi: self.base_pi, m: self.m, sample_alpha: self.sample_alpha, w_nu: self.w_nu, w_alpha: self.w_alpha },
         }
     }
 }
@@ -721,30 +816,56 @@ pub fn parse_raser_model_json(s: &str) -> Option<RaserModel> {
 /// Mutually exclusive with `gtr`/`gy94`/`raser`.  NOT `Copy` (Vec fields).
 #[derive(Clone)]
 pub struct MutSelModel {
-    pub fitness: Vec<f64>,        // scaled fitness (len 20 aa / 61 codon; reference held fixed)
+    /// ★ THE SAMPLER STATE, and nothing else (see `GtrModel`'s note).
+    pub sampled: MutSelSampled,
+    pub adapt: MutSelAdapt,
+    pub prior: MutSelPrior,
+    pub cfg: MutSelCfg,
+}
+
+/// MutSel sampler state.  ⚠ `fitness` is the WHOLE vector including the pinned reference entry;
+/// which coordinates actually move is `cfg.free_indices`, a fixed index set.
+#[derive(Clone)]
+pub struct MutSelSampled {
+    pub fitness: Vec<f64>, // scaled fitness (len 20 aa / 61 codon; reference held fixed)
+    pub kappa: f64,        // current κ (mutated by kappaSlide on accept, if sample_kappa)
+}
+
+/// MutSel adaptation state: the two RW step sizes.
+#[derive(Clone)]
+pub struct MutSelAdapt {
+    pub sigma_fitness: f64, // additive-RW step σ (fitnessSlide; fixed at burnIn=0)
+    pub sigma_kappa: f64,   // multiplicative-RW step σ (kappaSlide; fixed at burnIn=0)
+}
+
+/// MutSel prior hyperparameters.
+#[derive(Clone)]
+pub struct MutSelPrior {
+    pub fitness_prior_sd: f64, // zero-mean Gaussian prior SD per free fitness
+    pub kappa_shape: f64,      // κ ~ Gamma(shape, rate) prior
+    pub kappa_rate: f64,
+}
+
+/// MutSel fixed configuration.
+#[derive(Clone)]
+pub struct MutSelCfg {
     pub free_indices: Vec<usize>, // the sampled coordinates (reference excluded)
-    pub kappa: f64,               // current κ (mutated by kappaSlide on accept, if sample_kappa)
     pub nuc_freqs: Vec<f64>,      // length-4 ACGT mutation freqs (FIXED)
     pub codon_mode: bool,         // false ⇒ 20-AA fitness (build_mutsel_rate_matrix); true ⇒ 61-codon
     pub sample_kappa: bool,
     pub normalize: bool,
-    pub sigma_fitness: f64,       // additive-RW step σ (fitnessSlide; fixed at burnIn=0)
-    pub sigma_kappa: f64,         // multiplicative-RW step σ (kappaSlide; fixed at burnIn=0)
     pub w_fitness: f64,           // fitnessSlide selection weight
     pub w_kappa: f64,             // kappaSlide selection weight (only pooled when sample_kappa)
-    pub fitness_prior_sd: f64,    // zero-mean Gaussian prior SD per free fitness
-    pub kappa_shape: f64,         // κ ~ Gamma(shape, rate) prior
-    pub kappa_rate: f64,
 }
 
 impl MutSelModel {
     /// The 61-codon MutSel generator + stationary at the given fitness/κ (mode-appropriate builder).
     pub(crate) fn build_q(&self, fitness: &[f64], kappa: f64) -> (Vec<f64>, Vec<f64>) {
-        if self.codon_mode {
-            crate::models::codon::build_mutsel_rate_matrix_codon(fitness, kappa, &self.nuc_freqs, self.normalize)
+        if self.cfg.codon_mode {
+            crate::models::codon::build_mutsel_rate_matrix_codon(fitness, kappa, &self.cfg.nuc_freqs, self.cfg.normalize)
                 .expect("engine: MutSel codon-level Q build")
         } else {
-            crate::models::codon::build_mutsel_rate_matrix(fitness, kappa, &self.nuc_freqs, self.normalize)
+            crate::models::codon::build_mutsel_rate_matrix(fitness, kappa, &self.cfg.nuc_freqs, self.cfg.normalize)
                 .expect("engine: MutSel AA-level Q build")
         }
     }
@@ -791,10 +912,10 @@ pub struct MutSelModelWire {
 impl MutSelModelWire {
     pub fn to_mutsel_model(self) -> MutSelModel {
         MutSelModel {
-            fitness: self.fitness, free_indices: self.free_indices, kappa: self.kappa, nuc_freqs: self.nuc_freqs,
-            codon_mode: self.codon_mode, sample_kappa: self.sample_kappa, normalize: self.normalize,
-            sigma_fitness: self.sigma_fitness, sigma_kappa: self.sigma_kappa, w_fitness: self.w_fitness, w_kappa: self.w_kappa,
-            fitness_prior_sd: self.fitness_prior_sd, kappa_shape: self.kappa_shape, kappa_rate: self.kappa_rate,
+            sampled: MutSelSampled { fitness: self.fitness, kappa: self.kappa },
+            adapt: MutSelAdapt { sigma_fitness: self.sigma_fitness, sigma_kappa: self.sigma_kappa },
+            prior: MutSelPrior { fitness_prior_sd: self.fitness_prior_sd, kappa_shape: self.kappa_shape, kappa_rate: self.kappa_rate },
+            cfg: MutSelCfg { free_indices: self.free_indices, nuc_freqs: self.nuc_freqs, codon_mode: self.codon_mode, sample_kappa: self.sample_kappa, normalize: self.normalize, w_fitness: self.w_fitness, w_kappa: self.w_kappa },
         }
     }
 }
@@ -1024,15 +1145,41 @@ pub(crate) fn mixfrag_log_prior(mix: &crate::models::mixfrag::MixFragMixture, co
 /// against the SAME canonical root); the per-class ω's slide (C `ClassOmegaSlide` ops).  NOT `Copy`.
 #[derive(Clone)]
 pub struct BranchOmegaResident {
-    pub grid_omegas: Vec<f64>,          // the C per-class ω's (=branchSub.classParams; MUTATED by the slides)
-    pub kappa: f64,
-    pub codon_freqs: Vec<f64>,          // length 61 (need not be normalised)
-    pub normalize: bool,
-    pub fg_set: FxHashSet<BranchKey>,   // foreground branches (class 1); every other branch is class 0
-    pub omega_shape: f64,               // per-class ω ~ Gamma(shape, rate) prior
+    /// ★ THE SAMPLER STATE, and nothing else (see `GtrModel`'s note).
+    pub sampled: BranchOmegaSampled,
+    pub adapt: BranchOmegaAdapt,
+    pub prior: BranchOmegaPrior,
+    pub cfg: BranchOmegaCfg,
+}
+
+/// Branch-ω sampler state: the C per-class ω's.  ⚠ κ is NOT here — this term registers only
+/// `omegaSlide0`/`omegaSlide1`, so κ is a fixed input (`cfg.kappa`).
+#[derive(Clone)]
+pub struct BranchOmegaSampled {
+    pub grid_omegas: Vec<f64>, // the C per-class ω's (=branchSub.classParams; MUTATED by the slides)
+}
+
+/// Branch-ω adaptation state.
+#[derive(Clone)]
+pub struct BranchOmegaAdapt {
+    pub sigma: Vec<f64>, // per-class RW σ (adapted in burn-in; classOf is {0,1} but all C slide)
+}
+
+/// Branch-ω prior hyperparameters.
+#[derive(Clone)]
+pub struct BranchOmegaPrior {
+    pub omega_shape: f64, // per-class ω ~ Gamma(shape, rate) prior
     pub omega_rate: f64,
-    pub sigma: Vec<f64>,                // per-class RW σ (adapted in burn-in; classOf is {0,1} but all C slide)
-    pub w_omega: f64,                   // per-class slide selection weight (same for every class, like TS)
+}
+
+/// Branch-ω fixed configuration, including the foreground branch set.
+#[derive(Clone)]
+pub struct BranchOmegaCfg {
+    pub kappa: f64,
+    pub codon_freqs: Vec<f64>,        // length 61 (need not be normalised)
+    pub normalize: bool,
+    pub fg_set: FxHashSet<BranchKey>, // foreground branches (class 1); every other branch is class 0
+    pub w_omega: f64,                 // per-class slide selection weight (same for every class, like TS)
 }
 
 /// Branch-ω: the per-class ω grid.  ⚠ ALL declared classes are traced, not only the two the
@@ -1043,10 +1190,10 @@ impl crate::engine::slots::SampledSlots for BranchOmegaResident {
     }
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
-        vec![("branchOmega.gridOmegas".to_string(), SlotValue::RealArray(self.grid_omegas.clone()))]
+        vec![("branchOmega.gridOmegas".to_string(), SlotValue::RealArray(self.sampled.grid_omegas.clone()))]
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
-        self.grid_omegas.iter().enumerate().map(|(c, w)| (format!("branchOmega.w{c}"), *w)).collect()
+        self.sampled.grid_omegas.iter().enumerate().map(|(c, w)| (format!("branchOmega.w{c}"), *w)).collect()
     }
 }
 
@@ -1054,15 +1201,15 @@ impl BranchOmegaResident {
     /// classOf(b) = fg ? 1 : 0 — ALWAYS {0,1} (matches TS `fgSet.has(b) ? 1 : 0`), even when C>2 (classes
     /// ≥2 exist in `grid_omegas` + get slide ops + enter the prior, but are never assigned to a branch).
     pub(crate) fn class_of(&self, bk: BranchKey) -> usize {
-        if self.fg_set.contains(&bk) { 1 } else { 0 }
+        if self.cfg.fg_set.contains(&bk) { 1 } else { 0 }
     }
     /// The per-branch masked ω-model log-sub (the SubFactor::BranchOmega dispatch), threading the resident
     /// obs-table (IUPAC/ambiguity CSR) into the per-class Felsenstein leaf CLVs.
     pub(crate) fn log_sub(&self, h: &History, obs_table: &ObsTable) -> f64 {
-        branch_omega_log_sub_h(h, &self.grid_omegas, self.kappa, &self.codon_freqs, self.normalize, &self.fg_set, obs_table)
+        branch_omega_log_sub_h(h, &self.sampled.grid_omegas, self.cfg.kappa, &self.cfg.codon_freqs, self.cfg.normalize, &self.cfg.fg_set, obs_table)
     }
     pub(crate) fn c(&self) -> usize {
-        self.grid_omegas.len()
+        self.sampled.grid_omegas.len()
     }
 }
 
@@ -1085,9 +1232,10 @@ pub struct BranchOmegaWire {
 impl BranchOmegaWire {
     pub fn to_resident(self) -> BranchOmegaResident {
         BranchOmegaResident {
-            grid_omegas: self.grid_omegas, kappa: self.kappa, codon_freqs: self.codon_freqs, normalize: self.normalize,
-            fg_set: self.fg_set.into_iter().map(|(lo, hi)| make_branch_key(lo, hi)).collect(),
-            omega_shape: self.omega_shape, omega_rate: self.omega_rate, sigma: self.sigma, w_omega: self.w_omega,
+            sampled: BranchOmegaSampled { grid_omegas: self.grid_omegas },
+            adapt: BranchOmegaAdapt { sigma: self.sigma },
+            prior: BranchOmegaPrior { omega_shape: self.omega_shape, omega_rate: self.omega_rate },
+            cfg: BranchOmegaCfg { kappa: self.kappa, codon_freqs: self.codon_freqs, normalize: self.normalize, fg_set: self.fg_set.into_iter().map(|(lo, hi)| make_branch_key(lo, hi)).collect(), w_omega: self.w_omega },
         }
     }
 }

@@ -549,7 +549,7 @@ pub(crate) fn batch_reattach_move(
 
     // CO-2: + the MutSel owner (factorOverride) Class-E prior const — history-independent, like trait's.
     let trait_prior_const = trait_ref.map_or(0.0, trait_prior)
-        + mutsel.map_or(0.0, |ms| mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa));
+        + mutsel.map_or(0.0, |ms| mutsel_scalar_prior(&ms.sampled.fitness, &ms.cfg.free_indices, ms.prior.fitness_prior_sd, ms.sampled.kappa, ms.prior.kappa_shape, ms.prior.kappa_rate, ms.cfg.sample_kappa));
     let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
 
     // ── Trial index set (TS :3368-3370): exhaustive ⇒ 0..|C| (NO draws, g inert); subsampled ⇒ N i.i.d.
