@@ -146,8 +146,8 @@ because the body was the same float ops). The three fold spellings SURVIVE the m
 term that uses it. ⇒ the measured obstacle to the table is not an obstacle to ownership, and the
 decline stands for what it declined.
 
-⛔ **It is still the increment most able to move a float**, so it carries the heaviest obligation
-(§6 increment 6) and lands LAST.
+⛔ **It is still the increment most able to move a float**, so it carries the heaviest obligations
+(§7: the full backstop, and every unclear owner NAMED) and lands LAST.
 
 ## 6. Sizing
 
