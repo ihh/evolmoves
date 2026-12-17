@@ -160,7 +160,7 @@ decline stands for what it declined.
 | 3 | `EngineState` → `Vec<Box<dyn Term>>`; the four declarations collapse | M |
 | 4 | `set_slot` + route checkpoint/resume through it | M |
 | 5 | the trace writer + linkage spec read `sampled` directly; the source-scrape census retires BY SUCCESS | S |
-| 6 | **move ownership**: the arms relocate onto their terms, bodies verbatim | L |
+| 6 | **move ownership**: the arms relocate onto their terms, bodies verbatim (⛔ §7: unclear owners NAMED, not guessed) | L |
 
 ⬜ Increment 4 changes the checkpoint format (versioned — `Snapshot.version` already exists).
 
@@ -174,6 +174,11 @@ decline stands for what it declined.
   the arms that produce `log_hr`, and the three fold spellings are exactly what the backstop's
   `maxHRΔ` sees. A pre/post A/B is necessary and not sufficient there: it samples configs, where the
   backstop sweeps the fold compositions.
+- ⛔ **Increment 6 must NAME every arm whose owner is a judgement call, in the increment, with the
+  reason.** Which term owns an op code is not always obvious (§8), and an arm assigned silently is
+  an ownership decision nobody reviewed — the shape that produced the 77 hand-maintained fields in
+  the first place. An arm whose owner is unclear is DECLARED and left on `run_move` until it is
+  settled; it is not guessed at to keep the increment tidy.
 - ⛔ Engine source moves ⇒ a wasm rebuild + `WASM-PROVENANCE.json` in the SAME commit.
 - ⛔ **TS is NOT retrofitted** (owner, 2026-12-17): *"No need to retrofit TS unless this change
   breaks equality of TS and Rust outputs, which it shouldn't."* It does not — the change is internal
@@ -187,5 +192,5 @@ decline stands for what it declined.
 ⬜ **Which op codes a term owns is not always obvious**, and increment 6 must answer it per arm
 rather than assume. The dated arms (19-24, 34) read `Mode2State` but fold a tree-prior term's
 density; the ancestral op (108) belongs to a term that owns BOTH likelihood factors. Expect a
-handful of arms whose owner is a judgement call — each one named in the increment, not silently
-assigned.
+handful of arms whose owner is a judgement call. ⇒ §7 makes naming them an obligation of that
+increment; this row records that the question exists and is not yet answered.
