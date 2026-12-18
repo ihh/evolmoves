@@ -96,6 +96,12 @@ pub fn engine_branch_slide_chain(
                 log_sub_history(&h, q_row_major, pi, &ObsTable::default()) + log_indel_history(&h, lambda, mu, r, 1.0);
             let log_accept = new_ll - cur_ll; // logHR(0) + (newLL − curLL) + prior(0)
             let accept_draw = rng.random().dln();
+            // ⚠ The ONE accept in the crate that does NOT go through `kernel_accept`, and the reason
+            // is structural rather than an oversight: this is a standalone §P2 validation driver with
+            // no `CapCfg` at all, so routing it through the shared step would mean inventing a cap it
+            // does not have.  It takes the NaN half of the contract directly instead, so the silent
+            // `x < NaN` rejection cannot hide here either.
+            assert!(!log_accept.is_nan(), "NaN logAccept in engine_branch_slide_chain (kernel bug)");
             let accepted = accept_draw < log_accept;
             if accepted {
                 cur_ll = new_ll;

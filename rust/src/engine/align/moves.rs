@@ -80,9 +80,10 @@ pub(crate) fn max_proposed_node_len<'a>(paths: impl Iterator<Item = &'a [u8]>) -
 /// any branch length exceeds `branch_length_cap`, or any INTERNAL (degree≠1) node's seqLen
 /// exceeds `length_cap`.  Applied post-accept to `h_prime` (a violating accept is flipped to
 /// reject, the accept-draw already consumed — the runner keeps `outcome.logHR`).
-// §I1 R4 — lengthCapRejections counter.  `respects_length_cap` is called ONLY in the short-circuit
-// `accept_draw < log && respects_length_cap(...)` (all 84 sites), so it is evaluated ONLY on a raw MH
-// accept; a `false` return is therefore EXACTLY TS's `if (outcome.accepted && !respectsLengthCap(...))`
+// §I1 R4 — lengthCapRejections counter.  `respects_length_cap` is reached ONLY through
+// `kernel_accept`'s short-circuit `accept_draw < log && respects_length_cap(...)` — ✔ 94 call sites,
+// which since the unification is the ONLY place the expression is written — so it is evaluated ONLY
+// on a raw MH accept; a `false` return is therefore EXACTLY TS's `if (outcome.accepted && !respectsLengthCap(...))`
 // ⇒ `lengthCapRejections++` (mcmc-runner.ts:4593-4596).  A thread-local counter (wasm is single-threaded)
 // in a counting WRAPPER counts it bit-exactly with ZERO change to the accept decision (the return value is
 // unchanged ⇒ trajectory-neutral) and ZERO move-arm surgery.  Pure readout ⇒ firewall-safe (never feeds a
@@ -210,6 +211,55 @@ impl WholeTreePeelGuard {
 impl Drop for WholeTreePeelGuard {
     fn drop(&mut self) { WHOLE_TREE_PEEL.with(|c| c.set(false)); }
 }
+/// ★★ **THE single kernel accept step — the port of `ts/mcmc-runner.ts kernelAccept`.**
+///
+/// ⛔⛔ **WHAT THIS CLOSES: in Rust a NaN acceptance ratio SILENTLY REJECTS.**  `x < NaN` is false in
+/// IEEE-754, so `accept_draw < log_accept` turns a NaN — which signals a kernel bug, a `(−∞)−(−∞)`,
+/// a density that failed to normalise — into an ordinary rejection.  The run continues, exits 0 and
+/// writes a plausible output file; the only symptom is an acceptance rate nobody has a baseline for.
+/// The reference instead THROWS at every one of its accept sites (*"AlignSubtree returned NaN logHR
+/// (kernel bug)"*, *"reattachMTM produced NaN acceptance ratio"*, *"Term operator '{op}' produced
+/// NaN logAccept"*), so the port was silently weaker than the spec at exactly the place a silent
+/// weakness is worst.
+///
+/// ⚠ **AND THE EXPRESSION WAS WRITTEN OUT 94 TIMES.**  The reference has ONE accept function and
+/// routes even the plugin-operator path through it (*"Route the plugin-operator accept through the
+/// SAME single kernelAccept as core moves"*); the port had it inline at 94 sites — **76 of them in
+/// `state.rs`**, the term-operator arms that are precisely the ones the reference unified.
+///
+/// ⚠⚠ And the 94 were not even spelled the same way, which is how a partial repair happens: the
+/// draw appears as a bound `accept_draw` (55), as a bound `ad` (21), and INLINE as
+/// `rng.random().dln()` (18).  A first pass keyed on the name `accept_draw` covered 55 and left 39 —
+/// *"a guard added to one copy is a guard the next copy does not have"*, demonstrated on the very
+/// change that quotes it.  The population is now derived from the CALLEE (`respects_length_cap` has
+/// no caller outside this function) rather than from a spelling.
+///
+/// ⚠ **THE LENGTH CAP IS PART OF THE TEST HERE, AND THAT DIFFERS FROM THE REFERENCE DELIBERATELY.**
+/// The reference adopts the proposal and then REVERTS it post-acceptance; this tier folds the cap
+/// into the accept so no state is ever adopted and rolled back.  That difference is not incidental:
+/// the reference's reversion is what mis-carried `currentLL` in the `--max-branch-length` defect.
+///
+/// ⛔ **SHORT-CIRCUIT ORDER IS LOAD-BEARING:** `respects_length_cap` INCREMENTS `LENGTH_CAP_REJ`, so
+/// it must be reached only when the draw has already passed, exactly as the inline form did.  `&&`
+/// preserves that, which is what makes the substitution byte-neutral for every non-NaN input.
+///
+/// ⚠ **NO MOVE-NAME ARGUMENT, deliberately.**  `#[track_caller]` makes the panic report the CALL
+/// SITE's `file:line`, which localises more precisely than the reference's hand-written move names
+/// and — unlike a label passed at 56 sites — cannot drift from the move it claims to name.
+#[inline]
+#[track_caller]
+pub(crate) fn kernel_accept(accept_draw: f64, log_accept: f64, h: &History, caps: &CapCfg) -> bool {
+    // A panic, not a `die`: this is an INVARIANT violation inside the kernel, not bad user input,
+    // and the library must not own the binary's exit path.  It mirrors the reference's `throw`.
+    assert!(
+        !log_accept.is_nan(),
+        "NaN logAccept (kernel bug): a NaN acceptance ratio does not reject reliably — `x < NaN` is \
+         false — so it would otherwise be absorbed as an ordinary rejection and the chain would \
+         continue against a target that failed to evaluate."
+    );
+    accept_draw < log_accept && respects_length_cap(h, caps)
+}
+
 pub(crate) fn respects_length_cap(h: &History, caps: &CapCfg) -> bool {
     let ok = respects_length_cap_inner(h, caps);
     if !ok {
@@ -534,7 +584,7 @@ pub(crate) fn align_branch_move(
     log_hr += realign_prior_delta(&h_prime, history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, trait_ref);
     let accept_draw = child.random().dln();
     // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
-    let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
+    let accepted = kernel_accept(accept_draw, log_hr, &h_prime, &caps);
     if accepted {
         *history = h_prime;
         *cur_ll = new_ll;
@@ -595,7 +645,7 @@ pub(crate) fn mixdom_realign_fold(
     let hook_log_hr = psi_hr + (los_new - los_old);
     let log_hr = kernel_log_hr + hook_log_hr;
     let accept_draw = child.random().dln();
-    let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
+    let accepted = kernel_accept(accept_draw, log_hr, &h_prime, &caps);
     if accepted {
         *history = h_prime;
         *cur_ll = mixdom_new;
@@ -680,7 +730,7 @@ pub(crate) fn summed_out_realign_fold(
     let hook_log_hr = anc_hr + (los_new - los_old);
     let log_hr = kernel_log_hr + hook_log_hr;
     let accept_draw = child.random().dln();
-    let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
+    let accepted = kernel_accept(accept_draw, log_hr, &h_prime, &caps);
     if accepted {
         *history = h_prime;
         *cur_ll = ell_new;
@@ -792,7 +842,7 @@ pub(crate) fn cat_realign_fold(
     // TS buildAlignProposal fold: logAccept = (logHR + priorDelta) + hookLogHR; accept draw LAST.
     let log_accept = (kernel_log_hr + prior_delta) + hook_log_hr;
     let accept_draw = child.random().dln();
-    let accepted = accept_draw < log_accept && respects_length_cap(&h_prime, &caps);
+    let accepted = kernel_accept(accept_draw, log_accept, &h_prime, &caps);
     if accepted {
         let new_cat_ll = engine_likelihood(&h_prime, &SubFactor::Cat(&patched), indel_factor, table, trait_ref);
         *history = h_prime;
@@ -950,7 +1000,7 @@ pub(crate) fn branch_site_realign_fold(
     let prior_delta = new_prior - cur_prior;
     let log_accept = (kernel_log_hr + prior_delta) + hook_log_hr;
     let accept_draw = child.random().dln();
-    let accepted = accept_draw < log_accept && respects_length_cap(&h_prime, &caps);
+    let accepted = kernel_accept(accept_draw, log_accept, &h_prime, &caps);
     if accepted {
         let new_bs_ll = engine_likelihood(&h_prime, &SubFactor::BranchSiteOmega(&patched), indel_factor, table, trait_ref);
         *history = h_prime;
@@ -1145,7 +1195,7 @@ pub(crate) fn align_node_move(
     log_hr += realign_prior_delta(&h_mx, history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, trait_ref);
     let accept_draw = child.random().dln();
     // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
-    let accepted = accept_draw < log_hr && respects_length_cap(&h_mx, &caps);
+    let accepted = kernel_accept(accept_draw, log_hr, &h_mx, &caps);
     if accepted {
         *history = h_mx;
         *cur_ll = new_ll;
@@ -1511,7 +1561,7 @@ pub(crate) fn align_subtree_move(
     log_hr += realign_prior_delta(&history_prime, history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, trait_ref);
     let accept_draw = child.random().dln();
     // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
-    let accepted = accept_draw < log_hr && respects_length_cap(&history_prime, &caps);
+    let accepted = kernel_accept(accept_draw, log_hr, &history_prime, &caps);
     // ★ W5-57 (port-debt H-9): the proposal-level readout.  `history` is still the SOURCE here (it is
     //   replaced below, on accept), so this records BOTH endpoints and both their log-targets — the
     //   reference's `onProposal(h_pre, h_proposed, …, breakdown)` payload exactly.  Inert unless armed.
@@ -2055,4 +2105,75 @@ mod align_subtree_sbc_tests {
         assert_eq!(prior_spread, 0.0, "the prior is not constant — topology and lengths are fixed, so it must be");
     }
 
+}
+
+/// ★★ The contract of `kernel_accept` — the three properties the 55 inline copies had between them
+/// and no single place asserted.
+///
+/// ⛔ Every case here drives the SHIPPED function; none re-implements the predicate, so a test
+/// cannot pass by agreeing with a copy of the thing under test.
+#[cfg(test)]
+mod kernel_accept_tests {
+    use super::*;
+
+    /// A 4-leaf history with distinct branch lengths, so a cap can be made to bind on exactly one.
+    fn h() -> History {
+        History::from_data(&HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 5]],
+            branch_length: vec![(0, 4, 0.11), (1, 4, 0.23), (2, 5, 0.37), (3, 5, 0.59), (4, 5, 0.71)],
+            seq_len: vec![(0, 2), (1, 2), (2, 2), (3, 2), (4, 2), (5, 2)],
+            seqs: vec![(0, vec![0, 1]), (1, vec![1, 0]), (2, vec![0, 0]), (3, vec![1, 1])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 1, hi: 4, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 2, hi: 5, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 3, hi: 5, pairs: vec![[0, 0], [1, 1]] },
+                PairwiseData { lo: 4, hi: 5, pairs: vec![[0, 0], [1, 1]] },
+            ],
+        })
+    }
+
+    #[test]
+    #[should_panic(expected = "NaN logAccept")]
+    fn a_nan_log_accept_panics_instead_of_being_absorbed_as_a_rejection() {
+        // ⛔ THE WHOLE POINT. Before the unification this returned `false` — `x < NaN` is false — at
+        //    all 55 sites, so a target that failed to evaluate was indistinguishable from a move the
+        //    chain simply declined. The reference throws; so does this.
+        kernel_accept(f64::NEG_INFINITY, f64::NAN, &h(), &CapCfg::UNCAPPED);
+    }
+
+    #[test]
+    fn it_reproduces_the_inline_expression_on_every_non_nan_input() {
+        // The 55 substitutions are byte-neutral only if this holds. Both arms are evaluated here;
+        // the right-hand side is the literal expression the call sites used to contain.
+        let hh = h();
+        let caps = CapCfg::UNCAPPED;
+        for &draw in &[f64::NEG_INFINITY, -10.0, -1.0, -1e-300, 0.0, 1e-300, 1.0] {
+            for &la in &[f64::NEG_INFINITY, -10.0, -1.0, 0.0, 1.0, f64::INFINITY] {
+                let got = kernel_accept(draw, la, &hh, &caps);
+                let want = draw < la && respects_length_cap(&hh, &caps);
+                assert_eq!(got, want, "draw={draw} logAccept={la}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_cap_is_not_consulted_when_the_draw_has_already_rejected() {
+        // ⛔ LOAD-BEARING, and the reason the helper keeps `&&` rather than computing both halves:
+        //    `respects_length_cap` INCREMENTS `LENGTH_CAP_REJ`, which §I1 R4 reports as
+        //    `lengthCapRejections`. Evaluating it on a draw that already failed would inflate a
+        //    user-visible counter — a silent readout defect with no effect on the trajectory, i.e.
+        //    exactly the kind that survives a byte-identity gate.
+        let hh = h();
+        // A cap that DOES bind (the longest branch is 0.71), so a consultation would be counted.
+        let caps = CapCfg { branch_length_cap: 0.5, ..CapCfg::UNCAPPED };
+        let before = LENGTH_CAP_REJ.with(|c| c.get());
+        // draw > logAccept ⇒ the first half is false ⇒ the cap must not be reached.
+        assert!(!kernel_accept(0.0, -1.0, &hh, &caps));
+        assert_eq!(LENGTH_CAP_REJ.with(|c| c.get()), before, "the cap was consulted after a rejection");
+        // ⛔ NON-VACUITY: the same cap on an ACCEPTING draw must reach it, or the check above passes
+        //    against a cap that simply never binds.
+        assert!(!kernel_accept(f64::NEG_INFINITY, 0.0, &hh, &caps));
+        assert_eq!(LENGTH_CAP_REJ.with(|c| c.get()), before + 1, "the cap was not consulted on an accept");
+    }
 }

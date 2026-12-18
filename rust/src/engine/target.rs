@@ -541,7 +541,7 @@ pub(crate) fn apply_score_accept(
     let accept_draw = rng.random().dln();
     // treeScale/branchSlide change only branch lengths ⇒ respectsLengthCap can trip only on the
     // branch-length cap (seqLen unchanged); applied post-accept exactly as the runner does.
-    let accepted = accept_draw < log_accept && respects_length_cap(h, &caps);
+    let accepted = kernel_accept(accept_draw, log_accept, &h, &caps);
     let new_cur = if accepted {
         new_ll
     } else {
@@ -582,7 +582,7 @@ pub(crate) fn apply_score_accept_mixdom(
     //    laws.  β is now the `'sub'` temperature on `mix.t_sub` (`engine/run.rs`), applied inside
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
-    let accepted = accept_draw < log_accept && respects_length_cap(h, &caps);
+    let accepted = kernel_accept(accept_draw, log_accept, &h, &caps);
     let new_cur = if accepted {
         new_ll
     } else {
@@ -617,7 +617,7 @@ pub(crate) fn apply_score_accept_summed_out(
     //    laws.  β is now the `'sub'` temperature on `mix.t_sub` (`engine/run.rs`), applied inside
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
-    let accepted = accept_draw < log_accept && respects_length_cap(h, &caps);
+    let accepted = kernel_accept(accept_draw, log_accept, &h, &caps);
     let new_cur = if accepted {
         new_ll
     } else {

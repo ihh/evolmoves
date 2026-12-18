@@ -800,7 +800,7 @@ pub(crate) fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &
     let new_ll = engine_likelihood(&hp, &owner.sub_factor(q, pi, sub.mix), indel_factor, table, trait_ref);
     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
-    let accepted = accept_draw < log_accept && respects_length_cap(&hp, &caps);
+    let accepted = kernel_accept(accept_draw, log_accept, &hp, &caps);
     if accepted {
         *history = hp;
         *m2 = m2n;

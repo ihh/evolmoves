@@ -3181,7 +3181,7 @@ impl EngineState {
                 let accept_draw = rng.random().dln();
                 // Post-accept length-cap flip (runner's respectsLengthCap on the structurally-unchanged
                 // history — matters only if the current history already violates a cap).
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     *lambda = nlam;
                     *mu = nmu;
@@ -3213,7 +3213,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, new_sub, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     sub.mix.p_inv = new_p;
                     *cur_ll = new_ll;
@@ -3240,7 +3240,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, new_sub, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     sub.mix.gamma_alpha = new_alpha;
                     *cur_ll = new_ll;
@@ -3290,7 +3290,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((&exch_new, &gm.sampled.freq, a_rho, b_rho, gm.prior.a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     gm.sampled.exch = exch_new;
                     *q = q_prime; // resident generator := Q' (freq/π unchanged)
@@ -3338,7 +3338,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, Some((gm.sampled.exch.as_slice(), pi_new.as_slice(), gm.prior.a_rho, gm.prior.b_rho, a_pi)), None), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     gm.sampled.freq = pi_new.clone();
                     *q = q_prime; // resident generator := Q'
@@ -3377,7 +3377,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_new), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     gy.sampled.omega = new_omega;
                     *q = q_prime; // resident codon generator := Q' (π unchanged)
@@ -3405,7 +3405,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, gy_new), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     gy.sampled.kappa = new_kappa;
                     *q = q_prime;
@@ -3438,7 +3438,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(e_prior + raser_scalar_prior(new_nu, rs.sampled.alpha, rs.prior.nu_shape, rs.prior.nu_rate, rs.prior.alpha_shape, rs.prior.alpha_rate, rs.cfg.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     rs.sampled.nu = new_nu;
                     *q = q_prime;
@@ -3465,7 +3465,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(e_prior + raser_scalar_prior(rs.sampled.nu, new_alpha, rs.prior.nu_shape, rs.prior.nu_rate, rs.prior.alpha_shape, rs.prior.alpha_rate, rs.cfg.sample_alpha), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     rs.sampled.alpha = new_alpha;
                     *q = q_prime;
@@ -3497,7 +3497,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&new_fitness, &ms.cfg.free_indices, ms.prior.fitness_prior_sd, ms.sampled.kappa, ms.prior.kappa_shape, ms.prior.kappa_rate, ms.cfg.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (additive symmetric)
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     ms.sampled.fitness = new_fitness;
                     *q = q_prime;
@@ -3523,7 +3523,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(e_prior + mutsel_scalar_prior(&ms.sampled.fitness, &ms.cfg.free_indices, ms.prior.fitness_prior_sd, new_kappa, ms.prior.kappa_shape, ms.prior.kappa_rate, ms.cfg.sample_kappa), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     ms.sampled.kappa = new_kappa;
                     *q = q_prime;
@@ -3620,7 +3620,7 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior - mixfrag_prior_cur + mixfrag_prior_new, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if accepted {
                     *mixfrag.as_mut().unwrap() = proposed;
                     *cur_ll = new_ll;
@@ -3656,7 +3656,7 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, ga, gy94_args) + owner_prior - mixfrag_prior_cur + mixfrag_prior_new, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if accepted {
                     *mixfrag.as_mut().unwrap() = proposed;
                     *cur_ll = new_ll;
@@ -3695,7 +3695,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None) + branch_omega_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
@@ -3747,7 +3747,7 @@ impl EngineState {
                 let new_prior_bs = full_prior_from_param(e_prior + branch_site_omega_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref()); // −∞ if new ω2<1
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior_bs - cur_prior_bs);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else if is_omega2 {
@@ -3808,7 +3808,7 @@ impl EngineState {
                 let new_prior_ms = full_prior_from_param(e_prior + mutsel_sites_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = (new_ll - *cur_ll) + (new_prior_ms - cur_prior_ms); // op logHR 0 (additive symmetric)
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
@@ -3868,7 +3868,7 @@ impl EngineState {
                 if n == 0 || rs.sampled.profiles.is_empty() {
                     // TS no-op proposal (logHR 0, state unchanged); the runner still draws the accept.
                     let ad = rng.random().dln();
-                    let accepted = ad < 0.0 && respects_length_cap(history, &caps);
+                    let accepted = kernel_accept(ad, 0.0, &history, &caps);
                     (80, 0.0, accepted)
                 } else {
                     let pick = ((rng.random() * n as f64).floor() as usize).min(n - 1);
@@ -3888,7 +3888,7 @@ impl EngineState {
                         let new_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                         let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                         let ad = rng.random().dln();
-                        let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                        let accepted = kernel_accept(ad, log_accept, &history, &caps);
                         if accepted {
                             *cur_ll = new_ll;
                         } else {
@@ -3928,14 +3928,14 @@ impl EngineState {
                 if n == 0 || rs.sampled.profiles.is_empty() {
                     // TS no-op (occupied/profiles empty) — logHR 0, NO class-pick draw; the runner draws accept.
                     let ad = rng.random().dln();
-                    (117, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
+                    (117, 0.0, kernel_accept(ad, 0.0, &history, &caps))
                 } else {
                     let pick = ((rng.random() * n as f64).floor() as usize).min(n - 1);
                     let c = occupied[pick];
                     if c >= rs.sampled.profiles.len() {
                         // TS `piOld === undefined` ⇒ return state, logHR 0 (no Dirichlet draw); runner draws accept.
                         let ad = rng.random().dln();
-                        (117, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
+                        (117, 0.0, kernel_accept(ad, 0.0, &history, &caps))
                     } else {
                         let col_idx = cols_by_class.get(&c).cloned().unwrap_or_default();
                         let pi_old = rs.sampled.profiles[c].clone();
@@ -3956,7 +3956,7 @@ impl EngineState {
                             let new_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                             let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                             let ad = rng.random().dln();
-                            let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                            let accepted = kernel_accept(ad, log_accept, &history, &caps);
                             if accepted {
                                 *cur_ll = new_ll;
                             } else {
@@ -3977,7 +3977,7 @@ impl EngineState {
                 match rs.sampled.rho.clone() {
                     None => {
                         let ad = rng.random().dln();
-                        (81, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
+                        (81, 0.0, kernel_accept(ad, 0.0, &history, &caps))
                     }
                     Some(rho_old) => {
                         let s = cat_normalise_simplex(&rho_old);
@@ -3995,7 +3995,7 @@ impl EngineState {
                             let new_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                             let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                             let ad = rng.random().dln();
-                            let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                            let accepted = kernel_accept(ad, log_accept, &history, &caps);
                             if accepted {
                                 *cur_ll = new_ll;
                             } else {
@@ -4015,7 +4015,7 @@ impl EngineState {
                 let e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 if k < 2 {
                     let ad = rng.random().dln();
-                    (82, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
+                    (82, 0.0, kernel_accept(ad, 0.0, &history, &caps))
                 } else {
                     let q_old = rs.sampled.q.clone();
                     let alpha_fwd: Vec<f64> = q_old.iter().map(|&x| rs.cfg.rate_kappa * x).collect();
@@ -4032,7 +4032,7 @@ impl EngineState {
                         let new_prior = full_prior_from_param(e_prior + partition_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
                         let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                         let ad = rng.random().dln();
-                        let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                        let accepted = kernel_accept(ad, log_accept, &history, &caps);
                         if accepted {
                             *cur_ll = new_ll;
                         } else {
@@ -4054,14 +4054,14 @@ impl EngineState {
                 if k_count == 0 {
                     // TS early-return (slot absent/empty): logHR 0, state unchanged, NO pick rng; runner draws accept.
                     let ad = rng.random().dln();
-                    (axis, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
+                    (axis, 0.0, kernel_accept(ad, 0.0, &history, &caps))
                 } else {
                     let kk = ((rng.random() * k_count as f64).floor() as usize).min(k_count - 1);
                     let v_old = if is_exch { rs.sampled.exch[kk].clone() } else { rs.sampled.freqs[kk].clone() };
                     if v_old.len() < 2 {
                         // 1-component simplex ⇒ nothing to move (TS logHR 0; the pick rng was consumed); accept draw.
                         let ad = rng.random().dln();
-                        (axis, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
+                        (axis, 0.0, kernel_accept(ad, 0.0, &history, &caps))
                     } else {
                         let kappa = if is_exch { rs.adapt.exch_kappa } else { rs.adapt.freq_kappa };
                         let alpha_fwd: Vec<f64> = v_old.iter().map(|&x| kappa * x).collect();
@@ -4078,7 +4078,7 @@ impl EngineState {
                             let new_prior = full_prior_from_param(e_prior + partition_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
                             let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                             let ad = rng.random().dln();
-                            let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                            let accepted = kernel_accept(ad, log_accept, &history, &caps);
                             if accepted {
                                 *cur_ll = new_ll;
                             } else if is_exch {
@@ -4114,7 +4114,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(e_prior + cmixture_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
-                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(ad, log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
@@ -4156,7 +4156,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(e_prior + cmixture_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
-                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(ad, log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
@@ -4218,7 +4218,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(e_prior + cmixture_log_prior(rs), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
-                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(ad, log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
@@ -4257,7 +4257,7 @@ impl EngineState {
                     let ad = rng.random().dln();
                     // History structurally unchanged (ψ only) ⇒ respects_length_cap is the current state's
                     // (always true in a valid chain), kept for parity with the other term-op arms.
-                    let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                    let accepted = kernel_accept(ad, log_accept, &history, &caps);
                     if accepted {
                         md.sampled.psi = new_psi;
                         *cur_ll = new_ll;
@@ -4292,7 +4292,7 @@ impl EngineState {
                 let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
-                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(ad, log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
@@ -4354,7 +4354,7 @@ impl EngineState {
                 let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
-                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(ad, log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
@@ -4395,7 +4395,7 @@ impl EngineState {
                 let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
-                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(ad, log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
@@ -4422,7 +4422,7 @@ impl EngineState {
                 let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
-                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(ad, log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
@@ -4449,7 +4449,7 @@ impl EngineState {
                 let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
-                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(ad, log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
@@ -4549,7 +4549,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = new_prior - cur_prior; // op(0) + ΔLL(0) + Δprior
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().growth_rate = g_old; // revert
                 }
@@ -4574,7 +4574,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     if axis == 29 {
                         mode2.as_mut().unwrap().growth_n0 = x_old;
@@ -4598,7 +4598,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().bd_diversification = d_old;
                 }
@@ -4626,7 +4626,7 @@ impl EngineState {
                     let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                     let log_accept = op_log_hr + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
-                    let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                    let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                     if !accepted {
                         mode2.as_mut().unwrap().bd_turnover = eps_old;
                     }
@@ -4647,7 +4647,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().fbd_serial_rate = psi_old;
                 }
@@ -4686,7 +4686,7 @@ impl EngineState {
                         let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
                         let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op_log_hr = 0 (symmetric)
                         let accept_draw = rng.random().dln();
-                        let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                        let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                         if accepted {
                             *cur_ll = new_ll;
                             *mode2 = Some(m2_new);
@@ -4712,7 +4712,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().bdsky_re[i] = re_old;
                 }
@@ -4731,7 +4731,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().bdsky_delta = d_old;
                 }
@@ -4758,7 +4758,7 @@ impl EngineState {
                     let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                     let log_accept = op_log_hr + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
-                    let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                    let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                     if !accepted {
                         mode2.as_mut().unwrap().bdsky_s = s_old;
                     }
@@ -4777,7 +4777,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().bdsir_r0 = x_old;
                 }
@@ -4795,7 +4795,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().bdsir_delta = x_old;
                 }
@@ -4820,7 +4820,7 @@ impl EngineState {
                     let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                     let log_accept = op_log_hr + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
-                    let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                    let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                     if !accepted {
                         mode2.as_mut().unwrap().bdsir_s = s_old;
                     }
@@ -4839,7 +4839,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().bdsir_n = x_old;
                 }
@@ -4857,7 +4857,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().phydyn_r0 = x_old;
                 }
@@ -4875,7 +4875,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().phydyn_gamma = x_old;
                 }
@@ -4894,7 +4894,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().phydyn_origin = x_old;
                 }
@@ -4912,7 +4912,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().phydyn_n = x_old;
                 }
@@ -4930,7 +4930,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().epiinf_re = x_old;
                 }
@@ -4948,7 +4948,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
-                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().epiinf_delta = x_old;
                 }
@@ -4973,7 +4973,7 @@ impl EngineState {
                     let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                     let log_accept = op_log_hr + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
-                    let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                    let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                     if !accepted {
                         mode2.as_mut().unwrap().epiinf_s = s_old;
                     }
@@ -4994,7 +4994,7 @@ impl EngineState {
                 mode2.as_mut().unwrap().bdmm_re[i] = new;
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().bdmm_re[i] = old;
                 }
@@ -5013,7 +5013,7 @@ impl EngineState {
                 mode2.as_mut().unwrap().bdmm_delta[i] = new;
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().bdmm_delta[i] = old;
                 }
@@ -5038,7 +5038,7 @@ impl EngineState {
                     mode2.as_mut().unwrap().bdmm_s[i] = s_new;
                     let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                     let log_accept = op_log_hr + (new_prior - cur_prior);
-                    let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                    let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                     if !accepted {
                         mode2.as_mut().unwrap().bdmm_s[i] = s_old;
                     }
@@ -5059,7 +5059,7 @@ impl EngineState {
                 mode2.as_mut().unwrap().bdmm_migration[i] = new;
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().bdmm_migration[i] = old;
                 }
@@ -5083,7 +5083,7 @@ impl EngineState {
                     mode2.as_mut().unwrap().bdmm_origin_freq = pi_new;
                     let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                     let log_accept = op_log_hr + (new_prior - cur_prior);
-                    let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                    let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                     if !accepted {
                         mode2.as_mut().unwrap().bdmm_origin_freq = pi_old;
                     }
@@ -5236,7 +5236,7 @@ impl EngineState {
                 if is_noop {
                     // Identity no-op (still an MH op ⇒ still consumes the accept draw): logHR 0, no change.
                     let accept_draw = rng.random().dln();
-                    let accepted = accept_draw < 0.0 && respects_length_cap(history, &caps);
+                    let accepted = kernel_accept(accept_draw, 0.0, &history, &caps);
                     (axis, 0.0, accepted)
                 } else if !op_log_hr.is_finite() {
                     // OUT-OF-SUPPORT (timesScaling axis 20 / upDown axis 22 scaled an internal node BELOW a
@@ -5249,7 +5249,7 @@ impl EngineState {
                     // recorded logHR would be NaN — diverging from TS's −∞ (#90C).  State stays unchanged; the
                     // accept draw is still consumed (MH op), and accept_draw < −∞ is always false ⇒ reject.
                     let accept_draw = rng.random().dln();
-                    let accepted = accept_draw < op_log_hr && respects_length_cap(history, &caps);
+                    let accepted = kernel_accept(accept_draw, op_log_hr, &history, &caps);
                     (axis, op_log_hr, accepted)
                 } else {
                     // cur_prior on the CURRENT state (borrows history.tree immutably) BEFORE the bl write.
@@ -5262,7 +5262,7 @@ impl EngineState {
                         let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
                         let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                         let accept_draw = rng.random().dln();
-                        let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                        let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                         if accepted {
                             *cur_ll = new_ll;
                             *mode2 = Some(m2_new);
@@ -5292,7 +5292,7 @@ impl EngineState {
                 mode2.as_mut().unwrap().mascot_ne[i] = new;
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().mascot_ne[i] = old;
                 }
@@ -5312,7 +5312,7 @@ impl EngineState {
                 mode2.as_mut().unwrap().mascot_migration[i] = new;
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().mascot_migration[i] = old;
                 }
@@ -5332,7 +5332,7 @@ impl EngineState {
                 mode2.as_mut().unwrap().seir_r0[i] = new;
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = z + (new_prior - cur_prior);
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().seir_r0[i] = old;
                 }
@@ -5348,7 +5348,7 @@ impl EngineState {
                 mode2.as_mut().unwrap().seir_gamma = new;
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = z + (new_prior - cur_prior);
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().seir_gamma = old;
                 }
@@ -5364,7 +5364,7 @@ impl EngineState {
                 mode2.as_mut().unwrap().seir_origin = new;
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = z + (new_prior - cur_prior);
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().seir_origin = old;
                 }
@@ -5381,7 +5381,7 @@ impl EngineState {
                 mode2.as_mut().unwrap().seir_migration[i] = new;
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = z + (new_prior - cur_prior);
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().seir_migration[i] = old;
                 }
@@ -5398,7 +5398,7 @@ impl EngineState {
                 mode2.as_mut().unwrap().seir_n[i] = new;
                 let new_prior = full_prior_from_param(param_prior_const, *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let log_accept = z + (new_prior - cur_prior);
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if !accepted {
                     mode2.as_mut().unwrap().seir_n[i] = old;
                 }
@@ -5443,7 +5443,7 @@ impl EngineState {
                     let new_prior = full_prior_from_param(e_prior, *bl_prior_rate, trait_prior(tm), history, mode2.as_ref());
                     let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
                     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
-                    let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                    let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                     if accepted {
                         *cur_ll = new_ll;
                     } else if is_exch {
@@ -5467,7 +5467,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(e_prior, *bl_prior_rate, trait_prior(tm), history, mode2.as_ref());
                 let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
                 let log_accept = z + (new_ll - *cur_ll) + (new_prior - cur_prior);
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
@@ -5490,7 +5490,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(e_prior, *bl_prior_rate, trait_prior(tm), history, mode2.as_ref());
                 let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
                 let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (symmetric)
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {
@@ -5568,7 +5568,7 @@ impl EngineState {
                 let new_prior = full_prior_from_param(e_prior + rs.owner_log_prior(history), *bl_prior_rate, trait_c, history, mode2.as_ref());
                 let new_ll = engine_likelihood(history, &SubFactor::TkfDp(&*rs), &indel_factor, obs_table, trait_model.as_ref());
                 let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (symmetric)
-                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if accepted {
                     *cur_ll = new_ll;
                 } else {

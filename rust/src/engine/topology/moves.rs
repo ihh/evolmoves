@@ -119,7 +119,7 @@ pub(crate) fn prune_graft_move(
     // 5. accept — 1 draw (kernelAccept: acceptDraw < logA), then the post-accept length-cap flip
     //    (runner's respectsLengthCap on h_prime; the accept draw is consumed regardless).
     let accept_draw = child.random().dln();
-    let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
+    let accepted = kernel_accept(accept_draw, log_a, &bd.h_prime, &caps);
     if accepted {
         *history = bd.h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
@@ -436,7 +436,7 @@ pub(crate) fn reattach_mtm_move(
         None
     };
     let accept_draw = child.random().dln();
-    let accepted = accept_draw < log_a && respects_length_cap(&h_prime, &caps);
+    let accepted = kernel_accept(accept_draw, log_a, &h_prime, &caps);
     if accepted {
         *history = h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
@@ -654,7 +654,7 @@ pub(crate) fn batch_reattach_move(
     // Hastings into each weight's g-fold.  No onHistoryProposed hook in production ⇒ hook.logHR = 0.
     let log_a = log_zf - log_zr;
     let accept_draw = child.random().dln();
-    let accepted = accept_draw < log_a && respects_length_cap(&h_prime, &caps);
+    let accepted = kernel_accept(accept_draw, log_a, &h_prime, &caps);
     if accepted {
         *history = h_prime;
         *cur_ll = engine_likelihood(history, &ctx.sub_factor(), indel_factor, table, trait_ref);
@@ -879,7 +879,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
     }
     let log_a = log_zf - log_zr + log_attach; // dated hook logHR = 0 (onHistoryProposed refused)
     let accept_draw = child.random().dln();
-    let accepted = accept_draw < log_a && respects_length_cap(&h_prime, &caps);
+    let accepted = kernel_accept(accept_draw, log_a, &h_prime, &caps);
     if accepted {
         *history = h_prime;
         mode2.node_times = new_times;
@@ -1146,7 +1146,7 @@ pub(crate) fn nni_move_impl(
     let log_a = log_zf - log_zr; // + logAttach(=0) + hook(=0)
     // 5. accept — 1 draw, then the post-accept length-cap flip.
     let accept_draw = child.random().dln();
-    let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
+    let accepted = kernel_accept(accept_draw, log_a, &bd.h_prime, &caps);
     if accepted {
         *history = bd.h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
@@ -1268,7 +1268,7 @@ pub(crate) fn prune_graft_align_move(
     let log_a = log_zf - log_zr + log_attach; // + hook(=0)
     // 5. accept — 1 draw, then the post-accept length-cap flip.
     let accept_draw = child.random().dln();
-    let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
+    let accepted = kernel_accept(accept_draw, log_a, &bd.h_prime, &caps);
     if accepted {
         *history = bd.h_prime;
         *cur_ll = engine_likelihood(history, &ctx.sub_factor(), indel_factor, table, trait_ref);
@@ -1359,7 +1359,7 @@ pub(crate) fn slide_node_move(
     let log_a = log_zf - log_zr + log_attach;
     // 5. accept.
     let accept_draw = child.random().dln();
-    let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
+    let accepted = kernel_accept(accept_draw, log_a, &bd.h_prime, &caps);
     if accepted {
         *history = bd.h_prime;
         *cur_ll = engine_likelihood(history, &ctx.sub_factor(), indel_factor, table, trait_ref);
