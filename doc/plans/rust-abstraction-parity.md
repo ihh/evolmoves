@@ -6,6 +6,22 @@
 
 ---
 
+## STATUS (2026-12-18)
+
+**Phase 1 is COMPLETE and committed** — I1 (five chain-defining flags with no spec row, + the
+population census), I2 (Newick-unsafe taxon names), I3 (`kernel_accept`, 94 sites) — plus a separate
+commit repairing five PRE-EXISTING red suites the λ≥μ batch left behind.
+
+**Phase 2 (I5, the slot vocabulary) is MEASURED and prepared, not yet applied.** §6 has the
+measurement; the nine renames, the `mixdom` decomposition split, the census and its cross-tier half
+are written.
+
+**Phase 3 (I6+I7) is designed and NOT started.** The groundwork measurements are in §7. ⛔ They land
+TOGETHER — see the sequencing self-check: I6 alone would be a third declaration with no consumer.
+
+★ **Where to start reading:** §0 (the binding rule), then §3 (the increments and their forced
+ordering), then §6 if you are picking up I5 or §7's I6/I7 groundwork if you are picking up phase 3.
+
 ## 0. The binding rule — NO SUNK COSTS
 
 **Owner, 2026-12-17:** *"there should be no sunk costs fallacy here. Just because you spent a long
@@ -89,7 +105,7 @@ nothing at all.
 
 ---
 
-## 2. The gap analysis (two of four slices reported)
+## 2. The gap analysis (all four slices reported)
 
 ### 2.0 A correction up front, and a claimed defect that does NOT reproduce
 
@@ -318,7 +334,7 @@ ones, and a census compares the two tiers' slot-name sets **as SETS, both direct
 it asserts over 4 of 11 implementors, exactly the four whose names already match. Replacing that
 guard is part of the increment, not a follow-up.
 
-### Phase 3 — the generic state channel (the abstraction the user named)
+### Phase 3 — the generic state channel (the abstraction the owner named)
 
 **I6 — `SlotValue` + a `SLOT_CODECS` registry + `serialize_extra`/`deserialize_extra`,** walking
 whatever is registered in sorted name order, with `register_slot_codec` refusing a duplicate.
@@ -379,3 +395,312 @@ per arm (`full_prior_from_param` vs `mode2_log_prior_onto` vs a telescoped owner
 that unifies them re-associates those folds ⇒ a deliberate cross-tier re-baseline. **That is the
 owner's call, not the executor's**, and it is raised when phase 4 begins — with the measurement in
 hand, not before.
+
+---
+
+## 6. Phase-2 measurement — the slot vocabulary (taken 2026-12-18, before any of phase 3)
+
+✔ Measured independently of the gap agents, and agreeing with them: **24** slot names are declared by
+Rust's `SampledSlots` implementors, and **9** do not exist anywhere in the TypeScript.
+
+⛔ **The `SampledSlots` trait's own doc asserts the opposite**: *"These are the TypeScript slot names
+(`codon.omega`, `raser.gammaAlpha`), NOT the Rust field names — the point is to speak the
+reference's vocabulary, since that is what a linkage spec, a checkpoint and a cross-tier census all
+key on."* For 9 of 24 that is false. Pattern 8, in code written during this very session.
+
+**Six are plain RENAMES** — the same quantity, a different name:
+
+| Rust | TypeScript |
+|---|---|
+| `branchOmega.gridOmegas` | `branchSub.classParams` |
+| `cmixture.exchangeabilities` | `mix.exchangeabilities` |
+| `cmixture.frequencies` | `mix.frequencies` |
+| `cmixture.weights` | `mix.weights` |
+| `partition.q` | `partition.rates` |
+| `tree.ne` | `coalescent.Ne` |
+
+**Two more are renames under a nested TypeScript namespace:** `mixdom.kappaMain` → `mixdom.top.kappa`,
+`mixdom.domDist` → `mixdom.top.nu`.
+
+★★ **AND THE NINTH IS NOT A RENAME AT ALL — IT IS A DIFFERENT STATE DECOMPOSITION, which is what
+makes the forced ordering load-bearing rather than tidy.** Rust's `mixdom.domains` is a SINGLE flat
+`RealArray` interleaving, per domain, `[ins_rate, del_rate, freq…, exch…]`. The reference splits
+exactly that state across THREE separately-named, separately-SHAPED slots:
+
+| TypeScript slot | shape |
+|---|---|
+| `mixdom.indel` | ndom × 2 |
+| `mixdom.sub.frequencies` | ndom × A |
+| `mixdom.sub.exchangeabilities` | ndom × A(A−1)/2 |
+
+⇒ three consequences, none of which a rename would have: a checkpoint written by one tier is
+**unreadable** by the other; a linkage spec that shares `mixdom.sub.frequencies` across families —
+which the reference can express, because sharing is per-slot — has **no Rust slot to name**; and a
+cross-tier slot census cannot be written at all, because the populations are not in bijection.
+
+⇒ **this is why §3's sequencing puts I5 before I6/I7.** Landing the generic channel first would
+freeze Rust's interleaved blob into the on-disk format, and the repair would stop being a refactor
+and become a file-format migration.
+
+⚠ **AND THE GUARD THAT CLAIMS TO CHECK THIS DOES NOT.**
+`the_declared_names_are_the_typescript_slot_names` asserts over **4 of 11** implementors — exactly
+the four whose names already agree. Replacing it with a both-directions census over the full
+population is part of I5, not a follow-up: a guard that names the property and checks a subset is
+how the nine got written in the first place.
+
+⛔⛔ **AND `slot_names()` / `sampled_slots()` HAVE ZERO PRODUCTION CONSUMERS — only tests read them.**
+✔ Measured across `rust/src`. That cuts two ways and both matter:
+
+- it makes **I5 free**: renaming the nine moves no behaviour, breaks no user-facing surface, and
+  cannot re-baseline a float — so the one thing standing between the port and the reference's
+  vocabulary is the edit itself;
+- and it says the `SampledSlots` trait is currently **a declaration nothing reads**, which is the
+  same shape as `8058f4ee`'s `ResidentCheckpoint`. ⇒ **I6/I7 is what gives it a consumer**, and
+  until then "Rust has the slot abstraction" is a statement about a trait definition, not about the
+  engine. ★ That is the clearest statement of what phase 3 is actually for.
+
+---
+
+## 7. Execution log — Phase 1
+
+### I1 — five chain-defining flags with no spec row
+
+✔ MEASURED by diffing the built binary's `mcmc --help` against `options_spec_table.rs`: **12** flags
+have no row — 7 native-only tooling, **5 chain-defining** (`--beta-power`,
+`--weight-trait-{exch,freq,rate,bssvs}`). Both halves proven chain-defining against a control.
+⛔ The spec IS the manifest vocabulary, so a binding flag outside it is unreachable through replay
+on both tiers and carries no `manifest_role`.
+
+★ All five were ALREADY declared on the TypeScript side — `trait-ctmc.ts`'s own `MoveDescriptor`s
+name `--weight-trait-rate`, `traitCTMCTerm` has always accepted the four weights, and `runMCMC` has
+always validated `betaPower`. What was missing was the row and one hop. ⚠ A row WITHOUT the hop
+would have been worse: the TS CLI registers commander options generically from the spec, so a row
+alone makes it parse the flag and silently ignore it.
+
+⚠ The wider population: **14** `MoveDescriptor.cliFlag` declarations have no spec row and **12 exist
+on neither tier** — `--weight-mix-exch` is a stale rename of the shipped `--weight-cmixture-exch`,
+so the web Moves panel offers a flag that does nothing. Same drift, seen from the other side.
+
+⚠ **The golden `cli/import-manifest` cell moved, and that is the feature working.** `manifest_builder`
+seeds every spec key that has a default, so the manifest went 310 → 315 keys (327 → 332 lines). ✔
+Re-MINTED, not regen'd: the mint re-reads the TypeScript bytes in Rust and refused to freeze
+anything the reference did not also produce — `certified_by=ts-cli`. ⚠ One cell moved, under the
+W1-7 guard's threshold, so no `GOLDEN-REBASELINE:` attestation is owed.
+
+### I2 — the native wrote a file its own parser could not read
+
+✔ MEASURED: on a tree-less Stockholm whose first row is `a:one`, the native exits **0** and writes a
+`#=GF NH` the native itself then fails to read (`no branch length for edge (2,5)`). Same for
+`:` `,` `(` `)` `;`. The reference refuses all of them at ingest, by name, with a remedy.
+
+⚠⚠ **TWO PROBES WERE INVALID AND THE CONTROL CAUGHT BOTH.** The obvious FASTA fixture makes the
+native exit 1 on the SAFE control too (it cannot read a bare FASTA — the W6.A-20 gap), so the
+divergence reads as agreement; and `]` is the one metacharacter the native's reader TOLERATES, so
+the first probe round-tripped and looked benign. ⚠ Whitespace is unreachable through Stockholm at
+all (`a b ACGT…` is read as taxon `a`), so it is covered by the cargo unit tests, which can supply a
+name a file format cannot — a cross-tier row there would pass or fail for an unrelated reason.
+
+### I3 — `kernel_accept`, and a partial repair caught by deriving the population from the CALLEE
+
+✔ MEASURED: the accept expression `draw < logAccept && respects_length_cap(h, caps)` was written out
+at **94 sites** — **76 of them in `state.rs`**, the term-operator arms the reference explicitly
+unifies (*"Route the plugin-operator accept through the SAME single kernelAccept as core moves"*).
+
+⛔⛔ **In Rust a NaN acceptance ratio SILENTLY REJECTS** (`x < NaN` is false), so a target that
+failed to evaluate was indistinguishable from a move the chain declined: exit 0, a plausible output
+file, and an acceptance rate nobody has a baseline for. The reference THROWS at every one of its
+accept sites. ⇒ the port was weaker than the spec at the place a silent weakness is worst.
+
+⚠⚠ **AND THE FIRST PASS COVERED 55 OF THE 94 — the exact failure the change exists to fix,
+committed on the change that quotes it.** The 94 are not spelled alike: the draw appears as a bound
+`accept_draw` (55), as a bound `ad` (21), and INLINE as `rng.random().dln()` (18). A regex keyed on
+the NAME `accept_draw` found 55 and left 39 — *"a guard added to one copy is a guard the next copy
+does not have"*. ★ What found the other 39 was changing the question from *"where does this spelling
+appear?"* to *"who calls `respects_length_cap`?"* — a population derived from the CALLEE, which has
+no caller outside the accept path. **Derive the population from the thing being guarded, never from
+the way a call site happens to be written.**
+
+★ `#[track_caller]` rather than a move-name argument: the panic reports the CALL SITE's `file:line`,
+which localises more precisely than the reference's hand-written names and — unlike a label passed
+at 94 sites — cannot drift from the move it claims to name.
+
+⚠ ONE accept stays inline and says why: `engine_branch_slide_chain` is a standalone §P2 validation
+driver with no `CapCfg` at all, so routing it through the shared step would mean inventing a cap it
+does not have. It takes the NaN half directly.
+
+### I6 groundwork — two things a naive port of `serializeExtra` gets wrong, both found by generating the fixture from the LIVE reference
+
+The checkpoint wire shape is `{slotName: {kind, value}}`, slot names sorted. ✔ Generated from
+`ts/priors.ts serializeExtra` on a map deliberately built OUT of sorted order (a fixture built in
+sorted order cannot tell a sorting serialiser from one that preserves insertion order):
+
+**(1) ⛔ JS OBJECT KEY ORDER IS NOT LEXICOGRAPHIC FOR INTEGER-LIKE KEYS.** ✔ MEASURED: a `RealMap`
+with keys `9, 10, 2` emits `{"2":…,"9":…,"10":…}` — ascending NUMERIC — while a `StringMap` with
+`c:2, a:1, b:10` emits lexicographically. That is ECMAScript's own property-order rule (array-index
+keys ascending, then the rest in insertion order, and the codec sorts before inserting). ⚠ The usual
+`RealMap` keys are packed numeric `BranchKey`s, so this is the COMMON case, not an edge one — and a
+Rust `BTreeMap` or a `sort()` on the pair vector would emit `10, 2, 9`. The reference's own codec
+comment says as much ("V8 already forces ascending-numeric JSON emission") and the port has to
+reproduce it explicitly.
+
+**(2) ⚠ NUMBER FORMATTING DIFFERS AND CANNOT BE MADE IDENTICAL FOR FREE.** ✔ MEASURED: JS emits `2`
+where `serde_json` emits `2.0`; both agree on `-1.5`, `0.1` and `1e-300` (both use the shortest
+round-trip form). ⇒ the Rust channel can match the reference's CONTENT and its KEY ORDER exactly,
+and cannot match its BYTES without a JS-compatible float printer.
+
+⇒ **I6's cross-tier gate therefore asserts content + key order, and DECLARES the formatting
+difference with its measurement** rather than claiming a byte-identity it does not have. ⚠ That is
+not a new limitation: cross-tier checkpoint interop is already a named deferral (the TS-exact
+`manifestDigest`), and a Rust-written checkpoint is read by Rust. What would be new — and is
+avoided — is a gate that *claims* byte-identity and passes because nothing ever compared the bytes.
+
+⚠ **A SHARED gap I1 makes visible without creating:** ✔ MEASURED, `--beta-power` is threaded into
+neither tier's `--replica` path (TS's replica driver never reads `betaPower`; the native's
+`beta_power` has no occurrence after the replica branch), so `--replica --beta-power 0.5` silently
+runs an UNTEMPERED cold rung on both. The native at least range-validates the value first. Symmetric
+⇒ not a port divergence, so it is recorded here rather than fixed under a parity increment; it
+belongs with the other `--replica` deferrals, which already refuse several flags by name.
+
+⚠ **A SECOND shared gap I2 makes visible without creating, and it is sharper than the first.**
+✔ MEASURED: `init` accepts a Newick-unsafe taxon name on BOTH tiers (exit 0) and writes it into the
+`#=GF NH` it emits — so **both tiers' `init` produce a file their own `mcmc` then refuses**, with
+the identical message, while the safe-name control round-trips on both. The reference's check lives
+in `build-run.ts`/`warm-init-input.ts`, which `init` does not route through.
+
+⛔ **NOT fixed here, and the reason is the no-narrowing rule rather than scope.** Adding the check
+to the native `init` alone would make the port refuse an input the reference runs — a capability
+narrowing, which D-C forbids. It is a defect in the reference that the port now reproduces exactly,
+which is what a faithful port is for; closing it is a two-tier change and an owner's call.
+
+### I7 groundwork — the surface, measured
+
+⚠ **PLAN/RECORD CORRECTION.** CLAUDE.md's resident-split landmark says the `Snapshot` *"still
+carries 16 hand-written `resume_*` fields and 14 restore blocks"*. ✔ MEASURED: the struct has **20**
+fields of which **13 are per-model state** (`indel`, `sub_mix`, `gtr`, `gy94`, `cat`, `raser`,
+`mutsel`, `site_omega`, `branch_omega`, `branch_site_omega`, `mutsel_sites`, `mixdom`, `mode2`); the
+other 7 are run identity and transport (`version`, `iter`, `num_iterations`, `history`,
+`node_names`, `rng_hex`, `fingerprint`) plus the two never-read descriptive ones. `commands/mcmc.rs`
+reads **22** distinct `snap.*` fields. ⇒ I7 replaces **13** bespoke types — tuples, `Vec`s, and
+dedicated `*ResumeState` structs, one shape per model — with the one channel.
+
+★ **And `SNAPSHOT_VERSION` already exists for exactly this.** The version field landed with the rule
+that a v0/v1 file is grandfathered to format 1 and refused by name when the constant moves — written
+for *"when W9-6 bumps to 2"*. I7 is that bump: a generic `extra` is a format change, the field is
+how an existing checkpoint is refused with a reason instead of being mis-read, and the back-compat
+path is already specified and tested.
+
+### ⛔ A SEQUENCING SELF-CHECK: I6 must not land without I7
+
+The gap analysis's sharpest criticism of the port's recent work is that it produced DECLARATIONS
+WITH NO CONSUMERS — `8058f4ee`'s `ResidentCheckpoint` (zero production readers) and, as §6 measures,
+the whole `SampledSlots` trait (`slot_names()`/`sampled_slots()` are read only by tests). Section 0
+clause 4 says the same thing positively: a port is done when a NEW case is forced through the
+mechanism, not when the mechanism exists.
+
+⇒ **I6 (the codec) shipped on its own would be a third declaration with no consumer**, and the fact
+that it is a faithful port of `serializeExtra` would not change that. They land together: I6 is the
+channel, I7 is what makes the engine use it, and the acceptance test is clause 4's — a plugin that
+declares a slot round-trips through checkpoint and resume with no edit outside the plugin.
+
+★ **I7 has the enumeration it needs already.** `declare_checkpoint_residents!` (16 residents) was
+built by the resident-split increment and is independent of the serialisation shape, so it is kept;
+what is superseded is `ResidentCheckpoint` itself, which keys on the Rust `EngineState` FIELD name —
+a fourth naming vocabulary, next to the reference's slot names, the Rust field names, and the trace
+column names. ⇒ `SampledSlots` grows a `restore_slots` half, the trait gains the round-trip property
+a census can assert over every implementor, and `SNAPSHOT_VERSION` bumps to 2 so an existing
+checkpoint is refused by name rather than mis-read.
+
+⚠ **AND THE THREE POPULATIONS I7 TOUCHES DO NOT COINCIDE — measured, because assuming they did
+would make the channel silently narrower than the hand-written one it replaces.**
+
+| population | size | members |
+|---|---|---|
+| `declare_checkpoint_residents!` | **16** | gtr · gy94 · raser · mutsel · site_omega · branch_omega · branch_site_omega · mutsel_sites · cat · partition · cmixture · tkfdp · site_nu · mixdom_term · trait_model · summed_out |
+| `SampledSlots` implementors | **11** | the ten matching above, **plus `Mode2State`**, which the checkpoint list does not name |
+| `Snapshot` per-model fields | **13** | incl. `indel` and `sub_mix`, which are not residents |
+
+⇒ **SIX checkpoint residents cannot declare a slot today** — `site_omega`,
+`branch_site_omega`, `mutsel_sites`, `site_nu`, `trait_model`, `summed_out` — and three of those
+(`site_omega`, `branch_site_omega`, `mutsel_sites`) DO carry a bespoke `Snapshot` field, so the
+generic channel cannot replace the hand-written one until they have an impl. ⇒ I7's real surface is
+**13 bespoke fields to retire + 6 `SampledSlots` impls to add + `restore_slots` on all 17**, not a
+transport change. ⚠ `Mode2State` is the reverse case: it declares slots and is absent from the
+checkpoint enumeration, which is a second thing to reconcile rather than the same one.
+
+⚠ **A TOOLING GOTCHA THAT COST A MEASUREMENT, recorded because it reads as an absence.**
+`ts/__tests__/__test_helpers__/native-refusals.ts` is classified `data` by `file(1)` (its ⛔/★ prose
+plus the NUL this repo uses as a key separator), and `grep` on it silently returns NOTHING rather
+than the usual "Binary file matches". Three greps for `export`, `die(`, and a comment phrase all
+came back empty on a file whose `head` plainly contains them — i.e. the tool reported "absent" for
+"present". ⇒ use `grep -a` on this repo's heavily-annotated TypeScript, and treat an unexpectedly
+empty grep as a question about the tool before a fact about the code.
+([[a-silent-gate-is-not-a-passing-gate]], in the measuring instrument rather than in a gate.)
+
+### ⛔⛔ The slot declarations are INCOMPLETE, not merely mis-named — and I5's census cannot see that
+
+✔ MEASURED per namespace, before the rename (so the `mix.*`, `coalescent.*` and `branchSub.*` zeros
+are the rename, not an absence):
+
+| namespace | reference declares | Rust declares |
+|---|---|---|
+| `cat` | 3 (`alphaZ`, `profiles`, `rho`) | **1** |
+| `column` | 3 (`catClass`, `partition`, `siteClass`) | **1** |
+| `cluster` | 3 | **2** |
+| `mixdom` | 5 | 3 (→ 5 after the split) |
+| `trait` | 4 | **0** |
+| `site` + `siteOmega` + `branchSite` | 7 | **0** |
+| `codon`, `raser`, `mutsel`, `partition` | 2/2/2/3 | 2/2/2/3 ✓ |
+
+⇒ the zeros line up exactly with the **six residents that have no `SampledSlots` impl**, and the
+partials (`cat` 1-of-3, `column` 1-of-3, `cluster` 2-of-3) are residents that DO declare but declare
+less than their own `*ResumeState` carries — `CatResumeState` is four fields and `CatResident`
+declares one slot.
+
+⚠ **I5's census is one-directional BY CONSTRUCTION and therefore blind to this.** It asserts every
+declared name is a reference name, which catches an invented name and cannot catch a missing one.
+The reverse direction is COUNTED rather than failed, for a good reason — the port is incomplete by
+plan, so failing on it would be noise — but the count is over the whole vocabulary, not per
+resident, so a resident silently declaring half its state does not move it.
+
+★ **I7 is what makes completeness checkable, and it is also what makes it MATTER.** Once the
+checkpoint is the slot channel, a resident that under-declares produces a file that silently omits
+state, and the resume continues from a state the chain never had — the exact failure the version
+field exists to make loud. ⇒ the completeness check belongs with I7, as a per-resident round-trip
+property (`restore(serialize(x)) == x` over every implementor), where a dropped slot fails by
+construction rather than by anyone remembering to compare two lists.
+
+### ⛔⛔ FIVE PRE-EXISTING RED SUITES, one cause — found by controlling a tier-1 run rather than assuming
+
+Tier-1 was NOT green at HEAD. ✔ Every red was attributed by stashing this session's changes and
+re-running: all five fail identically without them, and two further suites
+(`cli-posterior-predictive-params`, `cli-checkpoint-resume`) are parallelism-flaky and pass serially.
+⚠ CLAUDE.md records this tier as *"370/370 suites, 3271/3271 tests, ZERO SKIPS"*; that figure is
+stale and reds have been shipping under it.
+
+**All five trace to the 2026-12-15 λ≥μ batch, and to one sentence in its own landmark:** *"✔ All
+NINE shipped model files declare `insrate: 0.01, delrate: 0.01`"*. It repaired those nine. The
+population is not nine.
+
+| suite | what the batch left behind |
+|---|---|
+| `cli.test.ts` | asserts the RETIRED clamp warning (*"adjusted delrate"*, *"TKF92 requires lambda < mu"*) on the premise that `lg.json` has λ==μ — which that batch changed |
+| `cli-raser-switch-count.test.ts` | an **inline** fixture `insrate: 0.02, delrate: 0.02` ⇒ the CLI exits 1, three asserts before anything about switch counts |
+| `native-cli-final-target.test.ts` | an **inline** `INDEL` constant with λ==μ ⇒ all 13 cells exit 1 |
+| `native-cli-loadmodel.test.ts` | a case LABELLED *"λ≥μ adjustment"* feeding λ>μ through a compare-the-tiers body that cannot run when both refuse |
+| `unit-census.test.ts` | a different batch, same shape: a ported row cites `stepping_stone.rs::recover_beta0_uses_untempered`, deleted by the 2026-12-16 tempering work |
+
+★ **THE CLASS: the repaired population was the nine files someone enumerated, not the set of places
+the retired behaviour was depended on.** [[hand-maintained-list-drift-class]] applied to FIXTURES
+and to the tests that asserted the old behaviour — and the register built to catch exactly this
+(`unit-census`) was itself red, so it could not report.
+
+✔ All five repaired here: the three fixtures declare `delrate = λ·1.1` bit-identically (the rule the
+nine shipped files took), and the two stale assertions are RE-POINTED to the behaviour that replaced
+the clamp rather than deleted — including a measured shape difference worth having: at λ≥μ
+TypeScript THROWS while the wasm entry point returns an object carrying an `err` key, so a
+cross-tier refusal assertion has to name both signals.
+
+⚠ **AND ONE OF MY OWN MEASUREMENTS WAS WRONG THE SAME WAY TWICE.** `grep` returned nothing on a file
+`file(1)` calls `data` (reading as "absent"), and a `| head -8` truncated a combined jest run's FAIL
+list so a failing suite read as passing — which is why the count here is five rather than the four I
+first wrote. ⇒ when a tool reports an absence, check the tool before the code.

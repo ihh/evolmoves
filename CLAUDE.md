@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-12-17)
+## Current state (last updated 2026-12-18)
 
 ★ **NEXT STEP — EXECUTE `doc/plans/rust-endgame.md`.** It **SUPERSEDES
 `doc/plans/rust-port-ts-retirement.md`**; ⛔ **do not follow the old one** — it is retained only for its
@@ -287,6 +287,148 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★★ THE ABSTRACTION-PARITY AUDIT, and Phase 1: three live divergences the port had no gate for (2026-12-18)
+Owner directive: *"a pure appreciation of the TypeScript code … all the abstractions, all of the
+polymorphism … write it down, and then go looking through the Rust very carefully and see if it's
+implemented there"*, then *"identify all the gaps … make a plan for abstractifying the Rust. Then
+execute that plan"*, with the binding rule *"there should be no sunk costs fallacy here. Just
+because you spent a long time implementing things the wrong way in Rust does not let you off the
+hook for doing it the right way now."*  Catalogue:
+`doc/findings/typescript-abstraction-catalog-2026-12-17.md` (sections A-W, independently reviewed).
+Plan + gap analysis + execution log: `doc/plans/rust-abstraction-parity.md`.
+- **★★ THE BASELINE, and it is the whole finding in one line.**  ✔ MEASURED: TypeScript 126,979
+  lines with ~25 interfaces-with-implementors; Rust **126,786 lines with SEVEN traits** — one of
+  which is this session's own work.  `RateMatrix` has 1 Rust impl against 3 in TS.  There is **no
+  Move or Operator trait at all**: the reference's 87-implementor abstraction is a **93-arm match in
+  a 3,369-line `run_move`**.  ⇒ *the port expressed as DATA AND CONTROL FLOW what the original
+  expressed as ABSTRACTIONS, and then grew to the same size.*
+- **⛔⛔ THE FORCED ORDERING the audit found, and it is why phase 3 did not start first.**  Slot NAMES
+  must be canonical BEFORE a generic checkpoint channel lands, or the format freezes the wrong
+  vocabulary into every file on disk.  ✔ MEASURED: **9 of 24** Rust slot names exist nowhere in the
+  reference — and the `SampledSlots` doc asserts the opposite (*"These are the TypeScript slot
+  names"*), Pattern 8 in code written this same session.  Eight are renames (`tree.ne` →
+  `coalescent.Ne`, `partition.q` → `partition.rates`, `branchOmega.gridOmegas` →
+  `branchSub.classParams`, the three `cmixture.*` → `mix.*`, `mixdom.kappaMain` → `mixdom.top.kappa`,
+  `mixdom.domDist` → `mixdom.top.nu`).  ★ **The ninth is a different state DECOMPOSITION:**
+  `mixdom.domains` is ONE flat interleaved array where the reference has THREE separately-shaped
+  slots (`mixdom.indel`, `mixdom.sub.frequencies`, `mixdom.sub.exchangeabilities`) ⇒ a checkpoint
+  one tier writes is unreadable by the other, and a per-slot linkage the reference can express has
+  no Rust slot to name.  ⚠ And the guard that claims to check this — `the_declared_names_are_the_
+  typescript_slot_names` — asserts over **4 of 11** implementors, exactly the four that already agree.
+- **⛔ `slot_names()`/`sampled_slots()` have ZERO production consumers** — only tests.  That makes
+  the rename free, and it says the trait is a declaration nothing reads: the same shape as
+  `8058f4ee`'s `ResidentCheckpoint`, which is **superseded, not extended**, under the no-sunk-costs
+  rule.
+- **★★ I1 — FIVE CHAIN-DEFINING FLAGS EXISTED IN CLAP WITH NO SPEC ROW, so they were unreachable
+  through a manifest on BOTH tiers.**  ✔ MEASURED by diffing the built binary's `mcmc --help`
+  against `options_spec_table.rs`: **12** flags have no row; 7 are native-only tooling and
+  **5 are chain-defining** — `--beta-power` (the single-rung stepping-stone primitive, the subject
+  of this week's tempering rework) and `--weight-trait-{exch,freq,rate,bssvs}`.  ⛔ The spec IS the
+  manifest vocabulary: `launch` refuses a manifest naming an option with no row, `manifest_role`
+  lives only there, and the web UI reads it ⇒ the five carried no `manifest_role` and could not ride
+  in a replay.  ✔ Both proven chain-defining against a control (`--beta-power 0.5` and, with the
+  trait term resident, `--weight-trait-exch 5` each change the output).
+- **★★ AND ALL FIVE WERE ALREADY DECLARED ON THE TYPESCRIPT SIDE — this is drift between two
+  registries, not a native extension.**  ✔ `ts/phylogeo/trait-ctmc.ts` declares
+  `cliFlag: '--weight-trait-rate'` on its own `MoveDescriptor`s, and `traitCTMCTerm` has accepted
+  `exchWeight`/`freqWeight`/`rateWeight`/`bssvsWeight` since it was written; ✔ `runMCMC` has declared
+  AND VALIDATED `betaPower` in [0,1] all along.  What was missing in TypeScript was the spec row and
+  one hop in `run-analysis.ts`.  ⚠ **A spec row WITHOUT the wiring would have been worse than the
+  gap**: the TS CLI registers commander options GENERICALLY from the spec, so a row alone makes it
+  parse `--beta-power` and silently ignore it — the issue-#159 silent-drop class.  Rows and wiring
+  are one change for that reason.
+- **⚠ The measured population is wider than the five:** **14** `MoveDescriptor.cliFlag` declarations
+  have no spec row, and **12 exist on NEITHER tier** — at least one (`--weight-mix-exch`) is a STALE
+  rename of the shipped `--weight-cmixture-exch`, i.e. the web Moves panel offers a flag that does
+  nothing.  That is the same two-registry drift seen from the other side, and it is the census's
+  business, not the cross-tier gate's.
+- **★ The existing clap-vs-spec guard is in full house style and compares DEFAULTS ONLY**, so a flag
+  with no row contributes no pair and it passed with all 12 discrepancies present.  ⇒ a sibling
+  POPULATION census (both directions as SETS, `STATED_COUNTS` re-derived, a `NATIVE_ONLY_MCMC_FLAGS`
+  escape list whose reasons carry a length bar).  ⛔ The bar for that list is *the flag exists on the
+  native tier only*; ★ `--gpu` is the counter-example that makes it a rule rather than a habit — a
+  top-level global exactly like `--fast`/`--reproducible`, and it DOES carry a row, because the TS
+  CLI has it.  Being a global is not the reason; having no other tier is.
+- **★★ I2 — THE NATIVE WROTE A FILE ITS OWN PARSER COULD NOT READ, AT EXIT 0.**  ✔ MEASURED on a
+  tree-less Stockholm whose first row is named `a:one`: the native exits **0** and writes
+  `#=GF NH (…,(a:one:0.0011…,d:0.304…)anc_4:…)anc_5;` — and **re-reading that file fails** with
+  `parse_tree_and_msa: no branch length for edge (2,5)`, a message about an edge, from a file the
+  tool itself produced.  ✔ The same round trip fails for `:` `,` `(` `)` `;`.  The reference refuses
+  all of them at ingest by name with a remedy (`assertNewickSafeTaxonNames`); the port had no check.
+  ⇒ `rust/src/io/taxon_names.rs`, applied UNCONDITIONALLY at ingest as the reference applies it.
+- **⚠⚠ TWO PROBES WERE INVALID AND THE CONTROL CAUGHT BOTH.**  (a) The obvious FASTA fixture makes
+  the native exit 1 on the SAFE control too (it cannot read a bare FASTA at all — the W6.A-20 gap),
+  so the divergence reads as agreement.  (b) `]` is the one character the native's Newick reader
+  TOLERATES, so the first probe round-tripped cleanly and looked benign; it is refused anyway,
+  because the reference refuses it and the tolerance is a property of one parser, not of the format.
+  ⚠ And WHITESPACE is unreachable through Stockholm — `a b ACGT…` is read as taxon `a` with sequence
+  `b ACGT…`, which the reference refuses as *"not aligned (unequal lengths)"*, NOT as a taxon name ⇒
+  a whitespace row in the cross-tier gate would pass or fail for an unrelated reason, so it is
+  covered by the cargo unit tests, which can supply a name a file format cannot.
+- **★★★ I3 — A NaN ACCEPTANCE RATIO SILENTLY REJECTED, at 94 sites.**  `x < NaN` is false in
+  IEEE-754, so `accept_draw < log_accept` turned a NaN — a kernel bug, a `(−∞)−(−∞)`, a density that
+  failed to normalise — into an ordinary rejection: exit 0, a plausible output file, and an
+  acceptance rate nobody has a baseline for.  The reference THROWS at every accept site
+  (*"AlignSubtree returned NaN logHR (kernel bug)"*, *"Term operator '{op}' produced NaN
+  logAccept"*).  ⇒ ONE `kernel_accept` — the port of the reference's single `kernelAccept`, which it
+  routes even the plugin-operator path through — replacing the expression at **94 inline sites, 76
+  of them in `state.rs`**, the term-operator arms the reference explicitly unifies.
+- **⚠⚠ AND THE FIRST PASS COVERED 55 OF THE 94 — the exact failure the change exists to fix,
+  committed on the change that quotes it.**  The 94 are not spelled alike: the draw is a bound
+  `accept_draw` (55), a bound `ad` (21), or INLINE `rng.random().dln()` (18).  A regex keyed on the
+  NAME found 55 and left 39 — *"a guard added to one copy is a guard the next copy does not have"*.
+  ★ What found the rest was changing the question from *"where does this spelling appear?"* to
+  *"who calls `respects_length_cap`?"* — a population derived from the CALLEE, which has no caller
+  outside the accept path.  **Derive the population from the thing being guarded, never from the way
+  a call site happens to be written.**
+- **★ `#[track_caller]`, not a move-name argument:** the panic reports the CALL SITE's `file:line`,
+  which localises more precisely than the reference's hand-written names and — unlike a label passed
+  at 94 sites — cannot drift from the move it claims to name.  ⛔ SHORT-CIRCUIT ORDER IS LOAD-BEARING
+  and is pinned by a test: `respects_length_cap` INCREMENTS `LENGTH_CAP_REJ`, which §I1 R4 reports as
+  `lengthCapRejections`, so evaluating it on an already-rejected draw would inflate a user-visible
+  counter — a readout defect with no trajectory effect, i.e. exactly the kind a byte-identity gate
+  cannot see.  ⚠ ONE accept stays inline and says why: `engine_branch_slide_chain` is a standalone
+  §P2 validation driver with no `CapCfg` to route.
+
+- **GATES:** cargo **901 passed / 0 failed** (`--no-fail-fast`; +12 over the 889 baseline = 4 census
+  + 3 `kernel_accept` + 5 `taxon_names`) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved** · clippy det-math seam **lib 0 / cli 0** (⚠ the `cli gpu` gate was NOT run — a gpu
+  build overwrites the same `rust/target/release/evolmoves` the native-cli suites spawn; stated as
+  a skipped step, not a passing one) · typecheck 0 · tier-1 **371/371 suites, 3283/3283 tests, ZERO failures** — ✔ GREEN for the first time in this tree, since five of those suites were red at HEAD (see the bullet above) · the three touched
+  `native-cli` suites **33/33** · the wasm tier **4 of 4 digest-bearing cells** reproducing their
+  FROZEN values · and a pre-vs-post binary **A/B over 30 configurations** covering every move
+  family, byte-identical on `-o` AND the full `--trace --thinning 1`, all non-vacuous (9-59
+  distinct logL).  ⛔ **ENGINE SOURCE MOVED**, so the batch carries a **wasm rebuild +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit**.  ⚠ The ~91-min `engine-logsub-parity`
+  backstop is **NOT owed**, and that is a statement about the change surface rather than a skipped
+  step: its predicate is *"can a float move"*, and `kernel_accept` returns a bool computed from the
+  same expression with no float arithmetic changed — pinned by a unit test over a grid, by the
+  types, and by the 30-config A/B, with the wasm-tier digests as the direct cross-tier measurement.
+- **⛔⛔ AND THE RUN THAT CHECKED ALL THIS FOUND TIER-1 WAS NOT GREEN AT HEAD — FIVE pre-existing red
+  suites, four of them one cause.**  ✔ Each attributed by stashing the session's changes and
+  re-running: all five fail identically without them, and two further suites are PARALLELISM-FLAKY
+  (they pass serially).  ⚠ This file records the tier as *"370/370 suites, 3271/3271 tests, ZERO
+  SKIPS"* — stale, and reds have been shipping under it.  The four trace to the 2026-12-15 λ≥μ batch
+  and to one sentence in its own landmark: *"✔ All NINE shipped model files declare `insrate: 0.01,
+  delrate: 0.01`"*.  It repaired those nine; **the population is not nine** — it also holds INLINE
+  model fixtures declaring the same thing (`cli-raser-switch-count`, `native-cli-final-target`) and
+  the TESTS that asserted the retired clamp (`cli.test.ts`'s *"warns when insrate >= delrate"*,
+  `native-cli-loadmodel`'s *"λ≥μ adjustment"* case).  The fifth is the same shape from the
+  2026-12-16 tempering batch: a `unit-census` row cites
+  `stepping_stone.rs::recover_beta0_uses_untempered`, which that batch DELETED.  ⇒ all five
+  repaired — fixtures now declare `delrate = λ·1.1` bit-identically, the two stale assertions
+  RE-POINTED to what replaced the clamp — and the re-pointing surfaced a measured shape difference:
+  at λ≥μ **TypeScript THROWS while the wasm entry point returns an `{err}` object**, so a cross-tier
+  refusal assertion must name BOTH signals.  ★ The class is [[hand-maintained-list-drift-class]]
+  applied to FIXTURES, and the register built to catch it (`unit-census`) was itself red, so it
+  could not report.
+- **⚠ TWO OF MY OWN MEASUREMENTS FAILED THE SAME WAY while chasing that, and both read as an
+  ABSENCE.**  `grep` returns NOTHING on a file `file(1)` classifies as `data` (this repo's
+  heavily-annotated TS trips it) — three greps for text `head` plainly showed came back empty; and a
+  `| head -8` truncated a combined jest run's FAIL list so a failing suite read as passing, which is
+  why the count above is five and not the four first written.  ⇒ use `grep -a` here, and when a tool
+  reports an absence, check the TOOL before the code.
+
 ### ★★ THE RESIDENT SPLIT — "which of my fields are sampled" is now a FIELD, and five censuses now bite (2026-12-17)
 Owner directive: *"Separate adaptation state from sampler state per-resident as the trait lands … Things
 that are separate in the spec should be separated in the code … There should be a consistent pattern used
@@ -378,7 +520,6 @@ distinct logL), every split resident exercised by at least one config and 4 cont
   `npm run test:wasm-tier` **4 of 4 digest-bearing cells** reproducing their FROZEN values — a trajectory
   digest covers every move and every accept of a whole chain, so that is a direct measurement that the
   split moved no bit.
-
 
 ### ★★ TWELVE MORE DEGENERATE-PARAMETER GAPS — the census was blind BY TYPE and BY NAME (2026-12-16)
 The group-B tail of the guard sweep.  Every one is the same shape the batch above it found: a value
