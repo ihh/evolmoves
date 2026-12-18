@@ -1563,3 +1563,38 @@ prefer under the no-sunk-costs rule rather than the one that is least work.
 
 ⇒ after that, only **`gtr`** and **`mixdom`** (real K/S adaptation) and **`mode2`** (absent from
 the checkpoint declaration) remain, and all three are phase-4-adjacent rather than phase-3 work.
+
+### ★★ I6c — the first resume REFUSAL the channel lifted: `site-nu`
+
+`--sample-raser-persite` could not be checkpointed. Its `SNAPSHOT_REFUSED` row read: *"the per-site
+RASER ν-class z-map and weights have no `resume_*` field and no restore block; the generic
+checkpoint path covers the resident but is not yet routed here."*
+
+★ **Once the channel existed, routing WAS the whole job — and the lift is two lines.** The resident
+is pure-sampled (no `adapt` group), already sat in `declare_checkpoint_residents!`, and already had
+`restore_slots` from I7c. So lifting a refusal that had stood since the checkpoint was written came
+down to flipping `OwnerCaps::captured_in_snapshot` and deleting the declaration row — **no new
+transport at all**. That is the channel paying off in the direction that matters: a capability
+restored, not a field tidied.
+
+✔ **MEASURED:** straight-120 == 50+resume-70 **byte-for-byte**, non-vacuous (the half-run differs),
+and the checkpoint carries exactly `site.nuClass` (StringMap) + `siteNu.weights` (RealArray) in
+`extra`, version 2 — i.e. the state travels under the REFERENCE's own slot names, in a channel
+site-ν never had a bespoke field in.
+
+✔ **PROVEN LOAD-BEARING by perturbation**: against the pre-lift binary the new cell FAILS; against
+the lifted one the suite is 6/6.
+
+⚠ **AND THE FIRST PROBE WAS INVALID in the way this estate keeps recording.** I ran it against the
+percolumn suite's own ECM fixture — but `--sample-raser-persite` is not a codon substitution
+factor, so the codon model is refused outright, **both legs exited 1**, and my harness printed
+`STRAIGHT == RESUME: NO` plus `non-vacuity: ok` from two failed runs. ⇒ the re-probe refuses to
+report a verdict unless every leg exits 0, and site-ν gets its own DNA fixture in a nested
+`describe` rather than a row in the codon table. *An invalid probe does not announce itself; in a
+sweep it reads as the answer.*
+
+⛔ **The other four refusals do NOT follow**, and the reasons differ: `partition`/`cmixture`/`tkfdp`
+carry an `adapt` group, so a sampled-only resume would silently reset their adaptation — strictly
+worse than refusing, because a chain that resumes with adaptation reset continues and looks
+plausible. `summed-out` is pure-sampled but its row names an INDEPENDENT blocker: the ancestral
+overlay is drawn at construction with no skip-on-resume guard, so transport alone is not enough.

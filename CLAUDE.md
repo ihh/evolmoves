@@ -360,6 +360,59 @@ names SORTED) + a generic capture/restore on `EngineState` driven by `declare_ch
   gy94-codon, 0 failures).  So the bytes moved and no bit of the chain did.  ⚠ Practical
   consequence: ANY edit under `rust/src/engine/`, comments included, owes a rebuild +
   regeneration, or the next run exits 2 at the staleness gate.
+### ★★★ OWNER DECISION (2026-12-18): PHASE 4 TAKES OPTION **(a)** — the flat fold — and the measurement runs FIRST
+Ian, asked to choose the `Term` trait's granularity: ***"I want A. Run the measurement first anyway,
+though"***.  ⇒ the §5 register's one open owner-level item is **CLOSED**; phase 4 is UNBLOCKED.
+- **(a) is: each term becomes a `Term` with `log_prior()`, and the runner performs ONE flat
+  left-associative fold over the registry in REGISTRATION ORDER** — which is literally what the
+  reference's `sumPrior` does.  The association then holds BY CONSTRUCTION, in one place, instead of
+  being re-spelled correctly at 184 call sites.
+- **⛔ THE PLAN'S "THREE FOLDS" FRAMING IS WRONG, and measuring it is what produced this decision.**
+  ✔ `full_prior_from_param` **184** calls in `run_move` · `mode2_log_prior_onto` **1** ·
+  `owner_log_prior` 7, over ~83 numeric arms.  And the first two are not two KINDS of fold — **one
+  CALLS the other**: `full_prior_from_param` is `pp_no_bl + log_bl_prior + trait_c` and then folds
+  the Mode-2 terms ONTO that running total via `mode2_log_prior_onto`.  ⇒ there is ONE
+  left-to-right accumulation with entry points at different depths, not three schemes.
+- **★ AND THE ASSOCIATION IS A TRANSCRIPTION OF THE SPEC, not an implementation detail.**  TS
+  `sumPrior` is a flat left-associative sum over `priorTerms`, and `run-analysis.ts` registers the
+  substitution/indel param terms BEFORE the Mode-2 tree-prior + clock terms, so the reference
+  computes `((paramPrior + treePrior) + clock)` — which in f64 is NOT
+  `paramPrior + (treePrior + clock)`.  The nesting exists to reproduce that order.
+- **⚠ MY OWN RECOMMENDATION WAS (b), AND THE MEASUREMENT UNDERCUT IT.**  (b) — a trait with each
+  arm's fold recorded as a TAG — is byte-neutral by construction but unifies NOTHING: it preserves
+  **184 separate opportunities to get the order wrong**, and this repo has already paid for exactly
+  that (W6.A-9 was a prior term folded in the wrong POSITION, ~1e-14, chased as a canary).
+- **⬜ THE MEASUREMENT, owed BEFORE the refactor:** is a flat left fold over the registry in
+  registration order BIT-IDENTICAL to today's `log_prior_full` on composed chains?  ⛔ I had
+  ASSUMED (a) necessarily moves bits; that assumption is unmeasured.  If the registry order equals
+  TS's registration order the fold reproduces today's values exactly and (a) is byte-neutral.
+  Where it does NOT, those sites are precisely where Rust's grouping already diverges from the
+  reference — worth knowing either way.
+
+### ★★ I6c — THE FIRST RESUME REFUSAL THE CHANNEL LIFTED: `site-nu` (2026-12-18)
+`--sample-raser-persite` could not be checkpointed; its `SNAPSHOT_REFUSED` row said the resident
+was covered by the generic path but *"not yet routed here"*.
+- **★ Routing WAS the whole job, and the lift is TWO LINES.**  `SiteNuResident` is pure-sampled (no
+  `adapt` group), already sat in `declare_checkpoint_residents!`, and already had `restore_slots`
+  from I7c ⇒ flipping `OwnerCaps::captured_in_snapshot` and deleting the row was the entire change,
+  with **no new transport**.  ⇒ the channel paying off in the direction that matters: a CAPABILITY
+  restored, not a field tidied.
+- **✔ MEASURED:** straight-120 == 50+resume-70 **byte-for-byte**, non-vacuous (the half-run
+  differs), and the checkpoint carries exactly `site.nuClass` (StringMap) + `siteNu.weights`
+  (RealArray) in `extra` — the state travelling under the REFERENCE's own slot names, in a channel
+  site-ν never had a bespoke field in.  ✔ **PROVEN LOAD-BEARING:** against the pre-lift binary the
+  new cell FAILS; against the lifted one the suite is 6/6.
+- **⚠ THE FIRST PROBE WAS INVALID, and it is the recorded class.**  Run against the percolumn
+  suite's ECM fixture, `--sample-raser-persite` is refused outright (it is not a codon substitution
+  factor) — **both legs exited 1** while my harness printed `STRAIGHT == RESUME: NO` and
+  `non-vacuity: ok`.  ⇒ the re-probe reports no verdict unless every leg exits 0, and site-ν gets
+  its own DNA fixture rather than a row in the codon table.
+- **⛔ THE OTHER FOUR DO NOT FOLLOW, for two different reasons.**
+  `partition`/`cmixture`/`tkfdp` carry an `adapt` group, so a sampled-only resume would silently
+  RESET their adaptation — strictly worse than refusing, since such a chain continues and looks
+  plausible.  `summed-out` is pure-sampled but its row names an INDEPENDENT blocker: the ancestral
+  overlay is DRAWN AT CONSTRUCTION with no skip-on-resume guard, so transport alone is not enough.
+
 ### ★★ I6b — SEVEN MORE BESPOKE CHECKPOINT FIELDS RETIRED; twelve became five (2026-12-18)
 `gy94` · `raser` · `mutsel` · `site_omega` · `branch_omega` · `branch_site_omega` · `mutsel_sites`
 all now travel in the generic `extra` channel, with their `NativeRunConfig::resume_*` wire fields,

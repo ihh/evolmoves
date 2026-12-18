@@ -106,7 +106,6 @@ const OWNER_RESIDENT_FIELD: &[(&str, &str)] = &[
 /// rather than being something somebody has to remember to prune.
 #[cfg(test)]
 const SNAPSHOT_REFUSED: &[(&str, &str)] = &[
-    ("site-nu", "the per-site RASER ν-class z-map and weights have no `resume_*` field and no restore                  block; the generic checkpoint path covers the resident but is not yet routed here"),
     ("partition", "the per-category rate mass, frequencies and exchangeabilities have no `resume_*`                    field and no restore block; the generic path covers the resident, not yet routed"),
     ("cmixture", "the C class weights, per-class equilibria and shared exchangeabilities have no                   `resume_*` field and no restore block; the generic path covers it, not yet routed"),
     ("summed-out", "the summed-out ancestral overlay has no `resume_*` field and no restore block;                     ⚠ it ALSO has a construction-time rng draw with no skip-on-resume guard, so                     routing it needs that guard too, not only transport"),

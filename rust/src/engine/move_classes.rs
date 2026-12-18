@@ -307,7 +307,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_mode2: true,
         allows_slice_branch: false,
         carried_across_replica_blocks: false,
-        captured_in_snapshot: false,
+        captured_in_snapshot: true,
         composes_with_trait: true,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: false,
@@ -1117,33 +1117,41 @@ mod tests {
 
     /// The CARRY guard: the two latent-state-carry bits, pinned per row against the actual plumbing, so a
     /// flip is deliberate rather than accidental.  The authorities are:
-    ///  * `carried_across_replica_blocks` ⟷ `rust/src/bin/evolmoves/replica.rs` `RungCarry` — the SIX
+    ///  * `carried_across_replica_blocks` ⟷ `rust/src/bin/evolmoves/replica.rs` `RungCarry` — the
     ///    families the inter-swap block loop re-seeds (indel λ/μ/r + slide σ/window, `sub_mix`, `gtr`,
-    ///    `gy94`, `raser`, `mutsel`).  Of the owners, only `raser` / `mutsel` / `gy94` are in it.
-    ///  * `captured_in_snapshot` ⟷ `rust/src/bin/evolmoves/snapshot.rs` `Snapshot` + the
-    ///    `NativeRunConfig::resume_*` restore fields — which cover `cat`, `site_omega`, `branch_omega`,
-    ///    `branch_site_omega`, `mutsel_sites` and `mixdom` as well, hence TWO bits rather than one.
-    /// A row with `captured_in_snapshot: true` must have a `resume_<owner>` field feeding it; a row with
-    /// `false` must be refused BY NAME by `resume_uncarried_owner` (and likewise for replica).
+    ///    and everything the generic `extra` payload carries).  Of the owners, only `raser` /
+    ///    `mutsel` / `gy94` are in it.
+    ///  * `captured_in_snapshot` ⟷ `rust/src/bin/evolmoves/snapshot.rs` `Snapshot` — which covers
+    ///    `cat`, `site_omega`, `branch_omega`, `branch_site_omega`, `mutsel_sites`, `site_nu` and
+    ///    `mixdom` as well, hence TWO bits rather than one.
+    ///
+    /// ⚠ **THE TEST FOR `captured_in_snapshot: true` CHANGED, and this comment used to state the
+    /// retired one.**  It said *"must have a `resume_<owner>` field feeding it"*.  Eight owners no
+    /// longer have such a field: their state travels in the GENERIC slot channel (`Snapshot::extra`),
+    /// so the real requirement is that the resident declares its slots (`SampledSlots`) and sits in
+    /// `declare_checkpoint_residents!` — which the sibling census
+    /// `an_owner_claiming_snapshot_capability_has_a_resident_that_can_carry_it` checks directly.
+    /// ⛔ Do NOT add a `resume_<owner>` field for a new owner.  A row with `false` must still be
+    /// refused BY NAME by `resume_uncarried_owner` (and likewise for replica).
     #[test]
     fn declared_latent_state_carries_match_the_plumbing() {
         // (tag, carried_across_replica_blocks, captured_in_snapshot)
         let expected: &[(&str, bool, bool)] = &[
-            ("site-nu", false, false),                  // no RungCarry, no resume_site_nu
-            ("branch-site-omega-moving", false, true),   // resume_branch_site_omega
-            ("branch-site-omega", false, true),          // resume_branch_site_omega
-            ("branch-omega", false, true),               // resume_branch_omega
-            ("site-omega", false, true),                 // resume_site_omega
-            ("raser", true, true),                       // RungCarry.raser + resume_raser
-            ("mutsel", true, true),                      // RungCarry.mutsel + resume_mutsel
-            ("mutsel-sites", false, true),               // resume_mutsel_sites
-            ("cat", false, true),                        // resume_cat
+            ("site-nu", false, true),                   // I6c: the FIRST refusal the generic channel lifted
+            ("branch-site-omega-moving", false, true),   // via `extra`
+            ("branch-site-omega", false, true),          // via `extra`
+            ("branch-omega", false, true),               // via `extra`
+            ("site-omega", false, true),                 // via `extra`
+            ("raser", true, true),                       // RungCarry.extra + `extra`
+            ("mutsel", true, true),                      // RungCarry.extra + `extra`
+            ("mutsel-sites", false, true),               // via `extra`
+            ("cat", false, true),                        // via `extra` (the first retirement)
             ("partition", false, false),
             ("cmixture", false, false),
-            ("mixdom", false, true),                     // resume_mixdom
+            ("mixdom", false, true),                     // BESPOKE resume_mixdom — carries K/S adaptation
             ("summed-out", false, false),                // no resume_summed_out (the anc overlay is re-DRAWN)
             ("tkfdp", false, false),                     // no resume_tkfdp
-            ("gy94", true, true),                        // RungCarry.gy94 + resume_gy94
+            ("gy94", true, true),                        // RungCarry.extra + `extra`
         ];
         assert_eq!(expected.len(), OWNER_CAPS.len(), "every owner row needs a carry expectation");
         for (i, (tag, replica, snap)) in expected.iter().enumerate() {

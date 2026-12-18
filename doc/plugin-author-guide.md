@@ -477,13 +477,15 @@ and it is required by the repo's no-stored-closures rule.
 | `owns_indel` / `owns_substitution` | which factor(s) it owns (cross-checked against the TS registry) |
 | `allows_mode2` / `allows_slice_branch` | dated time-tree at all; whether sliceBranch's folded peel is valid |
 | `carried_across_replica_blocks` | does the owner's LATENT STATE survive an inter-swap `--replica` block boundary? (i.e. is it in `rust/src/bin/evolmoves/replica.rs` `RungCarry` — only `indel`/`sub_mix`/`gtr`/`gy94`/`raser`/`mutsel` are) |
-| `captured_in_snapshot` | is it captured in / restored from a `--checkpoint` `Snapshot`? (i.e. does a `NativeRunConfig::resume_<owner>` field exist and get applied?) |
+| `captured_in_snapshot` | is it captured in / restored from a `--checkpoint` `Snapshot`? ⚠ **The test for this CHANGED**: it used to mean *"does a `NativeRunConfig::resume_<owner>` field exist?"*, and for most owners that field is now GONE. It means: does the resident declare its slots (`SampledSlots`) and sit in `declare_checkpoint_residents!`? See **The state channel** below — ⛔ do NOT add a `resume_<owner>` field for a new plugin. |
 | `msg` / `mix_msg` / `indel_msg` / `mode2_msg` | the refusal text, verbatim |
 
 **The two carry bits are a HARD obligation, and they are deliberately TWO bits, not one.** The two carry
-mechanisms cover different owner sets: the snapshot restores thirteen families, the replica `RungCarry` only
-six — so `cat` / `site_omega` / `branch_omega` / `branch_site_omega` / `mutsel_sites` / `mixdom` are
-resumable but NOT replica-carried. `false` on either bit means the native CLI must REFUSE the corresponding
+mechanisms cover different owner sets — ⚠ `cat` / `site_omega` / `branch_omega` / `branch_site_omega` /
+`mutsel_sites` / `mixdom` / `site_nu` are resumable but NOT replica-carried, so one bit could not serve
+both. ⚠ **Both mechanisms now route most state through the same generic channel** (`RungCarry` carries
+`extra` exactly as the `Snapshot` does), but the BITS still differ, because `--replica` refuses an
+uncarried owner for reasons of its own. `false` on either bit means the native CLI must REFUSE the corresponding
 flag combination by name, which it now does automatically: `pub fn replica_uncarried_owner` /
 `resume_uncarried_owner` (`move_classes.rs`) are DERIVED from these bits, so `commands/mcmc.rs` needs no
 edit when you add a row. Get them wrong in the optimistic direction and the failure is silent and nasty —
@@ -537,6 +539,96 @@ re-spell the dispatch at a call site. Note that the realign folds (`mixdom_reali
 is resident — do not "fix" those to use the owner dispatch.
 
 ---
+
+## The state channel — how a plugin's sampled state reaches checkpoint, resume and the ledger
+
+⛔ **Do NOT add a `NativeRunConfig::resume_<yourplugin>` field or a `Snapshot` field.** That was the
+old pattern and it is retired: it meant one Rust type, one wire field, one restore block and one
+snapshot field PER PLUGIN, so adding a plugin meant editing the checkpoint FORMAT. Eight owners
+have been moved off it.
+
+Instead a plugin **declares what state it has**, and the generic channel carries it. The wire shape
+is the reference's own `serializeExtra` — `{slotName: {kind, value}}`, slot names sorted — so a
+checkpoint written by either tier names the same slots.
+
+### The three touchpoints (all declarative)
+
+**1. Implement `SampledSlots` for your resident** (`rust/src/engine/slots.rs`). Four methods:
+
+```rust
+impl crate::engine::slots::SampledSlots for Gy94Model {
+    fn slot_names(&self) -> Vec<String> {           // what state do I have?
+        ["codon.omega", "codon.kappa"].iter().map(|s| s.to_string()).collect()
+    }
+    fn sampled_slots(&self) -> SlotList {            // capture it
+        vec![("codon.omega".into(), SlotValue::scalar(self.sampled.omega)),
+             ("codon.kappa".into(), SlotValue::scalar(self.sampled.kappa))]
+    }
+    fn restore_slots(&mut self, slots: &SlotList) -> Result<(), String> {  // put it back
+        self.sampled.omega = scalar(slots, "codon.omega")?;
+        self.sampled.kappa = scalar(slots, "codon.kappa")?;
+        Ok(())
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> { /* trace COLUMNS — a different vocabulary */ }
+}
+```
+
+⛔ **The slot names are the REFERENCE's, not names of your choosing.** They are frozen in
+`REFERENCE_SLOT_NAMES` and a cross-tier census compares them against a live extraction from `ts/`
+for as long as the reference survives. A name that exists nowhere in the reference fails that
+census. (Nine Rust slot names were invented before this was checked; all nine were renamed.)
+
+⚠ **`trace_entries` is NOT `sampled_slots`.** Trace columns are a user-visible vocabulary that
+flattens arrays into indexed columns (`gtr.exchangeabilities` → `gtr.exch0`, `gtr.exch1`, …) and
+omits configuration. Several residents have sampler state and emit NO trace column at all.
+
+**2. Add one line to `declare_checkpoint_residents!`** (`engine/state.rs`). This is the only edit
+outside your plugin, and a census (`every_resident_with_sampler_state_is_in_the_checkpoint_
+declaration`) FAILS if you forget it — a resident missing here silently RESETS on resume while
+every other test stays green.
+
+**3. Set `captured_in_snapshot: true` in your `OWNER_CAPS` row.** `resume_uncarried_owner` derives
+the CLI refusal from this bit, so `commands/mcmc.rs` needs no edit either way.
+
+### What you get for free, and what you still owe
+
+✔ **Free:** checkpoint write, resume restore, the replica per-rung carry, and the sorted canonical
+wire form the ledger's content-addressing needs.
+
+⚠ **You still owe the POST-RESTORE if your state is DERIVED from what you restored.** The channel
+is transport; it does not know that your generator must be rebuilt. A per-column owner needs
+nothing (its generator is rebuilt inside its own peel), but a *generator-mutating* owner does —
+GY94 rebuilds its codon matrix from (ω, κ), MutSel rebuilds `q` and `pi` from (fitness, κ). Those
+rebuilds live in the post-restore block in `run.rs`. ⛔ Omit yours and the chain scores against the
+PRE-resume generator with the parameters restored correctly: a silently wrong carried likelihood.
+
+⛔ **Use `recompute_cur_ll()`, never a hand-written `engine_likelihood(...)`.** It reads BOTH the
+substitution and indel factors off resident state. A literal `IndelFactor::Rates { .. }` is wrong
+the moment your substitution owner composes with an indel owner (`--mixfrag`, `--electric-monk`) —
+this exact mistake shipped once and is the `#86/#90D` wrong-factor class.
+
+### What the channel does NOT yet carry
+
+**Adaptation.** 12 of 16 checkpoint residents also have an `adapt` group, and the live adapted step
+sizes are in `EngineState::guarded_log_sigma`, which no channel reaches. If your plugin's resume
+state is purely sampled you are done; if it genuinely adapts (block-Gibbs K/S, as `gtr` and
+`mixdom` do) keep a bespoke field for that half and say so in your `SNAPSHOT_REFUSED` row.
+
+⚠ **Do not trade a refusal for a sampled-only resume where adaptation drifts.** A refusal is safe;
+a chain that resumes with its adaptation silently reset continues and looks plausible.
+
+### The censuses that hold you to it
+
+| census | what it refuses |
+|---|---|
+| `every_impl_declares_exactly_the_slots_it_emits` | `slot_names()` disagreeing with `sampled_slots()`'s keys |
+| `every_impl_restores_every_slot_it_declares` | a `restore_slots` that silently skips a slot |
+| `every_checkpoint_resident_can_declare_its_state` | a checkpoint resident with no `SampledSlots` impl |
+| `slot-vocabulary-parity` (jest) | a slot name that is not the reference's |
+| the per-term census | a resident declaring SOME of its term's slots (CAT declared 1 of 4) |
+
+⚠ Put your impl **above** any `#[cfg(test)]` module in the file: the scrapers read production
+source only, and an impl below that cut is invisible to every census above.
 
 ## Putting it all together — a worked example
 
