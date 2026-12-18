@@ -1540,3 +1540,26 @@ straight==resume byte-identity gate — the retirement is gated by construction.
 · resume + replica 13 suites / 60 tests · wasm rebuilt + provenance regenerated, `test:wasm-tier`
 4 of 4 against frozen digests. W2-1's `SERIALISED_FIELD_COUNT` fired on its own (111 → 104) and was
 bumped deliberately.
+
+### ⛔ CORRECTION: `indel` and `sub_mix` are NOT unmovable — the reference HAS slots for both
+
+The I6/I6b records say these two "cannot move, because no resident owns those slots". The second
+clause is true and the first does not follow from it. ✔ MEASURED against the frozen
+`REFERENCE_SLOT_NAMES`: the reference registers **`indel.rates`** and
+**`rates.gammaAlpha` / `rates.gammaK` / `rates.invariantFraction`**. So the slots exist in the
+vocabulary; what is missing is a Rust **owner** for them, because λ/μ/r live directly on
+`EngineState` and the mixture on `sub.mix` rather than in a resident.
+
+⇒ the next increment is to give them one, which closes two more of the five remaining bespoke
+fields and takes four names off the unowned-slot literal — including `rates.invariantFraction`,
+one of the four SYSTEM-OWNED slots I7c found in neither list (the other three, `tree.*`, I7d gave
+to `Mode2State`).
+
+⚠ The design question is WHERE the impl goes, and it is not free: `declare_checkpoint_residents!`
+expects `self.$field.as_ref()` on an `Option` field, which neither `sub.mix` (a plain `MixtureCfg`)
+nor the loose `lambda`/`mu`/`r` scalars satisfy. Either the macro grows a non-Option form or the
+state moves into a resident — and the second is the shape the reference has, so it is the one to
+prefer under the no-sunk-costs rule rather than the one that is least work.
+
+⇒ after that, only **`gtr`** and **`mixdom`** (real K/S adaptation) and **`mode2`** (absent from
+the checkpoint declaration) remain, and all three are phase-4-adjacent rather than phase-3 work.
