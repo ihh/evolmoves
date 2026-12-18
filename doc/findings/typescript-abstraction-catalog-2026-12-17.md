@@ -1012,6 +1012,233 @@ clearest evidence that "the TypeScript has it" needs measuring too.
    diverged in format** (rooted + TRANSLATE block vs unrooted + inline labels). ★ This is the direct
    consequence of the missing writer registry: there is no format tag either side could dispatch on.
 
+## U. `ts/substmodels/`, `ts/timetree/`, `ts/phylogeo/` — and the limits of "follow the TypeScript"
+
+53 files, 18,311 lines. ⚠ **This section inverts the expectation I recorded in §M6.** Those
+directories do instantiate the catalogued abstractions — but they are also where TypeScript's own
+duplication is concentrated, and a port that "follows the pattern" would be porting copy-paste.
+
+### U1. Genuine shared machinery
+
+**`block-gibbs.ts` — the data-informed block-conditional ENGINE.** Holds both conditional families as
+reusable MATCHED PAIRS (sampler + its density): the Gamma block and the Dirichlet sub-simplex. ★ The
+pairing is what makes the reverse-E-step firewall expressible at all. Its header states the adoption
+discipline — each function is *"a verbatim lift of the inline arithmetic… same operation order, same
+rng draw sequence"* — so adoption was byte-identical. **7 production consumers.**
+`BlockGibbsStats` is deliberately a STRUCTURAL interface, not importing the concrete stats type, so
+single-class and mixture statistics both satisfy it with no dependency.
+
+**`holmes-rubin.ts`** — the E-step in four flavours feeding those conditionals. **5 consumers.**
+
+**`expm.ts` — a bit-identity seam that DOCUMENTS the invariants making it one**: 1-norm is max
+absolute COLUMN sum; the scaling exponent by a doubling loop, not `ceil(log2)`; fixed Padé-13, no
+adaptive order; LU pivoting where the LOWEST-index row wins ties (strict `>`); matmul `k` ascending.
+★ And it records a deliberate NON-optimisation: no `n===1` `Math.exp` fast path, because a libm call
+would reintroduce a cross-tier seam. **5 consumers.** ⚠ Not universal — one site still calls mathjs
+`expm`.
+
+**`mascot.ts` exports the structured-model trio** (`migrationGenerator`, `PositiveVectorSlide`,
+`leafDemes`) so the structured coalescent, structured birth-death and structured SEIR share one
+deme/migration layer — a `phylogeo/` plugin supplying machinery to `timetree/`.
+
+**`bdsky.ts` as LAYERING, not utility reuse** — `bdsir.ts` calls `bdskyLogDensity` directly, because
+BDSIR *is* BDSKY with per-interval rates pinned by a deterministic SIR solve, and the code says so by
+composition.
+
+**The mixture-as-a-matrix-type encoding** (`gamma.ts`, `invariable.ts`) — a rate mixture is a
+`BlockyRateMatrix` over an augmented alphabet, so the existing column DP marginalises the rate class
+for free. ⇒ *"No bespoke rate-mixture mode in the likelihood factory."* Driven by SLOT PRESENCE in
+the 14-entry canonical slot registry; only **2 sites** construct a blocky matrix.
+
+### U2. ⚠⚠ PATTERNS REPEATED RATHER THAN ABSTRACTED — all measured
+
+| pattern | copies | note |
+|---|---|---|
+| multiplicative log-space RW slide | **14** sites | identical arithmetic + identical `logSigma` convention |
+| …of which classes literally named `LogSlideOperator` | **4** | identical fields, constructor, `propose()`, `adapt()` — differing in **two string literals** and a slot-reader signature |
+| logit-space slide on a bounded proportion | **6** | under two different class names |
+| blind Dirichlet/simplex random walk | **6** | one has a `max(x,1e-12)` floor the others lack |
+| Robbins-Monro adaptation `logSigma += (1/√iter)(acc−0.44)` | **26** | across 15 files |
+| multiplicative adaptation `σ *= exp(acc−0.44)` | **6** + 4 elsewhere | a second convention |
+| block-size adaptation (target 0.30, gain 0.5) | **3** | a third convention |
+| the adaptation CLAMP | **7** under 3 names | ⛔ **with two different upper bounds, 5 and 10 — invisible at every call site** |
+| `Exp(rate)` log-prior `log(rate) − rate·x` | **15** inline | one loop written verbatim in 3 files |
+| Box-Muller standard normal | **15** local definitions | vs **3** files importing the exported one; three doc comments acknowledge the copy in writing |
+| `readScalar` | **10** definitions, **3 incompatible signatures** | which is precisely why the four `LogSlideOperator` copies textually differ |
+| hand-rolled RK4 integrator | **5** | each re-implements step control, grid, bail-out and interpolation |
+| `*TermFixed*` variants | **12** | one per tree prior, longhand, no shared constructor |
+| `ColumnLLCache` | **4** | two structurally identical **including a 15-line doc comment copied verbatim** |
+| per-site reassign-Gibbs operator | **4** | two `propose()` bodies identical line-for-line but for a slot constant |
+| the Gibbs `MoveDescriptor` factory shape | **4** | identical signature, and **three carry the same verbatim comment** explaining why `paramSlideDescriptor` cannot be reused. ★ The shape was discovered four times and never promoted. |
+
+★ **TypeScript's own intent is visible in the dead exports.** `ScalarLogSlideOperator` is **exported**
+from `goldman-yang.ts` and **imported by nobody**; `drawErlang` is exported with the reason in its doc
+(*"so sibling terms reuse the SAME draw stream rather than copy it"*) and **1 of its 2 candidate
+consumers adopted it**. The abstraction was reached for and not finished.
+
+### U3. ★★ A LIVE NUMERICAL DIVERGENCE, found by this audit
+
+**The LogNormal density has TWO inequivalent float spellings.** Six byte-identical private
+`logNormalLogPdf` copies live in the tree priors (`0.5·log(2π)` inline, `((lx−M)²)/(2σ²)`); one
+exported `lognormalLogDensity` in `clocks.ts` is **algebraically different** (precomputed
+`LOG_SQRT_2PI`, `0.5·z²` with `z = (log x − M)/σ`).
+
+✔ **MEASURED over 20,000 varied `(x, M, σ)`: they differ BITWISE on 7,723 — 38.6 %.**
+
+⇒ in a project whose port mandate is `maxHRΔ = 0.00e+0`, "the LogNormal density" is two different
+functions split between the clock and the tree priors. This is a finding about TypeScript, not about
+the port, and it is recorded here because any Rust unification must pick one spelling deliberately
+and will re-baseline whichever side it does not pick.
+
+### U4. A ceremonial required field
+
+**`requiredConstraints` is declared by 35 of 53 files and is `{}` in every one.** Its only
+decision-reader was deleted, with the note recording that it *"had ZERO callers, no production term
+ever populated it non-empty (so its active-constraint set was always empty ⇒ a no-op)"*. **35
+declarations, zero readers.** ⇒ a port should not reproduce it as a required member without deciding
+whether it is live.
+
+### U5. The registry that is NOT a single source
+
+`treePriorRegistry` has **12 members**, and `selectTreePrior` genuinely removes the CLI's
+mutual-exclusion and construction logic (2 call sites). ⚠ But **`build` and `buildSpec` each restate
+the same opts→term mapping, 12 times each**, and the descriptor's own doc DECLARES the obligation
+rather than deriving it: *"`buildTerm(buildSpec(opts, ctx))` must equal `build(opts, ctx)` (pinned by
+the drift-guard test)"*. A **third** table in `term-codec.ts` maps the spec tag to a builder — that
+one *is* clean tag dispatch. ⇒ the duplication is held in agreement by a TEST, not removed.
+
+⇒ **Implication for the plan.** "Follow the TypeScript" is the right instruction for its
+abstractions; it is not an instruction to reproduce 14 copies of a slide operator or two spellings of
+a density. Where TypeScript reached for an abstraction and stopped — the dead exported
+`ScalarLogSlideOperator`, the four-times-rediscovered descriptor factory, the half-adopted
+`drawErlang` — its intent is legible, and the Rust port should finish the job rather than copy the
+repetition.
+
+## V. Core kernel + orchestration — the remaining two audits
+
+### V1. ★★ THE SHARPEST TEST FOR THE RUST COMPARISON
+
+**The dominant pattern in the kernel is "erase the case BEFORE the consumer sees it."** Four
+instances, measured:
+
+| what is erased | where | so that |
+|---|---|---|
+| block identity (single / +Γ / +I / profile mixture) | `blockMembers` derived once from `getConnectedComponents()` | the peel's inner loop is ONE uniform iteration — **no `if (mixture) … else if (invariant)` anywhere in it**. The invariant class is not a special case; it is a dense matrix whose rates happen to be zero |
+| leaf vs subtree vs edge-midpoint | `LogProfile` (**44 files**) | a residue, a sequence and a whole subtree's marginal are the SAME type to the pair HMM — which is why `AlignNodes` can align two *internal* nodes |
+| TCS vs SPS objective | `ColumnDAG.weight` | the decoder maximises a summed weight and is objective-AGNOSTIC; a third objective is a weight assignment, not a decoder change |
+| whole-tree sweep vs per-edge sweep | `ContentKeyedWholeTreePeel.forEdge` re-presents one sweep in the per-edge SHAPE | the entire downstream seam is unchanged and already validated |
+
+⛔ **The test this gives us: if the port preserved the TYPES but reintroduced per-case branching at
+any of these four points, the abstraction is GONE even though the signatures match.** A gap analysis
+that only compares type names would score these as present.
+
+**V2. Three enforcement tiers coexist, and only one is in the type system.** Compile-time (the
+`BranchKey`/`ForkedRng` brands, role types); build-time lint (**5** source scans:
+kernel-firewall, resume-safety, cache-registry, detmath-seam, desym-single-source); runtime
+(`isValidHistory`, the compose throws, `GetPairwiseEnvelopeCoordinates`'s refusal). ⇒ **a port that
+moved an invariant BETWEEN tiers — a lint become a runtime check, a throw become a silent fallback —
+is a real change even where behaviour on valid input is identical.**
+
+### V3. New kernel abstractions
+
+**`linSpaceSampleOrScore` + `LinSpaceMode`** — ★ the sampler/density pairing turned from an
+obligation into a THEOREM. One function, one `{kind:'sample'} | {kind:'score'}` tag, **one cut
+schedule and one arithmetic path**, so *"score(sampled path) === sampled logProb to the last bit"*.
+Compare the **9 sampler/density pairs** elsewhere, which are held together only by naming.
+**`SmideForwardLike.traceback` returns `{path, logProb}`** at the type level — **23 sites** — so a
+backend cannot be added without supplying its density.
+
+**`insideOutsideMessages` + `pullUp`** — ONE message primitive with the law stated: *every*
+Felsenstein message is a `pullUp`, reading the transition matrix as `logT[s_b][s_a]` — and it names
+the trap it closes (`pullDown` coincides only for a SYMMETRIC Q; for a non-symmetric reversible Q it
+is wrong). Compressed reasoning preventing a specific, plausible, silent bug.
+
+**`RateMatrix`'s uniform `C ≥ 1` mixture view** — `getNumClasses()`/`getClassWeight()`/
+`getClassDense()` with the declared contract that *every* matrix is a mixture, a non-mixture being
+the degenerate `C=1` case, so consumers that marginalise over classes *"need not special-case dense
+vs mixture"*. **`expBlocks()`** is the sparsity seam, with the rule stated as a prohibition: the full
+augmented matrix *"must never be used on the hot loop for a mixture"*.
+
+**Optional-capability methods as a PATTERN, not a one-off** — `RateMatrix.logExpBlocks?` and
+`AlignmentEnvelope.coordBounds?`: presence selects a faster path, absence falls back bit-identically.
+⚠ And one site deliberately *declines* `coordBounds` because a single band triple cannot express
+per-lane bounds — *"which was the earlier divergence bug"*.
+
+**`ExtendedAlphabet`** — an observed symbol is a SET of base states, composed into the peel by one
+function, with the invariant that *"degenerate indices are pure observation labels… never internal
+states, never index the rate matrix"*. ⇒ a degenerate tip is a multi-one-hot leaf vector, not a
+model change.
+
+**The partial-order MSA** — `MSAColumn = Map<Node, SeqPos>`: absence is first-class, not a gap
+character. The representational choice everything rests on.
+
+**`MTState` / `CheckpointableRNG`** — the RNG as a first-class checkpointable object (624 words +
+index, hex codec), because *"a plain seed is NOT enough… the bit-exact re-run requires the EXACT
+stream position"*.
+
+⚠ **`GapBlock`** (`hmm.ts:577`) is a genuine abstraction with **ZERO consumers** — kept deliberately,
+per an archived decision. A port must decide whether to carry it.
+
+### V4. ★★ THE HEADLINE FROM ORCHESTRATION: `run-analysis.ts` is NOT registry-driven
+
+✔ MEASURED in its 1787 lines: **37 top-level hand-written `if (opts.<flag>)` plugin branches** —
+11 move-disable, 26 term-registration — against **6 registry-driven dispatch sites** total. Every one
+of the 11 move-disable plugins appears AGAIN in the term pass. 31 `pushTerm` calls over 29 spec types.
+
+⇒ the move-disable pass is **half-converted** (a generic `factorPluginRegistry` loop reading
+`disablesMoves` was added *underneath* the pre-existing hand-written blocks, which are retained for
+genuinely per-plugin behaviour); the **term-registration pass is not converted at all**.
+
+★ What IS abstracted there is the single-source rule: `pushTerm(spec)` builds the live term FROM its
+own spec via `buildTerm`, so `priorTerms[i] === buildTerm(priorTermSpecs[i])` by construction, and it
+builds first so a throw leaves neither array half-updated.
+
+⇒ **This is decisive for the plan.** "Follow the TypeScript" cannot mean "port `run-analysis.ts`'s
+shape" — its shape is 37 hand-written branches. It means port the abstractions it *reaches for*
+(`selectTreePrior`, the `disablesMoves` loop, `pushTerm`'s single-source rule) and finish what it
+started.
+
+### V5. Other orchestration findings
+
+**The worker-boundary transport triple** — there is NO single "portable chain" type; a chain crosses
+as four independent codecs. ★ And the load-bearing claim is that **transport is AVOIDED, not
+generalised**: a worker OWNS its particle for the whole run and a swap is a RELABELING on the main
+thread, because a cigar round-trip permutes node ids on a topology move. The same
+`deserializeExtra(serializeExtra(E))` round-trip doubles as the per-rung DEEP CLONE — one mechanism,
+two jobs.
+
+**`LinkageSpec` + `resolveScope`** — per-slot scope as a RUNTIME spec, deliberately not baked into
+`stateSchema`, because the same plugin must be shareable or not depending on the analysis.
+`splitOverrideTerm` is term-generic and slot-driven with an exhaustiveness guard (an undeclared slot
+**throws by name**) — ⚠ but its POLICY is 5 hand-written plugin arms.
+
+**`ProposalReadyModel`** — 12 entries, with `alphabetKind()` a DERIVED classifier (a pure shape test
+on the alphabet) so alphabet kind is never declared and cannot drift from the data.
+
+**`run-analysis.ts`'s purity/injection split** — fs-free by contract with 9 resolved inputs + 9
+hooks, consumed by **4 independent hosts** (Node CLI, MCP server, browser worker, evolbrew).
+
+**`nn-features.ts`** — the invariance obligation is stated as *"the ONE correctness obligation"* AND
+enforced: 6 tests, three asserting **bit-identical** vectors under permutation and relabelling, and
+every v1 feature is invariant BY CONSTRUCTION (a count or a canonical-key-addressed length).
+`FEATURE_SCHEMA_VERSION` travels in every logged row so an offline replay can reject a mismatched
+featurizer.
+
+**Refuse-rather-than-substitute ACROSS A FILE BOUNDARY** — `#=GF param.unsimulable` is written into
+the samples trace so a later posterior-predictive run REFUSES a trace it cannot honour instead of
+silently substituting. The no-silent-fallback rule enforced across invocations.
+
+### V6. More hand-written-where-a-registry-would-do (measured)
+
+| site | shape |
+|---|---|
+| `run-analysis.ts` | **37** hand-written branches vs **6** registry dispatches (above) |
+| `plugin-reports.ts` | **10** `if (opts.X)` branches in front of a general sink — though `PluginDescriptor.outputs` already declares what each plugin produces |
+| `ReplicaWorkerBlockConfig` | **23** scalar fields hand-mirrored from `MCMCConfig`; nothing derives the set, so a new chain-affecting option silently fails to reach a parallel rung |
+| `SAMPLED_PARAM_SLOTS` | **12** names hand-mirroring a **14**-key registry, with **nothing pairing them** — a new canonical slot is silently absent from every `--samples` record |
+| `model-selectors.ts` | the resolver is registry-driven; the advertised name list is hardcoded **three times** |
+| `ts/wasm/` | a uniform *documented* wrapper shape across **9** kernels with **no mechanical enforcement** — the availability flag appears in 2 of 9, the opt-out in 4 of 9, `*Auto` in 5 of 9, and **nothing requires a parity test** (the 9 suites under `ts/wasm/__test__/` are in NO register) |
+
 ---
 
 ## Honest notes
