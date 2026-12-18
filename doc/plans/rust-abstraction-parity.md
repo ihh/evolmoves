@@ -277,3 +277,105 @@ state encoding is what makes the bit-exact tier *checkable* — the trajectory d
 but does not localise a disagreement), and the epoch chunk-invariance discipline (a property *of the
 Rust chain*, currently asserted only by TypeScript). ⇒ if the ledger stays TypeScript, these three
 still need Rust homes, or the audit tier's claims outlive their evidence.
+
+---
+
+## 3. The increments
+
+**Sequencing principles, in force order.**
+
+1. ⛔ **RULE 1 (CLAUDE.md):** anything that CAN move a float lands before the work it would
+   re-baseline. Measured byte-neutrality is an OUTCOME, not a licence to defer.
+2. ⛔ **THE FORCED ORDERING this audit found:** **slot NAMES must be canonical before the generic
+   checkpoint channel lands.** A generic channel keyed on names freezes whatever vocabulary exists
+   into every checkpoint file on disk; 9 of 24 Rust slot names are Rust-local inventions and 3
+   RENAME canonical `TKF92_SLOT_SPECS` entries. Landing the channel first makes the rename a
+   file-format migration instead of a refactor.
+3. **Live, measured divergences first where they are independent and cheap** — they are reachable
+   by a user today, and they are the increments whose gates are easiest to make non-vacuous.
+4. **An abstraction lands with its census.** Section 0 clause 4: a port is not done when the
+   mechanism exists; it is done when a NEW case is forced through it. Every increment below names
+   the guard that makes the next case go through the front door.
+
+### Phase 1 — live defects, independent, cheap
+
+| # | item | size | why first |
+|---|---|---|---|
+| **I1** | the 5 chain-defining flags with no spec row, **+ widen the clap-vs-spec guard from DEFAULTS to POPULATIONS** | S | ✔ MEASURED live: `launch` refuses any manifest carrying `--beta-power`. The existing guard passes today with all 12 discrepancies present |
+| **I2** | `assertNewickSafeTaxonNames` | S | ✔ MEASURED live: `a]b` exits 0 and emits `#=GF NH ((a]b:0.11…` |
+| **I3** | the NaN `logHR` guard | XS | TS throws; Rust silently REJECTS — a wrong stationary law reported as a low acceptance rate |
+| **I4** | `manifestRole` value guard | XS | 479 rows, 0 readers, no value check: a typo compiles, serializes and ships |
+
+⚠ I1-I4 are **independent of each other and of every later phase**, so they are the increments to
+take while the larger designs are still being written.
+
+### Phase 2 — the naming vocabulary (BLOCKS phase 3)
+
+**I5 — slot-name reconciliation.** The 9 Rust-local names are renamed to the canonical TypeScript
+ones, and a census compares the two tiers' slot-name sets **as SETS, both directions**, with
+`STATED_COUNTS` re-derived exactly. ⚠ The existing
+`the_declared_names_are_the_typescript_slot_names` guard **promises this and does not check it** —
+it asserts over 4 of 11 implementors, exactly the four whose names already match. Replacing that
+guard is part of the increment, not a follow-up.
+
+### Phase 3 — the generic state channel (the abstraction the user named)
+
+**I6 — `SlotValue` + a `SLOT_CODECS` registry + `serialize_extra`/`deserialize_extra`,** walking
+whatever is registered in sorted name order, with `register_slot_codec` refusing a duplicate.
+
+**I7 — route the snapshot through it.** The 16 hand-written `resume_*` fields and the 14 restore
+blocks go. ⛔ **Not pure transport:** 10 of the 14 rebuild DERIVED state (`q`/`pi`) or call
+`recompute_cur_ll()`, and `summed-out` draws from the rng at construction with no skip-on-resume
+guard. Those are the increment, not an obstacle to it.
+
+★ **The deliverable is clause 4's test: a plugin that declares a slot round-trips through
+checkpoint, resume and the ledger with no edit outside the plugin.** `8058f4ee`'s
+`ResidentCheckpoint` is **superseded** — it is keyed on the Rust `EngineState` field name, a fourth
+naming vocabulary, and has zero production consumers. Section 0 clause 1 applies: it is reverted,
+not extended.
+
+### Phase 4 — the move/term abstraction
+
+**I8 — a `Term` trait + registry; the 93-arm `run_move` match retires onto it.** This is the
+largest single item in the plan and the one section 0 clause 5 was written for. It is NOT attempted
+before phases 2-3 land: the arms mutate resident state and fold priors, so the state channel is its
+prerequisite, not its sibling.
+
+### Phase 5 — enforcement parity
+
+**I9** guards derive their populations from the tree (15 of 18 read a hand-written file list).
+**I10** the refusal taxonomy gets a Rust home — ⛔ **D-C's only instrument currently dies with the
+TypeScript**, and already covers 72.6 %. **I11** the three tier downgrades: `ExecMode`'s type
+witness, the cache registry (7 `thread_local!` + 3 `OnceLock`), the `BranchKey` brand.
+
+### Phase 6 — kernel numerics
+
+**I12** the 4 cap-boundary throws — ⛔ this closes a LIVE prior/likelihood disagreement, not a
+missing assertion. **I13** the n-ary seating kernel. **I14** `clusterFactorDecomposition`, which is
+what actually blocks `--s-coup`/`--ladder-coup`.
+
+## 4. Gates
+
+Per CLAUDE.md's artifact tiers, by change surface:
+
+- **`bin/` only** ⇒ cargo + `golden verify` + clippy + typecheck + the touched `native-cli` suites.
+- **engine source moves** ⇒ **+ a wasm rebuild and `WASM-PROVENANCE.json` regenerated in the SAME
+  commit**, with `npm run test:wasm-tier` reproducing its 4 frozen digests.
+- **either leg of a differential gate moves** ⇒ that gate. ⛔ The predicate is *"does the change
+  move EITHER leg?"*, never *"did `rust/src/` move?"* — a TS-only validator change reaches the
+  jest-hosted backstop with no Rust edit at all (the rule that let 30 failures accumulate).
+- **a float can move** ⇒ the ~91-min `engine-logsub-parity` backstop, run and READ before commit.
+- **every increment** ⇒ a byte-identity A/B over the config matrix when byte-neutrality is claimed,
+  and at least one perturbation proving the new guard BITES.
+
+## 5. What needs the owner
+
+⛔ Nothing in phases 1-3 or 5-6. The TypeScript specifies the shape, and section 0 removes the
+"too big a refactor" escape.
+
+⬜ **ONE decision is owner-level and is reached in phase 4:** the `Term` trait's granularity. TS has
+87 `Operator` implementors behind one interface; Rust has 93 match arms whose float folds differ
+per arm (`full_prior_from_param` vs `mode2_log_prior_onto` vs a telescoped owner delta). A trait
+that unifies them re-associates those folds ⇒ a deliberate cross-tier re-baseline. **That is the
+owner's call, not the executor's**, and it is raised when phase 4 begins — with the measurement in
+hand, not before.
