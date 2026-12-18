@@ -1,5 +1,10 @@
 # `doc/plans/` — active plans
 
+★ **START AT [`TODO.md`](TODO.md)** — the one consolidated index of what is outstanding, across
+this directory, `doc/proposals/`, the roadmap, the GitHub issues and the port-debt register.  It
+also marks which plan files here are FINISHED and awaiting archiving.
+
+
 **What lives here:** forward-looking plans for work that is *intended or in
 progress but not yet finished*. A plan says "here is what we are going to build
 and how". Roadmaps and multi-increment build-outs live here while any increment
