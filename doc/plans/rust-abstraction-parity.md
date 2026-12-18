@@ -45,6 +45,37 @@ The reasoning that produces a shortcut will look like engineering judgement at t
 
 ---
 
+## 1b. The baseline measurement — same volume, a fraction of the structure
+
+Taken before any per-abstraction comparison, as the context every gap sits in.
+
+| | TypeScript | Rust |
+|---|---|---|
+| source lines (excluding tests) | **126,979** (437 files) | **126,786** (157 files) |
+| traits / interfaces with implementors | **~25** | **7** total trait definitions |
+
+⇒ **The port is essentially complete by VOLUME and thin by STRUCTURE.** The line counts differ by
+0.15 %; the polymorphic spine differs by roughly a factor of four, and that understates it.
+
+Every trait Rust defines: `DetMath`, `Envelope`, `FsaRng`, `HistoryRead`, `RateMatrix`,
+`ResidentState`, `SampledSlots`. ⚠ One of those seven — `ResidentState` — is work from THIS
+programme that section 0 clause 3 already marks as a candidate for replacement, so the inherited
+spine is six.
+
+Two measurements that make the shape concrete:
+
+- **`RateMatrix` has ONE implementor in Rust and THREE in TypeScript** (dense, blocky, tabulated).
+  The polymorphism that lets a mixture *be* a matrix is not there.
+- ★★ **There is no Rust trait for a move or an operator at all.** TypeScript's single largest
+  abstraction — `Move`/`Operator`, **87 implementors**, each carrying its own `propose`, `adapt`,
+  `serializeState`, `descriptor` and `effectClass` — is in Rust a **93-arm `match` inside one
+  function** (`engine/state.rs::run_move`), with 104 op-code arms in that file overall.
+
+⇒ the gap is not a handful of missing types. It is that the port expressed as DATA AND CONTROL FLOW
+what the original expressed as ABSTRACTIONS, and then grew to the same size.
+
+---
+
 ## 1. Method
 
 Parity is established by COMPARISON, not by reading. For every abstraction in the catalogue:
