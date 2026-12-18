@@ -34,7 +34,7 @@ pub struct OptionSpec {
     pub command: String,
     pub key: String,
     #[serde(rename = "manifestRole")]
-    pub manifest_role: String,
+    pub manifest_role: crate::cli::options_spec_table::ManifestRole,
     #[serde(rename = "cliFlag")]
     pub cli_flag: String,
     pub kind: String,
@@ -66,7 +66,7 @@ pub fn all_specs() -> Vec<OptionSpec> {
         .map(|s| OptionSpec {
             command: s.command.to_string(),
             key: s.key.to_string(),
-            manifest_role: s.manifest_role.to_string(),
+            manifest_role: s.manifest_role,
             cli_flag: s.cli_flag.to_string(),
             kind: s.kind.to_string(),
             group: s.group.to_string(),

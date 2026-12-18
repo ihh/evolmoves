@@ -452,6 +452,26 @@ Plan + gap analysis + execution log: `doc/plans/rust-abstraction-parity.md`.
   **NOT a round trip**: there is no `restore_slots` yet, so there is nothing to compare a restored
   resident against.  ✔ The unowned-slot literal moved **85 → 71**, the five having adopted exactly
   fourteen reference slots — arithmetic that comes out even, which is itself the check.
+- **★ I4 — `manifest_role` IS A TYPE NOW, and the regenerated TypeScript proves it changed nothing.**
+  484 rows moved from `&'static str` to a real `ManifestRole` enum.  ⛔ It is the field with the
+  MEASURED gap: it decides whether an option BINDS a run's identity (the checkpoint fingerprint, the
+  posted manifest and the ledger's binding-key partition all read it), and in Rust it had **ZERO
+  readers** — only the serializer — and no value guard, so a typo compiled, serialised and shipped.
+  TypeScript has BOTH a production reader and a value-guard test ⇒ a **dies-with-the-reference** item,
+  not an absence.  ★ The gate is available because the emitted TypeScript is DERIVED
+  (`gen-options-spec.mjs` reads `capabilities --what options`, i.e. serde JSON), so
+  `rename_all = "kebab-case"` keeps the wire spelling and regenerating
+  `ts/options-spec.generated.ts` is **BYTE-IDENTICAL across all 484 options** — the proof it is a pure
+  representation change rather than a reading of the diff.
+- **⚠ AN ENUM PROTECTS THE DOMAIN, NOT THE ENCODING** — the reusable half.  Making a bad value
+  unwritable is what the enum is for, but it says NOTHING about what each variant SERIALISES to, and
+  that string is read by the generated TypeScript, by every posted manifest and by the ledger
+  partition.  ✔ Renaming `NonBinding`, or dropping the `rename_all`, would compile **and regenerate
+  cleanly** while silently reclassifying every non-binding option.  ⇒ replacing a string with a type
+  closes the typo hole and OPENS a rename hole, and only the second is invisible to the compiler; the
+  three wire spellings are pinned with a round-trip assertion.  **GATES:** cargo **908 / 0** (+1) ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · both clippy seam-gates 0 · typecheck 0 ·
+  the options-spec drift gate **13/13 across 2 suites**.
 - **GATES (phases 2 + 3a):** cargo **907 passed / 0 failed** (`--no-fail-fast`; 901 → 903 with I5's two
   census tests, → 907 with I7a's two scraper self-tests, the consistency census and the
   outstanding-item declaration) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **UNMOVED across both
