@@ -1239,6 +1239,98 @@ silently substituting. The no-silent-fallback rule enforced across invocations.
 | `model-selectors.ts` | the resolver is registry-driven; the advertised name list is hardcoded **three times** |
 | `ts/wasm/` | a uniform *documented* wrapper shape across **9** kernels with **no mechanical enforcement** — the availability flag appears in 2 of 9, the opt-out in 4 of 9, `*Auto` in 5 of 9, and **nothing requires a parity test** (the 9 suites under `ts/wasm/__test__/` are in NO register) |
 
+## W. CORRECTIONS from the independent adversarial review
+
+An independent reviewer re-measured 24 of this catalogue's numeric/absolute claims and swept the
+areas its coverage table omits. ⚠ **379 of the 435 non-test `ts/*.ts` files are not named anywhere
+in this document**, and four of four omitted directories it sampled contained real abstractions — so
+the "mostly implementors" expectation in §M6 should NOT be extended to the remainder.
+
+### W1. ⛔⛔ A CATEGORY ERROR: §P1's `DEFERRED-BY-NAME` does not belong in a TypeScript catalogue
+
+§P1 calls it *"a pervasive discipline"* of the TypeScript on the strength of 118 occurrences.
+✔ RE-MEASURED per file, non-test: **44 in `refusal-register.ts`, 12 in `unit-census.ts`, 3 in
+`stat-successor-register.ts`, 1 in `desym.ts`** — and the other 58 are in `ts/__tests__/`.
+
+⇒ three of those four files are hand-written REGISTER DATA TABLES whose rows describe **the Rust
+port's** deferrals. **Exactly ONE occurrence sits in a TypeScript module that does any work.** The
+discipline is real, but it belongs to the port and to the registers that track it, not to the
+subject of this audit. §P1 should be read as describing the *registers*, not the TypeScript.
+
+### W2. Claims that were WRONG
+
+| claim | measured | note |
+|---|---|---|
+| §O1 "**20** moves carry `specRef`" | **19** — all 19 registry entries, none missing | |
+| §U2 "`ScalarLogSlideOperator` … **imported by nobody**" | imported by **2 test files**, where it is THE operator the Move-state contract guard asserts against | ⇒ the "reached for and not finished" reading is weaker than stated |
+| §U4 "`requiredConstraints` … **35 declarations**" | **35 FILES** ✓ but **60 declarations across 43 files** repo-wide | scope understated; "zero readers" is right for DECISIONS, 2 sites propagate it |
+| §V4 "**31** `pushTerm` calls over **29** spec types" | **32** calls, **33** distinct types | the stated figures invert the relation |
+| §U3 LogNormal "differs bitwise on **38.6 %**" | the DIVERGENCE is real; the percentage is **13.0 / 23.3 / 31.4 / 43.6 %** over four plausible input distributions | ⇒ **the number is unreproducible without its sampling distribution**, which was never reported. The finding stands; the figure must not be quoted |
+| §V6 `ReplicaWorkerBlockConfig` "**23** fields; **nothing derives the set**" | **22** fields — and ★ the derivation EXISTS on the sibling path: `cloneableFamilyConfig` strips **17** named fields and forwards `...rest`, so **84 of 101** reach the family worker BY DERIVATION | ⇒ the finding is not "nothing derives it" but *"the abstraction exists and is applied on one of two parallel paths"* — which is actionable where the stated version is not |
+| §O2 `DbStatus` "most rows inherit" | **all 19** core moves are `'db-validated'`; `'experimental'` is uninhabited repo-wide | ⇒ on the core registry it is a CONSTANT. It carries information only on the **38-file plugin descriptor population this catalogue does not cover** |
+| §N "**172** of 564 test files read source/fs" | denominator ✓; numerator measures **199** | the style is MORE pervasive than stated |
+| §L9 invariant counts | 3 of 7 are **2-3× low** (reverse-E-step 11→22, support-restriction 7→22, diminishing adaptation 5→16) | all three UNDERSTATE, so the claim is weaker than reality |
+
+### W3. Two structural corrections
+
+**§R1's `AttachmentProposal` pairing has a counterexample.** `multifamily-sharedtree.ts:594` calls
+`.sample()` and **never** `.logHRContribution()`, relying on a COMMENT (`// uniform NNI, symmetric`)
+to justify omitting the reverse density — exactly the reasoning the pairing exists to make
+unnecessary, at a consumer this catalogue did not count.
+
+**§T6's duplication table is missing its worst member.** `ts/postproc/mcc.ts`
+(`maximumCladeCredibility`) has **ZERO production consumers**; the live decoder is
+`tree-consensus.ts` with 3. ⛔ And they are **not interchangeable**: one keys clades on unrooted
+canonicalised bipartitions, the other on the **rooted, uncomplemented** descendant-leaf set — so for
+any clade larger than half the leaves they record different keys and **can select a different MCC
+tree from the same sample**. Both carry their own test file and census row.
+
+### W4. Abstractions the catalogue MISSED (reviewer's finds, measured)
+
+- **`checkStateContract`** (`moves/move.ts:41`) — §C1 gave `Move` one line. It is a GUARD enforcing
+  two invariants: a move with `adapt()` MUST expose `serializeState`/`restoreState` (else its
+  adaptation escapes the checkpoint), and `descriptor.adapts` MUST agree with reality — a
+  declaration-vs-behaviour cross-check, with planted-defect tests. ★ Its header states the
+  no-closures rule in the project's own terms: a closure has OPACITY and HIDDEN MUTABLE STATE.
+- **A SECOND `MoveDescriptor` population**: **38 files outside `ts/moves/`** declare descriptors, and
+  the 23-key well-formedness guard loops `moveRegistry` ONLY — so it checks 19 and never the 38,
+  which are hand-authored and therefore the higher drift risk.
+- **Subtractive types (`Omit<T,K>`) as a FOURTH compile-error mechanism**, 4 production sites, each
+  for a different purpose — including `ClaimBody = Omit<BlockClaim,'tier'>`, which is **the mechanism
+  behind §K4's own claim** that the ledger tier is "derived from the type".
+- **`ts/tier-usage.ts`** — the no-silent-fallback rule made structural: `recordTier` at 18 sites so
+  "did this run fall back?" is recorded metadata, plus `setRequiredTier` turning a slow fallback into
+  a THROW (motive recorded: *"the tsx WASM-load bug ran everything on TS for ages, unnoticed"*).
+- **`ts/desym.ts`** — §V2 named only its lint. The module is the abstraction: one place the `√π`
+  de-symmetrisation lives, so the ill-conditioning guard cannot be forgotten at a new site; its
+  header records that exempting the "safe" direction structurally **cannot work**.
+- **`ts/tkf-params-codec.ts`** — §V5 asserted "four independent codecs" without naming them. This one
+  recomputes the diagonal on rebuild rather than trusting the wire, and never densifies a blocky
+  matrix to cross a thread.
+- **`distanceTraceESS<T>` + the FROZEN-QUANTITY invariant** — generic over sample type AND distance,
+  with a frozen trace defended by **three different sentinel encodings chosen so each consumer's
+  arithmetic does the right thing** (`{frozen}`, `+Infinity`, `NaN`).
+- **`ToolAdapter.iterationUnit`** — a required interface member whose four answers are
+  incommensurable, citing the BAli-Phy false-alarm finding BY NAME and printed in the same table row
+  as every per-iteration number. ★ This repo's most-repeated false alarm, encoded as a type.
+- **`AGENT_TOOLS`** — the plugin registry's FOURTH consumer; the LLM's category enum is DERIVED from
+  `allPlugins()`, and the closed-world tool set is what makes "the agent physically cannot post to
+  the ledger" a verifiable safety property.
+- **"counted ONCE"** — **23 non-test citations across 7 files**, with a debug channel built to make
+  it FALSIFIABLE. It outranks three of the seven invariants §L9 lists and appears there once, as a
+  parenthetical.
+- **`combineShouldStop` returns `undefined` when nothing is active** — an identity element, so the
+  uncapped path is not merely equivalent but literally the same code path. 9 sites, 8 files.
+- **The DIGEST-vs-LOSSLESS key taxonomy** — 8 exported `*Hash` (FNV digests) vs 5 `*Key` (injective),
+  paired explicitly, with the rule stated: a digest where a collision costs a recomputable miss, an
+  injective key where it would return a WRONG value. A sentinel makes the packed key injective and a
+  residue ≥255 **throws rather than silently collide**.
+- Plus ~15 more in the reviewer's §1.13, incl. the deny-list rest-destructure, the balanced-split
+  tie-break, the MEA backbone's four exemptions, `SummaryFn` registry-as-parameter, the set-once
+  policy family, the `globalThis` code-split singleton, and the positional-block-seed rule
+  (⚠ which **nothing derives** — the serial/parallel pair are two transcriptions whose agreement
+  *is* the byte-identity claim).
+
 ---
 
 ## Honest notes
