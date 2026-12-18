@@ -793,3 +793,53 @@ that resident's `trace_entries` body to be the empty form. A declared exemption 
 grows a trace column goes STALE and fails, so the list empties itself rather than accumulating. That
 is the shape `SNAPSHOT_REFUSED` and the refusal register already use here, applied to the one place
 where the trait's two populations were conflated.
+
+### ⚠⚠ Two self-inflicted defects in I7a, caught in the same minute, pulling in OPPOSITE directions
+
+Both are about the same line — where a source-scanning census stops reading — and together they are a
+better argument for the rule than either alone.
+
+**(1) The census would have failed on its own negative control.** The consistency scraper reads
+`slots.rs` as a FILE, and the file contains the synthetic fixture `SampledSlots for Bad1`, whose entire
+purpose is to declare a slot it does not emit. ⇒ the production census finds the scraper's own
+deliberately-broken input and reports it as a production defect. This estate has been bitten by the
+self-match twice before (a `#[test]` counter matching its own needle, then matching the COMMENT
+explaining the first one). ⇒ the scan stops at the first `#[cfg(test)]`: an impl inside a test module is
+not part of the production surface.
+
+**(2) That same rule immediately hid all five of the impls the increment exists to add.** ✔ MEASURED:
+the script APPENDED them to end-of-file, and both files have their `#[cfg(test)]` module well before the
+end (`config.rs` line 2096 of 2319; `trait_ctmc.rs` line 272 of 714). So every new impl sat BELOW the
+cut and became invisible — silent coverage loss, which is precisely the class the census exists to
+close, reintroduced by the fix for (1).
+
+★ The repair is not a smarter predicate but correct PLACEMENT: production impls belong above the test
+module. Rust does not care, which is why nothing complained; a census does, and that is the argument for
+having one. ⇒ the five impls were MOVED, and `config.rs`'s `#[cfg(test)]` now sits at 2209 with the four
+impls at 2101.
+
+⚠ The order in which these two surfaced is luck, and worth saying plainly: had I not checked the
+positions, (1)'s fix alone would have left the increment GREEN, with its five additions unmeasured by
+the census shipped alongside them. A green census over an empty population is this estate's most-repeated
+failure, and it was one unexamined assumption away here.
+
+### I7a — SHIPPED: five impls, a predicate repaired, two censuses that did not exist
+
+Five of the six missing `SampledSlots` impls, the trace-population predicate repaired, a
+declaration-consistency census over all fifteen implementors, and the sixth resident declared
+outstanding by a self-disposing test.
+
+✔ cargo **907 / 0** (901 → 903 → 907) · `golden verify` **unmoved** · both clippy seam-gates 0 ·
+unowned-slot literal **85 → 71**, the arithmetic even.
+
+**What it does NOT do, stated so the next increment is not misread as smaller than it is.** Nothing
+here is wired into a production restore path. There is no `restore_slots`, the `Snapshot` still
+carries its 13 bespoke fields, `NativeRunConfig` still carries its 16 `resume_*`, and `run.rs` still
+applies them at 85 sites. ⇒ **the layer question in the correction above is still open and still owed
+a decision**: the file layer and the engine layer are different risks, and the engine layer crosses
+the wasm boundary under the resume path.
+
+★ What the increment DOES buy toward either layer is the prerequisite both need: every resident whose
+kind already exists can now say what state it holds, and a census checks that what it SAYS matches
+what it EMITS. That property had no check for any resident before, and it is the one a transport
+layer would have silently depended on.

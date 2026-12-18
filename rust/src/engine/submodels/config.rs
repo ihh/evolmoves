@@ -2093,6 +2093,119 @@ pub fn parse_cmixture_json(s: &str) -> Option<CMixtureResident> {
 /// likelihood reads) plus the CATEGORY COUNT — and the count is what carries the reference's
 /// contiguous-relabel and first-appearance-order claims, since both are statements about how many
 /// distinct categories survive and in what order the labels number them.
+
+/// The `SiteOmegaResident` state as the reference's SLOT VOCABULARY.  ⚠ `trace_entries` is EMPTY and that is
+/// BY CONSTRUCTION, not an omission: this is one of the six residents the resident split measured as
+/// carrying sampler state while contributing no trace column, which is exactly why the checkpoint
+/// declaration and the trace declaration had to become two different lists.
+impl crate::engine::slots::SampledSlots for SiteOmegaResident {
+    fn slot_names(&self) -> Vec<String> {
+        ["site.omegaClass", "siteOmega.weights"].iter().map(|s| s.to_string()).collect()
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        // ⛔ SORTED + stringified: the reference's StringMap is `Map<string, string>`, and a
+        // serialised slot with a hash-order iteration is the canonical-enumeration defect
+        // ([[canonical-enumeration-ledger-reproducibility]]).
+        let mut z: Vec<(String, String)> =
+            self.sampled.z_map.iter().map(|(k, v)| (k.clone(), v.to_string())).collect();
+        z.sort();
+        vec![
+            ("site.omegaClass".to_string(), SlotValue::StringMap(z)),
+            ("siteOmega.weights".to_string(), SlotValue::RealArray(self.sampled.weights.clone())),
+        ]
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        Vec::new()
+    }
+}
+
+/// The `SiteNuResident` state as the reference's SLOT VOCABULARY.  ⚠ `trace_entries` is EMPTY and that is
+/// BY CONSTRUCTION, not an omission: this is one of the six residents the resident split measured as
+/// carrying sampler state while contributing no trace column, which is exactly why the checkpoint
+/// declaration and the trace declaration had to become two different lists.
+impl crate::engine::slots::SampledSlots for SiteNuResident {
+    fn slot_names(&self) -> Vec<String> {
+        ["site.nuClass", "siteNu.weights"].iter().map(|s| s.to_string()).collect()
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        // ⛔ SORTED + stringified: the reference's StringMap is `Map<string, string>`, and a
+        // serialised slot with a hash-order iteration is the canonical-enumeration defect
+        // ([[canonical-enumeration-ledger-reproducibility]]).
+        let mut z: Vec<(String, String)> =
+            self.sampled.z_map.iter().map(|(k, v)| (k.clone(), v.to_string())).collect();
+        z.sort();
+        vec![
+            ("site.nuClass".to_string(), SlotValue::StringMap(z)),
+            ("siteNu.weights".to_string(), SlotValue::RealArray(self.sampled.weights.clone())),
+        ]
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        Vec::new()
+    }
+}
+
+/// The `BranchSiteOmegaResident` state as the reference's SLOT VOCABULARY.  ⚠ `trace_entries` is EMPTY and that is
+/// BY CONSTRUCTION, not an omission: this is one of the six residents the resident split measured as
+/// carrying sampler state while contributing no trace column, which is exactly why the checkpoint
+/// declaration and the trace declaration had to become two different lists.
+impl crate::engine::slots::SampledSlots for BranchSiteOmegaResident {
+    fn slot_names(&self) -> Vec<String> {
+        ["branchSite.siteClass", "branchSite.weights", "branchSite.omegas"].iter().map(|s| s.to_string()).collect()
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        // ⛔ SORTED + stringified: the reference's StringMap is `Map<string, string>`, and a
+        // serialised slot with a hash-order iteration is the canonical-enumeration defect
+        // ([[canonical-enumeration-ledger-reproducibility]]).
+        let mut z: Vec<(String, String)> =
+            self.sampled.z_map.iter().map(|(k, v)| (k.clone(), v.to_string())).collect();
+        z.sort();
+        vec![
+            ("branchSite.siteClass".to_string(), SlotValue::StringMap(z)),
+            ("branchSite.weights".to_string(), SlotValue::RealArray(self.sampled.weights.clone())),
+            // ⛔ ORDER IS THE REFERENCE'S: `[omega0, omega2]`, as `sampleInitial` writes
+            // `[cfg.initialOmegas[0], cfg.initialOmegas[1]]`.  A swap here is a silently different
+            // model (omega2 is the >=1 positive-selection class), not a cosmetic difference.
+            ("branchSite.omegas".to_string(),
+             SlotValue::RealArray(vec![self.sampled.omega0, self.sampled.omega2])),
+        ]
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        Vec::new()
+    }
+}
+
+/// The `MutSelSitesResident` state as the reference's SLOT VOCABULARY.  ⚠ `trace_entries` is EMPTY and that is
+/// BY CONSTRUCTION, not an omission: this is one of the six residents the resident split measured as
+/// carrying sampler state while contributing no trace column, which is exactly why the checkpoint
+/// declaration and the trace declaration had to become two different lists.
+impl crate::engine::slots::SampledSlots for MutSelSitesResident {
+    fn slot_names(&self) -> Vec<String> {
+        ["site.mutselClass", "siteMutsel.weights", "siteMutsel.fitness"].iter().map(|s| s.to_string()).collect()
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        // ⛔ SORTED + stringified: the reference's StringMap is `Map<string, string>`, and a
+        // serialised slot with a hash-order iteration is the canonical-enumeration defect
+        // ([[canonical-enumeration-ledger-reproducibility]]).
+        let mut z: Vec<(String, String)> =
+            self.sampled.z_map.iter().map(|(k, v)| (k.clone(), v.to_string())).collect();
+        z.sort();
+        vec![
+            ("site.mutselClass".to_string(), SlotValue::StringMap(z)),
+            ("siteMutsel.weights".to_string(), SlotValue::RealArray(self.sampled.weights.clone())),
+            // the per-class profiles FLATTENED, the `cat.profiles` convention in this same file
+            ("siteMutsel.fitness".to_string(),
+             SlotValue::RealArray(self.sampled.profiles.iter().flatten().copied().collect())),
+        ]
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod partition_spec_tests {
     use super::*;
@@ -2205,3 +2318,7 @@ crate::impl_resident_state!(CatResident, sampled);
 crate::impl_resident_state!(PartitionResident, sampled, adapt);
 crate::impl_resident_state!(CMixtureResident, sampled, adapt);
 crate::impl_resident_state!(SiteNuResident, sampled);
+
+
+
+

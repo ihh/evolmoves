@@ -678,11 +678,12 @@ mod resident_shape_census {
             .collect();
         assert!(declared.len() >= 10, "declared only {} resident(s) — the scraper is broken", declared.len());
 
-        // The POPULATION: every `EngineState` field whose type implements `SampledSlots`, i.e.
-        // every field that HAS trace entries to contribute.
+        // The POPULATION: every `EngineState` field that actually CONTRIBUTES a trace column.
+        // ⛔ NOT "implements `SampledSlots`" — see `contributes_trace_entries` for the measurement
+        // that separated the two, and for why conflating them produced a doubly-false message.
         let traceable: Vec<String> = engine_state_resident_fields()
             .into_iter()
-            .filter(|(_, ty)| impls_sampled_slots(ty))
+            .filter(|(_, ty)| impls_sampled_slots(ty) && contributes_trace_entries(ty))
             .map(|(f, _)| f)
             .collect();
         assert!(traceable.len() >= 10, "found only {} traceable field(s) — the scraper is broken", traceable.len());
@@ -703,6 +704,117 @@ mod resident_shape_census {
         let needle2 = format!("SampledSlots for {ty}\n");
         sources().iter().any(|(_, src)| src.contains(&needle) || src.contains(&needle2))
             || include_str!("mixdom.rs").contains(&needle)
+    }
+
+    /// ⛔⛔ Does `ty` actually CONTRIBUTE a trace column?  This is NOT `impls_sampled_slots`, and the
+    /// difference is the whole point.  ✔ MEASURED 2026-12-18: the trace census derived its population
+    /// as *"every field whose type implements `SampledSlots`, i.e. every field that HAS trace entries
+    /// to contribute"* — and that `i.e.` was FALSE.  The two coincided only because every implementor
+    /// so far happened to do both; the resident split had already measured that **16 residents carry a
+    /// `sampled` group and only 10 contribute trace entries**, which is why `declare_trace_residents!`
+    /// has a sibling `declare_checkpoint_residents!` at all.  ⇒ the moment a `SampledSlots` impl is
+    /// added to one of the six non-tracing residents — which the abstraction-parity plan calls for in
+    /// six places — the old predicate reported it as *"contributes trace entries but is NOT in
+    /// `declare_trace_residents!` … it would be silently untraced"*, a message false in BOTH halves.
+    ///
+    /// The predicate is therefore the EMPTY-BODY test on the impl's own `trace_entries`, and it is
+    /// deliberately STRICT: anything other than the recognised empty form counts as tracing, so an
+    /// unparseable body errs toward demanding a declaration rather than silently exempting a resident.
+    fn contributes_trace_entries(ty: &str) -> bool {
+        let body = match trace_entries_body(ty) {
+            Some(b) => b,
+            // No impl at all ⇒ nothing to trace.  (Unreachable from the one caller, which filters on
+            // `impls_sampled_slots` first; kept total so the fn can be used on its own.)
+            None => return false,
+        };
+        let t = body.trim();
+        !(t == "Vec::new()" || t == "vec![]")
+    }
+
+    /// The text of `ty`'s `fn trace_entries` body, or `None` if it has no `SampledSlots` impl.
+    /// ⚠ Brace-counted rather than regex'd: a body containing `}` inside a string or a nested block
+    /// is ordinary here (`format!("cat.p{c}_{a}")` is in one), and a first-`}` scan would truncate it
+    /// mid-expression and then read as "not the empty form", which happens to be the SAFE direction
+    /// but for the wrong reason.
+    fn trace_entries_body(ty: &str) -> Option<String> {
+        sources()
+            .into_iter()
+            // ⚠ `sources()` is `Vec<(&'static str, &'static str)>` and deliberately does NOT list
+            // `mixdom.rs`; `impls_sampled_slots` chains it separately for the same reason.
+            .chain(std::iter::once(("mixdom.rs", include_str!("mixdom.rs"))))
+            .find_map(|(_, src)| trace_entries_body_in(src, ty))
+    }
+
+    /// The PURE half, so the scanner can be driven over SYNTHETIC input in which a violation is DATA
+    /// rather than something that must compile.  ⛔ This estate has twice shipped a census whose
+    /// "failures: 0" meant a BUILD ERROR, because perturbing a real subject to test the instrument
+    /// stopped the crate compiling and no test ran at all.
+    fn trace_entries_body_in(src: &str, ty: &str) -> Option<String> {
+        // ⛔ Production impls only — see `impl_bodies` in `slots.rs` for the measurement.  Not
+        // reachable today (the one caller filters on `EngineState`'s real field types, and no test
+        // fixture shares a name with one), but a scraper that is right only by coincidence of naming
+        // is the kind that fails on the next subject.
+        let src = match src.find("#[cfg(test)]") {
+            Some(i) => &src[..i],
+            None => src,
+        };
+        let i = src
+            .find(&format!("SampledSlots for {ty} "))
+            .or_else(|| src.find(&format!("SampledSlots for {ty}\n")))?;
+        let rest = &src[i..];
+        let after = &rest[rest.find("fn trace_entries")?..];
+        let open = after.find('{')?;
+        let mut depth = 0usize;
+        for (k, c) in after[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(after[open + 1..open + k].to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// ⛔ THE INSTRUMENT'S OWN TEST, over synthetic source.  Without it `contributes_trace_entries`
+    /// is an unchecked helper deciding a census population — the shape that let the old `i.e.` stand.
+    #[test]
+    fn the_trace_contribution_scanner_separates_an_empty_body_from_a_real_one() {
+        const SYN: &str = r#"
+impl crate::engine::slots::SampledSlots for Quiet {
+    fn slot_names(&self) -> Vec<String> { vec!["a.b".to_string()] }
+    fn sampled_slots(&self) -> SlotList { vec![] }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        Vec::new()
+    }
+}
+impl crate::engine::slots::SampledSlots for Noisy {
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        let mut out = Vec::new();
+        for (c, p) in self.sampled.profiles.iter().enumerate() {
+            out.extend(p.iter().enumerate().map(|(a, v)| (format!("x.p{c}_{a}"), *v)));
+        }
+        out
+    }
+}
+"#;
+        let quiet = trace_entries_body_in(SYN, "Quiet").expect("Quiet's body");
+        let noisy = trace_entries_body_in(SYN, "Noisy").expect("Noisy's body");
+        assert_eq!(quiet.trim(), "Vec::new()", "the empty form must be recognised exactly");
+        assert!(!noisy.trim().is_empty() && noisy.trim() != "Vec::new()");
+        // ⚠ THE BRACE-COUNTING IS THE POINT: `Noisy`'s body contains `}` inside a format string and
+        // inside two nested blocks.  A first-`}` scan truncates at `format!("x.p{c}` and would then
+        // read as "not the empty form" — the right answer for the wrong reason, which is how a
+        // scanner passes its own test and fails on the next subject.
+        assert!(noisy.contains("out.extend"), "the body was truncated at a nested or in-string brace");
+        assert!(noisy.contains("        out
+"), "the body did not reach its final expression");
+        // absent impl ⇒ None, so `contributes_trace_entries` can stay total
+        assert!(trace_entries_body_in(SYN, "Absent").is_none());
     }
 
     /// ⛔ The NOT_YET_SPLIT list must not outlive the work: a resident that HAS been split and is

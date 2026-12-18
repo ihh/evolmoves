@@ -390,6 +390,87 @@ Plan + gap analysis + execution log: `doc/plans/rust-abstraction-parity.md`.
   cannot see.  ⚠ ONE accept stays inline and says why: `engine_branch_slide_chain` is a standalone
   §P2 validation driver with no `CapCfg` to route.
 
+- **★★ PHASE 2 (I5) — NINE of twenty-four Rust slot names existed NOWHERE in the reference, and the
+  trait's own doc asserted the opposite** (*"These are the TypeScript slot names … the point is to
+  speak the reference's vocabulary"* — Pattern 8, in code written the same session).  Six are plain
+  renames (`tree.ne`→`coalescent.Ne`, `partition.q`→`partition.rates`,
+  `branchOmega.gridOmegas`→`branchSub.classParams`, three `cmixture.*`→`mix.*`), two flatten a nested
+  namespace (`mixdom.kappaMain`→`mixdom.top.kappa`, `mixdom.domDist`→`mixdom.top.nu`).  ★★ **The ninth
+  is a different state DECOMPOSITION, not a rename:** `mixdom.domains` is ONE flat interleaved
+  `[ins_rate, del_rate, freq…, exch…]` array where the reference splits the same state across THREE
+  separately-SHAPED slots (`mixdom.indel` ndom×2, `mixdom.sub.frequencies` ndom×A,
+  `mixdom.sub.exchangeabilities` ndom×A(A−1)/2), each filled by its own loop in `mixDomSlotsFromParams`.
+  ⇒ a checkpoint one tier writes is unreadable by the other, a per-slot linkage the reference can
+  express has no Rust slot to name, and a cross-tier slot census cannot be written at all.
+  ⛔ **THE RENAMES ARE SCOPED PER METHOD, not per file, and that is load-bearing:** `trace_entries`
+  reuses some of the SAME strings as TRACE COLUMN names, a different and user-visible vocabulary —
+  `tree.ne` and `mixdom.kappaMain` each appear in both, so a file-wide replace would have silently
+  re-baselined every trace-comparing gate.
+- **★ The reference's vocabulary is FROZEN in Rust as `REFERENCE_SLOT_NAMES` (111 names, transcribed
+  while the reference exists), with `slot-vocabulary-parity.test.ts` comparing it to a LIVE extraction
+  both directions for as long as `ts/` survives** — the W2-5 shape: the durable half is the list, the
+  cross-tier half certifies it.  The census scans every `fn slot_names` body walked from the
+  FILESYSTEM (the sibling residents census was blind to two residents for exactly the reason a
+  hand-written file list goes stale).  One direction FAILS; the other is COUNTED, because the port is
+  incomplete by plan and failing on it would be noise.  ✔ Proven to bite: reverting one rename fails
+  both cells naming `tree.ne`.
+- **★★ PHASE 3a (I7a) — SIX residents carried sampler state and declared NONE of it** (no
+  `SampledSlots` impl at all).  Five shipped: `site_omega`, `site_nu`, `branch_site_omega`,
+  `mutsel_sites`, `trait_model`.  ⛔ That is a different gap from a mis-named slot: an ABSENT
+  declaration is a resident whose state no consumer can ENUMERATE, so a generic checkpoint channel
+  built on this trait would carry nothing for them and a resume would silently reset those latents.
+  ⚠ The SIXTH (`summed_out`) is declared outstanding by a SELF-DISPOSING test, for a reason that is
+  not effort: `ancestral.sequences` declares kind **`AncestralSeqs`**, a SEVENTH codec kind
+  `SlotValue` does not have, so adding it widens a type every resident shares.
+- **⛔⛔ AND THE FIVE EXPOSED A PREDICATE BUG IN AN EXISTING CENSUS.**  `residents.rs` derived its
+  trace population as *"every field whose type implements `SampledSlots`, **i.e.** every field that HAS
+  trace entries to contribute"*.  ✔ That `i.e.` is FALSE — the resident split had already MEASURED 16
+  residents with a `sampled` group against 10 that trace, which is why `declare_trace_residents!` has a
+  sibling.  All five new impls return an EMPTY `trace_entries()` BY CONSTRUCTION, so each made that
+  census fail with a message **false in both halves**.  ⇒ the population is now *"contributes a trace
+  column"*, read from the impl's own body.  ✔ Verified no existing declared resident is dropped: all
+  ten pre-existing impls trace, all five new ones do not.
+- **⛔⛔ THREE SCRAPERS, ONE SELF-MATCH, IN A SINGLE INCREMENT — so the fix belongs UPSTREAM.**  The
+  synthetic fixtures these scrapers are tested against live in the source tree, and `Bad1` exists
+  precisely to declare a slot it never emits; each scraper in turn read its file whole and reported the
+  NEGATIVE CONTROL as a production defect.  (This estate had already been bitten twice: a `#[test]`
+  counter matching its own needle, then matching the COMMENT explaining the first.)  ⇒ the
+  production-only truncation lives in the SHARED source reader, so the next scraper inherits it without
+  knowing it exists.  ★ And the rule needs no test of its own: those fixtures are a STANDING negative
+  control — if it stops working the census goes red naming `a.b`.
+- **⚠⚠ THAT RULE THEN HID ALL FIVE IMPLS THE INCREMENT EXISTS TO ADD.**  ✔ MEASURED: the script
+  APPENDED them to end-of-file and both files' `#[cfg(test)]` sits well before the end (`config.rs`
+  2096 of 2319), so every new impl fell BELOW the cut and became invisible — silent coverage loss,
+  reintroduced by the fix for the self-match.  The repair is correct PLACEMENT, not a smarter
+  predicate: production impls belong above the test module.  Rust does not care; a census does.
+  ⚠ **The order in which the two surfaced was LUCK** — had the positions gone unchecked, the first fix
+  alone would have left the increment GREEN with its five additions unmeasured by the census shipped
+  beside them.
+- **★ NEW: a DECLARATION-CONSISTENCY census** — `slot_names()` and the KEYS of `sampled_slots()` must
+  be the same list, which nothing checked for ANY resident.  Covers all fifteen implementors by reading
+  source, where the sibling name census asserts over four hand-written instances.  ⚠ Named honestly as
+  **NOT a round trip**: there is no `restore_slots` yet, so there is nothing to compare a restored
+  resident against.  ✔ The unowned-slot literal moved **85 → 71**, the five having adopted exactly
+  fourteen reference slots — arithmetic that comes out even, which is itself the check.
+- **GATES (phases 2 + 3a):** cargo **907 passed / 0 failed** (`--no-fail-fast`; 901 → 903 with I5's two
+  census tests, → 907 with I7a's two scraper self-tests, the consistency census and the
+  outstanding-item declaration) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **UNMOVED across both
+  increments** · jest `slot-vocabulary-parity` + `unit-census` **14/14** · typecheck 0 · both clippy seam-gates **0** (lib and cli) ·
+  and BOTH censuses **PROVEN TO BITE**: reverting one rename fails the vocabulary cells naming
+  `tree.ne`, and the perturbed file was restored **byte-exact** afterwards.  ⛔ **ENGINE SOURCE MOVED
+  in both**, so each carries a **wasm rebuild + `WASM-PROVENANCE.json` regenerated in the SAME
+  commit**, with `npm run test:wasm-tier` **4 of 4 digest-bearing cells** reproducing their FROZEN values.  ★ That digest check is the direct measurement
+  that neither increment moved a bit — a trajectory digest covers every move and every accept of a
+  whole chain — and it is load-bearing here precisely BECAUSE the changed declarations have no
+  production consumer: without it, "nothing reads these" would be a reading of the code rather than a
+  number.
+- **★★ AND FOR I7a THE WASM ARTIFACT IS BYTE-IDENTICAL, which is stronger than the digest
+  check.**  ✔ MEASURED: regenerating `WASM-PROVENANCE.json` after the rebuild changed ONE field,
+  `git_commit` — both `evolmoves_bg.wasm` hashes are unchanged at `1c0aecb22a3f1532…`.  ⇒ the five
+  impls are dead-stripped (nothing calls them) and every census is `#[cfg(test)]`, so the trajectory
+  digests had to match: they are computed by the SAME BINARY.  ⚠ Worth stating as a property of
+  THIS increment and not a general one — I5 moved the string constants and its artifact DID change,
+  which is why that increment needed the digest check to be a measurement rather than a tautology.
 - **GATES:** cargo **901 passed / 0 failed** (`--no-fail-fast`; +12 over the 889 baseline = 4 census
   + 3 `kernel_accept` + 5 `taxon_names`) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
   **unmoved** · clippy det-math seam **lib 0 / cli 0** (⚠ the `cli gpu` gate was NOT run — a gpu

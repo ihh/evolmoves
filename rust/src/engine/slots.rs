@@ -438,10 +438,12 @@ mod slot_census {
     /// and until 2026-12-18 its failure message said *"slot_census has N tests"*, which is a claim
     /// about a scope it does not have.  ✔ The whole-file scan is the STRONGER property and is kept
     /// (a slice spanning either module's tests is caught); what changed is that the message now says
-    /// what it measures.  The two modules are `slot_census` (6) and `slot_vocabulary_census` (2).
+    /// what it measures.  The two modules are `slot_census` (6) and `slot_vocabulary_census` (5 —
+    /// two census tests plus the two scrapers' own synthetic-input tests, which exist because an
+    /// unchecked scraper deciding a census population is how the old trace predicate stood).
     #[test]
     fn the_census_still_has_every_test_it_is_supposed_to() {
-        const EXPECTED: usize = 8;
+        const EXPECTED: usize = 11;
         let src = include_str!("slots.rs");
         // ⛔ The needle is ASSEMBLED, not written literally.  ✔ MEASURED: a literal `"#[test]"` here
         // matches ITSELF in the harvested source, so the first run reported 7 for 6 tests — the
@@ -645,7 +647,21 @@ mod slot_vocabulary_census {
                 if p.is_dir() {
                     walk(&p, out);
                 } else if p.extension().is_some_and(|x| x == "rs") {
-                    out.push((p.display().to_string(), std::fs::read_to_string(&p).expect("read")));
+                    let src = std::fs::read_to_string(&p).expect("read");
+                    // ⛔⛔ PRODUCTION ONLY, truncated HERE so every consumer inherits it.  ✔ MEASURED
+                    // 2026-12-18: the same self-match bit THREE scrapers in one increment, because
+                    // each read the file whole and each in turn found a `#[cfg(test)]` fixture that
+                    // exists precisely to be wrong — a synthetic impl declaring a slot it never
+                    // emits, read back as a production defect.  Fixing it per-scraper is three
+                    // copies of one rule, i.e. the drift class this file is about; the shared reader
+                    // is the only place it cannot be forgotten by the next scraper.
+                    // ★ The rule needs no separate test: the synthetic fixtures in this very file
+                    // are a STANDING negative control.  `Bad1` declares `"c.d"` and never emits it,
+                    // and `Ok1`/`Quiet` declare `"a.b"` — none of which is a reference slot name — so
+                    // if this truncation ever stops working, the vocabulary census goes red naming
+                    // `a.b`.  The control is live rather than asserted, which is the stronger form.
+                    let cut = src.find("#[cfg(test)]").unwrap_or(src.len());
+                    out.push((p.display().to_string(), src[..cut].to_string()));
                 }
             }
         }
@@ -705,12 +721,197 @@ mod slot_vocabulary_census {
     /// has no resident for (plugins the port has not reached, plus a handful of test-only slots).
     /// ⚠ A hard failure here would be wrong — the port is incomplete BY PLAN — but an uncounted gap
     /// is how it grows without anyone deciding. The literal moves only in a deliberate edit.
+    /// ⛔⛔ `slot_names()` and the KEYS of `sampled_slots()` must be the SAME LIST, and until now
+    /// nothing checked it for any resident.  A name declared but never emitted is the defect that
+    /// matters: a consumer walking `slot_names` to decide what to read back finds a slot the writer
+    /// never wrote, and the honest outcomes are "silently absent" or "restored as a default" — the
+    /// second being a chain continuing from a state it never had.  The reverse (emitted but not
+    /// declared) is the mirror: a slot that round-trips but that no census can see.
+    ///
+    /// ⚠ This is a DECLARATION-CONSISTENCY census, NOT a round trip.  It cannot be a round trip yet:
+    /// there is no `restore_slots`, so there is nothing to compare a restored resident against. It
+    /// checks the one property that IS available — and it covers EVERY implementor by reading source,
+    /// where the sibling name census asserts over four hand-written instances.
+    #[test]
+    fn every_impl_declares_exactly_the_slots_it_emits() {
+        let mut checked = 0usize;
+        for (file, src) in engine_sources() {
+            for (ty, names_body, slots_body) in impl_bodies(&src) {
+                let declared = string_literals(&names_body);
+                let emitted = string_literals(&slots_body);
+                assert!(
+                    !declared.is_empty(),
+                    "{file}: `{ty}`'s slot_names body names no slot at all"
+                );
+                assert_eq!(
+                    declared, emitted,
+                    "{file}: `{ty}` declares {declared:?} but emits {emitted:?}.  The two lists are \
+                     the same list; a name in one and not the other is a slot that either cannot be \
+                     read back or cannot be seen by a census."
+                );
+                checked += 1;
+            }
+        }
+        // a floor, because a scraper that matched nothing would pass every assertion above
+        assert!(checked >= 14, "only {checked} impl(s) found — the scraper is broken");
+    }
+
+    /// `(type, slot_names body, sampled_slots body)` for every `SampledSlots` impl in `src`.
+    /// PURE, so it is driven over synthetic input below.
+    fn impl_bodies(src: &str) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
+        let mut from = 0usize;
+        while let Some(i) = src[from..].find("SampledSlots for ") {
+            let at = from + i + "SampledSlots for ".len();
+            let ty: String = src[at..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            from = at + ty.len();
+            if ty.is_empty() {
+                continue;
+            }
+            let rest = &src[at..];
+            let (Some(n), Some(s)) = (fn_body(rest, "fn slot_names"), fn_body(rest, "fn sampled_slots")) else {
+                continue;
+            };
+            out.push((ty, n, s));
+        }
+        out
+    }
+
+    /// The brace-matched body of the named fn, starting the search at `src`.
+    fn fn_body(src: &str, sig: &str) -> Option<String> {
+        let after = &src[src.find(sig)?..];
+        let open = after.find('{')?;
+        let mut depth = 0usize;
+        for (k, c) in after[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(after[open + 1..open + k].to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The SLOT-NAME literals in a body, sorted and deduped.  ⛔ A slot name always contains a `.`
+    /// (`cat.profiles`, `site.omegaClass`), which is what separates it from the incidental string
+    /// literals these bodies also carry — a `format!` template, a panic message. ⚠ The templates are
+    /// excluded by the same rule only because none of them is dotted; a dotted template would need
+    /// excluding explicitly, so `{` is rejected outright rather than relied on not to appear.
+    fn string_literals(body: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let b: Vec<char> = body.chars().collect();
+        let mut i = 0usize;
+        while i < b.len() {
+            if b[i] == '"' {
+                let start = i + 1;
+                let mut j = start;
+                while j < b.len() && b[j] != '"' {
+                    j += 1;
+                }
+                let lit: String = b[start..j.min(b.len())].iter().collect();
+                if lit.contains('.') && !lit.contains('{') {
+                    out.push(lit);
+                }
+                i = j + 1;
+            } else {
+                i += 1;
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// ⛔ THE SCRAPER'S OWN TEST, over synthetic source where a violation is DATA.
+    #[test]
+    fn the_declaration_consistency_scraper_sees_a_mismatch() {
+        const GOOD: &str = r#"
+impl crate::engine::slots::SampledSlots for Ok1 {
+    fn slot_names(&self) -> Vec<String> { vec!["a.b".to_string(), "c.d".to_string()] }
+    fn sampled_slots(&self) -> SlotList {
+        vec![("c.d".to_string(), x), ("a.b".to_string(), y)]
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> { Vec::new() }
+}
+"#;
+        const BAD: &str = r#"
+impl crate::engine::slots::SampledSlots for Bad1 {
+    fn slot_names(&self) -> Vec<String> { vec!["a.b".to_string(), "c.d".to_string()] }
+    fn sampled_slots(&self) -> SlotList {
+        vec![("a.b".to_string(), format!("p{c}_{a}"))]
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> { Vec::new() }
+}
+"#;
+        let g = impl_bodies(GOOD);
+        assert_eq!(g.len(), 1);
+        // ★ ORDER-INSENSITIVE on purpose: the two bodies legitimately list slots in different orders
+        // (`Ok1` does), so comparing sorted sets is the property, not the literal sequence.
+        assert_eq!(string_literals(&g[0].1), string_literals(&g[0].2));
+
+        let bad = impl_bodies(BAD);
+        assert_eq!(bad.len(), 1);
+        assert_ne!(
+            string_literals(&bad[0].1),
+            string_literals(&bad[0].2),
+            "a declared-but-unemitted slot must be visible to the scraper"
+        );
+        // and the `format!` template must NOT be mistaken for a slot name
+        assert_eq!(string_literals(&bad[0].2), vec!["a.b".to_string()]);
+    }
+
+    /// ⚠ THE LITERAL MOVED 85 -> 71 on 2026-12-18, and that is the mechanism working rather than a
+    /// threshold being relaxed: five residents adopted exactly fourteen reference slots
+    /// (`site.omegaClass`/`siteOmega.weights`, `site.nuClass`/`siteNu.weights`, the three
+    /// `branchSite.*`, the three site-MutSel, the four `trait.*`), and 85 - 14 = 71 EXACTLY.  An
+    /// arithmetic that did not come out even would mean a name was adopted that the reference does
+    /// not declare, which the sibling test catches from the other side.
+    /// ⛔ THE SIXTH CHECKPOINT RESIDENT IS OUTSTANDING, declared rather than left to be noticed.
+    /// Five of the six residents that carry sampler state and emit no trace column now have a
+    /// `SampledSlots` impl; `SummedOutResident` does not, for a reason that is not effort:
+    ///
+    /// ✔ MEASURED — its slot `ancestral.sequences` declares kind `'AncestralSeqs'`, a SEVENTH codec
+    /// kind that `SlotValue` does not have (it has `RealArray`, `IntegerArray`, `StringMap`,
+    /// `RealMap`).  Adding the impl means adding a variant, i.e. widening the type every other
+    /// resident and every future codec consumer shares — a decision, not a transcription.  And
+    /// `summed-out` is independently the one owner recorded as costing more than transport, because
+    /// it draws its overlay at construction with no skip-on-resume guard.
+    ///
+    /// ⚠ This declaration is CHECKED and SELF-DISPOSING: it asserts the impl is still ABSENT, so the
+    /// day someone adds one this test fails and the note must be deleted in the same change.  An
+    /// outstanding item that can quietly become stale is how a gap stops being visible.
+    #[test]
+    fn the_sixth_checkpoint_resident_is_declared_outstanding() {
+        let present: Vec<String> = engine_sources()
+            .into_iter()
+            .filter(|(_, src)| src.contains("SampledSlots for SummedOutResident"))
+            .map(|(f, _)| f)
+            .collect();
+        assert!(
+            present.is_empty(),
+            "`SummedOutResident` now has a `SampledSlots` impl ({present:?}).  That is good news — \
+             delete this test and the paragraph above it, and say in the same change which SlotValue \
+             variant now carries `ancestral.sequences` and how the construction-time draw is skipped \
+             on resume."
+        );
+        // non-vacuity: the scanner must be able to SEE an impl, or the assertion above is free
+        let seen = engine_sources()
+            .into_iter()
+            .any(|(_, src)| src.contains("SampledSlots for SiteOmegaResident"));
+        assert!(seen, "the scanner found no impl at all — it is broken, not the subject");
+    }
+
     #[test]
     fn the_reference_slots_with_no_rust_owner_are_counted() {
         let rust = declared_slot_names();
         let unowned = REFERENCE_SLOT_NAMES.iter().filter(|n| !rust.contains(**n)).count();
-        assert_eq!(unowned, 85,
-            "the reference declares {unowned} slots this engine has no resident for (stated 85). Moving this literal is the deliberate edit that records a slot being \
+        assert_eq!(unowned, 71,
+            "the reference declares {unowned} slots this engine has no resident for (stated 71). Moving this literal is the deliberate edit that records a slot being \
              adopted — or a new one appearing in the reference's vocabulary.");
     }
 }

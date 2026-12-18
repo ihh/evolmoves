@@ -269,6 +269,48 @@ pub(crate) fn parse_trait(trait_json: &str) -> Option<TraitModel> {
 // node id survives surgery, but it also cannot NOTICE a node being renumbered, so the test asserts
 // that every declared leaf is still present and scored.
 // ============================================================================
+
+/// The `TraitModel` state as the reference's SLOT VOCABULARY.  ⚠ `trace_entries` is EMPTY and that is
+/// BY CONSTRUCTION, not an omission: this is one of the six residents the resident split measured as
+/// carrying sampler state while contributing no trace column, which is exactly why the checkpoint
+/// declaration and the trace declaration had to become two different lists.
+impl crate::engine::slots::SampledSlots for TraitModel {
+    fn slot_names(&self) -> Vec<String> {
+        let mut n = vec![
+            "trait.exchangeabilities".to_string(),
+            "trait.frequencies".to_string(),
+            "trait.rate".to_string(),
+        ];
+        // ⚠ CONDITIONAL, and it must track `sampled_slots` exactly: declaring a name the values do
+        // not carry is how a round-trip census reports a slot as LOST on every non-BSSVS run.
+        if self.sampled.indicators.is_some() {
+            n.push("trait.indicators".to_string());
+        }
+        n
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        let mut out = vec![
+            ("trait.exchangeabilities".to_string(), SlotValue::RealArray(self.sampled.exch.clone())),
+            ("trait.frequencies".to_string(), SlotValue::RealArray(self.sampled.freq.clone())),
+            ("trait.rate".to_string(), SlotValue::scalar(self.sampled.rate)),
+        ];
+        // ⚠ BSSVS is OPTIONAL: the reference registers `trait.indicators` only when bssvs is on, so a
+        // non-BSSVS run must emit NO such slot rather than an empty one — an empty IntegerArray would
+        // restore as "every indicator off", i.e. a trait model with no reachable transitions.
+        if let Some(ind) = self.sampled.indicators.as_ref() {
+            out.push((
+                "trait.indicators".to_string(),
+                SlotValue::IntegerArray(ind.iter().map(|&b| b as i64).collect()),
+            ));
+        }
+        out
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod trait_persistence_tests {
     use super::*;
@@ -671,3 +713,4 @@ mod trait_generator_tests {
 // capture and the restore cannot disagree about which groups travel.  See
 // `engine::checkpoint` for the rule and `engine::residents` for the census that checks it.
 crate::impl_resident_state!(TraitModel, sampled, adapt);
+
