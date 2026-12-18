@@ -1186,3 +1186,72 @@ frozen list still carries ten of the reference's own test slots (`toy.counter`, 
 `test.subScale`, …). ⬜ Pruning those is a change to a FROZEN transcription — which names are
 fixtures is a judgement, and the extractor would have to stop scraping them too — so it is named,
 not done silently.
+
+### I7d — `Mode2State` declares its state, and the JS object key order that made it possible
+
+**The JS object key order, measured rather than assumed.** A map-valued slot serialises to a JSON
+OBJECT, and ECMAScript does not order object keys lexicographically. ✔ MEASURED against V8:
+
+```text
+  ['9','10','2','b','a','03','-1','1.5']  ->  ["2","9","10","b","a","03","-1","1.5"]
+  ['0','b','00']                          ->  ["0","b","00"]
+  ['134217732','2','201326596']           ->  ["2","134217732","201326596"]
+  ['18446744073709551615','5','b']        ->  ["5","18446744073709551615","b"]
+```
+
+⇒ **canonical non-negative decimals come FIRST, ascending NUMERIC; everything else follows.**
+⚠ `"03"`, `"00"`, `"-1"` and `"1.5"` are NOT numeric keys, and there is no practical upper bound —
+a 20-digit key still sorts numerically, so the spec's "integer index ≤ 2^53−1" wording does NOT
+describe V8 and a `u64` parse is the wrong predicate at the top end. The comparison is on the
+DIGITS. `sort_js_object_keys` + `SlotValue::{string_map,real_map}`.
+
+★ **It is a NO-OP for every producer that existed, which is why it could land now.** ✔ The five
+`StringMap` slots are keyed by `column_coords_key`, which begins with a literal `K`, so their
+numeric bucket is empty and the new order reproduces their `sort()` exactly — asserted, not
+assumed, because a future coord-key format starting with a digit would change it silently.
+
+**`Mode2State` declares its state: 1 slot → 38.** The three system-owned `tree.*` slots
+(`tree.nodeTimes`, `tree.clockRates` — the FIRST `RealMap` producers, and `Node`/`BranchKey`-keyed,
+i.e. exactly the case a lexicographic sort gets wrong — plus `tree.root`) and the 35 tree-prior
+slots, dispatched on `tree_prior_kind` across all 13 variants with the reference's own conditionals
+(FBD's sampled ancestors only at `r < 1`; BDMM/SEIR migration only with an off-diagonal; BDSIR,
+PhyDyn and SEIR's population only under `sampleN`; BDMM's origin frequencies only when sampled).
+
+★ **The unowned literal moves 69 → 31 — `69 − 38 = 31` EXACTLY**, and the even arithmetic is the
+check that no name was invented; the sibling census confirms each is one the reference declares.
+⚠ Of the 31 remaining, **11 are the `dynfield.*` family omitted by standing owner directive** and
+ten are the reference's own test and legacy slots, so the genuinely-owed residue is about ten.
+
+★ **EXHAUSTIVENESS IS THE COMPILER'S JOB, not a census's.** All three methods match on
+`tree_prior_kind` with no wildcard, so a 14th variant is a COMPILE ERROR in each — stronger than any
+test, and the reason the match is written out rather than defaulted. ⚠ What the compiler cannot
+catch is an arm that compiles while declaring NOTHING (`=> &[]`), whose parameters would then be
+absent from every checkpoint; the sibling census cannot see it either, because the three
+unconditional `tree.*` slots satisfy "the body names some slot" on their own. ⇒
+`every_tree_prior_kind_declares_at_least_one_slot`, ✔ proven to bite naming the variant.
+
+**⛔⛔ AND A THIRD DECLARATION IDIOM IN THE REFERENCE, found the same way the second was.** The
+per-term census failed reporting the three `tree.*` slots as Rust INVENTIONS. ✔ They are declared —
+in `TREE_STATE_SLOT_SPECS` (`ts/tree-state.ts`) as object KEYS with a `kind`, described there as
+*"reserved names; system-managed by the runner, not claimed by terms"* — an idiom neither
+`slotName:` nor `*_SLOT =` matches. ⇒ the extractor is widened a second time, on evidence again.
+
+⚠ **ONE exclusion, declared and self-disposing:** `Mode2State` does not declare
+`tree.branchLengths`, and should not — `TREE_STATE_SLOT_SPECS` says it is *"Mode-1 … mutually
+exclusive with the Mode-2 `tree.nodeTimes` + `tree.clockRates` slots"*. The row goes STALE if the
+reference stops declaring it.
+
+⚠ **STILL WRONG ABOUT THE STRUCTURE, and deliberately.** A conditional declaration on a 216-field
+struct is faithful about the STATE; the right shape is one resident per tree prior, matching the
+reference's twelve. That is phase-4 work and is not pretended otherwise here: a checkpoint written
+without this declaration is WRONG, whereas a struct shaped wrongly is merely expensive.
+
+⚠ **AND IT RETIRED A NOTE THAT SAID SO.** `Mode2State`'s `SampledSlots` impl already carried a
+paragraph calling the one-slot declaration *"A DELIBERATELY PARTIAL declaration"* whose proper form
+*"means naming each prior's TypeScript slots, which is its own increment."* That increment is this
+one, so the note is deleted with it rather than left to read as an open item — the self-disposing
+discipline applied to a comment that was never wired to a test. ⬜ One genuinely open question is
+split out of it: whether `tree.ne` should be TRACED at all under a non-coalescent prior, where
+`self.ne` is whatever it was initialised to and the column is a constant. Changing that moves a
+user-visible trace vocabulary and re-baselines every trace-comparing gate, so it is named, not
+taken as a rider on a declaration change.

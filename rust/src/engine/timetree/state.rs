@@ -1306,27 +1306,305 @@ pub struct Mode2State {
     pub pendant_tries: usize,
 }
 
-/// ⚠ A DELIBERATELY PARTIAL declaration, stated rather than implied.  The scalar trace carries ONE
-/// Mode-2 column, `tree.ne`, so that is what `trace_entries` returns and the writer flip can treat
-/// this resident uniformly with the other ten.  ⛔ But Mode-2's SAMPLED VOCABULARY is far larger —
-/// `Mode2State` has 216 fields, the union of twelve tree priors' parameter spaces (`yule_lambda`,
-/// `bd_turnover`, `fbd_serial_rate`, `bdsky_re`, `mascot_ne`, …) — and declaring it properly means
-/// naming each prior's TypeScript slots, which is its own increment.  `slot_names` therefore reports
-/// only the traced column, and must NOT be read as "Mode-2 samples one scalar".
+/// ⚠ **THE SLOT AND TRACE VOCABULARIES DIVERGE HERE MORE THAN ANYWHERE ELSE, and that is correct.**
+/// The scalar trace carries ONE Mode-2 column, `tree.ne`, so `trace_entries` returns one pair; the
+/// SLOT declaration below names 38.  ⛔ An earlier version of this note said the partial declaration
+/// was *"its own increment"* — that increment is this one, and the note is retired with it rather
+/// than left to read as an open item.  What remains open is the STRUCTURE, not the declaration.
+///
+/// ⬜ Whether `tree.ne` should be traced at all under a NON-coalescent prior is a separate,
+/// unanswered question: `self.ne` is then whatever it was initialised to, so the column is a
+/// constant. Changing it would move a user-visible trace vocabulary and re-baseline every
+/// trace-comparing gate, so it is NAMED here and not taken as a rider on a declaration change.
+///
+/// The dated time-tree's state — node ages, per-branch clock rates, the root, and whichever tree
+/// prior's parameters are active.
+///
+/// ⛔⛔ **IT DECLARED ONE SLOT AND IS 216 FIELDS WIDE.**  ✔ MEASURED: the reference has **12
+/// separate tree-prior terms** (`ts/timetree/tree-prior-registry.ts`), each a descriptor owning its
+/// own `stateSchema`; the port has ONE struct covering **13** `TreePriorKind` variants (the twelve
+/// selectable priors plus the DEFAULT constant coalescent, which the registry does not list) — and
+/// it declared `coalescent.Ne`.  `Mode2ResumeState` meanwhile carries the node ages, the clock
+/// rates, the root, the FBD sampled-ancestor set and every simple prior's sampled scalars, so a
+/// generic channel on the old declaration would have written a dated checkpoint with every
+/// tree-prior parameter MISSING and the resume would have succeeded.
+///
+/// ★ **THE DECLARATION IS MADE FAITHFUL WITHOUT THE STRUCTURAL SPLIT, deliberately.**  The right
+/// shape is one resident per tree prior, matching the reference — CLAUDE.md already records that
+/// (*"not a 4-way field split but ONE `Term` per tree prior"*) and it is phase-4 work.  A
+/// conditional declaration dispatching on `tree_prior_kind` is faithful about the STATE now; it is
+/// still wrong about the STRUCTURE, and that is said here rather than left to be discovered.
+///
+/// ⛔ **THE THREE `tree.*` SLOTS ARE SYSTEM-OWNED IN THE REFERENCE** — `TREE_STATE_SLOT_SPECS`
+/// (`ts/tree-state.ts`) declares them as *"reserved names; system-managed by the runner, not claimed
+/// by terms"*, and a MOVE sets them with a bare literal.  The port has no runner-owned slot layer,
+/// so `Mode2State` is where they live and therefore what declares them.  ⚠ That is the same
+/// judgement as `indel.ordering` on `MixDomResident`: an attribution forced by the port's shape, not
+/// by the reference's.
+///
+/// ⚠ **`tree.nodeTimes`/`tree.clockRates` ARE THE FIRST `RealMap` PRODUCERS**, and their keys are
+/// `Node`s and packed `BranchKey`s — i.e. exactly the integer-like case where a lexicographic sort
+/// disagrees with the reference's own emission order.  They go through
+/// [`SlotValue::real_map`](crate::engine::slots::SlotValue::real_map), which applies the measured JS
+/// object-key rule.
 impl crate::engine::slots::SampledSlots for Mode2State {
     fn slot_names(&self) -> Vec<String> {
-        vec!["coalescent.Ne".to_string()]
+        // ⚠ The THREE system-owned slots first, then the ACTIVE prior's — the reference registers a
+        // tree-prior term only when that prior is selected, so the set is kind-dependent.
+        let mut v = vec![
+            "tree.nodeTimes".to_string(),
+            "tree.clockRates".to_string(),
+            "tree.root".to_string(),
+        ];
+        let prior: &[&str] = match self.tree_prior_kind {
+            TreePriorKind::Coalescent => &["coalescent.Ne"],
+            TreePriorKind::Yule => &["yule.lambda"],
+            TreePriorKind::GrowthExp => &["growth.Ne0", "growth.growthRate"],
+            TreePriorKind::GrowthLogistic => &["growth.N0", "growth.K", "growth.growthRate"],
+            TreePriorKind::BirthDeath => &["bd.diversification", "bd.turnover"],
+            TreePriorKind::Fbd => &["bd.diversification", "bd.turnover", "fbd.serialRate"],
+            TreePriorKind::Bdsky => &["bdsky.Re", "bdsky.delta", "bdsky.s"],
+            TreePriorKind::Bdsir => &["bdsir.R0", "bdsir.delta", "bdsir.s"],
+            TreePriorKind::Phydyn => &["phydyn.R0", "phydyn.gamma", "phydyn.origin"],
+            TreePriorKind::Epiinf => &["epiinf.Re", "epiinf.delta", "epiinf.s"],
+            TreePriorKind::Bdmm => &["bdmm.Re", "bdmm.delta", "bdmm.s"],
+            TreePriorKind::Masco => &["mascot.Ne", "mascot.migration"],
+            TreePriorKind::Seir => &["seirphydyn.R0", "seirphydyn.gamma", "seirphydyn.origin"],
+        };
+        v.extend(prior.iter().map(|s| s.to_string()));
+        // ⚠ The CONDITIONAL slots, each mirroring the reference's own guard: FBD registers
+        // `fbd.sampledAncestors` only at r < 1 (`saOn`), BDMM its migration only when there is an
+        // off-diagonal (`nOff > 0`) and its origin frequencies only when they are sampled, SEIR the
+        // same pair, and BDSIR/PhyDyn/SEIR their population only under `sampleN`.
+        if matches!(self.tree_prior_kind, TreePriorKind::Fbd) && self.fbd_removal_prob < 1.0 {
+            v.push("fbd.sampledAncestors".to_string());
+        }
+        if matches!(self.tree_prior_kind, TreePriorKind::Bdmm) {
+            if self.bdmm_k > 1 {
+                v.push("bdmm.migration".to_string());
+            }
+            if self.sample_bdmm_origin_freq {
+                v.push("bdmm.originFreq".to_string());
+            }
+        }
+        if matches!(self.tree_prior_kind, TreePriorKind::Seir) {
+            if self.seir_k > 1 {
+                v.push("seirphydyn.migration".to_string());
+            }
+            if self.sample_seir_n {
+                v.push("seirphydyn.N".to_string());
+            }
+        }
+        if matches!(self.tree_prior_kind, TreePriorKind::Bdsir) && self.sample_bdsir_n {
+            v.push("bdsir.N".to_string());
+        }
+        if matches!(self.tree_prior_kind, TreePriorKind::Phydyn) && self.sample_phydyn_n {
+            v.push("phydyn.N".to_string());
+        }
+        v
     }
+
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
-        vec![("coalescent.Ne".to_string(), SlotValue::scalar(self.ne))]
+        let times: Vec<(String, f64)> =
+            self.node_times.iter().map(|(n, t)| (n.to_string(), *t)).collect();
+        let rates: Vec<(String, f64)> =
+            self.clock_rates.iter().map(|(b, r)| (b.to_string(), *r)).collect();
+        let mut out = vec![
+            ("tree.nodeTimes".to_string(), SlotValue::real_map(times)),
+            ("tree.clockRates".to_string(), SlotValue::real_map(rates)),
+            ("tree.root".to_string(), SlotValue::IntegerArray(vec![self.root as i64])),
+        ];
+        match self.tree_prior_kind {
+            TreePriorKind::Coalescent => {
+                out.push(("coalescent.Ne".to_string(), SlotValue::scalar(self.ne)));
+            }
+            TreePriorKind::Yule => {
+                out.push(("yule.lambda".to_string(), SlotValue::scalar(self.yule_lambda)));
+            }
+            TreePriorKind::GrowthExp => {
+                out.push(("growth.Ne0".to_string(), SlotValue::scalar(self.growth_ne0)));
+                out.push(("growth.growthRate".to_string(), SlotValue::scalar(self.growth_rate)));
+            }
+            TreePriorKind::GrowthLogistic => {
+                out.push(("growth.N0".to_string(), SlotValue::scalar(self.growth_n0)));
+                out.push(("growth.K".to_string(), SlotValue::scalar(self.growth_k)));
+                out.push(("growth.growthRate".to_string(), SlotValue::scalar(self.growth_rate)));
+            }
+            TreePriorKind::BirthDeath => {
+                out.push(("bd.diversification".to_string(), SlotValue::scalar(self.bd_diversification)));
+                out.push(("bd.turnover".to_string(), SlotValue::scalar(self.bd_turnover)));
+            }
+            TreePriorKind::Fbd => {
+                out.push(("bd.diversification".to_string(), SlotValue::scalar(self.bd_diversification)));
+                out.push(("bd.turnover".to_string(), SlotValue::scalar(self.bd_turnover)));
+                out.push(("fbd.serialRate".to_string(), SlotValue::scalar(self.fbd_serial_rate)));
+                if self.fbd_removal_prob < 1.0 {
+                    // ⛔ SORTED: a `FxHashSet` iteration order is build-history dependent, and this
+                    // one is serialised ([[canonical-enumeration-ledger-reproducibility]]).
+                    let mut sa: Vec<i64> = self.sampled_ancestors.iter().map(|n| *n as i64).collect();
+                    sa.sort_unstable();
+                    out.push(("fbd.sampledAncestors".to_string(), SlotValue::IntegerArray(sa)));
+                }
+            }
+            TreePriorKind::Bdsky => {
+                out.push(("bdsky.Re".to_string(), SlotValue::RealArray(self.bdsky_re.clone())));
+                out.push(("bdsky.delta".to_string(), SlotValue::scalar(self.bdsky_delta)));
+                out.push(("bdsky.s".to_string(), SlotValue::scalar(self.bdsky_s)));
+            }
+            TreePriorKind::Bdsir => {
+                out.push(("bdsir.R0".to_string(), SlotValue::scalar(self.bdsir_r0)));
+                out.push(("bdsir.delta".to_string(), SlotValue::scalar(self.bdsir_delta)));
+                out.push(("bdsir.s".to_string(), SlotValue::scalar(self.bdsir_s)));
+                if self.sample_bdsir_n {
+                    out.push(("bdsir.N".to_string(), SlotValue::scalar(self.bdsir_n)));
+                }
+            }
+            TreePriorKind::Phydyn => {
+                out.push(("phydyn.R0".to_string(), SlotValue::scalar(self.phydyn_r0)));
+                out.push(("phydyn.gamma".to_string(), SlotValue::scalar(self.phydyn_gamma)));
+                out.push(("phydyn.origin".to_string(), SlotValue::scalar(self.phydyn_origin)));
+                if self.sample_phydyn_n {
+                    out.push(("phydyn.N".to_string(), SlotValue::scalar(self.phydyn_n)));
+                }
+            }
+            TreePriorKind::Epiinf => {
+                out.push(("epiinf.Re".to_string(), SlotValue::scalar(self.epiinf_re)));
+                out.push(("epiinf.delta".to_string(), SlotValue::scalar(self.epiinf_delta)));
+                out.push(("epiinf.s".to_string(), SlotValue::scalar(self.epiinf_s)));
+            }
+            TreePriorKind::Bdmm => {
+                out.push(("bdmm.Re".to_string(), SlotValue::RealArray(self.bdmm_re.clone())));
+                out.push(("bdmm.delta".to_string(), SlotValue::RealArray(self.bdmm_delta.clone())));
+                out.push(("bdmm.s".to_string(), SlotValue::RealArray(self.bdmm_s.clone())));
+                if self.bdmm_k > 1 {
+                    out.push(("bdmm.migration".to_string(), SlotValue::RealArray(self.bdmm_migration.clone())));
+                }
+                if self.sample_bdmm_origin_freq {
+                    out.push(("bdmm.originFreq".to_string(), SlotValue::RealArray(self.bdmm_origin_freq.clone())));
+                }
+            }
+            TreePriorKind::Masco => {
+                out.push(("mascot.Ne".to_string(), SlotValue::RealArray(self.mascot_ne.clone())));
+                out.push(("mascot.migration".to_string(), SlotValue::RealArray(self.mascot_migration.clone())));
+            }
+            TreePriorKind::Seir => {
+                out.push(("seirphydyn.R0".to_string(), SlotValue::RealArray(self.seir_r0.clone())));
+                out.push(("seirphydyn.gamma".to_string(), SlotValue::scalar(self.seir_gamma)));
+                out.push(("seirphydyn.origin".to_string(), SlotValue::scalar(self.seir_origin)));
+                if self.seir_k > 1 {
+                    out.push(("seirphydyn.migration".to_string(), SlotValue::RealArray(self.seir_migration.clone())));
+                }
+                if self.sample_seir_n {
+                    out.push(("seirphydyn.N".to_string(), SlotValue::RealArray(self.seir_n.clone())));
+                }
+            }
+        }
+        out
     }
 
     fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
-        use crate::engine::slots::scalar;
-        self.ne = scalar(slots, "coalescent.Ne")?;
+        use crate::engine::slots::{ints, reals, scalar, slot, SlotValue};
+        // the three system-owned slots
+        let SlotValue::RealMap(times) = slot(slots, "tree.nodeTimes")? else {
+            return Err("slot 'tree.nodeTimes' is not a RealMap".to_string());
+        };
+        self.node_times = times
+            .iter()
+            .map(|(k, v)| k.parse::<Node>().map(|n| (n, *v)).map_err(|_| format!("tree.nodeTimes key '{k}' is not a node id")))
+            .collect::<Result<_, _>>()?;
+        let SlotValue::RealMap(rates) = slot(slots, "tree.clockRates")? else {
+            return Err("slot 'tree.clockRates' is not a RealMap".to_string());
+        };
+        self.clock_rates = rates
+            .iter()
+            .map(|(k, v)| k.parse::<BranchKey>().map(|b| (b, *v)).map_err(|_| format!("tree.clockRates key '{k}' is not a branch key")))
+            .collect::<Result<_, _>>()?;
+        match ints(slots, "tree.root")? {
+            [r] => self.root = *r as Node,
+            other => return Err(format!("slot 'tree.root' has {} element(s), expected one", other.len())),
+        }
+        match self.tree_prior_kind {
+            TreePriorKind::Coalescent => self.ne = scalar(slots, "coalescent.Ne")?,
+            TreePriorKind::Yule => self.yule_lambda = scalar(slots, "yule.lambda")?,
+            TreePriorKind::GrowthExp => {
+                self.growth_ne0 = scalar(slots, "growth.Ne0")?;
+                self.growth_rate = scalar(slots, "growth.growthRate")?;
+            }
+            TreePriorKind::GrowthLogistic => {
+                self.growth_n0 = scalar(slots, "growth.N0")?;
+                self.growth_k = scalar(slots, "growth.K")?;
+                self.growth_rate = scalar(slots, "growth.growthRate")?;
+            }
+            TreePriorKind::BirthDeath => {
+                self.bd_diversification = scalar(slots, "bd.diversification")?;
+                self.bd_turnover = scalar(slots, "bd.turnover")?;
+            }
+            TreePriorKind::Fbd => {
+                self.bd_diversification = scalar(slots, "bd.diversification")?;
+                self.bd_turnover = scalar(slots, "bd.turnover")?;
+                self.fbd_serial_rate = scalar(slots, "fbd.serialRate")?;
+                if self.fbd_removal_prob < 1.0 {
+                    self.sampled_ancestors =
+                        ints(slots, "fbd.sampledAncestors")?.iter().map(|n| *n as Node).collect();
+                }
+            }
+            TreePriorKind::Bdsky => {
+                self.bdsky_re = reals(slots, "bdsky.Re")?.to_vec();
+                self.bdsky_delta = scalar(slots, "bdsky.delta")?;
+                self.bdsky_s = scalar(slots, "bdsky.s")?;
+            }
+            TreePriorKind::Bdsir => {
+                self.bdsir_r0 = scalar(slots, "bdsir.R0")?;
+                self.bdsir_delta = scalar(slots, "bdsir.delta")?;
+                self.bdsir_s = scalar(slots, "bdsir.s")?;
+                if self.sample_bdsir_n {
+                    self.bdsir_n = scalar(slots, "bdsir.N")?;
+                }
+            }
+            TreePriorKind::Phydyn => {
+                self.phydyn_r0 = scalar(slots, "phydyn.R0")?;
+                self.phydyn_gamma = scalar(slots, "phydyn.gamma")?;
+                self.phydyn_origin = scalar(slots, "phydyn.origin")?;
+                if self.sample_phydyn_n {
+                    self.phydyn_n = scalar(slots, "phydyn.N")?;
+                }
+            }
+            TreePriorKind::Epiinf => {
+                self.epiinf_re = scalar(slots, "epiinf.Re")?;
+                self.epiinf_delta = scalar(slots, "epiinf.delta")?;
+                self.epiinf_s = scalar(slots, "epiinf.s")?;
+            }
+            TreePriorKind::Bdmm => {
+                self.bdmm_re = reals(slots, "bdmm.Re")?.to_vec();
+                self.bdmm_delta = reals(slots, "bdmm.delta")?.to_vec();
+                self.bdmm_s = reals(slots, "bdmm.s")?.to_vec();
+                if self.bdmm_k > 1 {
+                    self.bdmm_migration = reals(slots, "bdmm.migration")?.to_vec();
+                }
+                if self.sample_bdmm_origin_freq {
+                    self.bdmm_origin_freq = reals(slots, "bdmm.originFreq")?.to_vec();
+                }
+            }
+            TreePriorKind::Masco => {
+                self.mascot_ne = reals(slots, "mascot.Ne")?.to_vec();
+                self.mascot_migration = reals(slots, "mascot.migration")?.to_vec();
+            }
+            TreePriorKind::Seir => {
+                self.seir_r0 = reals(slots, "seirphydyn.R0")?.to_vec();
+                self.seir_gamma = scalar(slots, "seirphydyn.gamma")?;
+                self.seir_origin = scalar(slots, "seirphydyn.origin")?;
+                if self.seir_k > 1 {
+                    self.seir_migration = reals(slots, "seirphydyn.migration")?.to_vec();
+                }
+                if self.sample_seir_n {
+                    self.seir_n = reals(slots, "seirphydyn.N")?.to_vec();
+                }
+            }
+        }
         Ok(())
     }
+
     fn trace_entries(&self) -> Vec<(String, f64)> {
         vec![("tree.ne".to_string(), self.ne)]
     }
@@ -2220,6 +2498,55 @@ pub fn tree_prior_overlay(kind: &str, p: &TreePriorCliParams) -> serde_json::Val
 // that returned ALL the tree's leaves — a bug fixed when F3.3 shipped. The failure mode is a
 // constraint that silently never binds.
 // ============================================================================
+#[cfg(test)]
+mod tree_prior_slot_census {
+    /// ⛔ EVERY `TreePriorKind` MUST CONTRIBUTE AT LEAST ONE SLOT.
+    ///
+    /// ★ The EXHAUSTIVENESS half needs no test: all three `SampledSlots` methods match on
+    /// `tree_prior_kind` with no wildcard arm, so adding a 14th variant is a COMPILE ERROR in each
+    /// of them — which is stronger than any census could be, and is the reason the match is written
+    /// out rather than defaulted.
+    ///
+    /// ⚠ What the compiler CANNOT catch is an arm that compiles while declaring nothing — a new
+    /// prior wired up with `=> &[]`, whose parameters would then be silently absent from every
+    /// checkpoint.  ✔ The sibling census (`every_impl_declares_exactly_the_slots_it_emits`) cannot
+    /// see it either: it asserts the body as a whole names SOME slot, which the three unconditional
+    /// `tree.*` slots satisfy on their own.
+    #[test]
+    fn every_tree_prior_kind_declares_at_least_one_slot() {
+        let src = include_str!("state.rs");
+        let at = src.find("fn slot_names(&self)").expect("slot_names");
+        let end = src[at..].find("fn sampled_slots").expect("sampled_slots") + at;
+        let body = &src[at..end];
+        let mut seen = 0usize;
+        let mut from = 0usize;
+        while let Some(i) = body[from..].find("TreePriorKind::") {
+            let at2 = from + i + "TreePriorKind::".len();
+            let variant: String =
+                body[at2..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            from = at2 + variant.len();
+            // only the match ARMS of the prior dispatch, not the `matches!` guards below it
+            let rest = &body[from..];
+            let Some(arrow) = rest.find("=> &[") else { continue };
+            if rest[..arrow].trim() != "" {
+                continue;
+            }
+            let close = rest[arrow..].find(']').expect("arm close") + arrow;
+            let names = rest[arrow..close].matches('"').count() / 2;
+            assert!(
+                names >= 1,
+                "TreePriorKind::{variant} declares NO slot.  Its parameters would be absent from \
+                 every checkpoint and the resume would silently reset them."
+            );
+            seen += 1;
+        }
+        assert_eq!(
+            seen, 13,
+            "the scraper found {seen} prior arm(s), expected 13 — it is broken, not the code"
+        );
+    }
+}
+
 #[cfg(test)]
 mod monophyly_tests {
     use super::*;

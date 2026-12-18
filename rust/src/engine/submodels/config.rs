@@ -355,11 +355,11 @@ impl crate::engine::slots::SampledSlots for CatResident {
         use crate::engine::slots::SlotValue;
         // ⛔ SORTED + stringified, the convention every StringMap slot in this file uses
         // ([[canonical-enumeration-ledger-reproducibility]]).
-        let mut z: Vec<(String, String)> =
+        let z: Vec<(String, String)> =
             self.sampled.z_map.iter().map(|(k, v)| (k.clone(), v.to_string())).collect();
-        z.sort();
+        // ⚠ ordered by `sort_js_object_keys` at construction — see its doc.
         let mut out = vec![
-            ("column.catClass".to_string(), SlotValue::StringMap(z)),
+            ("column.catClass".to_string(), SlotValue::string_map(z)),
             (
                 "cat.profiles".to_string(),
                 SlotValue::RealArray(self.sampled.profiles.iter().flatten().copied().collect()),
@@ -2232,11 +2232,11 @@ impl crate::engine::slots::SampledSlots for SiteOmegaResident {
         // ⛔ SORTED + stringified: the reference's StringMap is `Map<string, string>`, and a
         // serialised slot with a hash-order iteration is the canonical-enumeration defect
         // ([[canonical-enumeration-ledger-reproducibility]]).
-        let mut z: Vec<(String, String)> =
+        let z: Vec<(String, String)> =
             self.sampled.z_map.iter().map(|(k, v)| (k.clone(), v.to_string())).collect();
-        z.sort();
+        // ⚠ ordered by `sort_js_object_keys` at construction — see its doc.
         vec![
-            ("site.omegaClass".to_string(), SlotValue::StringMap(z)),
+            ("site.omegaClass".to_string(), SlotValue::string_map(z)),
             ("siteOmega.weights".to_string(), SlotValue::RealArray(self.sampled.weights.clone())),
         ]
     }
@@ -2265,11 +2265,11 @@ impl crate::engine::slots::SampledSlots for SiteNuResident {
         // ⛔ SORTED + stringified: the reference's StringMap is `Map<string, string>`, and a
         // serialised slot with a hash-order iteration is the canonical-enumeration defect
         // ([[canonical-enumeration-ledger-reproducibility]]).
-        let mut z: Vec<(String, String)> =
+        let z: Vec<(String, String)> =
             self.sampled.z_map.iter().map(|(k, v)| (k.clone(), v.to_string())).collect();
-        z.sort();
+        // ⚠ ordered by `sort_js_object_keys` at construction — see its doc.
         vec![
-            ("site.nuClass".to_string(), SlotValue::StringMap(z)),
+            ("site.nuClass".to_string(), SlotValue::string_map(z)),
             ("siteNu.weights".to_string(), SlotValue::RealArray(self.sampled.weights.clone())),
         ]
     }
@@ -2298,11 +2298,11 @@ impl crate::engine::slots::SampledSlots for BranchSiteOmegaResident {
         // ⛔ SORTED + stringified: the reference's StringMap is `Map<string, string>`, and a
         // serialised slot with a hash-order iteration is the canonical-enumeration defect
         // ([[canonical-enumeration-ledger-reproducibility]]).
-        let mut z: Vec<(String, String)> =
+        let z: Vec<(String, String)> =
             self.sampled.z_map.iter().map(|(k, v)| (k.clone(), v.to_string())).collect();
-        z.sort();
+        // ⚠ ordered by `sort_js_object_keys` at construction — see its doc.
         vec![
-            ("branchSite.siteClass".to_string(), SlotValue::StringMap(z)),
+            ("branchSite.siteClass".to_string(), SlotValue::string_map(z)),
             ("branchSite.weights".to_string(), SlotValue::RealArray(self.sampled.weights.clone())),
             // ⛔ ORDER IS THE REFERENCE'S: `[omega0, omega2]`, as `sampleInitial` writes
             // `[cfg.initialOmegas[0], cfg.initialOmegas[1]]`.  A swap here is a silently different
@@ -2350,11 +2350,11 @@ impl crate::engine::slots::SampledSlots for MutSelSitesResident {
         // ⛔ SORTED + stringified: the reference's StringMap is `Map<string, string>`, and a
         // serialised slot with a hash-order iteration is the canonical-enumeration defect
         // ([[canonical-enumeration-ledger-reproducibility]]).
-        let mut z: Vec<(String, String)> =
+        let z: Vec<(String, String)> =
             self.sampled.z_map.iter().map(|(k, v)| (k.clone(), v.to_string())).collect();
-        z.sort();
+        // ⚠ ordered by `sort_js_object_keys` at construction — see its doc.
         vec![
-            ("site.mutselClass".to_string(), SlotValue::StringMap(z)),
+            ("site.mutselClass".to_string(), SlotValue::string_map(z)),
             ("siteMutsel.weights".to_string(), SlotValue::RealArray(self.sampled.weights.clone())),
             // the per-class profiles FLATTENED, the `cat.profiles` convention in this same file
             ("siteMutsel.fitness".to_string(),

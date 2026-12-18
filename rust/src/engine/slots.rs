@@ -90,6 +90,18 @@ impl SlotValue {
     pub fn scalar(x: f64) -> Self {
         SlotValue::RealArray(vec![x])
     }
+    /// A `StringMap` in the reference's own emission order — see [`sort_js_object_keys`].
+    pub fn string_map(mut pairs: Vec<(String, String)>) -> Self {
+        sort_js_object_keys(&mut pairs);
+        SlotValue::StringMap(pairs)
+    }
+    /// A `RealMap` in the reference's own emission order — see [`sort_js_object_keys`].
+    /// ⚠ Its keys are `Node`s and packed `BranchKey`s, i.e. exactly the integer-like case where
+    /// a lexicographic sort disagrees with the reference.
+    pub fn real_map(mut pairs: Vec<(String, f64)>) -> Self {
+        sort_js_object_keys(&mut pairs);
+        SlotValue::RealMap(pairs)
+    }
     /// The TS codec `kind` tag this value serialises under.  A cross-tier census compares THESE.
     pub fn kind(&self) -> &'static str {
         match self {
@@ -115,6 +127,52 @@ impl SlotValue {
 /// `ts/priors.ts` makes the same choice for the same reason, and says so: *"`extra` is a `Map`
 /// (not an object) so iteration order is insertion order — useful for deterministic serialization."*
 pub type SlotList = Vec<(String, SlotValue)>;
+
+/// ⛔⛔ **JS OBJECT KEY ORDER — the rule a map-valued slot must emit in, MEASURED not assumed.**
+///
+/// Every map-valued slot (`StringMap`, `RealMap`) serialises to a JSON OBJECT, and ECMAScript
+/// orders an object's own keys by a rule that is NOT lexicographic: **canonical non-negative
+/// decimal keys come FIRST, in ascending NUMERIC order; everything else follows** (in insertion
+/// order, which for a codec that sorts before inserting means lexicographic).
+///
+/// ✔ MEASURED against V8, including the cases a naive predicate gets wrong:
+/// ```text
+///   ['9','10','2','b','a','03','-1','1.5']  ->  ["2","9","10","b","a","03","-1","1.5"]
+///   ['0','b','00']                          ->  ["0","b","00"]
+///   ['134217732','2','201326596']           ->  ["2","134217732","201326596"]
+///   ['18446744073709551615','5','b']        ->  ["5","18446744073709551615","b"]
+/// ```
+/// ⇒ `"03"`, `"-1"`, `"1.5"` and `"00"` are NOT numeric keys (a leading zero, a sign or a point
+/// makes the string non-canonical), and there is no practical upper bound — V8 orders an arbitrarily
+/// long run of digits numerically, so a `u64` parse is the wrong predicate at the top end and the
+/// comparison is done on the DIGITS.
+///
+/// ⚠ **IT IS A NO-OP FOR EVERY PRODUCER THAT EXISTS TODAY, and that is why it is safe to introduce
+/// now.** ✔ MEASURED: the five `StringMap` slots are keyed by `column_coords_key`, which starts with
+/// a literal `K` (`K2,0.3,1.5`), so their numeric bucket is EMPTY and this reproduces their current
+/// `sort()` exactly. What it changes is the first NODE-keyed or BRANCHKEY-keyed map — which is what
+/// `tree.nodeTimes` and `tree.clockRates` are, and where a lexicographic sort would put 10 before 2.
+pub fn is_js_numeric_key(k: &str) -> bool {
+    if k.is_empty() || !k.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    // canonical: no leading zero unless the key IS "0"
+    k == "0" || !k.starts_with('0')
+}
+
+/// Sort `pairs` into the order [`is_js_numeric_key`] describes.
+pub fn sort_js_object_keys<T>(pairs: &mut [(String, T)]) {
+    pairs.sort_by(|a, b| {
+        match (is_js_numeric_key(&a.0), is_js_numeric_key(&b.0)) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            // both numeric: compare as NUMBERS — shorter digit string first, then lexicographic,
+            // which is numeric order for canonical decimals of any length.
+            (true, true) => a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(&b.0)),
+            (false, false) => a.0.cmp(&b.0),
+        }
+    });
+}
 
 // ───────────────────────────────────────── the extractors `restore_slots` is written against
 //
@@ -512,6 +570,61 @@ mod slot_census {
         }
     }
 
+    /// ⛔⛔ **THE JS OBJECT KEY ORDER, pinned against the MEASURED V8 output.**
+    ///
+    /// A map-valued slot serialises to a JSON object, and ECMAScript's own key order is not
+    /// lexicographic.  These cases were taken from `node -e` runs, not from the spec text, because
+    /// the spec's wording ("integer index", ≤ 2^53−1) does NOT describe what V8 does at the top end
+    /// — ✔ MEASURED, a 20-digit key still sorts numerically.  ⇒ the predicate is CANONICAL DECIMAL,
+    /// with no upper bound, and the comparison is on the digits.
+    #[test]
+    fn map_slots_emit_the_reference_key_order() {
+        use super::{is_js_numeric_key, sort_js_object_keys};
+        // the canonical-decimal predicate, including every case a naive parse gets wrong
+        for k in ["0", "2", "10", "134217732", "18446744073709551615"] {
+            assert!(is_js_numeric_key(k), "{k} IS a canonical decimal");
+        }
+        for k in ["", "03", "00", "-1", "1.5", "b", "K2,0.3", "1e3", " 1"] {
+            assert!(!is_js_numeric_key(k), "{k} is NOT a canonical decimal");
+        }
+        fn order(keys: &[&str]) -> Vec<String> {
+            let mut v: Vec<(String, u8)> = keys.iter().map(|k| (k.to_string(), 0u8)).collect();
+            sort_js_object_keys(&mut v);
+            v.into_iter().map(|(k, _)| k).collect()
+        }
+        // ✔ node: {9,10,2,b,a,03,-1,1.5} -> ["2","9","10","b","a","03","-1","1.5"]
+        //   (the non-numeric tail is INSERTION order in JS; a codec that sorts before inserting
+        //    makes it lexicographic, which is what this reproduces)
+        assert_eq!(
+            order(&["9", "10", "2", "b", "a", "03", "-1", "1.5"]),
+            ["2", "9", "10", "-1", "03", "1.5", "a", "b"]
+        );
+        // ✔ node: {134217732,2,201326596} -> ["2","134217732","201326596"] — packed BranchKeys,
+        //   where a lexicographic sort would give 134217732 < 2.
+        assert_eq!(order(&["134217732", "2", "201326596"]), ["2", "134217732", "201326596"]);
+        assert_eq!(order(&["0", "b", "00"]), ["0", "00", "b"]);
+    }
+
+    /// ⚠ **AND IT IS A NO-OP FOR EVERY PRODUCER THAT EXISTS TODAY** — which is why introducing it
+    /// alongside the first node-keyed map is safe.  ✔ The five `StringMap` slots are keyed by
+    /// `column_coords_key`, which begins with a literal `K`, so their numeric bucket is EMPTY and
+    /// the new order reproduces the plain `sort()` they used.  A future coord-key format that
+    /// started with a digit would change that silently, so the property is asserted rather than
+    /// left to the comment.
+    #[test]
+    fn the_coord_key_format_keeps_the_new_order_a_no_op() {
+        use super::{is_js_numeric_key, sort_js_object_keys};
+        let keys = ["K0", "K2,0.3,1.5", "K1,10.0", "K10,2.7"];
+        for k in keys {
+            assert!(!is_js_numeric_key(k), "coord key {k} must not be a numeric key");
+        }
+        let mut a: Vec<(String, u8)> = keys.iter().map(|k| (k.to_string(), 0u8)).collect();
+        let mut b = a.clone();
+        sort_js_object_keys(&mut a);
+        b.sort();
+        assert_eq!(a, b, "on coord keys the JS order and a plain sort() must agree");
+    }
+
     /// ★★ **THE ROUND TRIP — capture, PERTURB, restore, compare.**
     ///
     /// ⛔ The non-vacuity is the perturbation, and it is the whole test.  `restore_slots(x)` followed
@@ -734,9 +847,9 @@ mod slot_census {
         // ⚠ 11 -> 10 -> 11.  DOWN when `the_sixth_checkpoint_resident_is_declared_outstanding` was
         // deleted (its own message told the next reader to do exactly that, once `SummedOutResident`
         // got an impl); back UP when `every_impl_restores_every_slot_it_declares` landed with the
-        // inverse half of the trait; and on to 13 with the round trip and the configuration-slot
-        // refusal that land with it.
-        const EXPECTED: usize = 13;
+        // inverse half of the trait; on to 13 with the round trip and the configuration-slot
+        // refusal; and to 15 with the JS object key order and its no-op proof.
+        const EXPECTED: usize = 15;
         let src = include_str!("slots.rs");
         // ⛔ The needle is ASSEMBLED, not written literally.  ✔ MEASURED: a literal `"#[test]"` here
         // matches ITSELF in the harvested source, so the first run reported 7 for 6 tests — the
@@ -1216,6 +1329,14 @@ impl crate::engine::slots::SampledSlots for Bad1 {
     /// `branchSite.*`, the three site-MutSel, the four `trait.*`), and 85 - 14 = 71 EXACTLY.  An
     /// arithmetic that did not come out even would mean a name was adopted that the reference does
     /// not declare, which the sibling test catches from the other side.
+    /// ✔ **AND THE BIGGEST MOVE OF ALL, 69 -> 31, when `Mode2State` declared its state.**  It
+    /// adopted the three system-owned `tree.*` slots and the 35 tree-prior slots across its 13
+    /// `TreePriorKind` variants — **69 - 38 = 31 EXACTLY**, and the arithmetic coming out even is
+    /// the check that no name was invented (the sibling census confirms each is one the reference
+    /// declares).  ⚠ Of the 31 that remain, **11 are the `dynfield.*` family, omitted from the port
+    /// by standing owner directive**, and ten are the reference's own test and legacy slots — so the
+    /// genuinely-owed residue is about ten, not thirty-one.
+    ///
     /// ⚠ **AND UP, 65 -> 69, which is the one direction that is NOT a slot being adopted.**  Four
     /// production reference slots were missing from `REFERENCE_SLOT_NAMES` itself
     /// (`tree.nodeTimes`, `tree.clockRates`, `tree.root`, `rates.invariantFraction`) because the
@@ -1244,8 +1365,8 @@ impl crate::engine::slots::SampledSlots for Bad1 {
     fn the_reference_slots_with_no_rust_owner_are_counted() {
         let rust = declared_slot_names();
         let unowned = REFERENCE_SLOT_NAMES.iter().filter(|n| !rust.contains(**n)).count();
-        assert_eq!(unowned, 69,
-            "the reference declares {unowned} slots this engine has no resident for (stated 69). Moving this literal is the deliberate edit that records a slot being \
+        assert_eq!(unowned, 31,
+            "the reference declares {unowned} slots this engine has no resident for (stated 31). Moving this literal is the deliberate edit that records a slot being \
              adopted — or a new one appearing in the reference's vocabulary.");
     }
 }

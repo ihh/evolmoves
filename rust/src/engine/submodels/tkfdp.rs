@@ -736,11 +736,11 @@ impl crate::engine::slots::SampledSlots for TkfDpResident {
         // ⛔ SORTED: a slot that is serialised, resumed or compared must have a canonical order, or a
         // float sum / rng draw downstream becomes build-history dependent
         // ([[canonical-enumeration-ledger-reproducibility]]).
-        let mut part: Vec<(String, String)> =
+        let part: Vec<(String, String)> =
             self.sampled.partition.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        part.sort();
+        // ⚠ ordered by `sort_js_object_keys` at construction — see its doc.
         vec![
-            ("column.partition".to_string(), SlotValue::StringMap(part)),
+            ("column.partition".to_string(), SlotValue::string_map(part)),
             ("cluster.pottsMatrix".to_string(), SlotValue::RealArray(self.sampled.potts_slot.clone())),
             ("cluster.alphaZ".to_string(), SlotValue::scalar(self.sampled.alpha_z)),
         ]

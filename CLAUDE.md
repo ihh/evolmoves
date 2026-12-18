@@ -647,6 +647,42 @@ Plan + gap analysis + execution log: `doc/plans/rust-abstraction-parity.md`.
   own `stateSchema` (the 12-vs-13 is the default coalescent, which the registry does not list).
   ⇒ the 35 undeclared tree-prior slots are ONE structure, not 35 oversights, and it is the CAT
   finding at ten times the scale.
+- **⛔⛔ I7d — `Mode2State` DECLARES ITS STATE: 1 slot → 38, and the unowned literal 69 → 31.**
+  The three system-owned `tree.*` slots plus the 35 tree-prior slots, dispatched on
+  `tree_prior_kind` across all 13 variants with the REFERENCE'S OWN conditionals (FBD's sampled
+  ancestors only at `r < 1`; BDMM/SEIR migration only with an off-diagonal; BDSIR/PhyDyn/SEIR's
+  population only under `sampleN`).  ★ `69 − 38 = 31` EXACTLY — the even arithmetic is the check
+  that no name was invented.  ⚠ Of the 31 left, **11 are `dynfield.*`, omitted by standing owner
+  directive**, and ten are the reference's own test/legacy slots ⇒ the owed residue is about ten.
+- **⛔⛔ THE JS OBJECT KEY ORDER, measured against V8 rather than read off the spec.**  A map-valued
+  slot serialises to a JSON OBJECT, and ECMAScript does not order object keys lexicographically:
+  **canonical non-negative decimals come FIRST, ascending NUMERIC; everything else follows.**
+  ✔ `['9','10','2','b','a','03','-1','1.5'] → ["2","9","10","b","a","03","-1","1.5"]`.  ⚠ `"03"`,
+  `"00"`, `"-1"`, `"1.5"` are NOT numeric keys, and there is **no practical upper bound** — a
+  20-digit key still sorts numerically, so the spec's *"integer index ≤ 2^53−1"* wording does NOT
+  describe V8 and a `u64` parse is the wrong predicate.  The comparison is on the DIGITS.
+  ★ It is a **NO-OP for every producer that existed** (the five `StringMap` slots are keyed by
+  `column_coords_key`, which starts with a literal `K`), which is why it could land now — asserted,
+  not assumed, since a coord-key format starting with a digit would change it silently.
+  ⚠ `tree.nodeTimes`/`tree.clockRates` are the FIRST `RealMap` producers and are `Node`- and
+  `BranchKey`-keyed, i.e. exactly the case a lexicographic sort gets wrong.
+- **★ EXHAUSTIVENESS IS THE COMPILER'S JOB HERE, not a census's.**  All three `SampledSlots` methods
+  match on `tree_prior_kind` with NO wildcard, so a 14th variant is a COMPILE ERROR in each —
+  stronger than any test, and the reason the match is written out rather than defaulted.  ⚠ What
+  the compiler cannot catch is an arm that compiles while declaring NOTHING (`=> &[]`), and the
+  sibling census cannot either (the three unconditional `tree.*` slots satisfy "the body names some
+  slot" alone) ⇒ `every_tree_prior_kind_declares_at_least_one_slot`, proven to bite by name.
+- **⛔⛔ A THIRD DECLARATION IDIOM IN THE REFERENCE, found the same way the second was.**  The
+  per-term census failed reporting the three `tree.*` slots as Rust INVENTIONS.  ✔ They ARE declared
+  — in `TREE_STATE_SLOT_SPECS` (`ts/tree-state.ts`) as object KEYS with a `kind`, *"reserved names;
+  system-managed by the runner, not claimed by terms"* — an idiom neither `slotName:` nor
+  `*_SLOT =` matches.  ⇒ the extractor widened a second time, on evidence again.  ⚠ ONE declared
+  exclusion: `Mode2State` does not declare `tree.branchLengths` and should not — the registry itself
+  calls it mutually exclusive with the Mode-2 pair — and the row goes STALE if that changes.
+- **⚠ STILL WRONG ABOUT THE STRUCTURE, deliberately.**  A conditional declaration on a 216-field
+  struct is faithful about the STATE; the right shape is one resident per tree prior, matching the
+  reference's twelve, and that is phase-4 work.  A checkpoint written WITHOUT this declaration is
+  wrong; a struct shaped wrongly is merely expensive.
 - **GATES (phases 2 + 3a):** cargo **907 passed / 0 failed** (`--no-fail-fast`; 901 → 903 with I5's two
   census tests, → 907 with I7a's two scraper self-tests, the consistency census and the
   outstanding-item declaration) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **UNMOVED across both

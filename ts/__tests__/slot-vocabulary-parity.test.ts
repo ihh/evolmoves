@@ -162,7 +162,16 @@ function resolveSlotToken(tok: string, own: string, all: Map<string, string>): s
   return undefined;
 }
 
-/** Every slot name a TS file registers in a term's `stateSchema`. */
+/**
+ * Every slot name a TS file declares.
+ *
+ * ⚠ **THREE idioms, and the third was found the same way the second was** — by a census failing on
+ * a resident that declared more than its mapped file appeared to. A term uses `slotName: …` in its
+ * `stateSchema`; the SYSTEM-OWNED slots instead live in `TREE_STATE_SLOT_SPECS`
+ * (`ts/tree-state.ts`) as object KEYS with a `kind` — *"reserved names; system-managed by the
+ * runner, not claimed by terms"*. A scraper that knows only the first idiom reports the second's
+ * slots as Rust inventions.
+ */
 function termSlots(files: string[], all: Map<string, string>): Set<string> {
   const out = new Set<string>();
   for (const f of files) {
@@ -173,9 +182,24 @@ function termSlots(files: string[], all: Map<string, string>): Set<string> {
       // a `slotName: <variable>` that resolves to no literal is a generic helper, not a declaration
       if (name !== undefined && name.includes('.')) out.add(name);
     }
+    // the system-owned registry shape: `'tree.nodeTimes': { kind: 'RealMap', … }`
+    for (const m of src.matchAll(/'([a-z][A-Za-z0-9]*\.[A-Za-z0-9.]+)':\s*\{\s*\n?\s*kind:/g)) {
+      out.add(m[1]);
+    }
   }
   return out;
 }
+
+/**
+ * ⛔ A slot the mapped reference file declares that the Rust resident correctly does NOT, with the
+ * reason. One entry, and it is a genuine mutual exclusion rather than a gap: `TREE_STATE_SLOT_SPECS`
+ * says so itself — `tree.branchLengths` is *"Mode-1 … mutually exclusive with the Mode-2
+ * `tree.nodeTimes` + `tree.clockRates` slots"* — and `Mode2State` exists only in Mode 2.
+ */
+const TERM_SLOT_EXCLUSIONS: Array<[string, string, string]> = [
+  ['Mode2State', 'tree.branchLengths',
+   'the MODE-1 free-branch-length slot; TREE_STATE_SLOT_SPECS declares it mutually exclusive with the Mode-2 tree.nodeTimes + tree.clockRates pair, and Mode2State exists only in Mode 2'],
+];
 
 /** The slots one Rust resident declares, read out of its `slot_names` body. */
 function rustResidentSlots(ty: string): Set<string> {
@@ -224,7 +248,16 @@ const TERM_SLOT_SOURCES: Array<[string, string[]]> = [
   // `withIndelOrdering` owns `indel.ordering` and composes with any indel model, while the port
   // keeps psi as a field of `MixDomResident`.
   ['MixDomResident', ['ts/substmodels/mixdom-train.ts', 'ts/indel-ordering.ts']],
-  ['Mode2State', ['ts/timetree/coalescent.ts']],
+  // ⚠ THIRTEEN files, because the port folded the reference's TWELVE separate tree-prior terms
+  // (plus the system-owned tree-state slots) into ONE 216-field `Mode2State`. Its `slot_names`
+  // dispatches on `tree_prior_kind`, so the set it CAN declare is the union over every prior.
+  ['Mode2State', [
+    'ts/tree-state.ts',
+    'ts/timetree/coalescent.ts', 'ts/timetree/yule.ts', 'ts/timetree/growth-coalescent.ts',
+    'ts/timetree/birth-death.ts', 'ts/timetree/fbd.ts', 'ts/timetree/bdsky.ts',
+    'ts/timetree/bdsir.ts', 'ts/timetree/phydyn.ts', 'ts/timetree/epiinf.ts',
+    'ts/timetree/bdmm.ts', 'ts/phylogeo/mascot.ts', 'ts/timetree/seir-phydyn.ts',
+  ]],
 ];
 
 describe('each resident declares its own term\'s slots', () => {
@@ -236,6 +269,12 @@ describe('each resident declares its own term\'s slots', () => {
     const problems: string[] = [];
     for (const [ty, files] of TERM_SLOT_SOURCES) {
       const live = termSlots(files, all);
+      for (const [exTy, exName, why] of TERM_SLOT_EXCLUSIONS) {
+        if (exTy !== ty) continue;
+        // ⛔ STALE if the reference stops declaring it — an exclusion must not outlive its subject
+        if (!live.has(exName)) problems.push(`${ty}: exclusion '${exName}' is STALE (${why})`);
+        live.delete(exName);
+      }
       const rust = rustResidentSlots(ty);
       // ⛔ NON-VACUITY per row: a file whose scrape found nothing would make the row pass silently.
       if (live.size === 0) problems.push(`${ty}: scraped NO slots from ${files.join(', ')}`);
