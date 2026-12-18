@@ -1505,3 +1505,38 @@ exist to separate, and it only becomes visible when something moves one without 
 ⚠ Practical consequence for every future increment: **any** edit under `rust/src/engine/`, comments
 included, owes `npm run build:wasm` + `write-provenance.mjs` in the same commit, or the next
 `test:wasm-tier` exits 2 at the staleness gate.
+
+### ★★ I6b — the seven retirements: twelve bespoke fields became five
+
+`gy94` · `raser` · `mutsel` · `site_omega` · `branch_omega` · `branch_site_omega` · `mutsel_sites`
+now travel in `extra`, with their `resume_*` wire fields, restore blocks and plumbing deleted.
+`gtr` and `mixdom` keep theirs (real K/S adaptation); `indel`/`sub_mix` cannot move (no resident
+owns those slots); `mode2` remains an option rather than a blocker.
+
+**⛔⛔ The headline is a scope discovery the compiler made, not the code.** The `resume_*` wire has
+**two** consumers: the checkpoint AND the MC³ per-rung carry in `bin/evolmoves/replica.rs`. I had
+measured only the first, so "delete the field" did not compile. ⇒ the fix is the same retirement
+applied to the second consumer — `RungCarry` carries `extra` — not an exemption for three fields.
+⚠ Carrying every resident there is not a widening: an owner absent from
+`carried_across_replica_blocks` is refused for `--replica` upstream, so it can never be resident in
+a rung. ★ *A wire is not owned by the first writer you happen to read.*
+
+**⚠ No format bump, and the reason is structural.** `capture_sampled_slots()` walks EVERY
+checkpoint resident, so a format-2 file already carried all of them in `extra`, redundantly with
+the bespoke fields. Each retirement is a deletion of REDUNDANCY, not a migration; readers of either
+vintage find what they need. Bumping would have refused v2 files for no gain.
+
+**⚠ Two defects of my own, both the stale/orphaned-doc class.** Retiring `resume_cat` in the
+previous commit deleted the field but not its `///` block, which then attached to `resume_extra` —
+documenting the generic channel as CAT's. My deletion pass here repeated it louder, walking up over
+`///` but not `#[serde(default)]` and leaving seven orphaned attributes. The region is now
+rewritten whole rather than patched.
+
+**✔ Checked before editing, so no state could be lost:** every one of the seven residents'
+`slot_names()` covers exactly the fields its bespoke tuple carried, and every one already has a
+straight==resume byte-identity gate — the retirement is gated by construction.
+
+**GATES:** cargo 926/0 · both clippy seam-gates 0 · `golden verify` `KNOWN DEFECT=3 OK=41` unmoved
+· resume + replica 13 suites / 60 tests · wasm rebuilt + provenance regenerated, `test:wasm-tier`
+4 of 4 against frozen digests. W2-1's `SERIALISED_FIELD_COUNT` fired on its own (111 → 104) and was
+bumped deliberately.

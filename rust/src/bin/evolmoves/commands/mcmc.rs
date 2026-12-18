@@ -3054,14 +3054,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         resume_indel_window: None,
         resume_sub_mix: None,
         resume_gtr: None,
-        resume_gy94: None,
         resume_extra: None,
-        resume_raser: None,
-        resume_mutsel: None,
-        resume_site_omega: None,
-        resume_branch_omega: None,
-        resume_branch_site_omega: None,
-        resume_mutsel_sites: None,
         resume_mixdom: None,
         resume_mode2: None,
     };
@@ -3226,18 +3219,11 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // the resident q/pi + re-scores cur_ll).
         cfg.resume_gtr = snap.gtr.clone();
         // §I3b `--sample-gy-omega` resume: restore the drifted codon (ω, κ).
-        cfg.resume_gy94 = snap.gy94;
         // §I3b `--sample-cat` resume: restore the drifted DP state (run_mcmc_native re-scores via SubFactor::Cat).
         // ★ the GENERIC slot channel — carried as the serialised payload and routed back by NAME.
         cfg.resume_extra = snap.extra.as_ref().map(|v| v.to_string());
         // §I3b `--sample-raser` / `--sample-mutsel` resume: restore the drifted (ν,α) / (fitness,κ).
-        cfg.resume_raser = snap.raser;
-        cfg.resume_mutsel = snap.mutsel.clone();
         // §I3b per-column OWNER resumes (run_mcmc_native re-scores via recompute_cur_ll).
-        cfg.resume_site_omega = snap.site_omega.clone();
-        cfg.resume_branch_omega = snap.branch_omega.clone();
-        cfg.resume_branch_site_omega = snap.branch_site_omega.clone();
-        cfg.resume_mutsel_sites = snap.mutsel_sites.clone();
         // §I3b `--mixdom`/`--sample-mixdom` resume (run_mcmc_native re-scores via the ordered forward).
         cfg.resume_mixdom = snap.mixdom.clone();
         // §I3b `--time-tree` resume: restore the DRIFTED dated state (ages/rates/root/SA-set + simple-prior
@@ -3568,17 +3554,10 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             // §I3b — capture the full GTR run-state (exch/freq + K/S adaptation) for a --gtr chain.
             gtr: out.final_gtr_resume.clone(),
             // §I3b — capture the codon (ω, κ) for a --sample-gy-omega chain (None otherwise).
-            gy94: out.final_gy94,
             // ★★ the GENERIC slot channel: every resident's SAMPLED state, by reference slot name.
             extra: out.final_extra.clone(),
             // §I3b — capture the drifted RASER (ν,α) / MutSel (fitness,κ) (None otherwise).
-            raser: out.final_raser,
-            mutsel: out.final_mutsel.clone(),
             // §I3b — capture the per-column OWNER drifted state (None otherwise).
-            site_omega: out.final_site_omega.clone(),
-            branch_omega: out.final_branch_omega.clone(),
-            branch_site_omega: out.final_branch_site_omega.clone(),
-            mutsel_sites: out.final_mutsel_sites.clone(),
             // §I3b — capture the full MixDom run-state (per-domain params + ψ + K/S adaptation).
             mixdom: out.final_mixdom_resume.clone(),
             // §I3b — capture the dated DRIFTED state (ages + rates + root + FBD-SA set + simple-prior params).

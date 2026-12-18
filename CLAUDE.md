@@ -360,6 +360,45 @@ names SORTED) + a generic capture/restore on `EngineState` driven by `declare_ch
   gy94-codon, 0 failures).  So the bytes moved and no bit of the chain did.  ⚠ Practical
   consequence: ANY edit under `rust/src/engine/`, comments included, owes a rebuild +
   regeneration, or the next run exits 2 at the staleness gate.
+### ★★ I6b — SEVEN MORE BESPOKE CHECKPOINT FIELDS RETIRED; twelve became five (2026-12-18)
+`gy94` · `raser` · `mutsel` · `site_omega` · `branch_omega` · `branch_site_omega` · `mutsel_sites`
+all now travel in the generic `extra` channel, with their `NativeRunConfig::resume_*` wire fields,
+their restore blocks and their read/write plumbing deleted.
+- **✔ BEHAVIOUR-NEUTRAL, MEASURED AT THE WIRE rather than inferred from the residents.**  Each
+  `final_*` assembler reads ONLY `.sampled.*` — ✔ **zero `.adapt.` occurrences** in the whole
+  block — so these fields ALREADY dropped their resident's adapt group and moving them loses
+  nothing that was not lost before.  ⛔ `gtr` and `mixdom` keep theirs because their carry includes
+  real K/S block-Gibbs adaptation (`freq_k`/`freq_s`/`freq_n_adapt`/`exch_k`/`train_window`).
+- **⛔⛔ THE `resume_*` WIRE HAS TWO CONSUMERS, AND I HAD MEASURED ONLY ONE.**  The compiler found
+  it: `bin/evolmoves/replica.rs` uses `resume_gy94`/`resume_raser`/`resume_mutsel` for the **MC³
+  per-rung carry**, not just the checkpoint.  ⇒ the fix is the SAME retirement applied to the
+  second consumer — `RungCarry` now carries `extra` — not keeping the fields.  ⚠ Carrying every
+  resident there is **not a widening**: an owner absent from `OwnerCaps::carried_across_replica_blocks`
+  is refused for `--replica` upstream (`replica_uncarried_owner`), so it can never be resident in a
+  rung and contributes no slots.  ★ *A wire is not owned by the first writer you happen to read.*
+- **⚠ NO FORMAT BUMP, and that is a property of how the channel was introduced rather than luck.**
+  `capture_sampled_slots()` walks EVERY checkpoint resident, so a format-2 file ALREADY carried all
+  of them in `extra`, redundantly with the bespoke fields.  ⇒ each retirement is a deletion of
+  REDUNDANCY, not a migration, and readers of either vintage find the state they need.  Bumping
+  would have REFUSED v2 files for no gain — the capability loss `normalise_snapshot_version`'s own
+  doc argues against.
+- **⚠ AND IT EXPOSED AN ORPHAN I SHIPPED IN `80c4d174`:** retiring `resume_cat` deleted the field
+  but not its `///` block, which then attached to `resume_extra` — so the generic channel's field
+  was documented as CAT's.  My deletion pass here repeated the class in a louder form (it walked up
+  over `///` but not `#[serde(default)]`, leaving seven orphaned attributes ⇒ `duplicate serde
+  attribute` ×7).  ⇒ the region is rewritten whole rather than patched line-by-line.
+- **✔ NO STATE CAN BE LOST, checked before editing:** for all seven, the resident's `slot_names()`
+  covers exactly the fields its bespoke tuple carried (`Gy94Model` → `codon.omega`/`codon.kappa`;
+  `BranchSiteOmegaResident` → `branchSite.{siteClass,weights,omegas}` for `z_map`/`weights`/ω0/ω2;
+  …) — nothing unaccounted for.  And every one already HAS a straight==resume byte-identity gate
+  (`native-cli-resume-{gy94,scalar,percolumn}`), so the retirement is gated by construction.
+- **GATES:** cargo **926 / 0** · both clippy seam-gates 0 · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · the resume + replica suites **13 suites / 60 tests** (the
+  replica pair run because this increment changed the rung carry) · wasm rebuilt +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` **4 of 4** reproducing
+  their FROZEN digests.  ★ **W2-1's `SERIALISED_FIELD_COUNT` fired on its own** (111 → 104, exactly
+  the seven deleted) and was bumped deliberately, which is the guard working.
+
 - **⚠ TWELVE of the thirteen bespoke fields REMAIN, and the breakdown is MEASURED — an earlier
   version of this bullet said "two cannot move, the other ten can move their SAMPLED half", which
   is too coarse in BOTH directions.**  ✔ Classified by scraping each resident's struct for a

@@ -22,22 +22,32 @@ use crate::*;
 /// gain, and they are useful to a human reading a checkpoint — but described accurately, because a
 /// comment claiming a field is load-bearing is how a later reader builds on one that is not.
 ///
-/// `indel` carries the `--sample-indel` run-state (I3b — the drifted
-/// λ/μ/r + the 3 slides' adaptation σ/window); `sub_mix` carries the `--gamma`/`--invariable` folded
-/// rate-mixture `[p_inv, gamma_alpha]` (its slides are non-adapting ⇒ no σ/window); `gtr` carries the `--gtr`
-/// run-state (drifted exch/freq + the K/S block-Gibbs adaptation); `gy94` carries the `--sample-gy-omega`
-/// codon `(ω, κ)` (⚠ *not* "non-adapting", which this comment used to say: `Gy94Model` HAS an
-/// `adapt` group — it just holds the INITIAL σ that seeds `guarded_log_sigma`, which the resume
-/// re-derives from argv, so only the two scalars need to travel); `cat` carries the `--sample-cat` DP run-state
-/// (growable profiles + z_map + α [+ ρ]); `raser`/`mutsel` carry the `--sample-raser` `(ν,α)` /
-/// `--sample-mutsel` `(fitness,κ)` (folded derived-q owners); `site_omega`/`branch_omega`/`branch_site_omega`/
-/// `mutsel_sites` carry the per-column OWNER drifted state (z_map/weights/ω's/profiles, bare tuples mirroring
-/// the `final_*` read-outs); `mixdom` carries the `--mixdom`/`--sample-mixdom` run-state (per-domain params +
-/// ψ + K/S adaptation); `mode2` carries the `--time-tree` dated DRIFTED state (node ages + clock rates + root +
-/// FBD sampled-ancestor set + the SIMPLE tree priors' sampled scalars/vectors) — a bespoke `Mode2ResumeState`,
-/// NOT the whole `Mode2State` (whose Inf config fields serde_json renders as unreadable `null`); the config is
-/// rebuilt by `EngineState::new` on resume (BDMM/MASCO/SEIR are refused upstream).  The OTHER sampled-param
-/// extra-slots + per-op moveState codecs stay I3b-deferred.
+/// ★★ **MOST PER-MODEL STATE NOW TRAVELS IN `extra`, THE GENERIC SLOT CHANNEL** — eight bespoke
+/// fields have been retired onto it (`cat`, then `gy94`/`raser`/`mutsel`/`site_omega`/`branch_omega`/
+/// `branch_site_omega`/`mutsel_sites`).  ✔ Each was MEASURED to carry only `.sampled.*` — none ever
+/// read its resident's `adapt` group — so every retirement was behaviour-neutral, gated by the
+/// straight==resume byte-identity suites.
+///
+/// ⚠ **No format bump was needed for the seven, and that is a property of how the channel was
+/// introduced rather than luck:** `capture_sampled_slots()` walks EVERY checkpoint resident, so a
+/// format-2 file already carried all of them in `extra`, redundantly with the bespoke fields.  Each
+/// retirement is therefore a deletion of REDUNDANCY, not a migration, and a reader of either
+/// vintage finds the state it needs.
+///
+/// **The five that remain, and why.**  `indel` carries the `--sample-indel` run-state (the drifted
+/// λ/μ/r + the 3 slides' adaptation σ/window) and `sub_mix` the `--gamma`/`--invariable` folded
+/// rate-mixture `[p_inv, gamma_alpha]`: ⛔ NEITHER can move, because no resident OWNS those slots —
+/// they live on `EngineState`/`sub.mix`.  `gtr` and `mixdom` carry genuine K/S block-Gibbs
+/// ADAPTATION (`freq_k`/`freq_s`/`freq_n_adapt`/`exch_k`/`train_window`), which the slot channel does
+/// not reach.  `mode2` carries the `--time-tree` dated DRIFTED state (node ages + clock rates + root +
+/// FBD sampled-ancestor set + the SIMPLE tree priors' sampled scalars/vectors) — a bespoke
+/// `Mode2ResumeState`, NOT the whole `Mode2State` (whose Inf config fields serde_json renders as
+/// unreadable `null`); the config is rebuilt by `EngineState::new` on resume (BDMM/MASCO/SEIR are
+/// refused upstream).  ⚠ `Mode2State` is absent from `declare_checkpoint_residents!` (it has no
+/// `sampled` group), so moving it is an OPTION — I7d gave it 38 slot declarations — not a blocker.
+///
+/// The per-op moveState codecs stay I3b-deferred; their real subject is
+/// `EngineState::guarded_log_sigma`, which NO bespoke field captures either.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct Snapshot {
     /// ★ **W6.D-3 — the FORMAT version, so a format change can say so.**  Refused BY NAME on mismatch
@@ -68,9 +78,6 @@ pub(crate) struct Snapshot {
     /// §I3b — `--gtr` run-state (drifted exch/freq + the K/S block-Gibbs adaptation); absent otherwise.
     #[serde(default)]
     pub(crate) gtr: Option<evolmoves::engine::GtrResumeState>,
-    /// §I3b — `--sample-gy-omega` codon `(ω, κ)` (non-adapting ⇒ just the two scalars); absent otherwise.
-    #[serde(default)]
-    pub(crate) gy94: Option<(f64, f64)>,
     /// ★★ **THE GENERIC SLOT CHANNEL** — `{slotName: {kind, value}}`, the reference's own
     /// `serializeExtra` shape, carrying each resident's SAMPLED state by its REFERENCE slot name.
     ///
@@ -85,21 +92,6 @@ pub(crate) struct Snapshot {
     /// adaptation keeps its bespoke field for that half until the operator vocabulary exists.
     #[serde(default)]
     pub(crate) extra: Option<serde_json::Value>,
-    /// §I3b — `--sample-raser` drifted `(ν, α)`; absent otherwise.
-    #[serde(default)]
-    pub(crate) raser: Option<(f64, f64)>,
-    /// §I3b — `--sample-mutsel` drifted `(fitness, κ)`; absent otherwise.
-    #[serde(default)]
-    pub(crate) mutsel: Option<(Vec<f64>, f64)>,
-    /// §I3b — per-column OWNER drifted state (bare tuples mirroring the `final_*` read-outs); absent otherwise.
-    #[serde(default)]
-    pub(crate) site_omega: Option<(Vec<(String, usize)>, Vec<f64>)>,
-    #[serde(default)]
-    pub(crate) branch_omega: Option<Vec<f64>>,
-    #[serde(default)]
-    pub(crate) branch_site_omega: Option<(Vec<(String, usize)>, Vec<f64>, [f64; 2])>,
-    #[serde(default)]
-    pub(crate) mutsel_sites: Option<(Vec<(String, usize)>, Vec<f64>, Vec<f64>)>,
     /// §I3b — `--mixdom`/`--sample-mixdom` run-state (per-domain params + ψ + K/S adaptation); absent otherwise.
     #[serde(default)]
     pub(crate) mixdom: Option<evolmoves::engine::MixDomResumeState>,

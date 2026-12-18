@@ -31,9 +31,20 @@ pub(crate) struct RungCarry {
     pub(crate) indel: Option<([f64; 3], [f64; 3], [(u32, u32); 3])>, // (λ/μ/r, slide σ, slide window) — --sample-indel only
     pub(crate) sub_mix: Option<[f64; 2]>,                            // (p_inv, gamma_alpha) — +Γ/+I (the sampleInitial-skip guard)
     pub(crate) gtr: Option<evolmoves::engine::GtrResumeState>,
-    pub(crate) gy94: Option<(f64, f64)>,
-    pub(crate) raser: Option<(f64, f64)>,
-    pub(crate) mutsel: Option<(Vec<f64>, f64)>,
+    /// ★★ THE GENERIC SLOT CHANNEL, carrying the rung's SAMPLED resident state across blocks —
+    /// the serialised `{slotName: {kind, value}}` payload, exactly as the checkpoint uses it.
+    ///
+    /// ⛔ **This REPLACED the bespoke `gy94` / `raser` / `mutsel` tuples**, which is the same
+    /// retirement the checkpoint took, applied to the carry's SECOND consumer.  ⚠ Discovering that
+    /// second consumer is why `resume_*` could not simply be deleted: the wire is shared, and the
+    /// snapshot is only one of the two things that writes it.
+    ///
+    /// ⚠ Carrying ALL residents rather than three named ones is NOT a widening: an owner absent
+    /// from `OwnerCaps::carried_across_replica_blocks` is REFUSED for `--replica` upstream
+    /// (`replica_uncarried_owner`), so it can never be resident in a rung and contributes no
+    /// slots.  `gtr` keeps its bespoke field above because its carry includes the K/S block-Gibbs
+    /// ADAPTATION, which the slot channel does not reach.
+    pub(crate) extra: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -84,9 +95,7 @@ pub(crate) fn run_replica_native(
             }
             cfg.resume_sub_mix = cc.sub_mix; // +Γ/+I: present ⇒ the sampleInitial α/p_inv draw is skipped (TS parity)
             cfg.resume_gtr = cc.gtr.clone();
-            cfg.resume_gy94 = cc.gy94;
-            cfg.resume_raser = cc.raser;
-            cfg.resume_mutsel = cc.mutsel.clone();
+            cfg.resume_extra = cc.extra.clone();
             let out = run_mcmc_native(&chains[c], q, pi, cfg);
             chains[c] = out.final_history.to_history_data();
             f_sub[c] = out.final_log_sub_untempered;
@@ -96,9 +105,7 @@ pub(crate) fn run_replica_native(
                 indel: if carry_indel { Some((out.final_indel_rates, out.final_indel_sigma, out.final_indel_window)) } else { None },
                 sub_mix: if carry_sub_mix { Some(out.final_sub_mix) } else { None },
                 gtr: out.final_gtr_resume.clone(),
-                gy94: out.final_gy94,
-                raser: out.final_raser,
-                mutsel: out.final_mutsel.clone(),
+                extra: out.final_extra.as_ref().map(|v| v.to_string()),
             };
         }
         total += block;

@@ -129,14 +129,7 @@ pub fn run_mcmc_minimal(
         resume_indel_window: None,
         resume_sub_mix: None,
         resume_gtr: None,
-        resume_gy94: None,
         resume_extra: None,
-        resume_raser: None,
-        resume_mutsel: None,
-        resume_site_omega: None,
-        resume_branch_omega: None,
-        resume_branch_site_omega: None,
-        resume_mutsel_sites: None,
         resume_mixdom: None,
         resume_mode2: None,
         // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
@@ -509,44 +502,20 @@ pub struct NativeRunConfig {
     /// + `pi=freq`, then re-score `cur_ll`.
     #[serde(default)]
     pub resume_gtr: Option<GtrResumeState>,
-    /// §I3b — `--sample-gy-omega` resume: the drifted codon `(ω, κ)`.  `None` ⇒ not a GY94 resume.  The ω/κ
-    /// slides are NON-adapting (fixed σ ⇒ no window), so ω/κ are the ONLY drifted state; applied AFTER
-    /// construction — set them on the resident `Gy94Model`, rebuild `q=build_gy94_rate_matrix(ω,κ,…)` /
-    /// `pi=normalized codon_freqs`, then re-score `cur_ll`.
-    #[serde(default)]
-    pub resume_gy94: Option<(f64, f64)>,
-    /// §I3b — `--sample-cat` resume: the drifted DP state (growable profiles + z_map + α [+ ρ]).  `None` ⇒
-    /// not a CAT resume.  No derived q/pi (the profiles ARE the generator); applied AFTER construction —
-    /// `apply_to` the resident `CatResident`, then re-score `cur_ll` through `SubFactor::Cat` (NOT the folded
-    /// path).
-    #[serde(default)]
     /// ★★ THE GENERIC SLOT CHANNEL on the resume wire — the serialised
     /// `{slotName: {kind, value}}` payload, routed back to whichever residents OWN those names.
     ///
-    /// ⛔ Replaces a bespoke `resume_*` field per model.  ⚠ Carries the SAMPLED half only; see
-    /// `Snapshot::extra` for why the adaptation half waits on an operator-name vocabulary.
+    /// ⛔ **This REPLACED eight bespoke `resume_*` fields** (cat, gy94, raser, mutsel, site-ω,
+    /// branch-ω, branch-site-ω, mutsel-sites).  ✔ Each was measured to carry ONLY `.sampled.*` —
+    /// none ever read its resident's `adapt` group — so the retirement is behaviour-neutral, and
+    /// the straight==resume byte-identity suites (`native-cli-resume-{gy94,scalar,percolumn,cat}`)
+    /// are its gate.
+    ///
+    /// ⚠ Carries the SAMPLED half only; see `Snapshot::extra` for why the adaptation half waits on
+    /// an operator-name vocabulary.  `gtr` and `mixdom` keep their bespoke fields BECAUSE their
+    /// resume state genuinely includes K/S block-Gibbs adaptation.
+    #[serde(default)]
     pub resume_extra: Option<String>,
-    /// §I3b — `--sample-raser` resume: the drifted `(ν, α)` (folded derived-q owner, like GTR; pi is
-    /// ν/α-independent).  `None` ⇒ not a RASER resume.
-    #[serde(default)]
-    pub resume_raser: Option<(f64, f64)>,
-    /// §I3b — `--sample-mutsel` resume: the drifted `(fitness, κ)` (folded derived-q+pi owner; pi depends on
-    /// fitness).  `None` ⇒ not a MutSel resume.
-    #[serde(default)]
-    pub resume_mutsel: Option<(Vec<f64>, f64)>,
-    /// §I3b — per-column OWNER resumes (each `None` ⇒ not that owner).  Restored into the resident + re-scored
-    /// via `recompute_cur_ll`, which dispatches through `SubOwnerRef::sub_factor` so the owner's factor —
-    /// not the base folded one — scores the restored state.  Bare tuples mirroring the `final_*` read-outs:
-    /// site-ω `(z_map, weights)`; branch-ω `grid_omegas`; branch-site-ω `(z_map, weights, [ω0, ω2])`;
-    /// mutsel-sites `(z_map, weights, FLATTENED K×A profiles)` (re-chunked by A on restore).
-    #[serde(default)]
-    pub resume_site_omega: Option<(Vec<(String, usize)>, Vec<f64>)>,
-    #[serde(default)]
-    pub resume_branch_omega: Option<Vec<f64>>,
-    #[serde(default)]
-    pub resume_branch_site_omega: Option<(Vec<(String, usize)>, Vec<f64>, [f64; 2])>,
-    #[serde(default)]
-    pub resume_mutsel_sites: Option<(Vec<(String, usize)>, Vec<f64>, Vec<f64>)>,
     /// §I3b — `--mixdom` / `--sample-mixdom` resume: the drifted per-domain params + ψ + K/S adaptation.
     /// `None` ⇒ not a MixDom resume.  Applied AFTER construction (which rng-seeds ψ — discarded by the
     /// snapshot rng overwrite): restore into the resident + re-score via the ORDERED forward (`q`/`pi` are the
@@ -941,20 +910,6 @@ pub fn run_mcmc_native_with_stop(
         }
         s.recompute_cur_ll();
     }
-    // §I3b `--sample-gy-omega` resume: restore the drifted ω/κ into the resident Gy94Model, rebuild the
-    // derived codon generator (pi = normalized codon_freqs, FIXED), then re-score cur_ll.  ω/κ slides are
-    // NON-adapting ⇒ (ω,κ) are the only drifted state (no window to carry).
-    if let Some((om, ka)) = cfg.resume_gy94 {
-        if let Some(gy) = s.gy94.as_mut() {
-            gy.sampled.omega = om;
-            gy.sampled.kappa = ka;
-            let (q_new, pi_new) = crate::models::codon::build_gy94_rate_matrix(gy.sampled.omega, gy.sampled.kappa, &gy.cfg.codon_freqs, gy.cfg.normalize)
-                .expect("gy94 resume codon matrix build");
-            s.q = q_new;
-            s.pi = pi_new;
-        }
-        s.recompute_cur_ll();
-    }
     // §I3b `--sample-cat` resume: restore the drifted DP state (growable K profiles + column→class z_map + α
     // [+ ρ]).  No derived q/pi to rebuild (the profiles ARE the generator — rebuilt per-eval inside the CAT
     // peel).  Re-score cur_ll through the CAT OWNER factor (SubFactor::Cat) — which `recompute_cur_ll`
@@ -973,9 +928,20 @@ pub fn run_mcmc_native_with_stop(
         let slots = crate::engine::slots::deserialize_extra(&v)
             .unwrap_or_else(|e| panic!("resume: {e}"));
         s.restore_sampled_slots(&slots).unwrap_or_else(|e| panic!("{e}"));
-        // The post-restore.  For every resident the channel currently carries this is a pure
-        // RE-SCORE with no derived rebuild (CAT's profiles ARE its generator, recomputed inside
-        // the peel), so one `recompute_cur_ll` serves them all.
+        // The post-restore.
+        //
+        // ⛔ **NOT PURE TRANSPORT, and this is where that shows.**  Most residents need only a
+        // re-score (a per-column owner's generator is rebuilt inside its own peel; CAT's profiles
+        // ARE its generator).  But the three GENERATOR-MUTATING owners derive `s.q`/`s.pi` FROM
+        // the scalars that were just restored, and nothing else will do it for them:
+        // GY94 rebuilds the codon matrix from (ω, κ), MutSel rebuilds both from (fitness, κ), and
+        // RASER rebuilds the m·A compound q from (ν, α) (its π is ν/α-independent).  Omitting
+        // these would leave the chain scoring against the generator of the PRE-resume parameters
+        // — a silently wrong carried likelihood, with the sampled scalars restored correctly.
+        //
+        // ⚠ The three are MUTUALLY EXCLUSIVE substitution owners, so at most one fires; that is
+        // why one shared `recompute_cur_ll()` below is equivalent to the per-owner calls these
+        // blocks used to make, rather than merely cheaper.
         //
         // ⛔⛔ IT MUST BE `recompute_cur_ll`, NOT A HAND-SPELLED `engine_likelihood`, and the first
         // version of this block got that wrong in the way this repo has paid for before.  It wrote
@@ -995,67 +961,20 @@ pub fn run_mcmc_native_with_stop(
         // and because `recompute_cur_ll` is simply the correct shape: it reads BOTH factors off
         // the resident state and additionally calls `resync_obs_tables()`, which the inline form
         // skipped.
-        s.recompute_cur_ll();
-    }
-    // §I3b `--sample-raser` resume: restore the drifted (ν, α); RASER rebuilds the m·A COMPOUND q only (pi is
-    // ν/α-independent, so the resident pi from new() already matches).  RASER is a generator-MUTATING
-    // owner (not a `SubOwnerRef` tag), so `recompute_cur_ll` resolves to `SubFactor::Folded` on the
-    // rebuilt q/pi — which is the correct factor for it.
-    if let Some((nu, alpha)) = cfg.resume_raser {
-        if let Some(rs) = s.raser.as_mut() {
-            rs.sampled.nu = nu;
-            rs.sampled.alpha = alpha;
-            s.q = rs.compound().0;
+        if let Some(gy) = s.gy94.as_mut() {
+            let (q_new, pi_new) = crate::models::codon::build_gy94_rate_matrix(
+                gy.sampled.omega, gy.sampled.kappa, &gy.cfg.codon_freqs, gy.cfg.normalize)
+                .expect("gy94 resume codon matrix build");
+            s.q = q_new;
+            s.pi = pi_new;
         }
-        s.recompute_cur_ll();
-    }
-    // §I3b `--sample-mutsel` resume: restore the drifted (fitness, κ); MutSel rebuilds BOTH q and pi (pi ∝
-    // π^mut·e^F depends on fitness).  MutSel is likewise generator-MUTATING, so `recompute_cur_ll`
-    // resolves to `SubFactor::Folded` on the rebuilt q/pi.
-    if let Some((fitness, kappa)) = cfg.resume_mutsel.as_ref() {
         if let Some(ms) = s.mutsel.as_mut() {
-            ms.sampled.fitness = fitness.clone();
-            ms.sampled.kappa = *kappa;
             let (q_new, pi_new) = ms.build_q(&ms.sampled.fitness, ms.sampled.kappa);
             s.q = q_new;
             s.pi = pi_new;
         }
-        s.recompute_cur_ll();
-    }
-    // §I3b per-column OWNER resumes (site-ω / branch-ω / branch-site-ω / mutsel-sites): restore the drifted
-    // z_map/weights/ω's (NO derived q/pi — the per-column generator is recomputed inside each owner's peel),
-    // then re-score via recompute_cur_ll (which dispatches to this owner's `SubFactor` tag).
-    if let Some((zm, w)) = cfg.resume_site_omega.as_ref() {
-        if let Some(rs) = s.site_omega.as_mut() {
-            rs.sampled.z_map = zm.iter().cloned().collect();
-            rs.sampled.weights = w.clone();
-        }
-        s.recompute_cur_ll();
-    }
-    if let Some(grid) = cfg.resume_branch_omega.as_ref() {
-        if let Some(bo) = s.branch_omega.as_mut() {
-            bo.sampled.grid_omegas = grid.clone();
-        }
-        s.recompute_cur_ll();
-    }
-    if let Some((zm, w, o02)) = cfg.resume_branch_site_omega.as_ref() {
-        if let Some(bs) = s.branch_site_omega.as_mut() {
-            bs.sampled.z_map = zm.iter().cloned().collect();
-            bs.sampled.weights = w.clone();
-            bs.sampled.omega0 = o02[0];
-            bs.sampled.omega2 = o02[1];
-        }
-        s.recompute_cur_ll();
-    }
-    if let Some((zm, w, flat)) = cfg.resume_mutsel_sites.as_ref() {
-        if let Some(ms) = s.mutsel_sites.as_mut() {
-            ms.sampled.z_map = zm.iter().cloned().collect();
-            ms.sampled.weights = w.clone();
-            // profiles are K×A FLATTENED in the snapshot; re-chunk by A (= the resident profile length, fixed).
-            let a = ms.sampled.profiles.first().map(|p| p.len()).unwrap_or(0);
-            if a > 0 {
-                ms.sampled.profiles = flat.chunks(a).map(|c| c.to_vec()).collect();
-            }
+        if let Some(rs) = s.raser.as_mut() {
+            s.q = rs.compound().0;
         }
         s.recompute_cur_ll();
     }
@@ -1184,14 +1103,7 @@ pub fn run_mcmc_minimal_mix(
         resume_indel_window: None,
         resume_sub_mix: None,
         resume_gtr: None,
-        resume_gy94: None,
         resume_extra: None,
-        resume_raser: None,
-        resume_mutsel: None,
-        resume_site_omega: None,
-        resume_branch_omega: None,
-        resume_branch_site_omega: None,
-        resume_mutsel_sites: None,
         resume_mixdom: None,
         resume_mode2: None,
         // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
@@ -1732,7 +1644,7 @@ mod dump_engine_config_contract {
     // ⚠ 110 -> 111: `realign_branch_pick`.  It has no `skip_serializing_if`, so it is ALWAYS in the
     // dump — which is what the wasm oracle wants, since the mode changes which branch each realign
     // move draws and a leg that silently defaulted it would be comparing two different chains.
-    const SERIALISED_FIELD_COUNT: usize = 111;
+    const SERIALISED_FIELD_COUNT: usize = 104;
 
     /// The JSON-in-a-string channels. They are compared BYTE-WISE rather than parsed, because their
     /// contents are what the engine literally receives; a re-serialisation that changed key order inside
