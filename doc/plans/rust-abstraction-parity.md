@@ -1255,3 +1255,95 @@ split out of it: whether `tree.ne` should be TRACED at all under a non-coalescen
 `self.ne` is whatever it was initialised to and the column is a constant. Changing that moves a
 user-visible trace vocabulary and re-baselines every trace-comparing gate, so it is named, not
 taken as a rider on a declaration change.
+
+---
+
+## 8. A branch-length-dependent realignment proposal (owner request, 2026-12-18)
+
+Owner: *"add a simple branch-length-dependent proposal scheme for realignment… the probability of
+proposing a particular branch should be proportional to `exp(-mu*t)`."*
+
+**What was there.** ✔ MEASURED on both tiers: realignment-target selection is **uniform**.
+`align_branch_prefix` draws one `rng()` and indexes the canonical-sorted branch list;
+`sample_subtree` picks its seed branch the same way and grows with a CONSTANT expansion probability.
+The reference does the same and says so — *"Sample a random branch uniformly from the tree"*
+(`ts/mcmc.ts SampleSubtree`). ⇒ a shared property, not a port gap: branch length entered nowhere.
+
+**⛔⛔ WHY A WEIGHT NEEDS NO HASTINGS TERM, which is what makes this cheap and safe.** A non-uniform
+selection density normally enters the acceptance ratio: the forward picks `b` with `q(b|H)`, the
+reverse with `q(b|H')`, and the move owes `log q(b|H') − log q(b|H)`. ✔ MEASURED: **no realign move
+assigns `history.branch_length`** — `align/moves.rs` reads it only for the length cap, and `grep`
+finds no write anywhere under `align/`. The weight is a function of branch lengths ALONE, so
+`q(b|H') == q(b|H)` EXACTLY and the term cancels to the bit. This is the support-restriction
+lemma's sibling: an arbitrary weighting over a quantity the move leaves invariant changes MIXING,
+never the stationary law.
+
+⚠ **THE PROPERTY IS NARROW AND IS ASSERTED, not commented.** A weight reading anything a realign
+DOES change — the alignment, a column count, a sequence length — would need the Hastings term and
+the cancellation would silently stop applying.
+`the_weights_are_invariant_under_everything_a_realign_changes` mutates `seq_len` and clears
+`pairwise` and requires the weights unmoved, then moves a branch length and requires them to change
+(so it is not vacuous).
+
+**⚠ THE REQUESTED FORM POINTS THE OPPOSITE WAY TO THE QUESTION THAT PROMPTED IT, and both are
+shipped.** `exp(−μt)` DECREASES with branch length — it realigns SHORT branches more often, because
+`exp(−μt)` is the TKF92 per-residue survival probability, so it up-weights the branches whose
+alignment is most nearly determined. The quantity that RISES with alignment uncertainty is
+`1 − exp(−μt)`, the per-residue deletion probability. ⇒ `BranchPick::SurvivalWeighted` is the form
+asked for by name and `BranchPick::IndelOpportunity` is its complement; a test asserts they order
+the branches OPPOSITELY, so the two cannot be confused later.
+
+⚠ `1 − exp(−μt)` is computed as `−expm1(−μt)`: ✔ the naive form cancels to EXACTLY 0.0 at
+`μt = 1e-18`, which would give every short branch weight zero and could make the whole vector sum
+to zero on a short-branch tree. A degenerate vector falls back to uniform rather than panicking.
+
+**⛔ DEFAULT OFF, AND THAT IS THE HOUSE RULE RATHER THAN caution.** A move-proposal change is judged
+on **ESS/sec or RFdist/sec, never moves/sec** — F2.10's minimal envelope looked like a 1.14× win on
+ms/iter and was a **3× RFdist/sec LOSS**. That measurement has not been taken here, so `uniform`
+stays the default. ✔ It is byte-neutral AGAINST THE PRE-CHANGE BINARY, not merely against itself:
+**6 of 6 configs** (base · `--gtr` · `--gamma 4` · `--sample-indel` · `--sample-cat` ·
+`--time-tree`) byte-identical on `-o` AND the full `--trace --thinning 1`, all non-vacuous (34–52
+distinct logL). One rng draw in both modes, deliberately — a weighted pick consuming a different
+number of draws would re-phase the chain, which is a different chain rather than a different
+proposal.
+
+⬜ **THE MEASUREMENT THAT WOULD SETTLE THE DEFAULT, named and NOT taken:** RFdist/sec and
+alignment-ESS/sec for `uniform` vs `opportunity` vs `survival` on a protein fixture, CPU-isolated
+([[timed-ab-needs-cpu-isolation]]). Until it exists, neither non-uniform mode has evidence and the
+flag is a lever, not a recommendation.
+
+**Surface:** `BranchPick` + `branch_pick_weights` + `pick_weighted_index`
+(`engine/align/kernels.rs`), one `MoveCtx`/`EngineState` field, `NativeRunConfig.realign_branch_pick`,
+and `--realign-branch-pick uniform|survival|opportunity`. ⛔ An unknown spelling is refused BY NAME
+(clap `value_parser` plus a `from_wire` hard error), never a silent fall-back to uniform — the
+no-op class `--gpu` already shipped once.
+
+### ⛔ A SHARPER SIZING FOR THE CHANNEL: the reference has THREE, not two
+
+✔ MEASURED in `ts/mcmc-runner.ts`'s snapshot builder, correcting the "two generic channels" note
+above:
+
+| channel | shape | keyed by |
+|---|---|---|
+| `extra` | `{slotName: {kind, value}}`, slot names SORTED | **slot name** |
+| `moveState` | `{opKey: <opaque blob>}` from each operator's own `serializeState()` | **`${termName}.${op.name}`** |
+| `adaptWindow` | `{opKey: {accepted, proposed}}` | the same operator key |
+
+⇒ the adaptation half is itself two channels — an operator-owned opaque blob and a separate
+acceptance window — and both are keyed on an **OPERATOR NAME**, a vocabulary the port does not
+currently have. ✔ Rust identifies operators by a `u8` move CODE (`adapt_move_class(code)`), with the
+TS-matching names appearing only in the trace writer's column strings.
+
+★ **So the channel's real prerequisite is an operator-name vocabulary, exactly as phase 2 was the
+slot-name vocabulary for the state half.** That is the same forced ordering the audit already found
+once: a generic channel keyed on names freezes whatever vocabulary exists into every file on disk,
+so the names must be canonical FIRST. ⚠ It also means the adaptation channel is nearer to phase 4
+(the `Term`/operator abstraction) than to phase 3 — an operator-keyed channel and an operator trait
+want the same enumeration.
+
+⬜ **Consequence for sequencing, stated rather than discovered later:** the SLOT half of the channel
+(`serialize_extra`/`deserialize_extra` + the `Snapshot` flip for the 13 per-model fields) is
+self-contained and can land now. The ADAPTATION half needs the operator-name vocabulary and should
+be taken WITH phase 4 rather than bolted onto phase 3 — which means the `Snapshot` keeps a
+hand-written adaptation carry in the interim, and that must be said in the commit rather than left
+to look like an oversight.

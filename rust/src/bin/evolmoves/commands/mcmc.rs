@@ -28,7 +28,7 @@ pub(crate) fn run(cmd: Cmd) {
         class_weight_alignment, class_weight_topology, class_weight_branch_length, class_weight_param, weights,
         adapt_weights, adapt_weights_interval, adapt_weights_gain, adapt_objective,
         rate4site, rate4site_classes, rate4site_alpha,
-        band_width, local_envelope, minimal_realign_envelope, no_realign_only_when_necessary, forward_memory_budget,
+        band_width, local_envelope, minimal_realign_envelope, no_realign_only_when_necessary, realign_branch_pick, forward_memory_budget,
         max_branch_length, max_internal_seq_len_ratio, max_seq_length, scale_bound, pendant_sigma, pendant_tries,
         slice_steps, slice_width, slide_decay, slide_reach,
         weight_batch_reattach, bmtr_candidates, bmtr_external, bmtr_reach, bmtr_no_realign, bmtr_defer_pendant,
@@ -2989,6 +2989,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // S30 envelopes + S31 move-tuning + S35 BMTR (defaults = TS options-spec ⇒ byte-identical).
         band_width, local_envelope, minimal_realign_envelope,
         realign_only_when_necessary: !no_realign_only_when_necessary, // TS --no-realign-only-when-necessary negation
+        realign_branch_pick: realign_branch_pick.clone(),
         scale_bound, max_internal_seq_len_ratio, max_seq_length, max_branch_length,
         pendant_tries, pendant_sigma, slide_reach, slide_decay, slice_width, slice_steps,
         w_batch_reattach: eff_batch_reattach, bmtr_candidates, bmtr_external: bmtr_external.clone(),

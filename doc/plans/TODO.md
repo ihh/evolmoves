@@ -36,9 +36,12 @@ always read innermost-first.
 | 6 | I12 cap guard ✅ · I13 n-ary seating · I14 `clusterFactorDecomposition` | ⬜ mostly open |
 
 ⚠ **Two sizing facts the channel must respect**, both measured and easy to under-scope:
-- **12 of 16 checkpoint residents carry an `adapt` group the slot channel does not reach.** The
-  reference has TWO generic channels (`serializeExtra` for slots, per-operator `serializeState` for
-  adaptation); slots alone would silently reset adaptation on resume for three residents in four.
+- **12 of 16 checkpoint residents carry an `adapt` group the slot channel does not reach.** ✔ And
+  the reference has **THREE** channels, not two: `extra` (slot-keyed), `moveState` (per-operator
+  `serializeState()` blobs) and `adaptWindow` (per-operator accept counters) — the latter two keyed
+  on `${termName}.${op.name}`, **an operator-name vocabulary the port does not have** (Rust
+  identifies operators by a `u8` move code). ⇒ the SLOT half can land now; the ADAPTATION half needs
+  that vocabulary first and belongs with phase 4, which wants the same enumeration.
 - **14 reference slots remain genuinely unowned** (not 31): 11 of the 31 are the `dynfield.*` family
   omitted by standing owner directive and 6 are the reference's own test fixtures. The 14 are
   `indel.rates`, `indel.multiplier`, `rates.gammaAlpha`, `rates.gammaK`, `rates.invariantFraction`,

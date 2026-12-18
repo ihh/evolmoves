@@ -985,6 +985,112 @@ pub(crate) fn log_sampled_paths_prob(
 
 /// The tree's branch keys in CANONICAL sorted order (ascending u64 = (lo,hi) lexicographic =
 /// TS `[...tree].sort((a,b)=>a-b)`), the rng-stream-stable subtree iteration order.
+/// How a realign move CHOOSES which branch to work on.
+///
+/// ⛔⛔ **WHY THIS IS DB-SAFE WITH NO HASTINGS TERM, and the argument is the whole design.**  A
+/// non-uniform selection density normally enters the acceptance ratio: the forward picks branch `b`
+/// with probability `q(b | H)` and the reverse with `q(b | H')`, and the move owes `log q(b|H') −
+/// log q(b|H)`.  ✔ MEASURED: **no realign move assigns `history.branch_length`** — `align/moves.rs`
+/// reads it only for the length cap, and `grep` finds no write anywhere under `align/`.  The weight
+/// below is a function of the branch lengths ALONE, so `q(b|H') == q(b|H)` exactly and the term
+/// cancels to the bit.  ⇒ this is the support-restriction lemma's sibling: an ARBITRARY weighting
+/// over an invariant quantity changes mixing, never the stationary law.
+///
+/// ⚠ **THAT PROPERTY IS LOAD-BEARING AND NARROW.**  Weighting by anything a realign DOES change —
+/// the alignment, a column count, a sequence length — would need the Hastings term, and the
+/// cancellation argument above would silently stop applying.  A future weight must be a function of
+/// branch lengths and topology only.
+///
+/// ⚠ **AND IT IS OFF BY DEFAULT.**  `Uniform` reproduces the previous behaviour BIT-IDENTICALLY
+/// (same single rng draw, same index arithmetic), so a default chain is byte-neutral by
+/// construction rather than by measurement.  This estate's rule is that a move-proposal change is
+/// judged on **ESS/sec or RFdist/sec, never moves/sec**
+/// ([[minimal-envelope-topology-mixing-loss]]), and that measurement has NOT been taken — so the
+/// non-uniform modes are opt-in until it has.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum BranchPick {
+    /// Uniform over the canonical-sorted branch list — the historical behaviour, and the
+    /// reference's (*"Sample a random branch uniformly from the tree"*, `ts/mcmc.ts SampleSubtree`).
+    #[default]
+    Uniform,
+    /// `w(b) ∝ exp(−μ·t_b)`.
+    ///
+    /// ⚠ **THIS DECREASES WITH BRANCH LENGTH**, i.e. it proposes realignment LESS often on long
+    /// branches.  Recorded plainly because it is the opposite of the usual intuition: `exp(−μt)` is
+    /// the TKF92 survival probability of a residue across the branch, so this up-weights the
+    /// branches whose alignment is most nearly determined.  It is implemented because it was asked
+    /// for by name; [`BranchPick::IndelOpportunity`] is its complement.
+    SurvivalWeighted,
+    /// `w(b) ∝ 1 − exp(−μ·t_b)` — the per-residue DELETION probability, which RISES with branch
+    /// length and is the natural measure of how much alignment uncertainty a branch carries.  A
+    /// branch at `t → 0` has a near-deterministic alignment, so a Gibbs realign there returns what
+    /// it was given; this spends the draws where there is something to resample.
+    IndelOpportunity,
+}
+
+impl BranchPick {
+    /// Parse the wire spelling.  ⛔ An UNKNOWN value is a hard error, never a silent fall-back to
+    /// uniform: a typo'd mode that quietly ran the default is the silent-no-op class this estate
+    /// keeps paying for (`--gpu` ran as a complete no-op for months on exactly that shape).
+    pub fn from_wire(s: &str) -> Result<Self, String> {
+        match s {
+            "" | "uniform" => Ok(BranchPick::Uniform),
+            "survival" => Ok(BranchPick::SurvivalWeighted),
+            "opportunity" => Ok(BranchPick::IndelOpportunity),
+            other => Err(format!(
+                "unknown realign branch-pick mode '{other}' — expected uniform, survival or opportunity"
+            )),
+        }
+    }
+}
+
+/// The per-branch weights for `pick`, or `None` for the uniform case (so the caller keeps the exact
+/// historical draw).  ⛔ Returns `None` ALSO when every weight underflows to zero — a weight vector
+/// that sums to 0 would make the pick undefined, and falling back to uniform is the only choice
+/// that neither panics nor silently freezes the move.
+pub(crate) fn branch_pick_weights(
+    pick: BranchPick, branches: &[BranchKey], h: &History, mu: f64,
+) -> Option<Vec<f64>> {
+    if pick == BranchPick::Uniform {
+        return None;
+    }
+    let w: Vec<f64> = branches
+        .iter()
+        .map(|bk| {
+            let t = h.branch_length.get(bk).copied().unwrap_or(0.0).max(0.0);
+            // ⚠ `dexp`/`dexp_m1` are the det-math seam, not bare `f64::exp` — a bare call is
+            // clippy-banned here because native⇔wasm bit-identity depends on one libm.
+            match pick {
+                BranchPick::Uniform => 1.0,
+                BranchPick::SurvivalWeighted => crate::numerics::detm::DetMath::dexp(-mu * t),
+                // ⚠ `-expm1(-x)`, not `1 - exp(-x)`: at small `μt` the latter cancels to zero and
+                // the shortest branches would all get weight 0 rather than weight ~μt.
+                BranchPick::IndelOpportunity => -crate::numerics::detm::DetMath::dexp_m1(-mu * t),
+            }
+        })
+        .collect();
+    let total: f64 = w.iter().sum();
+    if !(total > 0.0) || !total.is_finite() {
+        return None;
+    }
+    Some(w)
+}
+
+/// Draw an index from `weights` with ONE rng draw — the same single draw the uniform pick uses, so
+/// the rng stream advances identically whichever mode is active.
+pub(crate) fn pick_weighted_index(u: f64, weights: &[f64]) -> usize {
+    let total: f64 = weights.iter().sum();
+    let mut acc = 0.0;
+    let target = u * total;
+    for (i, w) in weights.iter().enumerate() {
+        acc += *w;
+        if target < acc {
+            return i;
+        }
+    }
+    weights.len() - 1 // float round-off at the top end
+}
+
 pub(crate) fn canonical_sorted_branches(h: &History) -> Vec<BranchKey> {
     let mut bks: Vec<BranchKey> = h.tree.iter().copied().collect();
     bks.sort_unstable();
@@ -2093,5 +2199,106 @@ mod kernel_q_density_tests {
         assert!((mass_forced - 1.0).abs() < 1e-9, "a forced path must carry mass 1, not {mass_forced}");
         assert!(rich >= 8, "the (r, a) branch must be rich, saw {rich} paths");
         println!("support: (r,a) {rich} paths mass {mass_rich:.4}; (r,b) {forced} path");
+    }
+}
+
+
+#[cfg(test)]
+mod branch_pick_tests {
+    use super::*;
+
+    fn bl(pairs: &[(Node, Node, f64)]) -> (Vec<BranchKey>, History) {
+        let mut h = History {
+            tree: Default::default(),
+            branch_length: Default::default(),
+            seq_len: Default::default(),
+            seqs: Default::default(),
+            pairwise: Default::default(),
+        };
+        for &(a, b, t) in pairs {
+            let k = make_branch_key(a, b);
+            h.tree.insert(k);
+            h.branch_length.insert(k, t);
+        }
+        (canonical_sorted_branches(&h), h)
+    }
+
+    /// ⛔ `Uniform` must return `None` so the caller takes the HISTORICAL arithmetic verbatim.
+    /// A "uniform weights vector" would be mathematically equal and is deliberately NOT what this
+    /// returns: `pick_weighted_index` over equal weights is a different float computation from
+    /// `floor(u * n)`, and a one-ULP disagreement at a bin edge is a different branch, i.e. a
+    /// different chain.
+    #[test]
+    fn uniform_is_the_historical_path_not_an_equal_weights_vector() {
+        let (bks, h) = bl(&[(0, 1, 0.1), (1, 2, 0.5)]);
+        assert!(branch_pick_weights(BranchPick::Uniform, &bks, &h, 0.01).is_none());
+        assert!(branch_pick_weights(BranchPick::SurvivalWeighted, &bks, &h, 0.01).is_some());
+    }
+
+    /// ★ The two non-uniform modes point in OPPOSITE directions, which is the whole reason both
+    /// exist — and the test states which is which so a reader cannot mix them up.
+    #[test]
+    fn the_two_weightings_order_branches_oppositely() {
+        let (bks, h) = bl(&[(0, 1, 0.01), (1, 2, 5.0)]); // bks[0] is the SHORT branch
+        let surv = branch_pick_weights(BranchPick::SurvivalWeighted, &bks, &h, 1.0).unwrap();
+        let opp = branch_pick_weights(BranchPick::IndelOpportunity, &bks, &h, 1.0).unwrap();
+        assert!(surv[0] > surv[1], "exp(-mu t) must favour the SHORT branch");
+        assert!(opp[0] < opp[1], "1 - exp(-mu t) must favour the LONG branch");
+    }
+
+    /// ⚠ `1 - exp(-x)` cancels to EXACTLY zero for small `x`, which would give every short branch
+    /// weight 0 and could make the whole vector sum to zero on a short-branch tree.  `-expm1(-x)`
+    /// does not.  ✔ MEASURED: at `mu*t = 1e-18` the naive form is 0.0 and this one is ~1e-18.
+    #[test]
+    fn the_opportunity_weight_does_not_cancel_at_short_branches() {
+        let (bks, h) = bl(&[(0, 1, 1e-18), (1, 2, 2e-18)]);
+        let w = branch_pick_weights(BranchPick::IndelOpportunity, &bks, &h, 1.0).unwrap();
+        assert!(w[0] > 0.0 && w[1] > 0.0, "got {w:?}");
+        assert_eq!(1.0f64 - (-1e-18f64).exp(), 0.0, "the naive form really does cancel");
+    }
+
+    /// ⛔ A weight vector summing to zero (or non-finite) must fall back to UNIFORM rather than
+    /// panic or freeze the move.  Reachable: every branch length 0 under `IndelOpportunity`.
+    #[test]
+    fn a_degenerate_weight_vector_falls_back_to_uniform() {
+        let (bks, h) = bl(&[(0, 1, 0.0), (1, 2, 0.0)]);
+        assert!(branch_pick_weights(BranchPick::IndelOpportunity, &bks, &h, 1.0).is_none());
+    }
+
+    /// The categorical draw covers every bin and respects the weights' ORDER.
+    #[test]
+    fn the_weighted_draw_is_a_proper_categorical() {
+        let w = [1.0, 3.0, 0.0, 4.0];
+        assert_eq!(pick_weighted_index(0.0, &w), 0);
+        assert_eq!(pick_weighted_index(0.1, &w), 0);
+        assert_eq!(pick_weighted_index(0.3, &w), 1);
+        // a zero-weight bin is never selected
+        for i in 0..=100 {
+            assert_ne!(pick_weighted_index(i as f64 / 100.0, &w), 2);
+        }
+        assert_eq!(pick_weighted_index(0.999, &w), 3);
+        assert_eq!(pick_weighted_index(1.0, &w), 3); // top-end round-off
+    }
+
+    /// ⛔⛔ THE DB ARGUMENT, made CHECKABLE rather than left in a comment.
+    ///
+    /// The selection density cancels in the Hastings ratio only because the weights depend on
+    /// quantities a realign move leaves INVARIANT.  ✔ This asserts the invariance directly: the
+    /// weights are a pure function of `branch_length`, so changing the ALIGNMENT (which is all a
+    /// realign does) cannot move them.  A future weight that read a column count or a sequence
+    /// length would fail here, which is the point.
+    #[test]
+    fn the_weights_are_invariant_under_everything_a_realign_changes() {
+        let (bks, mut h) = bl(&[(0, 1, 0.3), (1, 2, 1.7), (2, 3, 0.05)]);
+        let before = branch_pick_weights(BranchPick::IndelOpportunity, &bks, &h, 0.9).unwrap();
+        // a realign changes pairwise alignments and sequence lengths — never a branch length
+        h.seq_len.insert(1, 42);
+        h.pairwise.clear();
+        let after = branch_pick_weights(BranchPick::IndelOpportunity, &bks, &h, 0.9).unwrap();
+        assert_eq!(before, after, "the weights must not see anything a realign mutates");
+        // and a LENGTH change does move them, so the test is not vacuous
+        h.branch_length.insert(bks[0], 9.0);
+        let moved = branch_pick_weights(BranchPick::IndelOpportunity, &bks, &h, 0.9).unwrap();
+        assert_ne!(before, moved);
     }
 }

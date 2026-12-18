@@ -467,6 +467,12 @@ pub(crate) enum Cmd {
         /// Disable the SPRA/NNIA realign-only-when-necessary downgrade (default ON; TS --no-realign-only-when-necessary).
         #[arg(long = "no-realign-only-when-necessary", default_value_t = false)]
         no_realign_only_when_necessary: bool,
+        /// How a realignment move picks its branch: uniform (default), survival (weight exp(-mu*t),
+        /// favouring SHORT branches) or opportunity (weight 1-exp(-mu*t), favouring LONG ones).
+        /// NATIVE-ONLY and opt-in: uniform reproduces the reference exactly.
+        #[arg(long = "realign-branch-pick", default_value = "uniform",
+              value_parser = ["uniform", "survival", "opportunity"])]
+        realign_branch_pick: String,
         /// Cap SMIDE Forward memory in cells (Infinity = full matrix; TS --forward-memory-budget).
         #[arg(long = "forward-memory-budget", default_value_t = f64::INFINITY)]
         forward_memory_budget: f64,
@@ -2257,6 +2263,14 @@ mod spec_population_tests {
          "INC-O0b native-only: the per-move trajectory digest that proves native==wasm move by move. \
           It exists to compare the native binary against the WASM build, so a TypeScript option for \
           it would have nothing to compare."),
+        ("realign-branch-pick",
+         "A NATIVE-ONLY mixing knob: it weights which branch a realignment move draws, by a function \
+          of BRANCH LENGTHS ONLY (uniform / exp(-mu*t) / 1-exp(-mu*t)). The reference picks uniformly \
+          and says so in `ts/mcmc.ts SampleSubtree` -- \"Sample a random branch uniformly from the \
+          tree\" -- so there is no TypeScript option to register a row against, and its DEFAULT is \
+          bit-identical to the reference. It needs no Hastings term because no realign move changes a \
+          branch length, so the selection density cancels; see engine::align::BranchPick. Promote it \
+          to a spec row only if the reference gains the same knob."),
     ];
 
     /// Hand-written, re-derived exactly by `the_stated_counts_are_re_derived_exactly`.
@@ -2266,9 +2280,9 @@ mod spec_population_tests {
     /// failure. These are the figures a reader takes on trust, so they are the ones a test must
     /// re-derive.
     const STATED_COUNTS: &[(&str, usize)] = &[
-        ("clap mcmc flags", 386),
+        ("clap mcmc flags", 387),
         ("spec mcmc rows", 380),
-        ("declared native-only", 6),
+        ("declared native-only", 7),
     ];
 
     /// Every long flag a user can pass to `mcmc`: the subcommand's own arguments INCLUDING hidden

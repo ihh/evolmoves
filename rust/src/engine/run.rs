@@ -141,7 +141,7 @@ pub fn run_mcmc_minimal(
         resume_mode2: None,
         // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
         // NativeRunConfig).  Values = the serde defaults = the pre-wiring run_mcmc_native hardcodes ⇒ byte-identical.
-        band_width: f64::INFINITY, local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
+        band_width: f64::INFINITY, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
         scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
         pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
         w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
@@ -244,6 +244,14 @@ pub struct NativeRunConfig {
     // run_mcmc_native hardcoded).  serde defaults = the TS options-spec defaults ⇒ a JSON omitting them (incl.
     // the engine-logsub shims' `..Default::default()`) runs the pre-wiring full-envelope path byte-identically.
     #[serde(skip_serializing_if = "skip_positive_infinity", default = "nrc_inf")] pub band_width: f64,
+    /// How a realign move chooses its branch: `"uniform"` (default, bit-identical to every chain
+    /// before this field existed), `"survival"` (∝ `exp(−μt)`) or `"opportunity"` (∝ `1−exp(−μt)`).
+    ///
+    /// ⛔ A non-uniform weight needs NO Hastings term, and the reason is narrow: it is a function of
+    /// BRANCH LENGTHS, which no realign move changes, so the selection density cancels exactly.  See
+    /// [`crate::engine::align::BranchPick`].  ⚠ Opt-in until the ESS/sec measurement is taken — this
+    /// estate judges a move-proposal change on ESS/sec or RFdist/sec, never moves/sec.
+    #[serde(default)] pub realign_branch_pick: String,
     #[serde(default)] pub local_envelope: bool,
     #[serde(default)] pub minimal_realign_envelope: bool,
     #[serde(default = "nrc_true")] pub realign_only_when_necessary: bool,
@@ -888,6 +896,12 @@ pub fn run_mcmc_native_with_stop(
         s.final_target = true;
         s.recompute_cur_ll();
     }
+    // The realign branch-pick mode — set AFTER construction (it affects no initial value, only
+    // which branch each realign move draws).  ⛔ An unknown spelling PANICS by name rather than
+    // falling back to uniform: a typo'd mode that silently ran the default is the no-op class this
+    // estate has already shipped once (`--gpu`).
+    s.branch_pick = crate::engine::align::BranchPick::from_wire(&cfg.realign_branch_pick)
+        .unwrap_or_else(|e| panic!("{e}"));
     // §I3 resume — SEED the rng from the snapshot's MT state (continuing the exact f64 stream) + set the
     // absolute iteration counter.  Applied AFTER construction (the `sampleInitial` draw phase is a no-op for
     // the base-TKF92 resume scope ⇒ this fully restores the chain state).  Same module ⇒ direct field set.
@@ -1156,7 +1170,7 @@ pub fn run_mcmc_minimal_mix(
         resume_mode2: None,
         // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
         // NativeRunConfig).  Values = the serde defaults = the pre-wiring run_mcmc_native hardcodes ⇒ byte-identical.
-        band_width: f64::INFINITY, local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
+        band_width: f64::INFINITY, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
         scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
         pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
         w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
@@ -1689,7 +1703,10 @@ mod dump_engine_config_contract {
     /// it false and nothing else reads it — and the x5 key is OMITTED unless true, so the wasm
     /// oracle's bytes are unchanged for every existing cell.  This literal moved only because the
     /// DEFAULT config now serialises the new `false`.
-    const SERIALISED_FIELD_COUNT: usize = 110;
+    // ⚠ 110 -> 111: `realign_branch_pick`.  It has no `skip_serializing_if`, so it is ALWAYS in the
+    // dump — which is what the wasm oracle wants, since the mode changes which branch each realign
+    // move draws and a leg that silently defaulted it would be comparing two different chains.
+    const SERIALISED_FIELD_COUNT: usize = 111;
 
     /// The JSON-in-a-string channels. They are compared BYTE-WISE rather than parsed, because their
     /// contents are what the engine literally receives; a re-serialisation that changed key order inside

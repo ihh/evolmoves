@@ -85,6 +85,13 @@ behaviour dispatched by tag. *A params value you cannot read off the object is a
 
 ## Current state (last updated 2026-12-18)
 
+★★ **WHERE THE WORK LIVES, ONE PLACE: `doc/plans/TODO.md`.**  The answer to *"what is
+outstanding"* had fragmented across a roadmap, forty plan files, twenty-two proposals, six GitHub
+issues, a forty-row debt register and a RETIRED internal task numbering.  That file INDEXES all of
+them (it replaces none) and marks which plan files are finished.  ⚠ Read its nesting note first: we
+are inside a detour within a detour — roadmap → Rust port → endgame → abstraction parity — and
+"what is next" is always read innermost-first.
+
 ★ **NEXT STEP — EXECUTE `doc/plans/rust-endgame.md`.** It **SUPERSEDES
 `doc/plans/rust-port-ts-retirement.md`**; ⛔ **do not follow the old one** — it is retained only for its
 measurement trail and per-finding dispositions (it carries a SUPERSEDED banner naming its drifted claims).
@@ -278,7 +285,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **914 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ re-measured 2026-12-18 after I7c — 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **923 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ re-measured 2026-12-18 after the realign branch-pick increment — 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -296,6 +303,47 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ★★ A BRANCH-LENGTH-DEPENDENT REALIGNMENT PROPOSAL — opt-in, and the default is PROVEN inert (2026-12-18)
+Owner request: *"add a simple branch-length-dependent proposal scheme for realignment … proportional
+to `exp(-mu*t)`"*.  `--realign-branch-pick uniform|survival|opportunity` (default `uniform`).
+- **⛔ WHAT WAS THERE: realignment-target selection is UNIFORM on BOTH tiers.**  ✔ MEASURED —
+  `align_branch_prefix` draws one `rng()` and indexes the canonical-sorted branch list;
+  `sample_subtree` picks its seed the same way and grows with a CONSTANT expansion probability.  The
+  reference says so in as many words (*"Sample a random branch uniformly from the tree"*,
+  `ts/mcmc.ts SampleSubtree`) ⇒ a SHARED property, not a port gap.  Branch length entered nowhere.
+- **⛔⛔ WHY A WEIGHT NEEDS NO HASTINGS TERM.**  ✔ MEASURED: **no realign move assigns
+  `history.branch_length`** — `align/moves.rs` reads it only for the length cap and `grep` finds no
+  write anywhere under `align/`.  The weight is a function of branch lengths ALONE, so
+  `q(b|H') == q(b|H)` EXACTLY and the selection density cancels to the bit.  The
+  support-restriction lemma's sibling: an arbitrary weighting over a quantity the move leaves
+  INVARIANT changes mixing, never the stationary law.
+- **⚠ THE PROPERTY IS NARROW AND IS ASSERTED, not commented.**  A weight reading anything a realign
+  DOES change — the alignment, a column count, a sequence length — would need the Hastings term.
+  The test mutates `seq_len`, clears `pairwise`, requires the weights UNMOVED, then moves a branch
+  length and requires them to CHANGE (so it is not vacuous).
+- **⚠ THE REQUESTED FORM POINTS THE OPPOSITE WAY TO THE QUESTION THAT PROMPTED IT.**  `exp(−μt)`
+  DECREASES with branch length — it realigns SHORT branches more, since `exp(−μt)` is the TKF92
+  per-residue SURVIVAL probability, so it up-weights the branches whose alignment is most nearly
+  determined.  What rises with alignment uncertainty is `1 − exp(−μt)`, the per-residue DELETION
+  probability.  ⇒ both ship (`survival` is the form asked for by name, `opportunity` its
+  complement) and a test asserts they order the branches OPPOSITELY so they cannot be confused.
+  ⚠ `1 − exp(−μt)` is computed `−expm1(−μt)`: ✔ the naive form cancels to EXACTLY 0.0 at
+  `μt = 1e-18`, which would zero every short branch; a degenerate vector falls back to uniform.
+- **⛔ DEFAULT OFF — the house rule, not caution.**  A move-proposal change is judged on **ESS/sec
+  or RFdist/sec, never moves/sec** ([[minimal-envelope-topology-mixing-loss]]: F2.10 looked like a
+  1.14× win on ms/iter and was a **3× RFdist/sec LOSS**).  ⬜ That measurement is NAMED and NOT
+  TAKEN, so neither non-uniform mode has evidence and the flag is a lever, not a recommendation.
+- **✔ BYTE-NEUTRAL AGAINST THE PRE-CHANGE BINARY**, not merely against itself: **6 of 6 configs**
+  (base · `--gtr` · `--gamma 4` · `--sample-indel` · `--sample-cat` · `--time-tree`)
+  byte-identical on `-o` AND the full `--trace --thinning 1`, all non-vacuous (34–52 distinct logL).
+  ★ ONE rng draw in BOTH modes, deliberately — a weighted pick consuming a different number of
+  draws would re-phase the chain, i.e. a different chain rather than a different proposal.
+- **★ TWO CENSUSES FIRED ON THEIR OWN, as designed:** W2-1's `SERIALISED_FIELD_COUNT` (110 → 111,
+  the new config field) and I1's clap-vs-spec population census, which refused the native-only flag
+  until it was declared in `NATIVE_ONLY_MCMC_FLAGS` with a reason over the 80-character bar.
+  ⚠ The second lives in the **`[[bin]]` crate**, so `cargo test --lib` does NOT run it — the
+  `--no-fail-fast`-and-read-all-of-it lesson, re-learned.
 
 ### ★★★ THE ABSTRACTION-PARITY AUDIT, and Phase 1: three live divergences the port had no gate for (2026-12-18)
 Owner directive: *"a pure appreciation of the TypeScript code … all the abstractions, all of the

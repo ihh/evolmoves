@@ -346,14 +346,23 @@ pub(crate) struct AlignBranchPrefix {
 pub(crate) fn align_branch_prefix(
     history: &History, child: &mut MersenneTwister,
     lambda: f64, mu: f64, r_frag: f64, t_indel: f64,
-    proposal_seq_cap: f64, band_width: f64,
+    proposal_seq_cap: f64, band_width: f64, branch_pick: BranchPick,
 ) -> Option<AlignBranchPrefix> {
     let branches = canonical_sorted_branches(history);
     if branches.is_empty() {
         return None; // empty tree ⇒ no-op (no child draws)
     }
     // Branch pick — 1 child draw, canonical-sorted (rng-stream-stable); u=lo (root/ancestor), v=hi.
-    let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
+    //
+    // ⛔ ONE draw in BOTH modes, deliberately: a weighted pick that consumed a different number of
+    // draws would re-phase the whole chain, which is a different chain rather than a different
+    // proposal.  `BranchPick::Uniform` takes the historical arithmetic verbatim and is therefore
+    // bit-identical BY CONSTRUCTION, not by measurement.
+    let u01 = child.random();
+    let idx = match branch_pick_weights(branch_pick, &branches, history, mu) {
+        Some(w) => pick_weighted_index(u01, &w),
+        None => ((u01 * branches.len() as f64).floor() as usize).min(branches.len() - 1),
+    };
     let (u, v) = parse_branch(branches[idx]);
     let bk = branches[idx];
     // Forward SamplePaths on {(u,v)} rooted at u.
@@ -422,6 +431,9 @@ pub(crate) struct MoveCtx<'a, 'b> {
     pub(crate) spaces: PeelSpaces<'a>,
     pub(crate) indel_factor: &'a IndelFactor<'b>,
     pub(crate) band_width: f64,
+    /// How a realign move chooses its branch — see [`BranchPick`].  ⚠ `Uniform` (the default)
+    /// reproduces the historical single-draw arithmetic BIT-IDENTICALLY.
+    pub(crate) branch_pick: BranchPick,
     pub(crate) param_prior_const: f64,
     /// T2.6 (RASER × topology): the SUB-OWNER scalar prior ALONE (the `owner_prior` if/else — site-ω /
     /// branch-ω / mutsel / raser / … — BEFORE the mixfrag fold and WITHOUT `engine_prior`/mixdom, unlike
@@ -555,7 +567,7 @@ pub(crate) fn align_branch_move(
     // `None` ⇒ reject (empty tree / over-length) with no further draws — the per-move fork makes it
     // rng-invariant (see `align_branch_prefix`).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
-        match align_branch_prefix(history, child, lambda, mu, r_frag, sub.mix.t_indel, caps.proposal_seq_cap, band_width) {
+        match align_branch_prefix(history, child, lambda, mu, r_frag, sub.mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick) {
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
@@ -676,7 +688,7 @@ pub(crate) fn align_branch_move_mixdom(
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
-        match align_branch_prefix(history, child, lambda, mu, r_frag, mix.t_indel, caps.proposal_seq_cap, band_width) {
+        match align_branch_prefix(history, child, lambda, mu, r_frag, mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick) {
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
@@ -767,7 +779,7 @@ pub(crate) fn align_branch_move_summed_out(
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
-        match align_branch_prefix(history, child, lambda, mu, r_frag, mix.t_indel, caps.proposal_seq_cap, band_width) {
+        match align_branch_prefix(history, child, lambda, mu, r_frag, mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick) {
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
@@ -867,7 +879,7 @@ pub(crate) fn align_branch_move_cat(
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
-        match align_branch_prefix(history, child, lambda, mu, r_frag, sub_snap.mix.t_indel, caps.proposal_seq_cap, band_width) {
+        match align_branch_prefix(history, child, lambda, mu, r_frag, sub_snap.mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick) {
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
@@ -1024,7 +1036,7 @@ pub(crate) fn align_branch_move_branchsite(
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
-        match align_branch_prefix(history, child, lambda, mu, r_frag, sub_snap.mix.t_indel, caps.proposal_seq_cap, band_width) {
+        match align_branch_prefix(history, child, lambda, mu, r_frag, sub_snap.mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick) {
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
