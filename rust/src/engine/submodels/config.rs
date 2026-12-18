@@ -117,9 +117,14 @@ pub struct GtrModel {
     /// ★ THE SAMPLER STATE, and nothing else.  `slots()` returns exactly this field, so "which of
     /// my fields are sampled" is a FIELD rather than a subset each consumer re-derives.
     pub sampled: GtrSampled,
-    /// Adaptation machinery.  NOT sampler state: these are tuning counters the moves keep about
-    /// themselves, and a checkpoint that restored them into `sampled` would be restoring the
-    /// sampler's scratch pad as if it were the chain's position.
+    /// Adaptation state.  ⛔ NOT sampler state, and NOT an AUXILIARY variable either — the two have
+    /// different correctness arguments in `doc/tex/main.tex`.  An auxiliary (a state path φ, a
+    /// forward/matched-reverse trajectory, `u_f ~ U(0,1)`) is drawn INSIDE one proposal, enters the
+    /// Hastings ratio and is MARGINALIZED OUT, so DB holds on the augmented space.  These persist
+    /// ACROSS iterations, enter no Hastings ratio, and are in no target: they are kernel tuning,
+    /// correct by *"diminishing adaptation"* (`main.tex:3923, 3936, 4030, 4047, 6478`).
+    /// ⇒ restoring one on resume resumes the KERNEL, which is legitimate; restoring it into
+    /// `sampled` would assert it is part of π, which it is not.
     pub adapt: GtrAdapt,
     /// Hyperparameters of this term's own prior.  Fixed for a run.
     pub prior: GtrPrior,
@@ -1634,7 +1639,7 @@ pub fn parse_cat_json(s: &str) -> Option<CatResident> {
 pub struct PartitionResident {
     /// This term's sampler state — the fields this term's moves MUTATE.
     pub sampled: PartitionSampled,
-    /// This term's adaptation machinery — tuning the moves keep about themselves, NOT the chain's position.
+    /// This term's adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
     pub adapt: PartitionAdapt,
     /// This term's prior hyperparameters — fixed for a run.
     pub prior: PartitionPrior,
@@ -1650,7 +1655,7 @@ pub struct PartitionSampled {
     pub exch: Vec<Vec<f64>>,     // unlinked: per-category ρ_k (K×E, scale-free); mutated by exchSlide
 }
 
-/// `PartitionResident`'s adaptation machinery — tuning the moves keep about themselves, NOT the chain's position.
+/// `PartitionResident`'s adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
 #[derive(Clone)]
 pub struct PartitionAdapt {
     pub freq_kappa: f64,
@@ -1858,7 +1863,7 @@ pub(crate) fn parse_partition_spec(spec: &str, n_cols: usize) -> Result<(Vec<usi
 pub struct CMixtureResident {
     /// This term's sampler state — the fields this term's moves MUTATE.
     pub sampled: CMixtureSampled,
-    /// This term's adaptation machinery — tuning the moves keep about themselves, NOT the chain's position.
+    /// This term's adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
     pub adapt: CMixtureAdapt,
     /// This term's prior hyperparameters — fixed for a run.
     pub prior: CMixturePrior,
@@ -1874,7 +1879,7 @@ pub struct CMixtureSampled {
     pub exchangeabilities: Vec<f64>, // shared ρ, length A(A−1)/2 (mutated by exchGibbs)
 }
 
-/// `CMixtureResident`'s adaptation machinery — tuning the moves keep about themselves, NOT the chain's position.
+/// `CMixtureResident`'s adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
 #[derive(Clone)]
 pub struct CMixtureAdapt {
     pub profile_k: usize,

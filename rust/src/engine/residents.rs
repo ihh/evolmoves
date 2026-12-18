@@ -1,0 +1,294 @@
+//! ⛔ THE RESIDENT-SHAPE CENSUS — the pattern that keeps adaptation state out of sampler state.
+//!
+//! `doc/tex/main.tex` draws a line this code must mirror.  An **auxiliary** variable (a state path
+//! φ, a forward/matched-reverse trajectory, `u_f ~ U(0,1)`) is drawn INSIDE one proposal, enters
+//! the Hastings ratio, and is MARGINALIZED OUT — detailed balance holds on the augmented space.
+//! An **adaptation** parameter (σ_κ, σ_s, σ_r, the block K/S) persists ACROSS iterations, enters no
+//! Hastings ratio, and is in NO target: the chain is not π-reversible while it adapts, and the
+//! correctness argument is *"diminishing adaptation"* (`main.tex:3923, 3936, 4030, 4047, 6478`).
+//!
+//! ⇒ they are different objects with different correctness arguments, so they live in different
+//! structs.  Every resident is `sampled` / `adapt` / `prior` / `cfg`:
+//!
+//! | group | what the spec calls it |
+//! |---|---|
+//! | `sampled` | the chain's POSITION — what π is over, INCLUDING owned auxiliaries (ψ, ancestral seqs) |
+//! | `adapt`   | kernel tuning, outside π, correct by diminishing adaptation |
+//! | `prior`   | this term's own prior hyperparameters |
+//! | `cfg`     | fixed configuration, including move WEIGHTS (a weight is in no density) |
+//!
+//! ⚠ WHY THIS IS A CHECK AND NOT A CONVENTION.  A convention is what the eleven residents already
+//! had: each consumer re-derived "which of my fields are sampled" separately, and therefore
+//! differently.  A census makes a NEW resident that inlines its fields a RED TEST rather than a
+//! thing someone notices later — the [[hand-maintained-list-drift-class]] closed structurally.
+
+/// A resident whose group shape is NOT the plain four.  ⛔ Every entry needs a REASON, and the
+/// census refuses a placeholder one: an undocumented exception is how the pattern erodes.
+const SHAPE_EXCEPTIONS: &[(&str, &str)] = &[
+    ("CatResident",
+     "has NO `adapt` group because nothing in CAT adapts: measured, profile_kappa / rho_kappa / \
+      slice_width are never assigned at runtime, so they are fixed proposal configuration.  An \
+      EMPTY `adapt` struct would assert the opposite — that CAT has adaptation state and it \
+      happens to be empty — so the group is absent rather than vacuous."),
+    ("TkfDpResident",
+     "carries `cmix: CMixtureResident` ALONGSIDE its four groups.  That is a NESTED RESIDENT, not \
+      a fifth field class: it has its own sampled/adapt/prior/cfg, and flattening it into this \
+      resident's groups would merge two terms' state spaces.  Residents compose; the four-way \
+      split applies WITHIN each one."),
+];
+
+/// ⛔ Residents NOT YET SPLIT.  This list is the remaining work, made COUNTABLE: an entry must say
+/// why it is still flat, and the census fails as STALE once it is split — so the list cannot outlive
+/// the work, and a new flat resident cannot quietly join it without a reason.
+const NOT_YET_SPLIT: &[(&str, &str)] = &[
+    ("Mode2State",
+     "is not a resident that needs splitting — it is TWELVE TERMS FLATTENED INTO ONE STRUCT.  196 \
+      fields decomposing cleanly by TREE PRIOR (seir 27, bdmm 25, bdsir 15, masco 13, phydyn 12, \
+      epiinf 11, bdsky 11, growth 9, bd 7, fbd 4, yule 3), and `ts/timetree/tree-prior-registry.ts` \
+      already has them as twelve separate `LogTargetTerm`s selected by `selectTreePrior`.  The right \
+      treatment is ONE TERM PER TREE PRIOR, not a four-way field split of one struct, so it is \
+      sized as its own increment rather than absorbed into this one."),
+];
+
+/// Field-name shapes that are adaptation markers.  ⛔ A field matching one of these inside a
+/// `*Sampled` struct is the exact confusion this module exists to prevent — the counters would be
+/// restored on resume as if they were the chain's position.
+/// ⚠ Deliberately NOT a general list: `kappa` is SAMPLED state for MutSel (the ts/tv ratio) and
+/// ADAPTATION for CAT (a proposal concentration), so the name alone cannot decide it.  These are
+/// the unambiguous ones.
+const ADAPT_MARKERS: &[&str] = &["_win", "_n_adapt", "_nadapt", "_last_tput", "_k_dir", "_kdir"];
+
+/// Adaptation markers found inside a `*Sampled` struct in `src`.  ⛔ PURE over the text, so the
+/// check can be exercised against synthetic source: a perturbation of the REAL residents breaks
+/// compilation, and a source-scanning test that never runs cannot be shown to bite.
+pub(crate) fn sampled_structs_with_adapt_markers(file: &str, src: &str) -> (usize, Vec<String>) {
+    let mut bad = Vec::new();
+    let mut checked = 0usize;
+    let mut rest = src;
+    while let Some(i) = rest.find("Sampled {\n") {
+        let ty = rest[..i].rsplit("pub struct ").next().unwrap_or("").trim();
+        let body_start = i + "Sampled {\n".len();
+        let body_end = rest[body_start..].find("\n}").map(|j| j + body_start).unwrap_or(rest.len());
+        if !ty.is_empty() && !ty.contains('\n') && !ty.contains(' ') {
+            checked += 1;
+            for line in rest[body_start..body_end].lines() {
+                let t = line.trim_start();
+                if t.starts_with("//") { continue; }
+                if let Some(f) = t.strip_prefix("pub ").and_then(|r| r.split(':').next()) {
+                    let f = f.trim();
+                    if ADAPT_MARKERS.iter().any(|m| f.contains(m)) {
+                        bad.push(format!("{file}: `{ty}Sampled.{f}` is adaptation-shaped"));
+                    }
+                }
+            }
+        }
+        rest = &rest[body_end.min(rest.len())..];
+    }
+    (checked, bad)
+}
+
+/// Shape violations for one resident's struct BODY.  ⛔ PURE, for the same reason.
+pub(crate) fn resident_shape_violations(ty: &str, file: &str, body: &str, excepted: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let groups: Vec<&str> = ["sampled", "adapt", "prior", "cfg"]
+        .iter().copied().filter(|g| body.contains(&format!("pub {g}: "))).collect();
+    if !groups.contains(&"sampled") {
+        out.push(format!("{ty} ({file}) has no `sampled` group"));
+        return out;
+    }
+    if groups.len() < 4 && !excepted {
+        out.push(format!("{ty} ({file}) declares only {groups:?} — a missing group must be a \
+                          DECLARED exception with a reason, not a silent omission"));
+    }
+    for line in body.lines() {
+        let t = line.trim_start();
+        if t.starts_with("//") { continue; }
+        if let Some(f) = t.strip_prefix("pub ").and_then(|r| r.split(':').next()) {
+            let f = f.trim();
+            if !["sampled", "adapt", "prior", "cfg"].contains(&f) && !excepted {
+                out.push(format!("{ty} ({file}) carries a bare field `{f}` beside its groups — \
+                                  either it belongs in one of them, or it is a nested resident \
+                                  and needs a SHAPE_EXCEPTIONS entry saying so"));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod resident_shape_census {
+    use super::*;
+
+    /// Every `.rs` under `engine/` that can define a resident.
+    fn sources() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("submodels/config.rs", include_str!("submodels/config.rs")),
+            ("submodels/tkfdp.rs", include_str!("submodels/tkfdp.rs")),
+            ("mixdom.rs", include_str!("mixdom.rs")),
+            ("timetree/state.rs", include_str!("timetree/state.rs")),
+        ]
+    }
+
+    /// The POPULATION is DERIVED: a resident is a type with a `SampledSlots` impl.  ⛔ Not a hand
+    /// list — that is the very drift class this census exists to close.
+    fn residents() -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        for (_, src) in sources() {
+            for line in src.lines() {
+                if let Some(rest) = line.trim().strip_prefix("impl crate::engine::slots::SampledSlots for ") {
+                    if let Some(ty) = rest.split_whitespace().next() {
+                        v.push(ty.trim_end_matches('{').trim().to_string());
+                    }
+                }
+            }
+        }
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    fn struct_body<'a>(src: &'a str, ty: &str) -> Option<&'a str> {
+        let needle = format!("\npub struct {ty} {{\n");
+        let i = src.find(&needle)? + needle.len();
+        let j = src[i..].find("\n}\n")? + i;
+        Some(&src[i..j])
+    }
+
+    fn find_body(ty: &str) -> Option<(&'static str, &'static str)> {
+        for (name, src) in sources() {
+            if let Some(b) = struct_body(src, ty) {
+                return Some((name, b));
+            }
+        }
+        None
+    }
+
+    /// ⛔ THE LOAD-BEARING ONE: a resident declares its state as GROUPS, so adaptation state cannot
+    /// sit beside sampler state in one flat struct.
+    #[test]
+    fn every_resident_separates_sampler_state_from_adaptation_state() {
+        let pop = residents();
+        assert!(pop.len() >= 10, "derived only {} resident(s) — the scraper is broken, not the code", pop.len());
+        // NON-VACUITY: the loop must actually inspect residents, not skip them all as declared.
+        let inspected = pop.iter().filter(|t| !NOT_YET_SPLIT.iter().any(|(n, _)| &n == t)).count();
+        assert!(inspected >= 9, "only {inspected} resident(s) inspected — NOT_YET_SPLIT has swallowed the population");
+        let mut offenders: Vec<String> = Vec::new();
+        for ty in &pop {
+            if NOT_YET_SPLIT.iter().any(|(t, _)| t == ty) {
+                continue; // declared above, with its reason; staleness is checked separately
+            }
+            let Some((file, body)) = find_body(ty) else { continue };
+            let excepted = SHAPE_EXCEPTIONS.iter().any(|(t, _)| t == ty);
+            offenders.extend(resident_shape_violations(ty, file, body, excepted));
+        }
+        assert!(offenders.is_empty(), "resident-shape violations:\n  {}", offenders.join("\n  "));
+    }
+
+    /// ⛔ An adaptation counter inside `*Sampled` would be restored on resume as the chain's
+    /// POSITION.  That is not a tidiness point: `adapt` is outside π (diminishing adaptation),
+    /// `sampled` IS π's coordinate, so the two are not interchangeable at the maths level.
+    #[test]
+    fn no_adaptation_marker_appears_inside_a_sampled_struct() {
+        let mut bad: Vec<String> = Vec::new();
+        let mut checked = 0usize;
+        for (file, src) in sources() {
+            let (n, mut v) = sampled_structs_with_adapt_markers(file, src);
+            checked += n;
+            bad.append(&mut v);
+        }
+        assert!(checked >= 10, "inspected only {checked} *Sampled struct(s) — the scraper is broken");
+        assert!(bad.is_empty(), "adaptation state inside sampler state:\n  {}", bad.join("\n  "));
+    }
+
+    /// ⛔ A declared exception must carry a real reason.  The cheaper the escape hatch, the more it
+    /// is used — this is the repo's standing bar for a declaration list.
+
+    /// ⛔ THE INSTRUMENT IS TESTED, NOT TRUSTED.  A perturbation of the REAL residents breaks
+    /// compilation, so a source-scanning census cannot be shown to bite that way — the test never
+    /// runs and a green suite looks like a passing gate.  These drive the same scanners over
+    /// SYNTHETIC source, where a violation compiles because it is a string.
+    #[test]
+    fn the_scanners_detect_the_violations_they_exist_for() {
+        // (1) an adaptation counter smuggled into sampler state
+        let dirty = "pub struct FooSampled {\n    pub freq_win: (u32, u32),\n    pub exch: Vec<f64>,\n}\n";
+        let (n, bad) = sampled_structs_with_adapt_markers("synthetic.rs", dirty);
+        assert_eq!(n, 1, "scanner did not find the synthetic *Sampled struct");
+        assert_eq!(bad.len(), 1, "an adaptation-shaped field inside *Sampled was NOT flagged");
+        assert!(bad[0].contains("freq_win"), "flagged the wrong field: {}", bad[0]);
+
+        // ...and the same struct without it is clean (so the check is not flagging everything)
+        let clean = "pub struct FooSampled {\n    pub exch: Vec<f64>,\n    pub freq: Vec<f64>,\n}\n";
+        let (n2, ok) = sampled_structs_with_adapt_markers("synthetic.rs", clean);
+        assert_eq!((n2, ok.len()), (1, 0), "clean sampler state was flagged: {ok:?}");
+
+        // (2) a resident that kept a bare field beside its groups (the flat shape creeping back)
+        let flat = "    pub sampled: FooSampled,\n    pub stray_counter: u32,\n    pub adapt: FooAdapt,\n    pub prior: FooPrior,\n    pub cfg: FooCfg,\n";
+        let v = resident_shape_violations("Foo", "synthetic.rs", flat, false);
+        assert_eq!(v.len(), 1, "a bare field beside the groups was NOT flagged: {v:?}");
+        assert!(v[0].contains("stray_counter"), "flagged the wrong field: {}", v[0]);
+
+        // (3) a resident with no `sampled` group at all
+        let unsplit = "    pub exch: Vec<f64>,\n    pub freq_win: (u32, u32),\n";
+        let v2 = resident_shape_violations("Bar", "synthetic.rs", unsplit, false);
+        assert!(v2.iter().any(|m| m.contains("no `sampled` group")), "an UNSPLIT resident was not flagged: {v2:?}");
+
+        // (4) a missing group with no declared exception
+        let partial = "    pub sampled: FooSampled,\n    pub cfg: FooCfg,\n";
+        assert!(
+            resident_shape_violations("Baz", "synthetic.rs", partial, false).iter().any(|m| m.contains("declares only")),
+            "a silently missing group was not flagged"
+        );
+        // ...and IS allowed once declared — the exception is an escape hatch that must be used
+        assert!(
+            resident_shape_violations("Baz", "synthetic.rs", partial, true).is_empty(),
+            "a DECLARED exception should pass; otherwise the list is decoration"
+        );
+    }
+
+    /// ⛔ The marker list must not be so narrow it catches nothing, nor so broad it catches
+    /// sampler state.  ⚠ `kappa` is SAMPLED for MutSel (ts/tv) and ADAPTATION for CAT (a proposal
+    /// concentration), so the name alone cannot decide it and must NOT be a marker.
+    #[test]
+    fn the_adapt_marker_list_is_neither_vacuous_nor_over_broad() {
+        assert!(!ADAPT_MARKERS.is_empty(), "no markers — the check is vacuous");
+        for sampled_name in ["exch", "freq", "omega", "kappa", "nu", "alpha", "fitness", "q", "weights"] {
+            assert!(
+                !ADAPT_MARKERS.iter().any(|m| sampled_name.contains(m)),
+                "`{sampled_name}` is real sampler state somewhere in this engine, but matches a marker"
+            );
+        }
+        for adapt_name in ["freq_win", "exch_win", "profile_n_adapt", "freq_last_tput", "freq_k_dir", "freq_kdir"] {
+            assert!(
+                ADAPT_MARKERS.iter().any(|m| adapt_name.contains(m)),
+                "`{adapt_name}` is adaptation state but no marker matches it"
+            );
+        }
+    }
+
+    /// ⛔ The NOT_YET_SPLIT list must not outlive the work: a resident that HAS been split and is
+    /// still listed is a stale declaration, which is how a register starts claiming credit.
+    #[test]
+    fn the_not_yet_split_list_is_neither_stale_nor_a_free_pass() {
+        for (ty, why) in NOT_YET_SPLIT {
+            assert!(why.len() > 120, "NOT_YET_SPLIT reason for {ty} is a placeholder ({} chars)", why.len());
+            assert!(residents().iter().any(|r| r == ty), "NOT_YET_SPLIT names {ty}, not a resident (STALE)");
+            let Some((_, body)) = find_body(ty) else { continue };
+            assert!(
+                !body.contains("pub sampled: "),
+                "{ty} is listed NOT_YET_SPLIT but now HAS a `sampled` group — remove the entry"
+            );
+        }
+    }
+
+    #[test]
+    fn every_shape_exception_states_a_substantive_reason() {
+        for (ty, why) in SHAPE_EXCEPTIONS {
+            assert!(
+                why.len() > 120,
+                "the SHAPE_EXCEPTIONS reason for {ty} is a placeholder ({} chars), not a reason",
+                why.len()
+            );
+            assert!(residents().iter().any(|r| r == ty), "SHAPE_EXCEPTIONS names {ty}, which is not a resident (STALE)");
+        }
+    }
+}

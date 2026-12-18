@@ -41,7 +41,7 @@ pub struct MixDomParamsR {
 /// PROPOSAL densities + the ψ proposal; `params` (the domain mixture) scores the TARGET via the ordered
 /// forward.  FIXED-TOPOLOGY v1 (align + branch-length moves only).  `psi` stored canonical lo→hi per branch.
 pub struct MixDomResident {
-    /// This term's sampler state — the per-domain parameters and the indel ORDERING ψ.
+    /// This term's sampler state — the per-domain parameters and the indel ORDERING ψ.  ★ ψ belongs HERE even though `main.tex` and `ts/priors.ts` both call it an *auxiliary*: it is an OWNED auxiliary, persistent, with its own move (`resampleOrdering`), and `withIndelOrdering` composes it INTO the target — so it is chain state of the AUGMENTED chain, not a per-proposal draw.
     pub sampled: MixDomSampled,
     /// This term's adaptation machinery.  ⚠ INCOMPLETE BY CONSTRUCTION: the LIVE adapted step sizes live in `EngineState::guarded_log_sigma`, a flat per-OP array outside every resident; these are the SEEDS.
     pub adapt: MixDomAdapt,
@@ -51,7 +51,7 @@ pub struct MixDomResident {
     pub cfg: MixDomCfg,
 }
 
-/// `MixDomResident`'s sampler state — the per-domain parameters and the indel ORDERING ψ.
+/// `MixDomResident`'s sampler state — the per-domain parameters and the indel ORDERING ψ.  ★ ψ belongs HERE even though `main.tex` and `ts/priors.ts` both call it an *auxiliary*: it is an OWNED auxiliary, persistent, with its own move (`resampleOrdering`), and `withIndelOrdering` composes it INTO the target — so it is chain state of the AUGMENTED chain, not a per-proposal draw.
 pub struct MixDomSampled {
     pub params: MixDomParamsR,
     pub psi: FxHashMap<BranchKey, Vec<u8>>,

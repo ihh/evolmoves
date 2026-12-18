@@ -54,7 +54,41 @@ so their state is neither declared nor generically traceable. Nothing reports th
 ## 3. Separating sampler state from machinery
 
 ⛔ **Owner requirement (Ian, 2026-12-17): *"I also don't want extraneous information bundled with
-real sampler state. That is, temporary variables, caches, pre-computed values."***
+real sampler state. That is, temporary variables, caches, pre-computed values."*** — and
+*"the code structure should mirror the clean math presentation."*
+
+★★ **THE SPEC ALREADY MAKES THE DISTINCTION, and it is sharper than "state vs scratch pad".**
+⚠ Adaptation state is **NOT** auxiliary state in `doc/tex/main.tex`'s sense, and the two have
+DIFFERENT correctness arguments:
+
+| | **auxiliary** (the spec's usage) | **adaptation** |
+|---|---|---|
+| what | state paths φ, the forward/matched-reverse trajectories πᵢ/σᵢ, `u_f ~ U(0,1)` (`main.tex:437-438, 2551, 3279-3304, 4223-4257`) | σ_κ, σ_s, σ_r, the block K/S (`:3923, :3936, :4030, :4047, :6478`) |
+| lifetime | drawn INSIDE one proposal | persists ACROSS iterations |
+| enters the Hastings ratio | yes — and is MARGINALIZED OUT | never |
+| why it is correct | DB holds on the AUGMENTED space | *"diminishing adaptation"* — stated five times |
+
+⇒ an auxiliary variable is part of the target (augmented); an adaptation parameter is a property
+of the KERNEL and is in no target at all. The chain is not π-reversible while it adapts; validity
+comes from the adaptation vanishing, not from integrating anything out.
+
+★ **So the four-way split mirrors the spec rather than inventing a taxonomy**, with one subtlety
+worth stating because it reads the other way: an **OWNED auxiliary** — MixDom's indel ordering ψ,
+the summed-out ancestral sequences — IS `sampled`, even though the spec and `ts/priors.ts` both
+call it "auxiliary". It is persistent, it has its own move (`resampleOrdering`), and
+`withIndelOrdering` composes it INTO the target: it is chain state of the AUGMENTED chain. The
+per-proposal auxiliaries above never persist in a resident at all, so they are outside this
+taxonomy entirely — they live and die inside one move.
+
+| group | the spec's object |
+|---|---|
+| `sampled` | the chain's position: what π is over, INCLUDING owned auxiliaries in the augmented target |
+| `adapt` | kernel tuning, outside π, justified by diminishing adaptation |
+| `prior` / `cfg` | fixed model inputs and hyperparameters |
+
+⛔ **That is the mathematical reason the split is not cosmetic, and the reason increment 4 must not
+restore `adapt` on resume as if it were chain position:** restoring a step size is resuming the
+KERNEL, which is legitimate; restoring it INTO the target would be asserting it is part of π.
 
 ✔ MEASURED — `GtrModel`'s 16 fields:
 

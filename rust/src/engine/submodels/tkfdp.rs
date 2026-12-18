@@ -647,7 +647,7 @@ pub struct TkfDpResident {
     pub cmix: CMixtureResident,
     /// This term's sampler state — the fields this term's moves MUTATE.
     pub sampled: TkfDpSampled,
-    /// This term's adaptation machinery — tuning the moves keep about themselves, NOT the chain's position.
+    /// This term's adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
     pub adapt: TkfDpAdapt,
     /// This term's prior hyperparameters — fixed for a run.
     pub prior: TkfDpPrior,
@@ -663,7 +663,7 @@ pub struct TkfDpSampled {
     pub alpha_z: f64,
 }
 
-/// `TkfDpResident`'s adaptation machinery — tuning the moves keep about themselves, NOT the chain's position.
+/// `TkfDpResident`'s adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
 #[derive(Clone)]
 pub struct TkfDpAdapt {
     pub potts_sigma: f64,
