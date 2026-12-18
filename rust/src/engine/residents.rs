@@ -65,6 +65,54 @@ const SHAPE_EXCEPTIONS: &[(&str, &str)] = &[
 /// was a hand-written 10-field list per resident, with nothing relating it to anything.
 const CHECKPOINT_GROUPS: &[&str] = &["sampled", "adapt"];
 
+
+/// ⛔⛔ **`captured_in_snapshot` is a hand-written BOOL, and nothing tied it to a real restore
+/// path.**  That is the dangerous direction: a row claiming `true` with no mechanism behind it is a
+/// SILENT RESET on resume — a resumed chain that continues from a state it did not have — whereas a
+/// row claiming `false` with a mechanism available is only a needless narrowing, refused by name.
+///
+/// ★ This map is what lets the claim be CHECKED: it says which `EngineState` resident holds each
+/// owner's latent state, so the bool can be compared against
+/// `declare_checkpoint_residents!`.  An UNMAPPED owner is a hard failure rather than a skip —
+/// defaulting either way would make the census quietly cover less than it claims.
+///
+/// ⚠ Two rows are not a kebab→snake rename and are the reason this is a table rather than a
+/// transformation: `mixdom` lives in the field `mixdom_term`, and `branch-site-omega-moving` shares
+/// `branch_site_omega` with its fixed-alignment sibling.
+#[cfg(test)]
+const OWNER_RESIDENT_FIELD: &[(&str, &str)] = &[
+    ("site-nu", "site_nu"),
+    ("branch-site-omega-moving", "branch_site_omega"),
+    ("branch-site-omega", "branch_site_omega"),
+    ("branch-omega", "branch_omega"),
+    ("site-omega", "site_omega"),
+    ("raser", "raser"),
+    ("mutsel", "mutsel"),
+    ("mutsel-sites", "mutsel_sites"),
+    ("cat", "cat"),
+    ("partition", "partition"),
+    ("cmixture", "cmixture"),
+    ("mixdom", "mixdom_term"),
+    ("summed-out", "summed_out"),
+    ("tkfdp", "tkfdp"),
+    ("gy94", "gy94"),
+];
+
+/// ⛔ The owners whose resident IS in the checkpoint declaration and which STILL refuse resume.
+///
+/// ✔ MEASURED 2026-12-17: all five lack a `resume_*` field and a restore block, so the refusal is
+/// CORRECT today — the mechanism exists but is not yet wired to them.  This list is the transitional
+/// record, and the census fails it as STALE the day a row's bool flips, so the list EMPTIES itself
+/// rather than being something somebody has to remember to prune.
+#[cfg(test)]
+const SNAPSHOT_REFUSED: &[(&str, &str)] = &[
+    ("site-nu", "the per-site RASER ν-class z-map and weights have no `resume_*` field and no restore                  block; the generic checkpoint path covers the resident but is not yet routed here"),
+    ("partition", "the per-category rate mass, frequencies and exchangeabilities have no `resume_*`                    field and no restore block; the generic path covers the resident, not yet routed"),
+    ("cmixture", "the C class weights, per-class equilibria and shared exchangeabilities have no                   `resume_*` field and no restore block; the generic path covers it, not yet routed"),
+    ("summed-out", "the summed-out ancestral overlay has no `resume_*` field and no restore block;                     ⚠ it ALSO has a construction-time rng draw with no skip-on-resume guard, so                     routing it needs that guard too, not only transport"),
+    ("tkfdp", "the cap-2 column partition, Potts field and DP concentration have no `resume_*` field                and no restore block; the generic path covers the resident, not yet routed"),
+];
+
 /// ⛔ Residents NOT YET SPLIT.  This list is the remaining work, made COUNTABLE: an entry must say
 /// why it is still flat, and the census fails as STALE once it is split — so the list cannot outlive
 /// the work, and a new flat resident cannot quietly join it without a reason.
@@ -477,6 +525,77 @@ mod resident_shape_census {
         assert_eq!((e.len(), m.len()), (1, 1), "a renamed field must fail on BOTH sides");
     }
 
+
+
+    /// ⛔⛔ A ROW MUST NOT CLAIM SNAPSHOT CAPABILITY THE MECHANISM CANNOT BACK.  Every owner
+    /// declaring `captured_in_snapshot: true` must have its resident in
+    /// `declare_checkpoint_residents!` — otherwise the CLI accepts `--resume` for it and the state
+    /// silently RESETS, which is strictly worse than the refusal the bool exists to raise.
+    #[test]
+    fn an_owner_claiming_snapshot_capability_has_a_resident_that_can_carry_it() {
+        let field_of: std::collections::BTreeMap<&str, &str> =
+            OWNER_RESIDENT_FIELD.iter().copied().collect();
+        let declared: BTreeSet<&str> =
+            crate::engine::state::CHECKPOINT_RESIDENT_FIELDS.iter().copied().collect();
+        let mut checked = 0usize;
+        for c in crate::engine::move_classes::OWNER_CAPS.iter() {
+            let Some(field) = field_of.get(c.tag) else {
+                panic!(
+                    "owner '{}' has no OWNER_RESIDENT_FIELD entry — the census cannot say whether its                      `captured_in_snapshot: {}` is backed by anything.  Add the row; do not default it.",
+                    c.tag, c.captured_in_snapshot
+                )
+            };
+            if c.captured_in_snapshot {
+                assert!(
+                    declared.contains(field),
+                    "owner '{}' declares `captured_in_snapshot: true` but its resident `{field}` is NOT                      in `declare_checkpoint_residents!` — a resume would accept the run and silently                      RESET that state",
+                    c.tag
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 9, "only {checked} owner(s) claim snapshot capability — scraper broken");
+    }
+
+    /// ⛔ And the OTHER direction, which is a narrowing rather than a wrong answer: an owner whose
+    /// resident the checkpoint declaration covers, yet which still refuses resume, must say WHY —
+    /// and the declaration must go STALE the day the refusal is lifted.
+    #[test]
+    fn every_snapshot_refusal_is_declared_and_the_list_empties_itself() {
+        let field_of: std::collections::BTreeMap<&str, &str> =
+            OWNER_RESIDENT_FIELD.iter().copied().collect();
+        let declared: BTreeSet<&str> =
+            crate::engine::state::CHECKPOINT_RESIDENT_FIELDS.iter().copied().collect();
+        let refused: std::collections::BTreeMap<&str, &str> = SNAPSHOT_REFUSED.iter().copied().collect();
+
+        for (tag, why) in SNAPSHOT_REFUSED {
+            let c = crate::engine::move_classes::OWNER_CAPS
+                .iter()
+                .find(|c| c.tag == *tag)
+                .unwrap_or_else(|| panic!("SNAPSHOT_REFUSED names '{tag}', which is not an owner (STALE)"));
+            assert!(
+                !c.captured_in_snapshot,
+                "SNAPSHOT_REFUSED still names '{tag}', but it now declares                  `captured_in_snapshot: true` — the refusal was lifted, so DELETE the row"
+            );
+            assert!(
+                why.len() > 80,
+                "the declaration for '{tag}' is a placeholder, not a reason: {why:?}"
+            );
+        }
+
+        let mut undeclared = Vec::new();
+        for c in crate::engine::move_classes::OWNER_CAPS.iter() {
+            if c.captured_in_snapshot { continue; }
+            let Some(field) = field_of.get(c.tag) else { continue };
+            if declared.contains(field) && !refused.contains_key(c.tag) {
+                undeclared.push(c.tag);
+            }
+        }
+        assert!(
+            undeclared.is_empty(),
+            "owner(s) {undeclared:?} refuse resume although `declare_checkpoint_residents!` covers their              resident — that is a NARROWING, and it must be declared in SNAPSHOT_REFUSED with the              reason it is not yet routed"
+        );
+    }
 
     /// ⛔⛔ THE FORGOTTEN-CHECKPOINT CLASS, closed — the sibling of the trace census above,
     /// over a DIFFERENT population, which is the whole reason it is a separate check.
