@@ -44,7 +44,12 @@ const ROWS = [
 // Two REVERSIBLE DNA GTR models (q_ij = ρ_ij·π_j, ρ symmetric) ⇒ pass the engine non-reversible-Q release
 // gate.  A = JC69 (uniform π, flat ρ); B = a transition-biased skew (π skewed A/T-rich, ts≫tv).  Clearly
 // distinct generators ⇒ the swap (propose A / accept B) is non-vacuous vs both A-only and B-only.
-const INDEL = { insrate: 0.01, delrate: 0.01, insextprob: 0.5, delextprob: 0.5 };
+// ⛔ `delrate` is NOT 0.01.  The 2026-12-15 batch replaced the silent λ≥μ clamp with an
+// UNCONDITIONAL parser REFUSAL — at λ≥μ the TKF equilibrium length law is improper, so the file
+// specifies no target — and rewrote the nine SHIPPED model files to declare what the clamp used to
+// produce.  This INLINE fixture was missed, so every cell in this suite has been exiting 1 since.
+// 0.011000000000000001 is the f64 `0.01 * 1.1`, the same rule the shipped files took.
+const INDEL = { insrate: 0.01, delrate: 0.011000000000000001, insextprob: 0.5, delextprob: 0.5 };
 const MODEL_A = {
   ...INDEL, alphabet: 'ACGT', wildcard: 'N',
   rootprob: { A: 0.25, C: 0.25, G: 0.25, T: 0.25 },

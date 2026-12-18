@@ -3004,7 +3004,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'SPLIT, both already have a Rust subject. (a) the pure estimator → EXTEND rust/src/analysis/stepping_stone.rs\'s test module (today 3: ladder_endpoints_exact, estimator_two_rung_known, recover_beta0_uses_untempered) with the EXACT analytical case (constant logL across rungs ⇒ log p(D) = c, and each increment = (β_{k+1}−β_k)·c — an `Exact`…',
     size: 'M',
     blockers: 'nothing. ⚠ One TS case has NO Rust counterpart BY DESIGN and must not be ported blind: the `betaPower × non-trivial params.temperature` rejection — commands/mc…',
-    ported: 'rust/src/analysis/stepping_stone.rs::a_constant_log_likelihood_gives_the_estimator_that_constant_exactly,the_beta_ladder_spans_zero_to_one_and_alpha_concentrates_it_near_zero,the_bootstrap_se_is_zero_on_degenerate_rungs_and_reproducible_otherwise,ladder_endpoints_exact,estimator_two_rung_known,recover_beta0_uses_untempered',
+    ported: 'rust/src/analysis/stepping_stone.rs::a_constant_log_likelihood_gives_the_estimator_that_constant_exactly,the_beta_ladder_spans_zero_to_one_and_alpha_concentrates_it_near_zero,the_bootstrap_se_is_zero_on_degenerate_rungs_and_reproducible_otherwise,ladder_endpoints_exact,estimator_two_rung_known,the_reduction_is_bit_identical_to_the_reference_given_the_same_samples',
   },
   {
     suite: 'postproc-mcc.test.ts',

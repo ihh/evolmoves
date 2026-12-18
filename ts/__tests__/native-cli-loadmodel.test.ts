@@ -42,11 +42,39 @@ describe('loadModel parity: Rust load_model_dense == TS loadModel (Q / π / λ /
       label: 'indel defaults (no insrate/delrate/insextprob)',
       json: { alphabet: 'ACGT', subrate: dnaSubrate({ '*': 0.5 }), rootprob: { A: 0.1, C: 0.4, G: 0.2, T: 0.3 } },
     },
-    {
-      label: 'λ≥μ adjustment (insrate 0.1 ≥ delrate 0.05)',
-      json: { alphabet: 'ACGT', subrate: dnaSubrate({ '*': 0.25 }), rootprob: { A: 0.25, C: 0.25, G: 0.25, T: 0.25 }, insrate: 0.1, delrate: 0.05, insextprob: 0.5 },
-    },
   ];
+
+  /**
+   * ⛔ RE-POINTED 2026-12-18.  This was a FOURTH `CASES` row, labelled *"λ≥μ adjustment"*, which
+   * fed λ > μ through the shared compare-the-two-tiers body on the premise that both tiers would
+   * silently ADJUST `delrate` and agree on the adjusted value.  The 2026-12-15 batch retired that
+   * clamp for an unconditional REFUSAL — at λ≥μ the TKF equilibrium length law is improper, so the
+   * file specifies no target — and the row has been failing since, because `loadModel` now throws
+   * before the comparison starts.
+   *
+   * ⚠ It could not stay a `CASES` row: the shared body compares q/π/λ/μ/r field by field, and there
+   * are no fields to compare when both tiers refuse.  ✔ MEASURED, the two tiers refuse DIFFERENTLY
+   * in shape though not in substance — TypeScript THROWS, the wasm entry point returns an object
+   * carrying an `err` key — so the assertion has to name both signals rather than one.
+   */
+  test('λ≥μ is REFUSED by both tiers (the clamp was retired, not relaxed)', () => {
+    const bad = JSON.stringify({
+      alphabet: 'ACGT', subrate: dnaSubrate({ '*': 0.25 }),
+      rootprob: { A: 0.25, C: 0.25, G: 0.25, T: 0.25 },
+      insrate: 0.1, delrate: 0.05, insextprob: 0.5,
+    });
+    expect(() => loadModel('model.json', () => bad)).toThrow(/insrate.*delrate|improper/i);
+    expect(JSON.parse(mod.engine_load_model_dense!(bad))).toHaveProperty('err');
+    // ⛔ NON-VACUITY: the same model with λ < μ must still load on BOTH tiers, or this passes
+    //    against an entry point that refuses everything.
+    const ok = JSON.stringify({
+      alphabet: 'ACGT', subrate: dnaSubrate({ '*': 0.25 }),
+      rootprob: { A: 0.25, C: 0.25, G: 0.25, T: 0.25 },
+      insrate: 0.01, delrate: 0.011, insextprob: 0.5,
+    });
+    expect(() => loadModel('model.json', () => ok)).not.toThrow();
+    expect(JSON.parse(mod.engine_load_model_dense!(ok))).not.toHaveProperty('err');
+  });
   for (const c of CASES) {
     test(c.label, () => {
       const jsonText = JSON.stringify(c.json);

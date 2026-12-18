@@ -727,14 +727,26 @@ describe('evolmoves CLI', () => {
         expect(stderr).not.toContain('Subtree realignment');
     });
 
-    it('warns when insrate >= delrate', async () => {
-        // lg.json has insrate == delrate == 0.01
-        const { stderr } = runCLI([
-            '-i', STK_FILE, '-m', MODEL_FILE,
-            '-n', '1', '-q',
-        ]);
-        expect(stderr).toContain('adjusted delrate');
-        expect(stderr).toContain('TKF92 requires lambda < mu');
+    it('REFUSES a model file declaring insrate >= delrate, by name', async () => {
+        // ⛔ RE-POINTED 2026-12-18.  This asserted the RETIRED clamp ("adjusted delrate" /
+        //    "TKF92 requires lambda < mu") on the premise that "lg.json has insrate == delrate ==
+        //    0.01".  The 2026-12-15 batch replaced that silent clamp with an unconditional parser
+        //    REFUSAL and rewrote all nine model files to declare `delrate: 0.011000000000000001`
+        //    -- the f64 the clamp used to produce -- so the warning can no longer fire and the
+        //    test had been failing on its own premise.  It now pins what replaced it.
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'indeldomain-'));
+        const bad = path.join(dir, 'lambda-eq-mu.json');
+        const m = JSON.parse(fs.readFileSync(MODEL_FILE, 'utf8'));
+        m.delrate = m.insrate;                       // the exact condition the parser refuses
+        fs.writeFileSync(bad, JSON.stringify(m));
+        const { stderr, status } = runCLI(['-i', STK_FILE, '-m', bad, '-n', '1', '-q']);
+        expect(status).not.toBe(0);
+        // Pinned on the MESSAGE: an exit code cannot say WHICH guard fired, and this input is
+        // refusable for unrelated reasons.
+        expect(stderr).toMatch(/insrate|delrate/);
+        // ⛔ NON-VACUITY: the SAME file with the shipped rates must still run, or this passes
+        //    against a CLI that refuses every model.
+        expect(runCLI(['-i', STK_FILE, '-m', MODEL_FILE, '-n', '1', '-q']).status).toBe(0);
     });
 
     it('init subcommand produces a structurally valid Stockholm from unaligned FASTA', async () => {

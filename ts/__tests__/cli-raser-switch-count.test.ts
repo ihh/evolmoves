@@ -29,7 +29,13 @@ z         ********
 //
 `;
 const DNA_MODEL = JSON.stringify({
-    insrate: 0.02, delrate: 0.02, insextprob: 0.4, delextprob: 0.4,
+    // ⛔ `delrate` is NOT 0.02.  The 2026-12-15 batch replaced the silent λ≥μ clamp with an
+    // UNCONDITIONAL parser REFUSAL (at λ≥μ the TKF equilibrium length law is improper, so the file
+    // specifies no target) and rewrote the nine SHIPPED model files to declare what the clamp used
+    // to produce.  This INLINE fixture was missed, so the suite has been red since: the CLI exits 1
+    // and the test reports it as `res.status` 1 vs 0, three asserts before anything about switch
+    // counts.  0.022000000000000002 is the f64 `0.02 * 1.1`, the same rule the shipped files took.
+    insrate: 0.02, delrate: 0.022000000000000002, insextprob: 0.4, delextprob: 0.4,
     alphabet: 'ACGT',
     rootprob: { A: 0.25, C: 0.25, G: 0.25, T: 0.25 },
     subrate: {
