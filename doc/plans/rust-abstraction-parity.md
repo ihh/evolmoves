@@ -85,4 +85,103 @@ TypeScript marker -> the Rust counterpart or its absence -> a verdict with evide
 estate has recorded that 17 of 17 such claims in a previous audit were overstated, four covering
 nothing at all.
 
-(Sections 2-5 to follow: the gap table, the increments, the gates, the sequencing.)
+
+
+---
+
+## 2. The gap analysis (two of four slices reported)
+
+### 2.0 A correction up front, and a claimed defect that does NOT reproduce
+
+⛔ **The brief's "TypeScript declares 27 slot names" was WRONG and any sizing against it is wrong.**
+27 counts only `slotName:` string literals; most terms declare through `*_SLOT` constants. Measured
+over the union of literals and the 93 slot-name constants: **TypeScript declares 107 slot names.**
+Rust declares **24**. The gap is ~78 %, not ~11 %.
+
+⚠ **A claimed defect I could not reproduce, recorded with the attempts so nobody re-chases it.**
+The state/slots analysis reported that adapted step sizes (`guarded_log_sigma`) are not transported
+across a resume, so a checkpoint taken mid-burn-in would resume with every σ reset — and noted
+correctly that **0 of the 11 `native-cli-resume*` suites pass `--burn-in`**, which would make such a
+hole structurally invisible.
+
+✔ The structural observation is TRUE: there is no `resume_guarded_*` field and `guarded_log_sigma`
+appears **0 times** in the `[[bin]]`. ✘ **The defect does not reproduce.** GY94 ω/κ (op codes 16/17,
+which DO read `guarded_log_sigma`), straight-300 vs 150+resume-150, compared on the TRACE at
+`--thinning 1`: **0 differing rows** with `--burn-in 200` and without.
+
+⚠ **Three of my four probes were INVALID before one worked**, which is the reusable part:
+1. `-m lg.json` is not a model name — every run failed, and `cmp` on absent files read as "DIFFER".
+   The CONTROL is what caught it (the no-burn-in case "differed" too).
+2. `--sample-indel` was the wrong mover — it has its own `resume_indel_sigma` field, so it could not
+   have exercised `guarded_log_sigma` at all.
+3. Comparing `-o` only — this repo has recorded repeatedly that `-o` is the wrong instrument.
+4. Comparing trace tails naively — the resume leg restarts its ITERATION COLUMN at 1, so all 150
+   rows "differed" until column 1 was excluded.
+
+⇒ recorded as a **RISK with no demonstrated instance**: the transport is absent by inspection, and
+the gate that would notice is absent by measurement, but no configuration tried exhibits it. A
+proper probe is owed before any fix.
+
+### 2.1 Slice A — state, slots, terms, checkpoint
+
+| TS abstraction | Rust | verdict |
+|---|---|---|
+| `StateSlot` + `SLOT_CODECS` open registry (6 kinds, duplicate throws) | `enum SlotValue`, **closed at 4 variants** | DIFFERENT-SHAPE — `ancestral.sequences` and `indel.ordering` are **inexpressible**; a V2 tier move (open runtime registry → closed compile-time enum) |
+| `serializeExtra`/`deserializeExtra` generic walk | — | **ABSENT** (`SlotValue` has no `Serialize`; 0 hits for any generic slot serialise) |
+| "a new plugin round-trips with zero code outside the plugin" | 12 `Option` fields on `Snapshot` + 12 restore blocks | **ABSENT** |
+| `LogTargetTerm` (20 members) | no trait, no struct (2 grep hits, both comments) | **ABSENT** — distributed over 97 `EngineState` fields, 104 `run_move` arms, **169** `full_prior_from_param` call sites |
+| 6 ownership validators sharing one fold | `OWNER_CAPS` + hand-written refusals | DIFFERENT-SHAPE — no `Map<resource,claimant[]>` fold anywhere |
+| `ForkedRng` brand | `MersenneTwister::fork()` → plain type, 22 call sites | DIFFERENT-SHAPE — **V2 tier move: compile error → convention** |
+| 7 resume channels | 2 present, 1 partial, **4 absent** | — |
+| slot VOCABULARY | 24 of 107 | **ABSENT (78 %)** |
+
+★ **The sharpest finding, and it is about my own unpushed work.** `checkpoint_residents()` /
+`restore_checkpoint_residents()` **already exist** and have **ZERO production consumers** — the only
+references are the macro and four census tests. They are keyed on `stringify!($field)`, the **Rust
+`EngineState` field name**, which is the fourth vocabulary §0.4 anticipated. ⇒ this confirms clause 3
+of the binding rule by measurement rather than by argument.
+
+★★ **A guard whose NAME promises a property it does not check.**
+`the_declared_names_are_the_typescript_slot_names` asserts over **4 of the 11 implementors** — and
+those four are **exactly the four whose names already match**. The other seven hold **all nine
+Rust-local name divergences**, including three that rename canonical `TKF92_SLOT_SPECS` entries
+(`mix.weights` → `cmixture.weights`, and two siblings).
+
+⇒ **The ordering is FORCED and it is not the obvious one:** the NAMES must be fixed before the
+generic channel lands, because a checkpoint keyed on slot names freezes whatever vocabulary exists
+at that moment into every file.
+
+⚠ **And the starting position is better than it looks:** `slot_names()`/`sampled_slots()` have zero
+production consumers and the module says so (*"additive and READ-ONLY… nothing in the chain reads a
+slot yet"*). The declarations are mostly written; what is missing is three consumers and nine names.
+
+### 2.2 Slice B — moves, dispatch, registries
+
+| TS abstraction | Rust | verdict |
+|---|---|---|
+| `Operator`, **87 implementors** | — | **ABSENT** — 84 inline `match` arms in `state.rs` |
+| `EFFECT_CLASSES` (6) + derived type | `adapt_move_class`: **9 codes → 3 classes**, `_ => None` | **ABSENT** — the **95 term-op codes have no class at all**; `param`/`ordering`/`partition` do not exist; `effect_class` appears in Rust only in comments |
+| `MoveDescriptor` (30 fields) + `moveRegistry` (8 consumers) | — | **ABSENT** (2 grep hits, both comments pointing back at TypeScript) |
+| `coreMoveRegistry`, 19 entries exhaustive by type | `run_move`, a **3,369-line function** | **ABSENT** — 16 builtin branches + 84 arms, ending `_ => unreachable!()`, a **runtime panic rather than a compile error** |
+| `reattachMTM`: ONE engine, 10 of 19 moves parameterised | **7 separate functions** | DIFFERENT-SHAPE |
+| `AttachmentProposal` pairing sample+logHR | 4 unpaired free fns; uniform and nn have **no logHR fn at all** | **ABSENT** — and the `Some(beta)/None` branch is repeated at **6 call sites** |
+| derived move sets + completeness test | **5 independent hand-maintained enumerations** | DIFFERENT-SHAPE — and they **already disagree** (one lists `tkfdpTopology`, which `run_move` has no arm for) |
+| three-valued `logHR` with `NaN ⇒ throw` | **0 NaN guards** | **ABSENT** — a NaN makes the accept test false ⇒ **silent rejection**, the exact bias the throw exists to prevent |
+| `OUTPUT_RENDERERS` (3 renderers over the trace) | one hard-wired `engine_rate4site_report` | **ABSENT** — 7 plugins have no native report path |
+| `validateComposition` six generic rules | **manifest path PRESENT** (all six, descriptor-driven); **mcmc path** re-spells the registry as 3 CLI-string tables, 3 of 6 rules | SPLIT |
+| `selectMove`, class×move weights, diminishing adaptation | faithful ports | **PRESENT** (adaptation's REACH is the gap, not its arithmetic) |
+
+★ **The causal chain the analysis identified:** TypeScript can make `slideNode` and `nni`
+parameterisations of `reattachMTM` *because the attachment policy is a value*. In Rust it is an
+`Option<f64>` plus two orphan functions, so they cannot be — **hence 7 reattach drivers where
+TypeScript has 1.** The attachment gap is the mechanism behind the reattach gap, not a separate item.
+
+⚠ **A silent hazard in the selection scan:** `total` is a hand-written 16-term sum and `acc_w` a
+hand-written 16-step chain. A builtin added to one and not the other **leaks selection mass into the
+term-op pool silently**.
+
+⚠ **Judgement recorded:** `OWNER_CAPS` is a real improvement on the 48 scattered asserts it replaced
+and its 15 guard tests are good work — but a 15×11 owner-by-move boolean matrix is precisely the
+O(n²) hand-pairing that §Q1 "compatibility by default" was written to eliminate. It cannot be
+replaced until effect classes and the descriptor exist, so it is the LAST item in its slice, derived
+from them, with its existing guards re-pointed rather than discarded.
