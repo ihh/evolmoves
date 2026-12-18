@@ -452,6 +452,30 @@ Plan + gap analysis + execution log: `doc/plans/rust-abstraction-parity.md`.
   **NOT a round trip**: there is no `restore_slots` yet, so there is nothing to compare a restored
   resident against.  ✔ The unowned-slot literal moved **85 → 71**, the five having adopted exactly
   fourteen reference slots — arithmetic that comes out even, which is itself the check.
+- **★★ I12 — THE PRIOR ADMITTED N-ARY BLOCKS AND THE LIKELIHOOD TRUNCATED THEM.**  In
+  `tkfdp_sub_logl` the pair marginal reads `block_idx[0..2]` while the excess loop subtracts
+  `p_smarg` for EVERY member, so a 3-member block scores one subtraction with no term in the marginal
+  to match it — and `tkfdp_log_prior` routes the same block through the GENERAL `crp_log_density`,
+  which accepts size 3.  ⚠ **LATENT, not live, and that is why the repair is the reference's THROW and
+  not an n-ary implementation:** ✔ MEASURED, a 40-iteration `--sample-tkfdp` chain on `lg-c10.json`
+  runs to completion at exit 0 with the guard in place.  ⛔ **What was missing is a CONSUMER-side
+  guard** — this file's existing cap assertion
+  (`the_reassign_sweep_keeps_the_partition_well_formed_within_the_cap`) guards the PRODUCER, i.e. it
+  says the sampler never builds such a block, not that the consumer survives one; a block from a
+  resumed checkpoint, a hand-built wire or a future sampler was unguarded.
+- **⚠⚠ AND THE CONTROL WAS VACUOUS TWICE, each time for a reason reading the code had not given me.**
+  ✔ (1) At an ALL-ZERO Potts slot a two-member block scores **bit-identically** to all-singletons
+  (`−13.534917932275313` both): zero coupling makes `pPmarg(c0,c1)` exactly `pSmarg(c0)+pSmarg(c1)`
+  and the excess vanishes.  **Every `h_slot` in that test module is all-zero**, so no test there
+  exercised the pair-coupling path at a coupling that does anything.  ✔ (2) A CONSTANT non-zero slot
+  is no better — it moves the score by 2 ULP, because the slot is the packed Potts matrix over the
+  **ALPHABET** (`A(A+1)/2 = 10` for DNA, NOT a per-column-pair table) and a constant `H` is
+  **gauge-equivalent to zero coupling**.  ⇒ only a NON-UNIFORM `H` reaches the path, and the control
+  now asserts BOTH the exact zero-coupling reduction (an equality — the three terms cancel) and a live
+  non-uniform coupling.  **GATES:** cargo **910 / 0** (+2) · a real `--sample-tkfdp` chain exit 0 with
+  the guard silent · `golden verify` unmoved · both clippy seam-gates 0 · wasm rebuilt + provenance
+  regenerated, `test:wasm-tier` **4 of 4**.  ★ Unlike I7a the artifact hash DID move (the assert is in
+  live code), so here the digest check is a real measurement rather than a tautology.
 - **★ I4 — `manifest_role` IS A TYPE NOW, and the regenerated TypeScript proves it changed nothing.**
   484 rows moved from `&'static str` to a real `ManifestRole` enum.  ⛔ It is the field with the
   MEASURED gap: it decides whether an option BINDS a run's identity (the checkpoint fingerprint, the

@@ -418,6 +418,27 @@ pub(crate) fn tkfdp_sub_logl(
                 None => panic!("tkfdp_sub_logl: block member {mh} (block {cid}) absent from the current MSA"),
             }
         }
+        // ⛔⛔ THE CAP IS A CONSUMER-SIDE GUARD, and its absence was a SILENT WRONG ANSWER rather
+        // than a missing assertion.  `ppm` below is a PAIR marginal over `block_idx[0..2]`, but the
+        // subtraction loop a few lines down runs over ALL of `block_idx` — so a 3-member block scores
+        // `pPmarg(c0,c1) − pSmarg(c0) − pSmarg(c1) − pSmarg(c2)`, one subtraction with no term in the
+        // marginal to match it.  Meanwhile `tkfdp_log_prior` scores the same block through the
+        // GENERAL `crp_log_density`, which accepts size 3 happily: **the prior admits n-ary while the
+        // likelihood truncates**, and the two then disagree about the same state.
+        //
+        // ⚠ LATENT, not live, and the distinction is the reason this is a throw and not an n-ary
+        // implementation: ✔ the cap-2 sampler only ever builds two-key cluster ids, and the cap>2
+        // dynfield family is refused at the CLI by standing directive.  What was missing is a guard on
+        // the CONSUMER — `the_reassign_sweep_keeps_the_partition_well_formed_within_the_cap` tests the
+        // PRODUCER, so a block arriving from anywhere else (a resumed checkpoint, a hand-built wire, a
+        // future sampler) was unguarded.  The reference throws here; the port silently truncated.
+        assert!(
+            block_idx.len() == 2,
+            "potts-cap2 blockLogLik: block size {} > maxBlockSize 2 (block {cid}) — the pair marginal \
+             reads two columns while the excess subtracts every member, so an n-ary block would score \
+             a number the prior does not agree with.  Use the n-ary decomposition, do not widen this.",
+            block_idx.len()
+        );
         let col0 = &msa[block_idx[0]];
         let col1 = &msa[block_idx[1]];
         let ppm = tkfdp_ppmarg(&h, root, &dir, col0, col1, rs, &class_q, &log_w, &h_full, false); // TARGET (tkfdp_sub_logl) → TS lazy pair-marginal pPmarg (PARTIAL kernel)
@@ -1030,6 +1051,84 @@ mod tkfdp_prior_tests {
         let explicit: FxHashMap<String, String> = keys.iter().map(|k| (k.clone(), k.clone())).collect();
         let got2 = tkfdp_sub_logl(&h, &rs, &explicit, &h_slot, None);
         assert_eq!(got2.to_bits(), got.to_bits(), "the explicit singleton map disagreed with the empty one");
+    }
+
+    /// ⛔⛔ A BLOCK ABOVE THE CAP IS REFUSED, not silently truncated.  ✔ MEASURED before the guard
+    /// existed: `tkfdp_sub_logl` read `block_idx[0..2]` into the pair marginal and then subtracted
+    /// `p_smarg` for EVERY member, so a 3-member block scored one subtraction with no matching term —
+    /// while `tkfdp_log_prior` routes the same block through the general `crp_log_density`, which
+    /// accepts size 3.  The prior admitted n-ary; the likelihood truncated; neither said so.
+    ///
+    /// ⚠ The reference throws here (`potts-cap2 blockLogLik: block size N > maxBlockSize 2`) and the
+    /// port did not.  The sibling test `the_reassign_sweep_keeps_the_partition_well_formed_within_the_cap`
+    /// guards the PRODUCER, which is why this went unnoticed: it says the sampler never builds such a
+    /// block, not that the consumer would survive one.
+    #[test]
+    #[should_panic(expected = "maxBlockSize 2")]
+    fn a_block_above_the_cap_is_refused_rather_than_silently_truncated() {
+        let d = fixture();
+        let h = History::from_data(&d);
+        let (rs, _q, _pi) = one_class_cmix();
+        let keys = col_keys();
+        assert!(keys.len() >= 3, "the fixture must have at least 3 columns to build an over-cap block");
+        // the cluster id is the `:`-joined member keys (`tkfdp_block_members` splits on it)
+        let mut m: Vec<String> = keys[..3].to_vec();
+        m.sort();
+        let cid = m.join(":");
+        let part: FxHashMap<String, String> = m.iter().map(|k| (k.clone(), cid.clone())).collect();
+        let _ = tkfdp_sub_logl(&h, &rs, &part, &vec![0.0f64; 4 * 5 / 2], None);
+    }
+
+    /// ⛔ THE CONTROL, without which the guard above could be refusing everything: a guard written
+    /// `!= 2` rather than `> 2` passes the panic test while breaking every real cap-2 run.
+    ///
+    /// ⛔⛔ AND MY FIRST VERSION OF IT WAS VACUOUS, caught by its own non-vacuity leg.  ✔ MEASURED: at
+    /// an ALL-ZERO Potts slot a two-member block scores **bit-identically** to all-singletons
+    /// (−13.534917932275313 both), because zero coupling makes `pPmarg(c0,c1)` exactly
+    /// `pSmarg(c0) + pSmarg(c1)` and the excess vanishes.  ⇒ a "the pair path works" test driven at a
+    /// zero slot asserts nothing about the pair path.
+    ///
+    /// ⚠ **AND EVERY `h_slot` IN THIS MODULE IS ALL-ZERO** (three sites).  That is correct for the
+    /// tests that are ABOUT singletons, but it means no test here exercised the pair-coupling path at
+    /// a coupling that does anything — the path is covered only where it is provably the identity.
+    /// This test is the first that drives it with a live coupling.
+    #[test]
+    fn a_two_member_block_scores_its_coupling_and_reduces_at_zero() {
+        let d = fixture();
+        let h = History::from_data(&d);
+        let (rs, _q, _pi) = one_class_cmix();
+        let keys = col_keys();
+        let mut m: Vec<String> = keys[..2].to_vec();
+        m.sort();
+        let cid = m.join(":");
+        let part: FxHashMap<String, String> = m.iter().map(|k| (k.clone(), cid.clone())).collect();
+        let singles = tkfdp_sub_logl(&h, &rs, &FxHashMap::default(), &vec![0.0f64; 4 * 5 / 2], None);
+
+        // (a) THE EXACT REDUCTION: zero coupling ⇒ the pair factorises ⇒ bit-identical to singletons.
+        // This is an equality, not a tolerance — the excess is `ppm − pSmarg(c0) − pSmarg(c1)` and at
+        // zero coupling the three cancel exactly.
+        let flat = tkfdp_sub_logl(&h, &rs, &part, &vec![0.0f64; 4 * 5 / 2], None);
+        assert_eq!(
+            flat.to_bits(), singles.to_bits(),
+            "at zero coupling a pair must reduce to singletons exactly, got {flat} vs {singles}"
+        );
+
+        // (b) THE LIVE PATH: a real coupling must score finitely AND differ.  Without (b) the guard
+        // could be refusing every pair and (a) would still pass.
+        //
+        // ⛔⛔ AND THE COUPLING MUST BE NON-UNIFORM.  ✔ MEASURED: a CONSTANT H (`vec![0.75; 10]`)
+        // moves the score by 2 ULP — the slot is the packed Potts matrix over the ALPHABET
+        // (A(A+1)/2 = 10 for DNA), and a constant H adds the same amount to every residue pairing, so
+        // it is GAUGE-EQUIVALENT to zero coupling and cancels in the normalised pair marginal.  ⇒ a
+        // test driven at a uniform H is exactly as vacuous as one driven at zeros, which is the trap
+        // the all-zero slots in this module already fall into.
+        let h_coupled: Vec<f64> = (0..(4 * 5 / 2)).map(|k| 0.4 * (k as f64) - 0.9).collect();
+        let coupled = tkfdp_sub_logl(&h, &rs, &part, &h_coupled, None);
+        assert!(coupled.is_finite(), "a coupled cap-2 pair must score finitely, got {coupled}");
+        assert!(
+            (coupled - singles).abs() > 1e-12,
+            "a live coupling changed nothing ({coupled} vs {singles}) — the pair path is not being reached"
+        );
     }
 
     /// ★★ W12 port of `ts/__tests__/reassign-nary.test.ts`'s cap-2 half — `tkfdp_reassign_sweep`.
