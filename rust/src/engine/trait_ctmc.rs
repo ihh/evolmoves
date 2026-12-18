@@ -9,17 +9,55 @@ use crate::engine::*;
 #[allow(dead_code)]
 #[derive(Clone)]
 pub(crate) struct TraitModel {
+    /// This term's sampler state — the chain's POSITION.
+    pub(crate) sampled: TraitModelSampled,
+    /// This term's adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
+    pub(crate) adapt: TraitModelAdapt,
+    /// This term's prior hyperparameters — fixed for a run.
+    pub(crate) prior: TraitModelPrior,
+    /// This term's fixed configuration, including move WEIGHTS (a weight is in no density).
+    pub(crate) cfg: TraitModelCfg,
+}
+
+/// `TraitModel`'s sampler state — the chain's POSITION.
+#[derive(Clone)]
+pub(crate) struct TraitModelSampled {
+    pub(crate) exch: Vec<f64>,
+    pub(crate) freq: Vec<f64>,
+    pub(crate) rate: f64,
+    pub(crate) indicators: Option<Vec<u8>>,
+}
+
+/// `TraitModel`'s adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
+#[derive(Clone)]
+pub(crate) struct TraitModelAdapt {
+    pub(crate) exch_kappa: f64,
+    pub(crate) freq_kappa: f64,
+    pub(crate) rate_sigma: f64,
+    pub(crate) exch_win: (usize, usize),
+    pub(crate) freq_win: (usize, usize),
+    pub(crate) rate_win: (usize, usize),
+}
+
+/// `TraitModel`'s prior hyperparameters — fixed for a run.
+#[derive(Clone)]
+pub(crate) struct TraitModelPrior {
+    pub(crate) exch_conc: f64,
+    pub(crate) freq_conc: f64,
+    pub(crate) rate_shape: f64,
+    pub(crate) rate_rate: f64,
+    pub(crate) poisson_mean: f64,
+}
+
+/// `TraitModel`'s fixed configuration, including move WEIGHTS (a weight is in no density).
+#[derive(Clone)]
+pub(crate) struct TraitModelCfg {
     pub(crate) d: usize,
-    pub(crate) exch: Vec<f64>,              // D(D−1)/2 upper-tri (i<j lex) symmetric exchangeabilities (simplex)
-    pub(crate) freq: Vec<f64>,              // D stationary (simplex) = trait pi
-    pub(crate) rate: f64,                   // CTMC clock rate (scales branch lengths)
-    pub(crate) indicators: Option<Vec<u8>>, // BSSVS δ∈{0,1}, D(D−1)/2; None ⇒ all routes on
-    pub(crate) leaf_trait: FxHashMap<Node, usize>, // observed node → trait-state index (from leafAnnotations)
-    pub(crate) exch_conc: f64, pub(crate) freq_conc: f64, pub(crate) rate_shape: f64, pub(crate) rate_rate: f64, // priors (Dir/Dir/Gamma)
-    pub(crate) poisson_mean: f64,           // BSSVS truncated-Poisson mean
-    pub(crate) exch_kappa: f64, pub(crate) freq_kappa: f64, pub(crate) rate_sigma: f64, // move step sizes (adapted at iter 99)
-    pub(crate) w_exch: f64, pub(crate) w_freq: f64, pub(crate) w_rate: f64, pub(crate) w_bssvs: f64, // move weights (0 ⇒ absent)
-    pub(crate) exch_win: (usize, usize), pub(crate) freq_win: (usize, usize), pub(crate) rate_win: (usize, usize), // (proposed, accepted) adapt windows
+    pub(crate) leaf_trait: FxHashMap<Node, usize>,
+    pub(crate) w_exch: f64,
+    pub(crate) w_freq: f64,
+    pub(crate) w_rate: f64,
+    pub(crate) w_bssvs: f64,
 }
 
 /// upper-tri (i<j lexicographic) pairs (ts `exchPairs`).
@@ -117,24 +155,24 @@ pub(crate) fn build_trait_rate_matrix(d: usize, exch: &[f64], freq: &[f64], indi
 /// `build_felsenstein_params`, which asserts reversibility — Λ=S·π IS reversible).
 #[allow(dead_code)]
 pub(crate) fn trait_log_likelihood(h: &(impl HistoryRead + ?Sized), tm: &TraitModel) -> f64 {
-    if !(tm.rate > 0.0) {
+    if !(tm.sampled.rate > 0.0) {
         return f64::NEG_INFINITY;
     }
-    let q = build_trait_rate_matrix(tm.d, &tm.exch, &tm.freq, tm.indicators.as_deref());
+    let q = build_trait_rate_matrix(tm.cfg.d, &tm.sampled.exch, &tm.sampled.freq, tm.sampled.indicators.as_deref());
     // B2: materialise once for the rate-scale (concrete `&History` ⇒ clone, bit-identical to today;
     // an overlay ⇒ one `materialize()`, forgoing the per-candidate overlay win for trait chains — a
     // documented, bounded limitation since trait is a niche factor).
     let mut scaled = h.to_history();
     for v in scaled.branch_length.values_mut() {
-        *v *= tm.rate;
+        *v *= tm.sampled.rate;
     }
     let root = canonical_root(&h.edges());
-    let (params, branch) = build_felsenstein_params(&scaled, root, &q, &tm.freq, &ObsTable::default());
+    let (params, branch) = build_felsenstein_params(&scaled, root, &q, &tm.sampled.freq, &ObsTable::default());
     let mut nodes: Vec<Node> = get_tree_nodes(&h.edges()).into_iter().collect();
     nodes.sort_unstable(); // column_log_prob_probspace uses `column_nodes` as a membership set (order-invariant); sorted = deterministic
-    let mut residues: Vec<(Node, u8)> = tm.leaf_trait.iter().map(|(&n, &idx)| (n, idx as u8)).collect();
+    let mut residues: Vec<(Node, u8)> = tm.cfg.leaf_trait.iter().map(|(&n, &idx)| (n, idx as u8)).collect();
     residues.sort_unstable_by_key(|&(n, _)| n); // deterministic (membership-set use ⇒ order-invariant)
-    let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, tm.d);
+    let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, tm.cfg.d);
     column_log_prob_probspace(&params, &branch, &nodes, &residues, root, &mut scratch)
 }
 
@@ -142,16 +180,16 @@ pub(crate) fn trait_log_likelihood(h: &(impl HistoryRead + ?Sized), tm: &TraitMo
 /// that fold order.  `−∞` on rate≤0 or a disconnected BSSVS graph.
 #[allow(dead_code)]
 pub(crate) fn trait_prior(tm: &TraitModel) -> f64 {
-    if !(tm.rate > 0.0) {
+    if !(tm.sampled.rate > 0.0) {
         return f64::NEG_INFINITY;
     }
-    let exch_alpha = vec![tm.exch_conc; tm.exch.len()];
-    let freq_alpha = vec![tm.freq_conc; tm.d];
-    let mut prior = crate::kernels::block_gibbs::log_dirichlet_density(&tm.exch, &exch_alpha)
-        + crate::kernels::block_gibbs::log_dirichlet_density(&tm.freq, &freq_alpha)
-        + crate::kernels::block_gibbs::log_gamma_pdf(tm.rate, tm.rate_shape, tm.rate_rate);
-    if let Some(ind) = &tm.indicators {
-        let bp = trait_bssvs_log_prior(ind, tm.d, tm.poisson_mean);
+    let exch_alpha = vec![tm.prior.exch_conc; tm.sampled.exch.len()];
+    let freq_alpha = vec![tm.prior.freq_conc; tm.cfg.d];
+    let mut prior = crate::kernels::block_gibbs::log_dirichlet_density(&tm.sampled.exch, &exch_alpha)
+        + crate::kernels::block_gibbs::log_dirichlet_density(&tm.sampled.freq, &freq_alpha)
+        + crate::kernels::block_gibbs::log_gamma_pdf(tm.sampled.rate, tm.prior.rate_shape, tm.prior.rate_rate);
+    if let Some(ind) = &tm.sampled.indicators {
+        let bp = trait_bssvs_log_prior(ind, tm.cfg.d, tm.prior.poisson_mean);
         if bp == f64::NEG_INFINITY {
             return f64::NEG_INFINITY;
         }
@@ -209,28 +247,11 @@ pub(crate) fn parse_trait(trait_json: &str) -> Option<TraitModel> {
         leaf_trait.insert(n, idx);
     }
     Some(TraitModel {
-        d: c.d,
-        exch,
-        freq,
-        rate,
-        indicators: c.indicators,
-        leaf_trait,
-        exch_conc: c.exch_conc,
-        freq_conc: c.freq_conc,
-        rate_shape: c.rate_shape,
-        rate_rate: c.rate_rate,
-        poisson_mean,
-        exch_kappa: c.exch_kappa,
-        freq_kappa: c.freq_kappa,
-        rate_sigma: c.rate_sigma,
-        w_exch: c.w_exch,
-        w_freq: c.w_freq,
-        w_rate: c.w_rate,
-        w_bssvs: c.w_bssvs,
-        exch_win: (0, 0),
-        freq_win: (0, 0),
-        rate_win: (0, 0),
-    })
+             sampled: TraitModelSampled { exch: exch, freq: freq, rate: rate, indicators: c.indicators },
+             adapt: TraitModelAdapt { exch_kappa: c.exch_kappa, freq_kappa: c.freq_kappa, rate_sigma: c.rate_sigma, exch_win: (0, 0), freq_win: (0, 0), rate_win: (0, 0) },
+             prior: TraitModelPrior { exch_conc: c.exch_conc, freq_conc: c.freq_conc, rate_shape: c.rate_shape, rate_rate: c.rate_rate, poisson_mean: poisson_mean },
+             cfg: TraitModelCfg { d: c.d, leaf_trait: leaf_trait, w_exch: c.w_exch, w_freq: c.w_freq, w_rate: c.w_rate, w_bssvs: c.w_bssvs },
+         })
 }
 
 // ============================================================================
@@ -304,7 +325,7 @@ mod trait_persistence_tests {
         );
         // The pruned subtree is the single leaf 0 — and its TRAIT is still declared on the resident,
         // which is the structural fact that makes the re-graft safe.
-        assert!(tm.leaf_trait.contains_key(&0), "the resident lost the pruned leaf's trait");
+        assert!(tm.cfg.leaf_trait.contains_key(&0), "the resident lost the pruned leaf's trait");
 
         // Re-graft it where it came from, with the original pairwise alignment.
         let ung: Vec<[usize; 2]> = (0..4).map(|i| [i, i]).collect();
@@ -316,7 +337,7 @@ mod trait_persistence_tests {
         );
         // Every declared leaf is back in the tree.
         let nodes = get_tree_nodes(&regrafted.tree);
-        for (&n, _) in tm.leaf_trait.iter() {
+        for (&n, _) in tm.cfg.leaf_trait.iter() {
             assert!(nodes.contains(&n), "leaf {n} is declared on the resident but absent from the tree");
         }
     }
@@ -333,7 +354,7 @@ mod trait_persistence_tests {
         let base = trait_log_likelihood(&h, &full);
         for drop in 0..4u32 {
             let mut tm = model();
-            tm.leaf_trait.remove(&drop);
+            tm.cfg.leaf_trait.remove(&drop);
             let got = trait_log_likelihood(&h, &tm);
             assert!(got.is_finite(), "dropping leaf {drop} gave {got}");
             assert!(
@@ -360,9 +381,9 @@ mod trait_persistence_tests {
     fn the_trait_clock_rate_scales_the_branch_lengths() {
         let h = History::from_data(&fixture());
         let mut slow = model();
-        slow.rate = 0.05;
+        slow.sampled.rate = 0.05;
         let mut fast = model();
-        fast.rate = 5.0;
+        fast.sampled.rate = 5.0;
         let (a, b) = (trait_log_likelihood(&h, &slow), trait_log_likelihood(&h, &fast));
         assert!(a.is_finite() && b.is_finite(), "slow {a} / fast {b}");
         assert!((a - b).abs() > 1e-3, "a 100× rate change moved the likelihood by only {}", (a - b).abs());
@@ -370,10 +391,10 @@ mod trait_persistence_tests {
         assert!(a < b, "the slow clock ({a}) scored better than the fast one ({b}) on disagreeing leaves");
         // ⚠ The `rate > 0` guard is a refusal, not a clamp.
         let mut zero = model();
-        zero.rate = 0.0;
+        zero.sampled.rate = 0.0;
         assert_eq!(trait_log_likelihood(&h, &zero), f64::NEG_INFINITY, "a zero rate did not refuse");
         let mut neg = model();
-        neg.rate = -1.0;
+        neg.sampled.rate = -1.0;
         assert_eq!(trait_log_likelihood(&h, &neg), f64::NEG_INFINITY, "a negative rate did not refuse");
     }
 
@@ -387,14 +408,14 @@ mod trait_persistence_tests {
         let h = History::from_data(&fixture());
         let base = trait_log_likelihood(&h, &model());
         let mut moved = model();
-        moved.leaf_trait.insert(0, 2); // leaf 0: deme 0 → deme 2
+        moved.cfg.leaf_trait.insert(0, 2); // leaf 0: deme 0 → deme 2
         let got = trait_log_likelihood(&h, &moved);
         assert!(got.is_finite());
         assert!((got - base).abs() > 1e-6, "re-assigning a leaf's deme left the likelihood at {base}");
         // ⛔ NON-VACUITY on the MODEL: a flat stationary with flat exchangeabilities would make many
         //    re-assignments equivalent, so the fixture's π is asserted non-uniform.
-        let spread = model().freq.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
-            - model().freq.iter().cloned().fold(f64::INFINITY, f64::min);
+        let spread = model().sampled.freq.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+            - model().sampled.freq.iter().cloned().fold(f64::INFINITY, f64::min);
         assert!(spread > 0.1, "the trait stationary is nearly flat (spread {spread}) — states are interchangeable");
     }
 }

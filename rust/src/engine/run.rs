@@ -987,8 +987,8 @@ pub fn run_mcmc_native_with_stop(
     // then re-score via recompute_cur_ll (which dispatches to this owner's `SubFactor` tag).
     if let Some((zm, w)) = cfg.resume_site_omega.as_ref() {
         if let Some(rs) = s.site_omega.as_mut() {
-            rs.z_map = zm.iter().cloned().collect();
-            rs.weights = w.clone();
+            rs.sampled.z_map = zm.iter().cloned().collect();
+            rs.sampled.weights = w.clone();
         }
         s.recompute_cur_ll();
     }
@@ -1000,21 +1000,21 @@ pub fn run_mcmc_native_with_stop(
     }
     if let Some((zm, w, o02)) = cfg.resume_branch_site_omega.as_ref() {
         if let Some(bs) = s.branch_site_omega.as_mut() {
-            bs.z_map = zm.iter().cloned().collect();
-            bs.weights = w.clone();
-            bs.omega0 = o02[0];
-            bs.omega2 = o02[1];
+            bs.sampled.z_map = zm.iter().cloned().collect();
+            bs.sampled.weights = w.clone();
+            bs.sampled.omega0 = o02[0];
+            bs.sampled.omega2 = o02[1];
         }
         s.recompute_cur_ll();
     }
     if let Some((zm, w, flat)) = cfg.resume_mutsel_sites.as_ref() {
         if let Some(ms) = s.mutsel_sites.as_mut() {
-            ms.z_map = zm.iter().cloned().collect();
-            ms.weights = w.clone();
+            ms.sampled.z_map = zm.iter().cloned().collect();
+            ms.sampled.weights = w.clone();
             // profiles are K×A FLATTENED in the snapshot; re-chunk by A (= the resident profile length, fixed).
-            let a = ms.profiles.first().map(|p| p.len()).unwrap_or(0);
+            let a = ms.sampled.profiles.first().map(|p| p.len()).unwrap_or(0);
             if a > 0 {
-                ms.profiles = flat.chunks(a).map(|c| c.to_vec()).collect();
+                ms.sampled.profiles = flat.chunks(a).map(|c| c.to_vec()).collect();
             }
         }
         s.recompute_cur_ll();
@@ -1443,8 +1443,8 @@ pub(crate) fn engine_move_chain_inner_with_stop(
                         let zm = s
                             .site_omega
                             .as_ref()
-                            .map(|r| &r.z_map)
-                            .or_else(|| s.site_nu.as_ref().map(|r| &r.z_map))
+                            .map(|r| &r.sampled.z_map)
+                            .or_else(|| s.site_nu.as_ref().map(|r| &r.sampled.z_map))
                             // W5-27 — CAT's own per-column class map.  ⚠ Unlike the fixed-grid
                             // owners above, CAT's class COUNT grows and shrinks with the DP, so the
                             // ids here are not drawn from a fixed set; a consumer must compare
@@ -1452,9 +1452,9 @@ pub(crate) fn engine_move_chain_inner_with_stop(
                             .or_else(|| s.cat.as_ref().map(|r| &r.sampled.z_map))
                             // W5-36 — MutSel-sites.  ⚠ Back to a FIXED grid: its K profiles are a
                             // constant of the run, so unlike CAT the id IS a label here.
-                            .or_else(|| s.mutsel_sites.as_ref().map(|r| &r.z_map))
+                            .or_else(|| s.mutsel_sites.as_ref().map(|r| &r.sampled.z_map))
                             // W5-38 — branch-site ω (4 fixed site classes).
-                            .or_else(|| s.branch_site_omega.as_ref().map(|r| &r.z_map));
+                            .or_else(|| s.branch_site_omega.as_ref().map(|r| &r.sampled.z_map));
                         // ⚠⚠ THIS CHAIN IS A HAND-MAINTAINED LIST OF OWNERS, and an owner missing
                         // from it traces NOTHING — silently, since an empty channel is also what a
                         // run with no per-column owner legitimately produces.  ✔ That is not
@@ -1545,7 +1545,7 @@ pub(crate) fn engine_move_chain_inner_with_stop(
     let final_gtr = s.gtr.as_ref().map(|gm| (gm.sampled.exch.clone(), gm.sampled.freq.clone()));
     let final_gy94 = s.gy94.as_ref().map(|gy| (gy.sampled.omega, gy.sampled.kappa));
     let final_raser = s.raser.as_ref().map(|rs| (rs.sampled.nu, rs.sampled.alpha));
-    let final_trait = s.trait_model.as_ref().map(|tm| (tm.exch.clone(), tm.freq.clone(), tm.rate, tm.indicators.clone()));
+    let final_trait = s.trait_model.as_ref().map(|tm| (tm.sampled.exch.clone(), tm.sampled.freq.clone(), tm.sampled.rate, tm.sampled.indicators.clone()));
     let final_ancestral = s.ancestral_resident.as_ref().map(|anc| {
         let mut v: Vec<(Node, Vec<u32>)> = anc.iter().map(|(&n, seq)| (n, seq.clone())).collect();
         v.sort_by_key(|&(n, _)| n); // ascending node order (deterministic read-out from the FxHashMap)
@@ -1553,14 +1553,14 @@ pub(crate) fn engine_move_chain_inner_with_stop(
     });
     let final_mutsel = s.mutsel.as_ref().map(|ms| (ms.sampled.fitness.clone(), ms.sampled.kappa));
     let final_site_omega = s.site_omega.as_ref().map(|so| {
-        let mut zm: Vec<(String, usize)> = so.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        let mut zm: Vec<(String, usize)> = so.sampled.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
         zm.sort_unstable();
-        (zm, so.weights.clone())
+        (zm, so.sampled.weights.clone())
     });
     let final_site_nu = s.site_nu.as_ref().map(|sn| {
-        let mut zm: Vec<(String, usize)> = sn.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        let mut zm: Vec<(String, usize)> = sn.sampled.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
         zm.sort_unstable();
-        (zm, sn.weights.clone())
+        (zm, sn.sampled.weights.clone())
     });
     let final_mixfrag = if s.mixfrag_sample.is_some() {
         s.mixfrag.as_ref().map(|m| (m.exts.clone(), m.weights.clone()))
@@ -1569,15 +1569,15 @@ pub(crate) fn engine_move_chain_inner_with_stop(
     };
     let final_branch_omega = s.branch_omega.as_ref().map(|bo| bo.sampled.grid_omegas.clone());
     let final_branch_site_omega = s.branch_site_omega.as_ref().map(|bs| {
-        let mut zm: Vec<(String, usize)> = bs.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        let mut zm: Vec<(String, usize)> = bs.sampled.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
         zm.sort_unstable();
-        (zm, bs.weights.clone(), [bs.omega0, bs.omega2])
+        (zm, bs.sampled.weights.clone(), [bs.sampled.omega0, bs.sampled.omega2])
     });
     let final_mutsel_sites = s.mutsel_sites.as_ref().map(|ms| {
-        let mut zm: Vec<(String, usize)> = ms.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        let mut zm: Vec<(String, usize)> = ms.sampled.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
         zm.sort_unstable();
-        let flat: Vec<f64> = ms.profiles.iter().flatten().copied().collect();
-        (zm, ms.weights.clone(), flat)
+        let flat: Vec<f64> = ms.sampled.profiles.iter().flatten().copied().collect();
+        (zm, ms.sampled.weights.clone(), flat)
     });
     let final_cat = s.cat.as_ref().map(|cr| {
         let mut zm: Vec<(String, usize)> = cr.sampled.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();

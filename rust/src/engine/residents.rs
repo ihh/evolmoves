@@ -25,6 +25,17 @@
 /// A resident whose group shape is NOT the plain four.  ⛔ Every entry needs a REASON, and the
 /// census refuses a placeholder one: an undocumented exception is how the pattern erodes.
 const SHAPE_EXCEPTIONS: &[(&str, &str)] = &[
+    ("SiteOmegaResident",
+     "has NO `adapt` group: its two moves are both GIBBS (reassign, weight), and a Gibbs draw has \
+      no step size to tune — there is nothing to adapt, so an empty group would assert otherwise."),
+    ("SiteNuResident",
+     "has NO `adapt` group, for the same reason as `SiteOmegaResident`: both of its moves are \
+      Gibbs draws from the exact conditional, which carry no tunable proposal width."),
+    ("SummedOutResident",
+     "has NO `adapt` and NO `prior` group.  Its sampled state is the ancestral sequence assignment, \
+      an OWNED AUXILIARY drawn by an exact Gibbs/independence sampler, so there is no step size; \
+      and its density is supplied by the composed sequence model, so it holds no prior \
+      hyperparameters of its own."),
     ("CatResident",
      "has NO `adapt` group because nothing in CAT adapts: measured, profile_kappa / rho_kappa / \
       slice_width are never assigned at runtime, so they are fixed proposal configuration.  An \
@@ -48,6 +59,26 @@ const NOT_YET_SPLIT: &[(&str, &str)] = &[
       already has them as twelve separate `LogTargetTerm`s selected by `selectTreePrior`.  The right \
       treatment is ONE TERM PER TREE PRIOR, not a four-way field split of one struct, so it is \
       sized as its own increment rather than absorbed into this one."),
+];
+
+/// ⛔ `EngineState` fields that are NOT term residents — they hold no sampler state, so the
+/// four-way split does not apply.  Each needs a reason: "it is not a resident" is the kind of claim
+/// that is easy to assert and easy to get wrong, and getting it wrong hides a term's state.
+const NOT_A_RESIDENT: &[(&str, &str)] = &[
+    ("AdaptState",
+     "is the MOVE-WEIGHT adaptation state, not a term: it holds the runner's per-move-class weight \
+      tuning, which is kernel machinery for the whole chain rather than any one term's parameters.  \
+      It is adaptation ALL THE WAY DOWN, so there is no sampler state to separate from it."),
+    ("MixFragSampleCfg",
+     "is the MixFrag sampler's CONFIGURATION (selection weights, initial step sizes, the weight \
+      prior concentration).  ⚠ MixFrag's state is spread across FOUR `EngineState` fields: the \
+      sampled mixture is `mixfrag: Option<MixFragMixture>`, this is the config, and the live \
+      ADAPTATION is `mixfrag_sigma` / `mixfrag_window` — bare arrays on `EngineState`, the same \
+      shape as `guarded_log_sigma`.  So this type holds no sampler state to separate."),
+    ("IndelMoveCfg",
+     "is the indel SAMPLER's configuration (slide widths, prior mean, enable flag).  The indel \
+      parameters it governs — lambda, mu, r — are not here: they live directly on `EngineState`, so \
+      this type holds no sampler state of its own and the split has nothing to separate."),
 ];
 
 /// Field-name shapes that are adaptation markers.  ⛔ A field matching one of these inside a
@@ -129,16 +160,28 @@ mod resident_shape_census {
         ]
     }
 
-    /// The POPULATION is DERIVED: a resident is a type with a `SampledSlots` impl.  ⛔ Not a hand
-    /// list — that is the very drift class this census exists to close.
+    /// ⛔⛔ THE POPULATION IS `EngineState`'s OWN RESIDENT FIELDS, not the set of types that happen
+    /// to have a `SampledSlots` impl.  ✔ MEASURED why: deriving it from the impls made the census
+    /// BLIND to exactly the types that need it most — a resident with no impl is invisible, so the
+    /// nine undeclared ones (`SiteOmegaResident`, `SiteNuResident`, `BranchSiteOmegaResident`,
+    /// `MutSelSitesResident`, `SummedOutResident`, `TraitModel`, …) were outside the check while
+    /// the eleven already-declared ones were inside it.  A census whose population is "the things
+    /// that already declare themselves" cannot see an omission; that is the defect, not the state.
     fn residents() -> Vec<String> {
+        let src = include_str!("state.rs");
         let mut v: Vec<String> = Vec::new();
-        for (_, src) in sources() {
-            for line in src.lines() {
-                if let Some(rest) = line.trim().strip_prefix("impl crate::engine::slots::SampledSlots for ") {
-                    if let Some(ty) = rest.split_whitespace().next() {
-                        v.push(ty.trim_end_matches('{').trim().to_string());
-                    }
+        for line in src.lines() {
+            let t = line.trim();
+            if t.starts_with("//") { continue; }
+            if let Some(i) = t.find(": Option<") {
+                if t.starts_with("pub(crate) ") || t.starts_with("pub ") {
+                    // ⚠ take the LAST path segment: a PATH-QUALIFIED resident
+                    // (`Option<crate::models::mixfrag::MixFragMixture>`) would otherwise scan as
+                    // "crate" and be silently dropped — measured, that hid MixFragMixture.
+                    let raw: String = t[i + ": Option<".len()..]
+                        .chars().take_while(|c| c.is_alphanumeric() || *c == ':' || *c == '_').collect();
+                    let ty: String = raw.rsplit("::").next().unwrap_or("").to_string();
+                    if ty.chars().next().is_some_and(|c| c.is_uppercase()) { v.push(ty); }
                 }
             }
         }
@@ -170,11 +213,14 @@ mod resident_shape_census {
         let pop = residents();
         assert!(pop.len() >= 10, "derived only {} resident(s) — the scraper is broken, not the code", pop.len());
         // NON-VACUITY: the loop must actually inspect residents, not skip them all as declared.
-        let inspected = pop.iter().filter(|t| !NOT_YET_SPLIT.iter().any(|(n, _)| &n == t)).count();
+        let inspected = pop.iter()
+            .filter(|t| !NOT_YET_SPLIT.iter().any(|(n, _)| &n == t))
+            .filter(|t| !NOT_A_RESIDENT.iter().any(|(n, _)| &n == t))
+            .count();
         assert!(inspected >= 9, "only {inspected} resident(s) inspected — NOT_YET_SPLIT has swallowed the population");
         let mut offenders: Vec<String> = Vec::new();
         for ty in &pop {
-            if NOT_YET_SPLIT.iter().any(|(t, _)| t == ty) {
+            if NOT_YET_SPLIT.iter().any(|(t, _)| t == ty) || NOT_A_RESIDENT.iter().any(|(t, _)| t == ty) {
                 continue; // declared above, with its reason; staleness is checked separately
             }
             let Some((file, body)) = find_body(ty) else { continue };
@@ -282,7 +328,7 @@ mod resident_shape_census {
 
     #[test]
     fn every_shape_exception_states_a_substantive_reason() {
-        for (ty, why) in SHAPE_EXCEPTIONS {
+        for (ty, why) in SHAPE_EXCEPTIONS.iter().chain(NOT_A_RESIDENT.iter()) {
             assert!(
                 why.len() > 120,
                 "the SHAPE_EXCEPTIONS reason for {ty} is a placeholder ({} chars), not a reason",

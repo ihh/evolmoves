@@ -672,7 +672,7 @@ pub(crate) fn summed_out_realign_fold(
         kernel_log_hr = f64::NEG_INFINITY;
     }
     // Reconcile anc (fresh draws — the hook's rng, AFTER the proposal draws, BEFORE the accept draw).
-    let (new_anc, anc_hr) = reconcile_ancestral(history, &so.anc, &h_prime, child, q, pi, table);
+    let (new_anc, anc_hr) = reconcile_ancestral(history, &so.sampled.anc, &h_prime, child, q, pi, table);
     let ell_new = summed_out_ell(&h_prime, so, &new_anc, q, pi, lambda, mu, r_frag);
     let ell_old = *cur_ll;
     let los_new = ell_new - base_new;
@@ -684,7 +684,7 @@ pub(crate) fn summed_out_realign_fold(
     if accepted {
         *history = h_prime;
         *cur_ll = ell_new;
-        so.anc = new_anc;
+        so.sampled.anc = new_anc;
     }
     (log_hr, accepted)
 }
@@ -857,12 +857,12 @@ pub(crate) struct BranchSiteRepairOut {
 pub(crate) fn branch_site_column_changing_repair(
     history: &History, rs: &BranchSiteOmegaResident, h_prime: &History, child: &mut MersenneTwister, table: &ObsTable,
 ) -> BranchSiteRepairOut {
-    let w = &rs.weights; // length-4 weights; UNCHANGED by a column-changing move
+    let w = &rs.sampled.weights; // length-4 weights; UNCHANGED by a column-changing move
     let log_w: Vec<f64> = w.iter().map(|x| x.max(1e-300).dln()).collect(); // TS Util.log(max(x,1e-300))
-    let z = &rs.z_map;
+    let z = &rs.sampled.z_map;
 
-    let old_keys = cat_coord_keys(history, rs.leaf_names.as_ref());
-    let new_keys = cat_coord_keys(h_prime, rs.leaf_names.as_ref());
+    let old_keys = cat_coord_keys(history, rs.cfg.leaf_names.as_ref());
+    let new_keys = cat_coord_keys(h_prime, rs.cfg.leaf_names.as_ref());
     let old_set: FxHashSet<&String> = old_keys.iter().collect();
     let new_set: FxHashSet<&String> = new_keys.iter().collect();
 
@@ -894,12 +894,12 @@ pub(crate) fn branch_site_column_changing_repair(
 
     // assigned-class masked branch-site substitution logL (TS branchSiteSubLogL; the §A0-validated override).
     let l_bs_new = branch_site_omega_log_sub_h(
-        h_prime, rs.kappa, &rs.codon_freqs, rs.normalize, &rs.fg_set, rs.omega0, rs.omega2,
-        rs.leaf_names.as_ref(), Some(&z_prime), None, table,
+        h_prime, rs.cfg.kappa, &rs.cfg.codon_freqs, rs.cfg.normalize, &rs.cfg.fg_set, rs.sampled.omega0, rs.sampled.omega2,
+        rs.cfg.leaf_names.as_ref(), Some(&z_prime), None, table,
     );
     let l_bs_old = branch_site_omega_log_sub_h(
-        history, rs.kappa, &rs.codon_freqs, rs.normalize, &rs.fg_set, rs.omega0, rs.omega2,
-        rs.leaf_names.as_ref(), Some(z), None, table,
+        history, rs.cfg.kappa, &rs.cfg.codon_freqs, rs.cfg.normalize, &rs.cfg.fg_set, rs.sampled.omega0, rs.sampled.omega2,
+        rs.cfg.leaf_names.as_ref(), Some(z), None, table,
     );
 
     BranchSiteRepairOut { new_z_map: z_prime, l_bs_new, l_bs_old, fwd_seat, rev_seat }
@@ -945,7 +945,7 @@ pub(crate) fn branch_site_realign_fold(
     let trait_c = trait_ref.map_or(0.0, trait_prior);
     let cur_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(rs, history), bl_prior_rate, trait_c, history, mode2);
     let mut patched = rs.clone();
-    patched.z_map = rep.new_z_map.clone();
+    patched.sampled.z_map = rep.new_z_map.clone();
     let new_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(&patched, &h_prime), bl_prior_rate, trait_c, &h_prime, mode2);
     let prior_delta = new_prior - cur_prior;
     let log_accept = (kernel_log_hr + prior_delta) + hook_log_hr;
@@ -955,7 +955,7 @@ pub(crate) fn branch_site_realign_fold(
         let new_bs_ll = engine_likelihood(&h_prime, &SubFactor::BranchSiteOmega(&patched), indel_factor, table, trait_ref);
         *history = h_prime;
         *cur_ll = new_bs_ll;
-        rs.z_map = rep.new_z_map;
+        rs.sampled.z_map = rep.new_z_map;
     }
     (log_accept, accepted)
 }
@@ -1561,19 +1561,10 @@ mod branch_site_repair_tests {
         let keys = cat_coord_keys(h, None);
         assert_eq!(keys.len(), classes.len(), "one class per column");
         BranchSiteOmegaResident {
-            kappa: 2.0,
-            codon_freqs: vec![1.0 / 61.0; 61],
-            normalize: true,
-            fg_set: [make_branch_key(0, 4), make_branch_key(4, 6)].into_iter().collect(),
-            omega0: 0.2,
-            omega2: 2.5,
-            z_map: keys.into_iter().zip(classes.iter().copied()).collect(),
-            weights: vec![0.4, 0.3, 0.2, 0.1],
-            delta: 1.0,
-            omega0_shape: 1.0, omega0_rate: 1.0, omega2_shape: 1.0, omega2_rate: 1.0,
-            leaf_names: None, sigma0: 0.3, sigma2: 0.3,
-            w_reassign: 0.0, w_weight: 0.0, w_omega0: 0.0, w_omega2: 0.0,
-            subsample: 1.0, moving: true,
+            sampled: BranchSiteOmegaSampled { omega0: 0.2, omega2: 2.5, z_map: keys.into_iter().zip(classes.iter().copied()).collect(), weights: vec![0.4, 0.3, 0.2, 0.1] },
+            adapt: BranchSiteOmegaAdapt { sigma0: 0.3, sigma2: 0.3 },
+            prior: BranchSiteOmegaPrior { delta: 1.0, omega0_shape: 1.0, omega0_rate: 1.0, omega2_shape: 1.0, omega2_rate: 1.0 },
+            cfg: BranchSiteOmegaCfg { kappa: 2.0, codon_freqs: vec![1.0 / 61.0; 61], normalize: true, fg_set: [make_branch_key(0, 4), make_branch_key(4, 6)].into_iter().collect(), leaf_names: None, w_reassign: 0.0, w_weight: 0.0, w_omega0: 0.0, w_omega2: 0.0, subsample: 1.0, moving: true },
         }
     }
 
@@ -1590,7 +1581,7 @@ mod branch_site_repair_tests {
         assert_eq!(out.fwd_seat.to_bits(), 0.0f64.to_bits(), "fwd_seat = {} on an unchanged column set", out.fwd_seat);
         assert_eq!(out.rev_seat.to_bits(), 0.0f64.to_bits(), "rev_seat = {} on an unchanged column set", out.rev_seat);
         assert_eq!(out.l_bs_new.to_bits(), out.l_bs_old.to_bits(), "the branch-site logL moved on an unchanged history");
-        assert_eq!(out.new_z_map, rs.z_map, "the class assignment changed on an unchanged history");
+        assert_eq!(out.new_z_map, rs.sampled.z_map, "the class assignment changed on an unchanged history");
         // ⛔ NON-VACUITY: the likelihood must depend on the assignment, or the bitwise equality is
         //    about two copies of a constant.
         let other = branch_site_column_changing_repair(
@@ -1615,7 +1606,7 @@ mod branch_site_repair_tests {
         let h = History::from_data(&bs_fixture(4));
         let hp = History::from_data(&bs_fixture(6));
         let rs = bs_resident(&h, &[0, 2, 1, 3]);
-        let log_w: Vec<f64> = rs.weights.iter().map(|x| x.max(1e-300).dln()).collect();
+        let log_w: Vec<f64> = rs.sampled.weights.iter().map(|x| x.max(1e-300).dln()).collect();
 
         let old_keys: FxHashSet<String> = cat_coord_keys(&h, None).into_iter().collect();
         let new_keys: Vec<String> = cat_coord_keys(&hp, None);
@@ -1635,14 +1626,14 @@ mod branch_site_repair_tests {
         let destroyed: Vec<String> = cat_coord_keys(&hp, None).into_iter()
             .filter(|k| !new_set.contains(k)).collect();
         assert!(!destroyed.is_empty(), "no column was destroyed in the reverse direction");
-        let want_rev: f64 = destroyed.iter().map(|k| log_w[*rs6.z_map.get(k).unwrap_or(&0)]).sum();
+        let want_rev: f64 = destroyed.iter().map(|k| log_w[*rs6.sampled.z_map.get(k).unwrap_or(&0)]).sum();
         assert!((back.rev_seat - want_rev).abs() < 1e-12, "rev_seat {} != Σ_destroyed log w = {want_rev}", back.rev_seat);
         assert!(back.rev_seat <= 0.0, "a Cat(w) log-probability is positive: {}", back.rev_seat);
 
         // ⛔ NON-VACUITY: the weights must be NON-UNIFORM, or every seat has the same log-weight and
         //    the identity cannot tell which class was drawn.
         assert!(
-            rs.weights.windows(2).any(|w| (w[0] - w[1]).abs() > 1e-6),
+            rs.sampled.weights.windows(2).any(|w| (w[0] - w[1]).abs() > 1e-6),
             "the weights are uniform — the seat identity cannot distinguish classes"
         );
         // And determinism at a fixed seed: the repair runs on the forked CHILD rng mid-move.

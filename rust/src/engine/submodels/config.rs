@@ -940,17 +940,38 @@ pub fn parse_mutsel_model_json(s: &str) -> Option<MutSelModel> {
 /// column-keyed) — mutually exclusive with align/topology (guarded in `new`).  NOT `Copy` (Vec/map fields).
 #[derive(Clone)]
 pub struct SiteOmegaResident {
-    pub grid_omegas: Vec<f64>,     // the fixed ω-grid (defaultOmegaGrid or explicit)
+    /// This term's sampler state — the chain's POSITION.
+    pub sampled: SiteOmegaSampled,
+    /// This term's prior hyperparameters — fixed for a run.
+    pub prior: SiteOmegaPrior,
+    /// This term's fixed configuration, including move WEIGHTS (a weight is in no density).
+    pub cfg: SiteOmegaCfg,
+}
+
+/// `SiteOmegaResident`'s sampler state — the chain's POSITION.
+#[derive(Clone)]
+pub struct SiteOmegaSampled {
+    pub z_map: FxHashMap<String, usize>,
+    pub weights: Vec<f64>,
+}
+
+/// `SiteOmegaResident`'s prior hyperparameters — fixed for a run.
+#[derive(Clone)]
+pub struct SiteOmegaPrior {
+    pub delta: f64,
+}
+
+/// `SiteOmegaResident`'s fixed configuration, including move WEIGHTS (a weight is in no density).
+#[derive(Clone)]
+pub struct SiteOmegaCfg {
+    pub grid_omegas: Vec<f64>,
     pub kappa: f64,
-    pub codon_freqs: Vec<f64>,     // length 61 (need not be normalised)
+    pub codon_freqs: Vec<f64>,
     pub normalize: bool,
-    pub z_map: FxHashMap<String, usize>, // coord-key → grid cell (mutated by reassignGibbs); absent ⇒ 0
-    pub weights: Vec<f64>,         // length G mixture weights (mutated by weightGibbs)
-    pub delta: f64,                // Dirichlet prior concentration
-    pub leaf_names: Option<FxHashMap<Node, String>>, // for the name-primary coord-key canonicalization
-    pub w_reassign: f64,           // reassignGibbs selection weight
-    pub w_weight: f64,             // weightGibbs selection weight
-    pub subsample: f64,            // reassign per-sweep column subsample (>=1 ⇒ all, no filter rng)
+    pub leaf_names: Option<FxHashMap<Node, String>>,
+    pub w_reassign: f64,
+    pub w_weight: f64,
+    pub subsample: f64,
 }
 
 impl SiteOmegaResident {
@@ -959,10 +980,10 @@ impl SiteOmegaResident {
     /// exactly as the GY94/RASER/MutSel arms do — for a plain 61-codon input this is the default per-state
     /// broadcast (byte-identical to `ObsTable::default()`), but codon IUPAC ambiguity must use the CSR.
     pub(crate) fn log_sub(&self, h: &History, obs_table: &ObsTable) -> f64 {
-        site_omega_log_sub_h(h, &self.grid_omegas, self.kappa, &self.codon_freqs, self.normalize, self.leaf_names.as_ref(), Some(&self.z_map), None, obs_table)
+        site_omega_log_sub_h(h, &self.cfg.grid_omegas, self.cfg.kappa, &self.cfg.codon_freqs, self.cfg.normalize, self.cfg.leaf_names.as_ref(), Some(&self.sampled.z_map), None, obs_table)
     }
     pub(crate) fn g(&self) -> usize {
-        self.grid_omegas.len()
+        self.cfg.grid_omegas.len()
     }
 }
 
@@ -986,11 +1007,9 @@ pub struct SiteOmegaWire {
 impl SiteOmegaWire {
     pub fn to_resident(self) -> SiteOmegaResident {
         SiteOmegaResident {
-            grid_omegas: self.grid_omegas, kappa: self.kappa, codon_freqs: self.codon_freqs, normalize: self.normalize,
-            z_map: self.z_map.into_iter().collect(),
-            weights: self.weights, delta: self.delta,
-            leaf_names: if self.leaf_names.is_empty() { None } else { Some(self.leaf_names.into_iter().collect()) },
-            w_reassign: self.w_reassign, w_weight: self.w_weight, subsample: self.subsample,
+            sampled: SiteOmegaSampled { z_map: self.z_map.into_iter().collect(), weights: self.weights },
+            prior: SiteOmegaPrior { delta: self.delta },
+            cfg: SiteOmegaCfg { grid_omegas: self.grid_omegas, kappa: self.kappa, codon_freqs: self.codon_freqs, normalize: self.normalize, leaf_names: if self.leaf_names.is_empty() { None } else { Some(self.leaf_names.into_iter().collect()) }, w_reassign: self.w_reassign, w_weight: self.w_weight, subsample: self.subsample },
         }
     }
 }
@@ -1016,16 +1035,37 @@ pub fn parse_site_omega_json(s: &str) -> Option<SiteOmegaResident> {
 /// NOT `Copy` (Vec/map fields).
 #[derive(Clone)]
 pub struct SiteNuResident {
-    pub grid_q: Vec<(Vec<f64>, Vec<f64>)>, // G precomputed compound (q [m·A² row-major], pi [m·A]) pairs
-    pub a: usize,                          // BASE alphabet size A (= base_pi.len()); drives the m·A obs-table
-    pub m: usize,                          // # Γ rate classes (compound size = m·A)
-    pub z_map: FxHashMap<String, usize>,   // coord-key → ν-grid cell (mutated by reassignGibbs); absent ⇒ 0
-    pub weights: Vec<f64>,                 // length G mixture weights (mutated by weightGibbs)
-    pub delta: f64,                        // Dirichlet prior concentration δ
-    pub leaf_names: Option<FxHashMap<Node, String>>, // name-primary coord-key canonicalization
-    pub w_reassign: f64,                   // reassignGibbs selection weight
-    pub w_weight: f64,                     // weightGibbs selection weight
-    pub subsample: f64,                    // reassign per-sweep column subsample (>=1 ⇒ all, no filter rng)
+    /// This term's sampler state — the chain's POSITION.
+    pub sampled: SiteNuSampled,
+    /// This term's prior hyperparameters — fixed for a run.
+    pub prior: SiteNuPrior,
+    /// This term's fixed configuration, including move WEIGHTS (a weight is in no density).
+    pub cfg: SiteNuCfg,
+}
+
+/// `SiteNuResident`'s sampler state — the chain's POSITION.
+#[derive(Clone)]
+pub struct SiteNuSampled {
+    pub z_map: FxHashMap<String, usize>,
+    pub weights: Vec<f64>,
+}
+
+/// `SiteNuResident`'s prior hyperparameters — fixed for a run.
+#[derive(Clone)]
+pub struct SiteNuPrior {
+    pub delta: f64,
+}
+
+/// `SiteNuResident`'s fixed configuration, including move WEIGHTS (a weight is in no density).
+#[derive(Clone)]
+pub struct SiteNuCfg {
+    pub grid_q: Vec<(Vec<f64>, Vec<f64>)>,
+    pub a: usize,
+    pub m: usize,
+    pub leaf_names: Option<FxHashMap<Node, String>>,
+    pub w_reassign: f64,
+    pub w_weight: f64,
+    pub subsample: f64,
 }
 
 impl SiteNuResident {
@@ -1033,11 +1073,11 @@ impl SiteNuResident {
     /// `obs_table` MUST be the m·A leaf-broadcast CSR (set in `EngineState::new`) so each leaf residue x
     /// lights up `{k·A+x}` for all m rate classes — the compound peel (== the global RASER peel path).
     pub(crate) fn log_sub(&self, h: &History, obs_table: &ObsTable) -> f64 {
-        site_nu_log_sub_h(h, &self.grid_q, self.leaf_names.as_ref(), Some(&self.z_map), None, obs_table)
+        site_nu_log_sub_h(h, &self.cfg.grid_q, self.cfg.leaf_names.as_ref(), Some(&self.sampled.z_map), None, obs_table)
     }
     #[allow(dead_code)]
     pub(crate) fn g(&self) -> usize {
-        self.grid_q.len()
+        self.cfg.grid_q.len()
     }
 }
 
@@ -1073,11 +1113,9 @@ impl SiteNuWire {
             .map(|&nu| crate::models::raser::build_raser_compound_q(&self.base_q, &self.base_pi, &rates, nu, &sw))
             .collect();
         SiteNuResident {
-            grid_q, a, m: self.m,
-            z_map: self.z_map.into_iter().collect(),
-            weights: self.weights, delta: self.delta,
-            leaf_names: if self.leaf_names.is_empty() { None } else { Some(self.leaf_names.into_iter().collect()) },
-            w_reassign: self.w_reassign, w_weight: self.w_weight, subsample: self.subsample,
+            sampled: SiteNuSampled { z_map: self.z_map.into_iter().collect(), weights: self.weights },
+            prior: SiteNuPrior { delta: self.delta },
+            cfg: SiteNuCfg { grid_q: grid_q, a: a, m: self.m, leaf_names: if self.leaf_names.is_empty() { None } else { Some(self.leaf_names.into_iter().collect()) }, w_reassign: self.w_reassign, w_weight: self.w_weight, subsample: self.subsample },
         }
     }
 }
@@ -1338,28 +1376,56 @@ pub fn branch_omega_foreground_set(d: &HistoryData, leaf_ids: &[Node], clade_mod
 /// z-map is coord-key→class(0..3); weights length 4; ω0/ω2 sampled (ω1≡1 fixed).  FIXED alignment + topology.
 #[derive(Clone)]
 pub struct BranchSiteOmegaResident {
+    /// This term's sampler state — the chain's POSITION.
+    pub sampled: BranchSiteOmegaSampled,
+    /// This term's adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
+    pub adapt: BranchSiteOmegaAdapt,
+    /// This term's prior hyperparameters — fixed for a run.
+    pub prior: BranchSiteOmegaPrior,
+    /// This term's fixed configuration, including move WEIGHTS (a weight is in no density).
+    pub cfg: BranchSiteOmegaCfg,
+}
+
+/// `BranchSiteOmegaResident`'s sampler state — the chain's POSITION.
+#[derive(Clone)]
+pub struct BranchSiteOmegaSampled {
+    pub omega0: f64,
+    pub omega2: f64,
+    pub z_map: FxHashMap<String, usize>,
+    pub weights: Vec<f64>,
+}
+
+/// `BranchSiteOmegaResident`'s adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
+#[derive(Clone)]
+pub struct BranchSiteOmegaAdapt {
+    pub sigma0: f64,
+    pub sigma2: f64,
+}
+
+/// `BranchSiteOmegaResident`'s prior hyperparameters — fixed for a run.
+#[derive(Clone)]
+pub struct BranchSiteOmegaPrior {
+    pub delta: f64,
+    pub omega0_shape: f64,
+    pub omega0_rate: f64,
+    pub omega2_shape: f64,
+    pub omega2_rate: f64,
+}
+
+/// `BranchSiteOmegaResident`'s fixed configuration, including move WEIGHTS (a weight is in no density).
+#[derive(Clone)]
+pub struct BranchSiteOmegaCfg {
     pub kappa: f64,
     pub codon_freqs: Vec<f64>,
     pub normalize: bool,
-    pub fg_set: FxHashSet<BranchKey>,   // foreground branches (carry ω2 in classes 2a/2b)
-    pub omega0: f64,                    // ω0 (mutated by omega0Slide)
-    pub omega2: f64,                    // ω2 ≥ 1 (mutated by omega2Slide)
-    pub z_map: FxHashMap<String, usize>, // coord-key → site-class 0..3 (mutated by reassignGibbs); absent ⇒ 0
-    pub weights: Vec<f64>,              // length 4 site-class weights (mutated by weightGibbs)
-    pub delta: f64,                     // Dirichlet prior concentration
-    pub omega0_shape: f64,              // ω0 ~ Gamma(shape, rate)
-    pub omega0_rate: f64,
-    pub omega2_shape: f64,              // ω2 ~ Gamma(shape, rate) (+ the ω2≥1 reject in the prior)
-    pub omega2_rate: f64,
+    pub fg_set: FxHashSet<BranchKey>,
     pub leaf_names: Option<FxHashMap<Node, String>>,
-    pub sigma0: f64,                    // omega0Slide RW σ
-    pub sigma2: f64,                    // omega2Slide RW σ
     pub w_reassign: f64,
     pub w_weight: f64,
     pub w_omega0: f64,
     pub w_omega2: f64,
     pub subsample: f64,
-    pub moving: bool,                   // §A2 INC-3: --branch-site-omega-moving (alignBranch/alignNode LIVE)
+    pub moving: bool,
 }
 
 /// The per-branch gridQ index (into `[Q(ω0)=0, Q(1)=1, Q(ω2)=2]`) for site-class `k` (0/1/2a/2b) on a branch
@@ -1376,7 +1442,7 @@ pub(crate) fn site_class_gridq(site_class: usize, fg: bool) -> usize {
 
 impl BranchSiteOmegaResident {
     pub(crate) fn log_sub(&self, h: &History, obs_table: &ObsTable) -> f64 {
-        branch_site_omega_log_sub_h(h, self.kappa, &self.codon_freqs, self.normalize, &self.fg_set, self.omega0, self.omega2, self.leaf_names.as_ref(), Some(&self.z_map), None, obs_table)
+        branch_site_omega_log_sub_h(h, self.cfg.kappa, &self.cfg.codon_freqs, self.cfg.normalize, &self.cfg.fg_set, self.sampled.omega0, self.sampled.omega2, self.cfg.leaf_names.as_ref(), Some(&self.sampled.z_map), None, obs_table)
     }
 }
 
@@ -1414,15 +1480,10 @@ pub struct BranchSiteOmegaWire {
 impl BranchSiteOmegaWire {
     pub fn to_resident(self) -> BranchSiteOmegaResident {
         BranchSiteOmegaResident {
-            kappa: self.kappa, codon_freqs: self.codon_freqs, normalize: self.normalize,
-            fg_set: self.fg_set.into_iter().map(|(lo, hi)| make_branch_key(lo, hi)).collect(),
-            omega0: self.omega0, omega2: self.omega2,
-            z_map: self.z_map.into_iter().collect(), weights: self.weights, delta: self.delta,
-            omega0_shape: self.omega0_shape, omega0_rate: self.omega0_rate, omega2_shape: self.omega2_shape, omega2_rate: self.omega2_rate,
-            leaf_names: if self.leaf_names.is_empty() { None } else { Some(self.leaf_names.into_iter().collect()) },
-            sigma0: self.sigma0, sigma2: self.sigma2,
-            w_reassign: self.w_reassign, w_weight: self.w_weight, w_omega0: self.w_omega0, w_omega2: self.w_omega2, subsample: self.subsample,
-            moving: self.moving,
+            sampled: BranchSiteOmegaSampled { omega0: self.omega0, omega2: self.omega2, z_map: self.z_map.into_iter().collect(), weights: self.weights },
+            adapt: BranchSiteOmegaAdapt { sigma0: self.sigma0, sigma2: self.sigma2 },
+            prior: BranchSiteOmegaPrior { delta: self.delta, omega0_shape: self.omega0_shape, omega0_rate: self.omega0_rate, omega2_shape: self.omega2_shape, omega2_rate: self.omega2_rate },
+            cfg: BranchSiteOmegaCfg { kappa: self.kappa, codon_freqs: self.codon_freqs, normalize: self.normalize, fg_set: self.fg_set.into_iter().map(|(lo, hi)| make_branch_key(lo, hi)).collect(), leaf_names: if self.leaf_names.is_empty() { None } else { Some(self.leaf_names.into_iter().collect()) }, w_reassign: self.w_reassign, w_weight: self.w_weight, w_omega0: self.w_omega0, w_omega2: self.w_omega2, subsample: self.subsample, moving: self.moving },
         }
     }
 }
@@ -1445,17 +1506,45 @@ pub fn parse_branch_site_omega_json(s: &str) -> Option<BranchSiteOmegaResident> 
 /// Mutually exclusive with the other substitution owners.  NOT `Copy` (Vec/map fields).
 #[derive(Clone)]
 pub struct MutSelSitesResident {
-    pub profiles: Vec<Vec<f64>>,         // K × 20 AA scaled-fitness profiles (reference AA held at 0)
-    pub free_indices: Vec<usize>,        // the sampled AA coords within each profile (shared across K)
-    pub kappa: f64,                      // FIXED ts/tv ratio (MutSel-sites does not sample κ)
-    pub nuc_freqs: Vec<f64>,             // length-4 ACGT mutation freqs (FIXED)
+    /// This term's sampler state — the chain's POSITION.
+    pub sampled: MutSelSitesSampled,
+    /// This term's adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
+    pub adapt: MutSelSitesAdapt,
+    /// This term's prior hyperparameters — fixed for a run.
+    pub prior: MutSelSitesPrior,
+    /// This term's fixed configuration, including move WEIGHTS (a weight is in no density).
+    pub cfg: MutSelSitesCfg,
+}
+
+/// `MutSelSitesResident`'s sampler state — the chain's POSITION.
+#[derive(Clone)]
+pub struct MutSelSitesSampled {
+    pub profiles: Vec<Vec<f64>>,
+    pub z_map: FxHashMap<String, usize>,
+    pub weights: Vec<f64>,
+}
+
+/// `MutSelSitesResident`'s adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
+#[derive(Clone)]
+pub struct MutSelSitesAdapt {
+    pub sigma_fitness: f64,
+}
+
+/// `MutSelSitesResident`'s prior hyperparameters — fixed for a run.
+#[derive(Clone)]
+pub struct MutSelSitesPrior {
+    pub delta: f64,
+    pub fitness_prior_sd: f64,
+}
+
+/// `MutSelSitesResident`'s fixed configuration, including move WEIGHTS (a weight is in no density).
+#[derive(Clone)]
+pub struct MutSelSitesCfg {
+    pub free_indices: Vec<usize>,
+    pub kappa: f64,
+    pub nuc_freqs: Vec<f64>,
     pub normalize: bool,
-    pub z_map: FxHashMap<String, usize>, // coord-key → class 0..K-1 (mutated by reassignGibbs); absent ⇒ 0
-    pub weights: Vec<f64>,               // length-K mixture weights (mutated by weightGibbs)
-    pub delta: f64,                      // symmetric Dirichlet concentration on the weights
-    pub fitness_prior_sd: f64,           // zero-mean Gaussian prior SD per free fitness
-    pub leaf_names: Option<FxHashMap<Node, String>>, // name-primary coord-key canonicalization
-    pub sigma_fitness: f64,              // additive-RW step σ (fitnessSlide; FIXED at burnIn=0 — adapt is burn-in-only)
+    pub leaf_names: Option<FxHashMap<Node, String>>,
     pub w_reassign: f64,
     pub w_weight: f64,
     pub w_fitness: f64,
@@ -1465,10 +1554,10 @@ impl MutSelSitesResident {
     /// The per-column MutSel-profile mixture log-sub reading the resident z-map (the SubFactor::MutSelSites
     /// dispatch).  Threads the RESIDENT obs-table into the per-class Felsenstein leaf CLVs (codon IUPAC).
     pub(crate) fn log_sub(&self, h: &History, obs_table: &ObsTable) -> f64 {
-        mutsel_sites_log_sub_h(h, &self.profiles, self.kappa, &self.nuc_freqs, self.normalize, self.leaf_names.as_ref(), Some(&self.z_map), None, obs_table)
+        mutsel_sites_log_sub_h(h, &self.sampled.profiles, self.cfg.kappa, &self.cfg.nuc_freqs, self.cfg.normalize, self.cfg.leaf_names.as_ref(), Some(&self.sampled.z_map), None, obs_table)
     }
     pub(crate) fn k(&self) -> usize {
-        self.profiles.len()
+        self.sampled.profiles.len()
     }
 }
 
@@ -1496,10 +1585,10 @@ pub struct MutSelSitesWire {
 impl MutSelSitesWire {
     pub fn to_resident(self) -> MutSelSitesResident {
         MutSelSitesResident {
-            profiles: self.profiles, free_indices: self.free_indices, kappa: self.kappa, nuc_freqs: self.nuc_freqs, normalize: self.normalize,
-            z_map: self.z_map.into_iter().collect(), weights: self.weights, delta: self.delta, fitness_prior_sd: self.fitness_prior_sd,
-            leaf_names: if self.leaf_names.is_empty() { None } else { Some(self.leaf_names.into_iter().collect()) },
-            sigma_fitness: self.sigma_fitness, w_reassign: self.w_reassign, w_weight: self.w_weight, w_fitness: self.w_fitness,
+            sampled: MutSelSitesSampled { profiles: self.profiles, z_map: self.z_map.into_iter().collect(), weights: self.weights },
+            adapt: MutSelSitesAdapt { sigma_fitness: self.sigma_fitness },
+            prior: MutSelSitesPrior { delta: self.delta, fitness_prior_sd: self.fitness_prior_sd },
+            cfg: MutSelSitesCfg { free_indices: self.free_indices, kappa: self.kappa, nuc_freqs: self.nuc_freqs, normalize: self.normalize, leaf_names: if self.leaf_names.is_empty() { None } else { Some(self.leaf_names.into_iter().collect()) }, w_reassign: self.w_reassign, w_weight: self.w_weight, w_fitness: self.w_fitness },
         }
     }
 }

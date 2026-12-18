@@ -334,7 +334,7 @@ pub(crate) fn summed_out_ell(
     r: f64,
 ) -> f64 {
     summed_out_ell_history_split(
-        &with_summed_out_seqs(h, anc), so.model, &so.seq_q, &so.seq_pi, q, pi, lambda, mu, r,
+        &with_summed_out_seqs(h, anc), so.cfg.model, &so.cfg.seq_q, &so.cfg.seq_pi, q, pi, lambda, mu, r,
     )
 }
 
@@ -345,27 +345,22 @@ pub(crate) fn summed_out_ell(
 /// refused (the reconcile is align-only, single-class; deferred-by-name).  The op weight rides the EXISTING
 /// `x5.w_resample_ancestral` channel (the MH variant of op-108).
 pub struct SummedOutResident {
-    pub model: u8,
+    /// This term's sampler state — the chain's POSITION.
+    pub sampled: SummedOutSampled,
+    /// This term's fixed configuration, including move WEIGHTS (a weight is in no density).
+    pub cfg: SummedOutCfg,
+}
+
+/// `SummedOutResident`'s sampler state — the chain's POSITION.
+#[derive(Clone)]
+pub struct SummedOutSampled {
     pub anc: FxHashMap<Node, Vec<u32>>,
-    /// ★ **The FROZEN substitution parameters the P_seq half is evaluated at — NOT the live resident
-    /// ones.**  Captured once at construction from the base model, because that is what the reference
-    /// does: `ts/run-analysis.ts:578` builds the term as
-    /// `fixedPairHMMAncestralTarget(params, params.sub.getEqmProbs(), …)` and
-    /// `ts/summed-out-examples.ts:140` then does `const hmm = makeFixedPairHMM(pi, …)` ONCE, so
-    /// `seqLogLik` closes over a pair HMM built from the BASE equilibrium.  The `tkf92-identity` model
-    /// freezes the same way (`tkf92IdentitySeqLogLik` builds one `AlignmentAuxiliaryForwardCache(params)`
-    /// "at the fixed `params.sub`").
-    ///
-    /// ⛔ **W6.A-2 — this is the byte-31 divergence.**  `summed_out_ell` used the LIVE `q`/`pi` for BOTH
-    /// halves, so a GTR frequency move moved the native's P_seq and not the reference's.  ✔ MEASURED: with
-    /// no substitution sampler the two agree (q/pi never move — which is why `--summed-out-msa` ALONE was
-    /// always byte-identical), and under `--gtr` they diverge from the first accepted freq move.
-    ///
-    /// ★ Only the P_seq half freezes.  `logServiceA` takes the LIVE params in the reference too
-    /// (`ts/ancestral-target.ts:147` — `opts.seqLogLik(full) + logServiceA(full, p, …)` with
-    /// `p = liveParams ?? params`), so `summed_out_aux_total` must keep reading the resident `q`/`pi`.
-    /// Freezing both halves would make the GTR move a no-op on the target, which is NOT what the
-    /// reference does.
+}
+
+/// `SummedOutResident`'s fixed configuration, including move WEIGHTS (a weight is in no density).
+#[derive(Clone)]
+pub struct SummedOutCfg {
+    pub model: u8,
     pub seq_q: Vec<f64>,
     pub seq_pi: Vec<f64>,
 }

@@ -609,7 +609,7 @@ pub(crate) fn apply_score_accept_summed_out(
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = summed_out_ell(h, so, &so.anc, q, pi, lambda, mu, r);
+    let new_ll = summed_out_ell(h, so, &so.sampled.anc, q, pi, lambda, mu, r);
     let new_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + log_bl_prior(h, bl_prior_rate);
     // ⛔ β is NOT applied here any more.  It used to scale the TOTAL likelihood at this one site
     //    (and its two siblings), which tempered the INDEL model and reached only treeScale /
@@ -1100,7 +1100,7 @@ mod engine_likelihood_additivity_tests {
         let mut separated = 0usize;
         for k in 0..40usize {
             let mut tm2 = tm.clone();
-            tm2.rate = 0.01 * 1.3f64.powi(k as i32);
+            tm2.sampled.rate = 0.01 * 1.3f64.powi(k as i32);
             let t2 = trait_log_likelihood(&h, &tm2);
             if !t2.is_finite() {
                 continue;
@@ -1112,7 +1112,7 @@ mod engine_likelihood_additivity_tests {
                 assert_eq!(
                     g.to_bits(), ((s + i) + t2).to_bits(),
                     "at trait rate {} the engine folds `sub + (indel + trait)`, not `(sub + indel) + trait`",
-                    tm2.rate
+                    tm2.sampled.rate
                 );
             }
         }
