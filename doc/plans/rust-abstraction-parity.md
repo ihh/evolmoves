@@ -185,3 +185,95 @@ and its 15 guard tests are good work — but a 15×11 owner-by-move boolean matr
 O(n²) hand-pairing that §Q1 "compatibility by default" was written to eliminate. It cannot be
 replaced until effect classes and the descriptor exist, so it is the LAST item in its slice, derived
 from them, with its existing guards re-pointed rather than discarded.
+
+### 2.3 Slice C — kernel numerics and seams
+
+Score across the slice: **PRESENT 14 · DIFFERENT-SHAPE 10 · ABSENT 13.**
+
+★ **The absences cluster by CAUSE, not by directory.** Nine of the thirteen trace to one decision:
+a generator, an envelope, a Forward backend, a block scorer and a peel producer are all passed as
+**ingredients** rather than as **values that know what they are**. ⇒ *the inner loops are faithful;
+the entry points are where the cases came back.*
+
+| item | verdict |
+|---|---|
+| the n-ary seating kernel (`freeAndWeighColumn`, parameterised by `BlockScorer` + `maxBlockSize`) | **ABSENT** — inlined into one 95-line cap-2 function; the `log |B|` line survives with a comment "log 1 = 0 at cap-2", the **vestige of the n-ary form with the parameterisation removed** |
+| `clusterFactorDecomposition → {fSub, fCoupExcess}` (8 TS consumers) | **ABSENT** — two locals summed in place at `tkfdp.rs:433` |
+| `CredReduction` (one diff serving both passes) | **ABSENT** — re-derived inline at 2 sites for 2 models, as two half-diffs |
+| the 4 cap-boundary loud throws | **0 of 4** — ⛔ see below |
+| lossless-key injectivity THROW | **DIFFERENT-SHAPE** — a runtime throw became a doc claim; every Rust key→index map is a silent last-writer-wins insert |
+| MASTER REDUCTION discipline | **PRESENT** — 252 "bit-identical" in 40 files, **269 `to_bits()`**, 133 in asserts |
+| the host-precompute / pure-kernel 3-tier split | ★ **PRESENT IN FULL** — the same 16-field record feeds the TS reference, WASM and WGSL. **The counter-example: when the port kept an abstraction, it kept it whole** |
+| `(N,W)` sufficient-statistic interchange, `ProfileCol`, `gAndDerivs` Taylor arm | **PRESENT** (the last line-for-line — the feared 0/0 re-introduction did not happen) |
+| `FSAPipelineBackend` | **ABSENT** — the pipeline is "pure (no wasm)"; the warm-start A/B can only run on one tier |
+| `relabelTreeToInputOrder` RE-CHECK | **ABSENT and NOT EXPRESSIBLE** — the invariant belongs to the pipeline but is established in the `[[bin]]`, and the input type carries no name→node map |
+
+⛔⛔ **A LIVE prior/likelihood disagreement, not a missing assertion.** The 4 TS throws exist so the
+prior and the likelihood fail loud on the SAME condition. In Rust, on a 3-member block
+`tkfdp_sub_logl` reads only members [0] and [1] into the pair marginal and then subtracts `p_smarg`
+for **all three** — a silently wrong number — while `tkfdp_log_prior` scores the same block through
+the **general** `crp_log_density`, which accepts size 3 happily. **The prior admits n-ary; the
+likelihood silently truncates.** Reachable the moment anything constructs a block above cap.
+
+⚠ **And a shipped capability is blocked by it.** `--s-coup`/`--ladder-coup` are declared in the spec
+table and then **refused by name** ("the native `--replica` driver does not temper"). ⇒ restoring
+that flag is **NOT a replica-driver change**: the quantity it tempers is unreachable because the
+decomposition is destroyed before any consumer sees it.
+
+### 2.4 Slice D — enforcement, refusals, CLI, provenance
+
+★ **Rust has MORE enforcement machinery than I credited — 18 guard modules vs TypeScript's 5 lints —
+and the census pattern survived better in Rust (5-6 full instances vs 3).** Three structural
+properties are gone, and each has produced a measured defect.
+
+**1. Population derivation.** ⚠ **15 of 18 Rust guard modules `include_str!` a HAND-WRITTEN file
+list**; only 3 walk the tree. ⇒ a new Rust file is invisible to every guard but those three — the
+drift class the guards exist to close, reintroduced *inside the guards*. `resume-safety-guard`'s port
+scans **6 of 44** engine files, and its own header notes the hazard is **worse** in Rust
+(`FxHashSet` is hash order, not insertion order).
+
+**2. The refusal taxonomy is TypeScript describing Rust, and dies with it.** `ts/refusal-register.ts`
+classifies 252 Rust `die()` sites into 9 classes. **Rust has zero refusal classification.** The
+`CLASS_DISPOSITION` table, the 4-of-9 prose economy, and the "`permanent-narrowing` absent from the
+union by directive" mechanism all have no Rust expression — ⇒ **D-C's only instrument dies with the
+TypeScript.** ⚠ And it already covers only **72.6 %**: 94 further `eprintln!; exit(1)` refusals are
+outside its population, a set that contains at least one declared capability narrowing.
+
+**3. ★★ The CLI is two independent declarations, and five chain-defining flags have already fallen
+through.** `args.rs` is 2197 lines of hand-written clap; `options_spec_table.rs` is a separate
+3399-line authored table. ✔ MEASURED on the built binary: spec 375 flags, `--help` 361; the 26
+spec-only are the deliberately hidden dynfield family, but **12 are in `--help` with no spec row**,
+of which **5 are CHAIN-DEFINING**: `--beta-power` (the stepping-stone temperature, the subject of
+this week's tempering rework) and `--weight-trait-{exch,freq,rate,bssvs}`.
+
+✔ Confirmed empirically: `launch` **REFUSES** a manifest carrying `betaPower` — *"a manifest naming
+an option that does not exist would run a DIFFERENT analysis than it describes"*. ⇒ on **both tiers**
+these five are unreachable through manifest replay, carry no `manifestRole`, and cannot surface in
+the web UI. ⚠ The existing `every_mcmc_clap_default_equals_the_spec_default` guard is in full house
+style but compares **defaults only** — it passes today with all 12 discrepancies present, because a
+flag with no spec row contributes no default pair. ⚠ Also: the binary has **16 subcommands**, the
+spec table **9**.
+
+**Other measured gaps:**
+
+| item | verdict |
+|---|---|
+| `manifestRole` | **CARRIED, NOT READ** — ✔ 0 readers in `rust/src`, and ✔ **no guard checks the value is one of the three literals**, so a typo compiles, serializes and ships |
+| `ExecMode<T>` phantom brand | **TIER DOWNGRADE** — a compile-time witness became a **mutable process-global `AtomicU8`** callable from anywhere, with **no `TaggedRun`**, so a result carries no tier evidence. CLAUDE.md records a real cross-test race on it that forced an RAII mitigation. ★ *An RAII guard is a mitigation for a mutable global; it is not a witness* |
+| `kernel-firewall-guard` | **build-time lint → PROSE** — `run.rs:601` *states* the property as a true, unchecked sentence, and it is **narrower** than TS's (names only `Instant::now`, not env, fs or ambient randomness) |
+| cache registry | **ABSENT, population non-empty** — **7 `thread_local!` + 3 `OnceLock`** caches, none enumerable or resettable; `thread_local!` makes the hazard sharper |
+| `assertNewickSafeTaxonNames` | **ABSENT — live divergence.** ✔ MEASURED: a taxon named `a]b` runs at **exit 0** natively and emits `#=GF NH ((a]b:0.11…` — output its own parser can mis-read. TS refuses by name with a remedy |
+| `BranchKey` brand | **compile-time brand → bare `type BranchKey = u64`** (zero safety) |
+| `CompositionViolation.code` | closed 6-member union → **open runtime `&'static str`** |
+| det-math seam | ★ **PRESENT — STRONGER**: a clippy `disallowed_methods` lint denied in CI at three feature sets, vs TypeScript's jest source scan |
+| `ForkedRng` | ★ **PRESENT as a DECLARED, REASONED substitution** — `&mut` exclusivity makes the hazard unrepresentable, and the two unported assertions are named with the reason |
+| `TargetSpace`/`ProposalSpace` | ★ **PRESENT** — Rust using its type system where TypeScript could not |
+| census pattern | ★ **PRESENT, 5-6 instances**, one scoring 5/5 (`wasm_export_census.rs`) — the right template for the refusal register |
+
+⚠ **Scoping note.** The ledger is a declared TypeScript survivor, so most of §T1 being absent is by
+directive. But **three ledger items are not ledger-local and do bind the Rust engine**: `ExecMode`'s
+type witness (the engine is what is being tiered), `canonicalStateString`/`f64hex` (an injective
+state encoding is what makes the bit-exact tier *checkable* — the trajectory digest proves agreement
+but does not localise a disagreement), and the epoch chunk-invariance discipline (a property *of the
+Rust chain*, currently asserted only by TypeScript). ⇒ if the ledger stays TypeScript, these three
+still need Rust homes, or the audit tier's claims outlive their evidence.
