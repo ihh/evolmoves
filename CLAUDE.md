@@ -200,7 +200,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **452 suites / 5126 tests** (the SUM of the three tiers below — ✔ every one of the three FULLY MEASURED, so this total is exact rather than the ±a-few it carried while the native-cli tier's figure was inherited arithmetic), measured as three
+The MCMC kernel is validated and all three test tiers are green — **452 suites / 5128 tests** (the SUM of the three tiers below — ✔ every one of the three FULLY MEASURED, so this total is exact rather than the ±a-few it carried while the native-cli tier's figure was inherited arithmetic), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -208,10 +208,13 @@ lesson).  ★ **USE `npm run test:tier1`** (W10-3, 2026-11-23): `jest.config.tie
 that recipe must re-state all **TWELVE** config patterns (✔ counted at `jest.config.mjs:46-53`; the easily-missed one is
 `ledger-dynamodb-store` — omit it and the 0-skip property breaks) plus `engine-logsub-parity native-cli-`, or it silently pulls in
 the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **372 suites, 3284 tests,
-ZERO SKIPS, ~4.5 min** (✔ re-measured 2026-12-18 at the end of the abstraction-parity batch: 372/372 suites,
-3284/3284 tests, **zero failures**; +2 suites / +20 tests over the 370/3264 recorded 2026-12-01 — the
-abstraction-parity batch added `slot-vocabulary-parity` and `native-cli-spec-row-flags`) — ✔ re-measured 2026-12-01 at the end of the W12 burn-down batch (369/370 suites and
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **372 suites, 3286 tests,
+ZERO SKIPS, ~4.6 min** (✔ re-measured 2026-12-18 after I7b: 372/372 suites, 3286/3286 tests, **zero
+failures**, 278.6 s; +2 TESTS and +0 suites over the 372/3284 measured earlier the same day — the two
+new cells are the cross-tier KIND census, added to the EXISTING `slot-vocabulary-parity` suite, so
+the suite count is unchanged by construction rather than by coincidence.  +2 suites / +22 tests over
+the 370/3264 recorded 2026-12-01 — the abstraction-parity batch added `slot-vocabulary-parity` and
+`native-cli-spec-row-flags`) — ✔ re-measured 2026-12-01 at the end of the W12 burn-down batch (369/370 suites and
 3263/3264 tests passed; the single red was the documented TIMING-FLAKY `smide-forward-shim` RSS-delta
 assertion, which passes 15/15 in isolation — see the warning two sentences below).  ⚠ The test count is +3
 over the 3261 recorded 2026-11-29 and the suite count is unchanged; the three came in with the W12 jest-side
@@ -270,7 +273,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **911 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ re-measured 2026-12-18 at the end of the abstraction-parity batch, +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **911 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ re-measured 2026-12-18 after I7b — UNCHANGED at 911 across 32 binaries, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -523,6 +526,52 @@ Plan + gap analysis + execution log: `doc/plans/rust-abstraction-parity.md`.
   three wire spellings are pinned with a round-trip assertion.  **GATES:** cargo **908 / 0** (+1) ·
   `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` unmoved · both clippy seam-gates 0 · typecheck 0 ·
   the options-spec drift gate **13/13 across 2 suites**.
+- **⛔⛔ I7b — THE SLOT CODEC REGISTRY IS EXTENSIBLE, AND THE PORT READ IT AS ONE FILE'S FOUR.**
+  `slots.rs` asserted the value space *"is `ts/priors.ts`'s registered codec set, exactly:
+  `RealArray`, `IntegerArray`, `StringMap`, `RealMap`"*.  ✔ MEASURED by scraping every
+  `registerSlotCodec(` call under `ts/`: there are **SIX kinds across THREE files**, and two are
+  registered by **PLUGINS** — `ts/ancestral-sampling.ts` → `AncestralSeqs`, `ts/indel-ordering.ts`
+  → `BranchPaths`.  ⇒ the sentence did not merely round down; it scoped the registry to one file and
+  so described the port as COMPLETE against a set it was two kinds short of.  Pattern 8, in the
+  module whose whole job is to speak the reference's vocabulary.
+- **★ AND IT DISSOLVES THE PREVIOUS INCREMENT'S "OUTSTANDING" ITEM rather than merely fixing it.**
+  I7a declared `SummedOutResident` outstanding because `ancestral.sequences` needs kind
+  `AncestralSeqs`, *"a SEVENTH codec kind … a decision, not a transcription"*.  ✔ With the registry's
+  real extent measured it IS a transcription — the reference registers that kind, in a file the
+  earlier scan never read.  ⚠ The two plugin kinds share ONE wire shape (`{intKey: number[]}`) and
+  are kept as TWO variants anyway, because the cross-tier census is a SET EQUALITY over `kind()` and
+  a tagged union would let the port claim a kind it cannot distinguish.
+- **⛔⛔ A SEVENTH MISSING DECLARATION, in a resident I7a's census counted as COMPLETE.**
+  ✔ MEASURED: `MixDomResident` declared **five** slots and holds **six** pieces of sampled state —
+  `MixDomResumeState` carries ψ (it must; `resampleOrdering` drifts it) and `slot_names()` never
+  mentioned it.  The reference calls it `indel.ordering`.
+- **★ THE CONSISTENCY CENSUS STRUCTURALLY COULD NOT SEE IT, and that is the reusable point.**
+  `every_impl_declares_exactly_the_slots_it_emits` compares `slot_names()` to the KEYS of
+  `sampled_slots()` — it checks the declaration is SELF-consistent, which a declaration omitting a
+  field IS.  ⇒ **completeness must be measured against something OUTSIDE the declaration**, and the
+  resume mirror is exactly that: an independently-derived answer to *"what state must survive a
+  checkpoint"*.  A census comparing a declaration to itself passes while a resident under-declares.
+- **★ NEW: the COVERAGE census — the generic channel cannot be NARROWER than the hand list.**
+  `every_checkpoint_resident_can_declare_its_state`: a resident in `declare_checkpoint_residents!`
+  with no `SampledSlots` impl is one the generic path would carry NOTHING for, so the restore would
+  not fire and the resume would succeed with that state **RESET**.  ✔ It would have failed naming SIX
+  residents before I7a and ONE before this increment.  ⚠ It checks ENUMERABILITY, not restorability
+  — nothing yet says the state can be put back; that needs `restore_slots` and a round-trip.
+- **⚠ AND IT LIFTS NO RESUME REFUSAL, stated rather than implied.** `summed-out` keeps its
+  `SNAPSHOT_REFUSED` row unchanged: still no restore block, and the independent blocker that row
+  names — the overlay is DRAWN AT CONSTRUCTION with no skip-on-resume guard — is untouched.
+- **⚠ THE VALID PERTURBATION WAS NOT THE OBVIOUS ONE.** Renaming the impl's type breaks COMPILATION,
+  so no test runs and cargo reads like a short suite (the trap this file already records).  What
+  bites is reproducing the REAL I7a defect — moving the impl BELOW the `#[cfg(test)]` cut, which
+  compiles and legitimately hides it from the production-only scraper.
+- **GATES (I7b):** cargo **911 / 0 across 32 binaries** — unchanged, **+1** coverage census **−1**
+  retired self-disposing declaration, the arithmetic even · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 · the unowned-slot
+  literal **71 → 69** (two slots adopted; 71 − 2 = 69 exactly) · the slots.rs self-count **11 → 10**,
+  which FIRED on its own when the outstanding test was deleted.  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm
+  rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` **4 of 4**
+  reproducing their FROZEN digests.  ★ Unlike I7a the artifact hash DID move
+  (`53a730ce…` → `e3b2e58e…`), so here the digest check is a real measurement rather than a tautology.
 - **GATES (phases 2 + 3a):** cargo **907 passed / 0 failed** (`--no-fail-fast`; 901 → 903 with I5's two
   census tests, → 907 with I7a's two scraper self-tests, the consistency census and the
   outstanding-item declaration) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **UNMOVED across both

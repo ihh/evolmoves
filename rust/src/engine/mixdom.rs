@@ -102,9 +102,10 @@ pub struct MixDomCfg {
 /// a scalar, a flat vector, and then TWO nested levels per domain (`mixdom.freq{d}_{a}`).
 impl crate::engine::slots::SampledSlots for MixDomResident {
     fn slot_names(&self) -> Vec<String> {
-        // The reference's names, in the order `mixdom-train.ts` registers them.
+        // The reference's names, in the order `mixdom-train.ts` registers them, then the ψ slot
+        // `withIndelOrdering` owns.
         ["mixdom.sub.frequencies", "mixdom.sub.exchangeabilities", "mixdom.indel",
-         "mixdom.top.kappa", "mixdom.top.nu"].iter().map(|s| s.to_string()).collect()
+         "mixdom.top.kappa", "mixdom.top.nu", "indel.ordering"].iter().map(|s| s.to_string()).collect()
     }
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
@@ -112,6 +113,27 @@ impl crate::engine::slots::SampledSlots for MixDomResident {
         // The port carried `[ins, del, freq…, exch…]` per domain in a single slot, which is not a
         // naming difference: a checkpoint written that way is unreadable by the other tier, and a
         // linkage spec sharing only the per-domain frequencies has no slot to name.
+        // ⛔ ψ IS SAMPLED STATE AND WAS NOT DECLARED — a SEVENTH missing declaration, in a resident
+        // the previous increment's census counted as already complete.  ✔ MEASURED:
+        // `MixDomResumeState` carries `psi` (it must — `resampleOrdering` drifts it, and a resume
+        // that reset it would continue a different chain), and `slot_names` listed five slots for
+        // six pieces of state.
+        //
+        // ★ THE CONSISTENCY CENSUS COULD NOT SEE IT, AND THAT IS THE REUSABLE POINT.  It compares
+        // `slot_names()` against the KEYS of `sampled_slots()` — i.e. it checks the declaration is
+        // SELF-consistent, which a declaration omitting a field is.  Completeness has to be measured
+        // against something OUTSIDE the declaration, and the resume mirror is exactly that: an
+        // independently-derived answer to "what state must survive a checkpoint".
+        //
+        // ⚠ Sorted by packed key, matching the reference's codec: `ts/indel-ordering.ts` writes
+        // `{[String(branchKey)]: path}` over integer-like keys ⇒ V8 emits ascending NUMERIC.
+        let mut psi: Vec<(i64, Vec<i64>)> = self
+            .sampled
+            .psi
+            .iter()
+            .map(|(k, path)| (*k as i64, path.iter().map(|x| *x as i64).collect()))
+            .collect();
+        psi.sort_by_key(|(k, _)| *k);
         let (mut freq, mut exch, mut indel) = (Vec::new(), Vec::new(), Vec::new());
         for d in self.sampled.params.domains.iter() {
             freq.extend(d.freq.iter().copied());
@@ -125,6 +147,7 @@ impl crate::engine::slots::SampledSlots for MixDomResident {
             ("mixdom.indel".to_string(), SlotValue::RealArray(indel)),
             ("mixdom.top.kappa".to_string(), SlotValue::scalar(self.sampled.params.kappa_main)),
             ("mixdom.top.nu".to_string(), SlotValue::RealArray(self.sampled.params.dom_dist.clone())),
+            ("indel.ordering".to_string(), SlotValue::BranchPaths(psi)),
         ]
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {

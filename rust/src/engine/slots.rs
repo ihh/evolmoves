@@ -24,11 +24,29 @@
 //! function.  That is why the §A5 trait term was folded in the wrong place and needed three
 //! separate fixes to reach 0.00e+0.
 //!
-//! ⛔ THE VALUE SPACE IS NOT INVENTED — it is `ts/priors.ts`'s registered codec set, exactly:
-//! `RealArray`, `IntegerArray`, `StringMap`, `RealMap`.  TS registers NO scalar codec, so a
-//! scalar slot is a LENGTH-1 `RealArray` there and is one here too.  Keeping the two value
-//! spaces identical is what makes a cross-tier slot census possible at all; adding a `Real`
-//! variant "for convenience" would quietly end that.
+//! ⛔ THE VALUE SPACE IS NOT INVENTED — it is the reference's registered codec set, exactly.  TS
+//! registers NO scalar codec, so a scalar slot is a LENGTH-1 `RealArray` there and is one here too.
+//! Keeping the two value spaces identical is what makes a cross-tier slot census possible at all;
+//! adding a `Real` variant "for convenience" would quietly end that.
+//!
+//! ⛔⛔ AND THE REGISTRY IS NOT `ts/priors.ts`'S — IT IS EXTENSIBLE, AND THE REFERENCE EXTENDS IT
+//! TWICE.  An earlier version of this paragraph said the set was *"`ts/priors.ts`'s registered codec
+//! set, exactly: `RealArray`, `IntegerArray`, `StringMap`, `RealMap`"*.  ✔ MEASURED by scraping
+//! every `registerSlotCodec(` call in `ts/`: there are **SIX kinds across THREE files**, and the
+//! other two are registered by PLUGINS, not by the core —
+//! `ts/ancestral-sampling.ts` registers `AncestralSeqs` and `ts/indel-ordering.ts` registers
+//! `BranchPaths`.  ⇒ the claim was not merely imprecise: it scoped the registry to one file, and so
+//! described the port as COMPLETE against a set that is two kinds short.  That is this programme's
+//! recurring Pattern-8 shape — a comment asserting a fact about the other tier that nothing checks —
+//! inside the module whose whole job is to speak the other tier's vocabulary.
+//!
+//! ★ The two plugin kinds share ONE wire shape and are still TWO variants here, deliberately.  Both
+//! serialise to `{ [integerKeyString]: number[] }` — `AncestralSeqs` is node → residue indices,
+//! `BranchPaths` is packed `BranchKey` → SMIDE state path — so one variant with a tag field would
+//! carry them equally well.  They are kept apart because the cross-tier census is a SET EQUALITY
+//! over `kind()` against those six `registerSlotCodec` calls, and a 1:1 correspondence is what makes
+//! that comparison mean anything: a tagged union would let the Rust side claim a kind it cannot
+//! actually distinguish.
 //!
 //! ⚠ SCOPE OF THIS INCREMENT: additive and READ-ONLY.  Nothing in the chain reads a slot yet, so
 //! this moves no float and cannot change a trajectory.  What it establishes is the ONE place each
@@ -55,6 +73,16 @@ pub enum SlotValue {
     StringMap(Vec<(String, String)>),
     /// `registerSlotCodec('RealMap', …)`.  Sorted, for the same reason.
     RealMap(Vec<(String, f64)>),
+    /// `ts/ancestral-sampling.ts`'s `registerSlotCodec(ANCESTRAL_SEQS_KIND, …)` — the
+    /// `ancestral.sequences` slot: INTERNAL node → its explicit residue indices.  ⚠ A PLUGIN-
+    /// registered kind, not a core one; see the module doc for why the port was two kinds short.
+    /// Sorted by node id, for the canonical-enumeration reason the maps above are sorted.
+    AncestralSeqs(Vec<(i64, Vec<i64>)>),
+    /// `ts/indel-ordering.ts`'s `registerSlotCodec(BRANCH_PATHS_KIND, …)` — the `indel.ordering`
+    /// slot ψ: packed canonical `BranchKey` → that branch's SMIDE state path.  ⚠ The SAME wire
+    /// shape as [`SlotValue::AncestralSeqs`] and a separate variant on purpose — the module doc
+    /// says why.  Sorted by key.
+    BranchPaths(Vec<(i64, Vec<i64>)>),
 }
 
 impl SlotValue {
@@ -69,8 +97,17 @@ impl SlotValue {
             SlotValue::IntegerArray(_) => "IntegerArray",
             SlotValue::StringMap(_) => "StringMap",
             SlotValue::RealMap(_) => "RealMap",
+            SlotValue::AncestralSeqs(_) => "AncestralSeqs",
+            SlotValue::BranchPaths(_) => "BranchPaths",
         }
     }
+
+    /// Every kind this build can emit.  ⛔ Exists so the cross-tier census can compare SETS rather
+    /// than spot-check: the jest half scrapes `registerSlotCodec(` out of `ts/` and compares against
+    /// this, both directions, so a kind the reference registers and the port lacks is a RED test and
+    /// not a sentence in a comment that nobody re-measures.
+    pub const KINDS: &'static [&'static str] =
+        &["AncestralSeqs", "BranchPaths", "IntegerArray", "RealArray", "RealMap", "StringMap"];
 }
 
 /// An ORDERED name→value list.  ⛔ Ordered, not a hash map: the order is the scalar-trace column
@@ -443,7 +480,10 @@ mod slot_census {
     /// unchecked scraper deciding a census population is how the old trace predicate stood).
     #[test]
     fn the_census_still_has_every_test_it_is_supposed_to() {
-        const EXPECTED: usize = 11;
+        // ⚠ 11 -> 10: `the_sixth_checkpoint_resident_is_declared_outstanding` was DELETED when
+        // `SummedOutResident` got its impl — which is what that self-disposing test told the next
+        // reader to do.  A count that went DOWN is the normal end of an outstanding declaration.
+        const EXPECTED: usize = 10;
         let src = include_str!("slots.rs");
         // ⛔ The needle is ASSEMBLED, not written literally.  ✔ MEASURED: a literal `"#[test]"` here
         // matches ITSELF in the harvested source, so the first run reported 7 for 6 tests — the
@@ -871,47 +911,21 @@ impl crate::engine::slots::SampledSlots for Bad1 {
     /// `branchSite.*`, the three site-MutSel, the four `trait.*`), and 85 - 14 = 71 EXACTLY.  An
     /// arithmetic that did not come out even would mean a name was adopted that the reference does
     /// not declare, which the sibling test catches from the other side.
-    /// ⛔ THE SIXTH CHECKPOINT RESIDENT IS OUTSTANDING, declared rather than left to be noticed.
-    /// Five of the six residents that carry sampler state and emit no trace column now have a
-    /// `SampledSlots` impl; `SummedOutResident` does not, for a reason that is not effort:
-    ///
-    /// ✔ MEASURED — its slot `ancestral.sequences` declares kind `'AncestralSeqs'`, a SEVENTH codec
-    /// kind that `SlotValue` does not have (it has `RealArray`, `IntegerArray`, `StringMap`,
-    /// `RealMap`).  Adding the impl means adding a variant, i.e. widening the type every other
-    /// resident and every future codec consumer shares — a decision, not a transcription.  And
-    /// `summed-out` is independently the one owner recorded as costing more than transport, because
-    /// it draws its overlay at construction with no skip-on-resume guard.
-    ///
-    /// ⚠ This declaration is CHECKED and SELF-DISPOSING: it asserts the impl is still ABSENT, so the
-    /// day someone adds one this test fails and the note must be deleted in the same change.  An
-    /// outstanding item that can quietly become stale is how a gap stops being visible.
-    #[test]
-    fn the_sixth_checkpoint_resident_is_declared_outstanding() {
-        let present: Vec<String> = engine_sources()
-            .into_iter()
-            .filter(|(_, src)| src.contains("SampledSlots for SummedOutResident"))
-            .map(|(f, _)| f)
-            .collect();
-        assert!(
-            present.is_empty(),
-            "`SummedOutResident` now has a `SampledSlots` impl ({present:?}).  That is good news — \
-             delete this test and the paragraph above it, and say in the same change which SlotValue \
-             variant now carries `ancestral.sequences` and how the construction-time draw is skipped \
-             on resume."
-        );
-        // non-vacuity: the scanner must be able to SEE an impl, or the assertion above is free
-        let seen = engine_sources()
-            .into_iter()
-            .any(|(_, src)| src.contains("SampledSlots for SiteOmegaResident"));
-        assert!(seen, "the scanner found no impl at all — it is broken, not the subject");
-    }
-
-    #[test]
+    /// ✔ **AND IT MOVED AGAIN, 71 -> 69, when the last two declarations landed.**
+    /// `SummedOutResident` adopted `ancestral.sequences` and `MixDomResident` adopted
+    /// `indel.ordering` — 71 - 2 = 69 EXACTLY.  The self-disposing test that declared
+    /// `SummedOutResident` OUTSTANDING is DELETED in the same change, as its own failure message
+    /// instructed, and the two questions it told the next reader to answer are answered where the
+    /// work is: the variant carrying `ancestral.sequences` is [`SlotValue::AncestralSeqs`] (see
+    /// that module doc for why it was missing — the codec registry is extensible and the port had
+    /// read it as one file's four), and the construction-time draw is **still not skipped**, so
+    /// `summed-out` keeps its `SNAPSHOT_REFUSED` row and the `run.rs` backstop stands.
+        #[test]
     fn the_reference_slots_with_no_rust_owner_are_counted() {
         let rust = declared_slot_names();
         let unowned = REFERENCE_SLOT_NAMES.iter().filter(|n| !rust.contains(**n)).count();
-        assert_eq!(unowned, 71,
-            "the reference declares {unowned} slots this engine has no resident for (stated 71). Moving this literal is the deliberate edit that records a slot being \
+        assert_eq!(unowned, 69,
+            "the reference declares {unowned} slots this engine has no resident for (stated 69). Moving this literal is the deliberate edit that records a slot being \
              adopted — or a new one appearing in the reference's vocabulary.");
     }
 }

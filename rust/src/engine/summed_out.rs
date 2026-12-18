@@ -381,6 +381,47 @@ pub fn log_ancestral_seqs_prob_from_data(base: &HistoryData, full: &HistoryData,
     log_ancestral_sequences_prob(&hb, &anc, q, pi, &ObsTable::default())
 }
 
+/// SummedOut: the explicit ancestral residues the `--summed-out-msa` target samples over.
+///
+/// ⛔ THE SIXTH AND LAST CHECKPOINT RESIDENT THAT COULD NOT SAY WHAT STATE IT HOLDS.  The five
+/// shipped with I7a; this one was declared OUTSTANDING by a self-disposing test, for a reason that
+/// was not effort — its slot `ancestral.sequences` declares the kind `AncestralSeqs`, which
+/// `SlotValue` did not have.  ✔ The cause of that absence is MEASURED and recorded in `slots.rs`:
+/// the port read the codec registry as `ts/priors.ts`'s four, and the reference's registry is
+/// EXTENSIBLE and extended twice by plugins.  ⇒ the variant is a transcription after all, once the
+/// registry's real extent is known.
+///
+/// ⚠ AND IT DOES **NOT** LIFT THE RESUME REFUSAL, which is the honest half.  `summed-out` keeps its
+/// `SNAPSHOT_REFUSED` row: the state is now ENUMERABLE (this impl), and that is a different thing
+/// from being RESTORABLE — there is still no restore block, and the independent blocker the row
+/// names is untouched, namely that the overlay is DRAWN AT CONSTRUCTION with no skip-on-resume
+/// guard (`run.rs` asserts `!(summed_out && resume_rng_hex)` as the lib-level backstop).  Routing
+/// this resident needs that guard, not only transport.
+impl crate::engine::slots::SampledSlots for SummedOutResident {
+    fn slot_names(&self) -> Vec<String> {
+        vec!["ancestral.sequences".to_string()]
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        use crate::engine::slots::SlotValue;
+        // ⚠ Sorted by node id, and that is the reference's own emission order rather than a Rust
+        // tidiness choice: `ts/ancestral-sampling.ts`'s codec writes `{[String(node)]: seq}`, whose
+        // keys are integer-like, so V8 emits them ASCENDING NUMERIC.  A `BTreeMap<String,_>` or a
+        // lexicographic sort would put node 10 before node 2 — the measured I6-groundwork trap.
+        let mut rows: Vec<(i64, Vec<i64>)> = self
+            .sampled
+            .anc
+            .iter()
+            .map(|(n, seq)| (*n as i64, seq.iter().map(|x| *x as i64).collect()))
+            .collect();
+        rows.sort_by_key(|(n, _)| *n);
+        vec![("ancestral.sequences".to_string(), SlotValue::AncestralSeqs(rows))]
+    }
+    /// No trace column — the overlay is a per-node residue vector, not a scalar.
+    fn trace_entries(&self) -> Vec<(String, f64)> {
+        Vec::new()
+    }
+}
+
 // ============================================================================
 // ★★ W12 port of `ts/__tests__/ancestral-target.test.ts` — the SUMMED-OUT-MSA target's two sequence
 // models (`withAncestralSeqs`'s `P_seq` seam).

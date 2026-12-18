@@ -12,12 +12,34 @@
 population census), I2 (Newick-unsafe taxon names), I3 (`kernel_accept`, 94 sites) — plus a separate
 commit repairing five PRE-EXISTING red suites the λ≥μ batch left behind.
 
-**Phase 2 (I5, the slot vocabulary) is MEASURED and prepared, not yet applied.** §6 has the
-measurement; the nine renames, the `mixdom` decomposition split, the census and its cross-tier half
-are written.
+**Phase 2 (I5, the slot vocabulary) is SHIPPED.** ⚠ This paragraph said *"MEASURED and prepared,
+not yet applied"* for two increments after it landed — the nine renames, the `mixdom` decomposition
+split and both census halves are in. Re-read §7's execution log, not this block, for what is done.
 
-**Phase 3 (I6+I7) is designed and NOT started.** The groundwork measurements are in §7. ⛔ They land
-TOGETHER — see the sequencing self-check: I6 alone would be a third declaration with no consumer.
+**Phase 5's I4, I9 and Phase 6's I12 are SHIPPED** (the `manifest_role` enum, the residents census's
+tree walk, the cap-boundary guard). Phase 5's I10/I11 and Phase 6's I13/I14 are untouched.
+
+**Phase 3 is PARTLY SHIPPED and its remaining half is SIZED.** I7a + I7b landed the DECLARATION
+layer: all 16 checkpoint residents now implement `SampledSlots`, two plugin-registered codec kinds
+the port lacked were added, and three censuses check the declarations (self-consistency, coverage
+against the checkpoint list, and the cross-tier kind set). ⛔ **What is NOT done is the CHANNEL:**
+there is no `restore_slots`, no `SLOT_CODECS`, no `serialize_extra`, and the `Snapshot` still
+carries its 13 bespoke per-model fields which `run.rs` applies at 14 restore blocks. The sequencing
+self-check still binds — I6 lands with the layer that consumes it.
+
+★ **THE LAYER DECISION, taken (it is the executor's: §5 says nothing in phase 3 needs the owner).**
+The three layers are the `Snapshot` FILE (13 fields), `NativeRunConfig.resume_*` (16 fields, crosses
+the wasm boundary) and `run.rs`'s application (85 references, 14 blocks). ⇒ **they move TOGETHER,
+not file-layer-first.** ✔ The reason is measured rather than preferred: layer 1's content is DEFINED
+by layer 2's shape, so converting the file alone would add a translation step and retire nothing —
+the bespoke types would still exist one layer down. The risk that argued for splitting (a wasm-wire
+change under the resume path) is answered by the gate rather than by the ordering: ✔ **11 `native-cli-resume*.test.ts`
+suites**, asserting straight-N == N/2 + resume-N/2 BYTE-IDENTICAL across the model families, which is
+exactly the property a lost or mis-restored slot breaks — and one of them
+(`native-cli-resume-cross-tier`, 10 tests) additionally asserts native-resume == TS-resume.  That is
+the strongest byte-identity gate in this estate and it sits on the one path that needs it.
+⚠ The first draft of this paragraph said *"the 11 suites … and `native-cli-resume-cross-tier` adds 10
+more"*, double-counting cross-tier as a twelfth; ✔ `ls` says 11, cross-tier among them.
 
 ★ **Where to start reading:** §0 (the binding rule), then §3 (the increments and their forced
 ordering), then §6 if you are picking up I5 or §7's I6/I7 groundwork if you are picking up phase 3.
@@ -843,3 +865,152 @@ the wasm boundary under the resume path.
 kind already exists can now say what state it holds, and a census checks that what it SAYS matches
 what it EMITS. That property had no check for any resident before, and it is the one a transport
 layer would have silently depended on.
+
+### ⛔⛔ I7b — the codec registry is EXTENSIBLE and the port read it as one file's four
+
+**The claim that was wrong, and where it lived.** `slots.rs`'s module doc said the value space *"is
+`ts/priors.ts`'s registered codec set, exactly: `RealArray`, `IntegerArray`, `StringMap`,
+`RealMap`"*, and the `SlotValue` doc repeated it (*"do not extend it without extending that registry
+too"*). Both read as a warning against unilateral extension. ✔ MEASURED by scraping every
+`registerSlotCodec(` call under `ts/`:
+
+| file | kind | registered by |
+|---|---|---|
+| `ts/priors.ts` | `RealArray`, `IntegerArray`, `StringMap`, `RealMap` | the core |
+| `ts/ancestral-sampling.ts` | **`AncestralSeqs`** | a PLUGIN |
+| `ts/indel-ordering.ts` | **`BranchPaths`** | a PLUGIN |
+
+⇒ **SIX kinds across THREE files**, and `registerSlotCodec` is exported precisely so a plugin can
+add one — which the reference's own plugins do, twice. The port had four. So the sentence was not
+merely imprecise: it scoped the registry to one file and therefore described the port as COMPLETE
+against a set it was two kinds short of. That is this programme's recurring Pattern-8 shape, inside
+the module whose entire job is to speak the other tier's vocabulary.
+
+★ **And it explains the previous increment's "outstanding" item rather than merely fixing it.** I7a
+declared `SummedOutResident` outstanding because its slot `ancestral.sequences` needs kind
+`AncestralSeqs`, *"a SEVENTH codec kind"* — and called adding it *"a decision, not a
+transcription"*. ✔ With the registry's real extent measured, it is a transcription after all: the
+reference registers that kind, in a file the earlier scan did not read.
+
+⚠ **The two plugin kinds share ONE wire shape and are still TWO variants, deliberately.** Both
+serialise to `{ [integerKeyString]: number[] }` — `AncestralSeqs` is node → residue indices,
+`BranchPaths` is packed `BranchKey` → SMIDE state path. One tagged variant would carry both. They
+are kept apart because the cross-tier census is a SET EQUALITY over `kind()` against those six
+registrations, and the 1:1 correspondence is what makes that comparison mean anything.
+
+### ⛔⛔ A SEVENTH missing declaration, in a resident the I7a census counted as complete
+
+✔ MEASURED: `MixDomResident` declared **five** slots and holds **six** pieces of sampled state.
+`MixDomResumeState` carries `psi` — it must, since `resampleOrdering` drifts ψ and a resume that
+reset it would continue a different chain — and `slot_names()` never mentioned it. The reference's
+name for it is `indel.ordering`, the slot `withIndelOrdering` owns.
+
+★ **THE CONSISTENCY CENSUS COULD NOT SEE IT, AND THAT IS THE REUSABLE POINT.** I7a's
+`every_impl_declares_exactly_the_slots_it_emits` compares `slot_names()` against the KEYS of
+`sampled_slots()` — i.e. it checks the declaration is SELF-consistent, which a declaration omitting
+a field is. ⇒ **completeness has to be measured against something OUTSIDE the declaration**, and the
+resume mirror is exactly that: an independently-derived answer to *"what state must survive a
+checkpoint"*. A census comparing a declaration to itself is the shape that passes while a resident
+quietly under-declares.
+
+⚠ **AND WHERE THE SLOT IS DECLARED RECORDS A STRUCTURAL DIFFERENCE, not just a field.** In the
+reference, `indel.ordering` is owned by **`withIndelOrdering`**, a composable WRAPPER — any indel
+model can be composed with ψ-ordering, and the slot travels with the wrapper. The port folded that
+wrapper into `MixDomResident`, so ψ is a FIELD of one model and is reusable by nothing. Declaring
+the slot on `MixDomResident` is therefore correct *for this port* and is also the audit's own thesis
+in miniature: the reference expressed as a reusable abstraction what the port expressed as a field
+on the single model that happened to need it first. ⬜ Un-folding it is not this increment's and is
+not currently blocking anything — recorded so the next reader knows the attribution is a
+consequence of the port's shape rather than the reference's.
+
+### I7b — SHIPPED: the two plugin kinds, the last two declarations, and a COVERAGE census
+
+- **`SlotValue` gains `AncestralSeqs` and `BranchPaths`**, plus `SlotValue::KINDS` so the set is
+  comparable rather than described. The two false doc claims are corrected in place, with the
+  measurement, rather than deleted.
+- **`SummedOutResident` and `MixDomResident` declare their last slots** — `ancestral.sequences` and
+  `indel.ordering`. ⇒ **all 16 checkpoint residents can now enumerate their state.**
+- **NEW `every_checkpoint_resident_can_declare_its_state`** — the census that says the generic
+  channel cannot be NARROWER than the hand-written one it replaces. A resident in
+  `declare_checkpoint_residents!` with no `SampledSlots` impl is one the generic path would carry
+  NOTHING for; the restore would simply not fire and the resume would succeed with that state RESET.
+  ✔ It would have failed naming SIX residents before I7a and ONE before this increment.
+- **The self-disposing outstanding test is DELETED**, as its own failure message instructed, and the
+  two questions it told the next reader to answer are answered at the work: the variant is
+  `SlotValue::AncestralSeqs`, and the construction-time rng draw is **still not skipped**.
+- **`ts/__tests__/slot-vocabulary-parity.test.ts` gains the KIND census** (both directions, as sets,
+  scraped from the live reference) — the W2-5 shape again: the durable half is the Rust enum, the
+  cross-tier half certifies it. ⚠ Its plugin half is pinned SEPARATELY, because a scrape that
+  silently stopped resolving constant-valued kinds would leave the set equality passing against a
+  four-kind reference — which is the exact state this increment found.
+
+⚠ **IT CHECKS ENUMERABILITY, NOT RESTORABILITY, and that distinction is the next increment.** An
+impl says what the state IS; nothing here says it can be put back. That needs `restore_slots` and a
+round-trip assertion over every implementor. Said plainly so a green run of the new census is not
+read as *"the channel works"*.
+
+⚠ **AND IT DOES NOT LIFT A SINGLE RESUME REFUSAL.** `summed-out` keeps its `SNAPSHOT_REFUSED` row
+unchanged: it still has no restore block, and the independent blocker that row names — the overlay
+is DRAWN AT CONSTRUCTION with no skip-on-resume guard, backstopped by `run.rs`'s
+`!(summed_out && resume_rng_hex)` assert — is untouched.
+
+**✔ PROVEN TO BITE, both new guards, under REALISTIC defect shapes.** The kind census: reverting
+`KINDS` to the port's four fails naming both, while the NAME census correctly stays green (a
+different question). The coverage census: ⚠ the obvious perturbation — renaming the impl's type —
+breaks COMPILATION, so no test runs and cargo reads like a short suite (the trap this estate already
+recorded). The valid one reproduces the actual I7a defect: **move the impl BELOW the `#[cfg(test)]`
+cut**, which compiles fine and legitimately hides it from the production-only scraper. It fails with
+`checkpoint resident(s) ["summed_out (SummedOutResident)"] do not implement SampledSlots`.
+
+**GATES:** cargo **911 / 0 across 32 binaries** (unchanged — **+1** coverage census, **−1** retired
+outstanding declaration, the arithmetic even) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+**unmoved** · both clippy seam-gates 0 · typecheck 0 · the unowned-slot literal **71 → 69** (two
+slots adopted, 71 − 2 = 69 exactly) · the slots.rs self-count literal **11 → 10**, which fired on
+its own when the outstanding test was deleted. ⛔ **ENGINE SOURCE MOVED**, so this carries a **wasm
+rebuild + `WASM-PROVENANCE.json` regenerated in the SAME commit**, with `npm run test:wasm-tier`
+**4 of 4 digest-bearing cells** reproducing their FROZEN values. ⚠ The artifact hash DID move
+(`53a730ce…` → `e3b2e58e…`), so unlike I7a the digest check is a real measurement here rather than a
+tautology — a trajectory digest covers every move and every accept of a whole chain. The ~91-min
+backstop is **NOT owed**, and that is a statement about the change surface: two additive enum
+variants, two additive trait impls with no production caller, and one added declaration — no float
+arithmetic is reachable from any of them.
+
+### ⛔⛔ A SIZING CORRECTION FOR I6/I7, measured while I7b was gating: the channel is TWO channels
+
+The slot vocabulary carries a resident's **`sampled`** group. ✔ MEASURED over all 16 checkpoint
+residents: **16 carry `sampled` and 12 ALSO carry `adapt`** — `gtr`, `gy94`, `raser`, `mutsel`,
+`branch_omega`, `branch_site_omega`, `mutsel_sites`, `partition`, `cmixture`, `tkfdp`,
+`mixdom_term`, `trait_model`. (The four without: `site_omega`, `cat`, `site_nu`, `summed_out`.)
+
+⛔ **So a channel built on slots alone would be a NARROWING for three residents in four**, and in
+the worst possible direction: an adaptation state silently reset on resume is a chain whose step
+sizes restart — it continues, it produces plausible output, and the only symptom is a different
+trajectory. The hand-written mirrors it would replace DO carry adaptation and say so: `IndelSnapshot`
+holds `sigma`/`window`, `MixDomResumeState` holds `freq_k`/`freq_s`/`train_window`, and the
+resident-split landmark records the rule it measured field-for-field — **`GtrResumeState` is EXACTLY
+`GtrSampled ∪ GtrAdapt`**.
+
+★ **The reference has two generic channels, not one, and that is the shape to port.**
+`serializeExtra` carries the named SLOTS; per-OPERATOR `serializeState()` carries adaptation into the
+snapshot's `moveState`. Two channels, each generic, each keyed on a name the reference already owns
+— which is also why TS can resume a plugin it has never heard of.
+
+⇒ **I6/I7 is re-sized: `SLOT_CODECS` + `serialize_extra` (the `sampled` half) AND an operator-state
+channel (the `adapt` half), landing with the `Snapshot`/`NativeRunConfig`/`run.rs` flip.** Named here
+rather than discovered mid-increment, because the failure mode of under-scoping it is not a compile
+error — it is a resume that works.
+
+⚠ **AND THE ADAPT HALF IS NOT MERELY THE RESIDENTS'.** The resident-split landmark already records
+that `adapt` is INCOMPLETE by construction: the LIVE adapted step sizes live in
+`EngineState::guarded_log_sigma`, a flat per-op-code array (37 references in `state.rs`), and a
+resident's `sigma` is only the SEED. An operator-state channel is where that array belongs, which is
+a point in its favour — but it means the channel's population is OPERATORS, not residents, and those
+two enumerations have never been reconciled.
+
+⚠ **A method note, since it cost a measurement here.** The first run of this count said `trait_model`
+carries neither group. ✔ FALSE — my throwaway regex matched `pub struct` only, and `TraitModel` is
+`pub(crate)`. That is the IDENTICAL blind spot CLAUDE.md already records for the residents census
+(*"`struct_body` matched only `pub struct`, blinding every body-reading test to a `pub(crate)`
+resident, which `TraitModel` is"*), walked into again in an ad-hoc script minutes after reading it.
+⇒ a scraper written for one measurement needs the same visibility rules as the shipped ones, and the
+cheap check is that its totals are not suspiciously round.

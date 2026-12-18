@@ -52,6 +52,74 @@ function frozenNames(): Set<string> {
   return new Set([...body.matchAll(/"([^"]+)"/g)].map((m) => m[1]));
 }
 
+/** Every `kind` tag the reference REGISTERS a codec for, wherever it registers it. */
+function liveReferenceSlotKinds(): Set<string> {
+  const out = new Set<string>();
+  const files = tsFiles(join(ROOT, 'ts'));
+  for (const f of files) {
+    const src = readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/registerSlotCodec\(\s*([A-Za-z0-9_'"]+)/g)) {
+      const tok = m[1];
+      if (tok === 'kind') continue; // the definition of registerSlotCodec itself
+      if (/^['"]/.test(tok)) {
+        out.add(tok.slice(1, -1));
+        continue;
+      }
+      // a CONSTANT argument (the two plugin registrations) — resolve it in the same file
+      const c = src.match(new RegExp(`${tok}\\s*=\\s*'([^']+)'`));
+      if (c) out.add(c[1]);
+      else throw new Error(`cannot resolve the kind constant ${tok} in ${f}`);
+    }
+  }
+  return out;
+}
+
+/** The kinds this Rust build can emit, read out of `SlotValue::KINDS`. */
+function rustSlotKinds(): Set<string> {
+  const src = readFileSync(join(ROOT, 'rust', 'src', 'engine', 'slots.rs'), 'utf8');
+  const i = src.indexOf('pub const KINDS');
+  expect(i).toBeGreaterThan(-1);
+  const body = src.slice(i, src.indexOf('];', i));
+  return new Set([...body.matchAll(/"([^"]+)"/g)].map((m) => m[1]));
+}
+
+describe('the slot VALUE SPACE matches the live reference', () => {
+  /**
+   * ⛔⛔ **THE REGISTRY IS EXTENSIBLE AND THE REFERENCE EXTENDS IT — the port read it as one
+   * file's four.** ✔ MEASURED: `registerSlotCodec(` is called **six** times across **three**
+   * files, and two of those are PLUGINS (`ts/ancestral-sampling.ts` → `AncestralSeqs`,
+   * `ts/indel-ordering.ts` → `BranchPaths`), not the core `ts/priors.ts`. `SlotValue` had the
+   * four core kinds and a doc comment asserting that set was exactly the registry.
+   *
+   * ⇒ this test is why that claim is now a CHECKED FACT. It would have failed naming both missing
+   * kinds; a comment could not, which is the entire argument for having it.
+   */
+  it('registers the same KINDS, in both directions', () => {
+    const live = liveReferenceSlotKinds();
+    const rust = rustSlotKinds();
+    // ⛔ NON-VACUITY: a scraper that matched nothing would make two empty sets agree. The floor is
+    //    the four CORE kinds, so it still fails if the plugin scrape breaks.
+    expect(live.size).toBeGreaterThanOrEqual(5);
+    expect(rust.size).toBeGreaterThanOrEqual(5);
+    const missing = [...live].filter((k) => !rust.has(k)).sort();
+    const stale = [...rust].filter((k) => !live.has(k)).sort();
+    expect({ missing, stale }).toEqual({ missing: [], stale: [] });
+  });
+
+  /**
+   * ⚠ And the plugin half is pinned SEPARATELY, because it is the half that was missed: a scrape
+   * that silently stopped resolving constant-valued kinds would leave the set equality above
+   * passing against a four-kind reference, which is exactly the state this increment found.
+   */
+  it('includes the two kinds registered by PLUGINS rather than by the core', () => {
+    const live = liveReferenceSlotKinds();
+    expect([...live].sort()).toEqual(expect.arrayContaining(['AncestralSeqs', 'BranchPaths']));
+    const core = readFileSync(join(ROOT, 'ts', 'priors.ts'), 'utf8');
+    expect(core).not.toContain('AncestralSeqs');
+    expect(core).not.toContain('BranchPaths');
+  });
+});
+
 describe('the frozen slot vocabulary matches the live reference', () => {
   it('is faithful in BOTH directions, as sets', () => {
     const live = liveReferenceSlotNames();

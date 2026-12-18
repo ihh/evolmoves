@@ -692,6 +692,49 @@ mod resident_shape_census {
         );
     }
 
+    /// ⛔⛔ EVERY CHECKPOINT RESIDENT MUST BE ABLE TO SAY WHAT STATE IT HOLDS.
+    ///
+    /// This is the census that says the GENERIC channel cannot be narrower than the hand-written one
+    /// it is meant to replace.  `declare_checkpoint_residents!` is the list of residents whose state
+    /// a resume must restore; `SampledSlots` is how a resident ENUMERATES that state.  A resident in
+    /// the first list without an impl is one the generic path would carry NOTHING for — and because
+    /// the restore would then simply not fire, the resume would succeed and the state would silently
+    /// RESET, which is the defect class the whole checkpoint declaration exists to avoid.
+    ///
+    /// ✔ IT WOULD HAVE FAILED NAMING SIX RESIDENTS before I7a and ONE (`summed_out`) before this
+    /// increment, so it is a real measurement rather than a formality written after the fact.
+    ///
+    /// ⚠ **It checks ENUMERABILITY, not restorability, and the difference is the next increment.**
+    /// An impl says what the state IS; nothing here says it can be put back.  That property needs
+    /// `restore_slots` and a round-trip assertion over every implementor — named here so a green run
+    /// of this test is not read as "the channel works".
+    #[test]
+    fn every_checkpoint_resident_can_declare_its_state() {
+        let declared: BTreeSet<&str> =
+            crate::engine::state::CHECKPOINT_RESIDENT_FIELDS.iter().copied().collect();
+        let mut checked = 0usize;
+        let mut missing: Vec<String> = Vec::new();
+        for (field, ty) in engine_state_resident_fields() {
+            if !declared.contains(field.as_str()) {
+                continue;
+            }
+            checked += 1;
+            if !impls_sampled_slots(&ty) {
+                missing.push(format!("{field} ({ty})"));
+            }
+        }
+        assert_eq!(
+            checked,
+            declared.len(),
+            "the scraper resolved {checked} of {} checkpoint resident field(s) to a type — it is             broken, not the code (a field it cannot resolve is a resident this census silently skips)",
+            declared.len()
+        );
+        assert!(
+            missing.is_empty(),
+            "checkpoint resident(s) {missing:?} do not implement `SampledSlots`.  The generic state             channel would carry NOTHING for them, the restore would not fire, and the resume would             succeed with that state RESET — exactly what `declare_checkpoint_residents!` exists to             prevent.  Add the impl; do not remove them from the checkpoint list."
+        );
+    }
+
     /// ⛔ The two declarations describe DIFFERENT populations, and that is CHECKED rather than
     /// trusted — if they ever coincided, one of them is redundant and the reader should be told,
     /// and if the checkpoint list ever became a SUBSET of the trace list a resident with state but
