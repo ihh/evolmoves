@@ -1321,6 +1321,12 @@ impl crate::engine::slots::SampledSlots for Mode2State {
         use crate::engine::slots::SlotValue;
         vec![("coalescent.Ne".to_string(), SlotValue::scalar(self.ne))]
     }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::scalar;
+        self.ne = scalar(slots, "coalescent.Ne")?;
+        Ok(())
+    }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         vec![("tree.ne".to_string(), self.ne)]
     }

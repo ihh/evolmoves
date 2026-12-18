@@ -416,6 +416,15 @@ impl crate::engine::slots::SampledSlots for SummedOutResident {
         rows.sort_by_key(|(n, _)| *n);
         vec![("ancestral.sequences".to_string(), SlotValue::AncestralSeqs(rows))]
     }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::ancestral_seqs;
+        self.sampled.anc = ancestral_seqs(slots, "ancestral.sequences")?
+            .iter()
+            .map(|(n, seq)| (*n as Node, seq.iter().map(|x| *x as u32).collect()))
+            .collect();
+        Ok(())
+    }
     /// No trace column — the overlay is a per-node residue vector, not a scalar.
     fn trace_entries(&self) -> Vec<(String, f64)> {
         Vec::new()

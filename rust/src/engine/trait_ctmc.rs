@@ -306,6 +306,28 @@ impl crate::engine::slots::SampledSlots for TraitModel {
         }
         out
     }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::{ints, opt_slot, reals, scalar};
+        self.sampled.exch = reals(slots, "trait.exchangeabilities")?.to_vec();
+        self.sampled.freq = reals(slots, "trait.frequencies")?.to_vec();
+        self.sampled.rate = scalar(slots, "trait.rate")?;
+        // ⚠ BSSVS is OPTIONAL and the ABSENCE is the signal — an empty IntegerArray would restore
+        // as "every indicator off", i.e. a trait model with no reachable transitions.
+        match (opt_slot(slots, "trait.indicators").is_some(), self.sampled.indicators.is_some()) {
+            (true, true) => {
+                self.sampled.indicators =
+                    Some(ints(slots, "trait.indicators")?.iter().map(|&x| x as u8).collect())
+            }
+            (false, false) => {}
+            (present, bssvs) => {
+                return Err(format!(
+                    "slot 'trait.indicators' present={present} but this run has bssvs={bssvs}"
+                ))
+            }
+        }
+        Ok(())
+    }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         Vec::new()
     }

@@ -150,6 +150,40 @@ impl crate::engine::slots::SampledSlots for MixDomResident {
             ("indel.ordering".to_string(), SlotValue::BranchPaths(psi)),
         ]
     }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::{branch_paths, chunked, reals, scalar};
+        let nd = self.sampled.params.domains.len();
+        let wf = self.sampled.params.domains.first().map(|d| d.freq.len()).unwrap_or(0);
+        let we = self.sampled.params.domains.first().map(|d| d.exch.len()).unwrap_or(0);
+        let freq = chunked(reals(slots, "mixdom.sub.frequencies")?, wf, "mixdom.sub.frequencies")?;
+        let exch =
+            chunked(reals(slots, "mixdom.sub.exchangeabilities")?, we, "mixdom.sub.exchangeabilities")?;
+        let indel = reals(slots, "mixdom.indel")?;
+        // ⛔ The DOMAIN COUNT is fixed by the model file, so a payload with a different one is a
+        // checkpoint from a different model — refused, never truncated to fit.
+        if freq.len() != nd || exch.len() != nd || indel.len() != 2 * nd {
+            return Err(format!(
+                "mixdom payload describes {}/{}/{} domain rows where this run has {nd} domain(s)",
+                freq.len(),
+                exch.len(),
+                indel.len() / 2
+            ));
+        }
+        for (d, dom) in self.sampled.params.domains.iter_mut().enumerate() {
+            dom.freq = freq[d].clone();
+            dom.exch = exch[d].clone();
+            dom.ins_rate = indel[2 * d];
+            dom.del_rate = indel[2 * d + 1];
+        }
+        self.sampled.params.kappa_main = scalar(slots, "mixdom.top.kappa")?;
+        self.sampled.params.dom_dist = reals(slots, "mixdom.top.nu")?.to_vec();
+        self.sampled.psi = branch_paths(slots, "indel.ordering")?
+            .iter()
+            .map(|(k, path)| (*k as BranchKey, path.iter().map(|x| *x as u8).collect()))
+            .collect();
+        Ok(())
+    }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         let mut out = vec![("mixdom.kappaMain".to_string(), self.sampled.params.kappa_main)];
         out.extend(

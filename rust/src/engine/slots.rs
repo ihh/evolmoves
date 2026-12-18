@@ -116,6 +116,156 @@ impl SlotValue {
 /// (not an object) so iteration order is insertion order — useful for deterministic serialization."*
 pub type SlotList = Vec<(String, SlotValue)>;
 
+// ───────────────────────────────────────── the extractors `restore_slots` is written against
+//
+// ⛔ WHY THESE EXIST RATHER THAN EACH IMPL MATCHING INLINE.  `restore_slots` is the INVERSE of
+// `sampled_slots`, and the inverse is where a port silently loses state: a `match` arm that falls
+// through, a name typo that finds nothing, a flattened array re-chunked at the wrong width.  Every
+// one of those is a resume that SUCCEEDS with the state wrong — the failure mode
+// `declare_checkpoint_residents!` exists to prevent, arriving through the mechanism meant to close
+// it.  ⇒ lookup and type-check happen in ONE place, every failure is a NAMED error rather than a
+// skip, and an impl that forgets a slot cannot compile its way past it.
+
+/// The slot `name`, or a named error.  ⛔ Never `Option`: a missing slot on a restore path is a
+/// checkpoint that does not fit this run, which must be REFUSED rather than defaulted.
+pub fn slot<'a>(slots: &'a SlotList, name: &str) -> Result<&'a SlotValue, String> {
+    slots
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v)
+        .ok_or_else(|| format!("slot '{name}' is absent from the restore payload"))
+}
+
+/// The slot `name` if present — for a slot whose ABSENCE is meaningful (`mutsel.kappa` when κ is
+/// not sampled, `trait.indicators` when BSSVS is off).  ⚠ Absence and emptiness are different: an
+/// empty `trait.indicators` would restore as "every indicator off", i.e. a trait model with no
+/// reachable transitions, which is why the emitting side omits the slot instead.
+pub fn opt_slot<'a>(slots: &'a SlotList, name: &str) -> Option<&'a SlotValue> {
+    slots.iter().find(|(n, _)| n == name).map(|(_, v)| v)
+}
+
+fn wrong_kind(name: &str, want: &str, got: &SlotValue) -> String {
+    format!("slot '{name}' is a {} where a {want} was expected", got.kind())
+}
+
+/// A `RealArray` slot.
+pub fn reals<'a>(slots: &'a SlotList, name: &str) -> Result<&'a [f64], String> {
+    match slot(slots, name)? {
+        SlotValue::RealArray(v) => Ok(v),
+        other => Err(wrong_kind(name, "RealArray", other)),
+    }
+}
+
+/// A LENGTH-1 `RealArray`, i.e. the reference's scalar convention.  ⚠ The length is CHECKED: TS has
+/// no scalar codec, so a scalar really is a one-element array, and a longer one here means the
+/// emitting side changed shape without the restoring side being told.
+pub fn scalar(slots: &SlotList, name: &str) -> Result<f64, String> {
+    let v = reals(slots, name)?;
+    match v {
+        [x] => Ok(*x),
+        _ => Err(format!("slot '{name}' has {} element(s) where a scalar (length 1) was expected", v.len())),
+    }
+}
+
+/// An `IntegerArray` slot.
+pub fn ints<'a>(slots: &'a SlotList, name: &str) -> Result<&'a [i64], String> {
+    match slot(slots, name)? {
+        SlotValue::IntegerArray(v) => Ok(v),
+        other => Err(wrong_kind(name, "IntegerArray", other)),
+    }
+}
+
+/// A `StringMap` slot (the coord-key → class-id latents).
+pub fn string_map<'a>(slots: &'a SlotList, name: &str) -> Result<&'a [(String, String)], String> {
+    match slot(slots, name)? {
+        SlotValue::StringMap(v) => Ok(v),
+        other => Err(wrong_kind(name, "StringMap", other)),
+    }
+}
+
+/// An `AncestralSeqs` slot.
+pub fn ancestral_seqs<'a>(slots: &'a SlotList, name: &str) -> Result<&'a [(i64, Vec<i64>)], String> {
+    match slot(slots, name)? {
+        SlotValue::AncestralSeqs(v) => Ok(v),
+        other => Err(wrong_kind(name, "AncestralSeqs", other)),
+    }
+}
+
+/// A `BranchPaths` slot.
+pub fn branch_paths<'a>(slots: &'a SlotList, name: &str) -> Result<&'a [(i64, Vec<i64>)], String> {
+    match slot(slots, name)? {
+        SlotValue::BranchPaths(v) => Ok(v),
+        other => Err(wrong_kind(name, "BranchPaths", other)),
+    }
+}
+
+/// A `StringMap` slot whose VALUES are class ids — the coord-key → class latents.
+///
+/// ⚠ The round trip is through DECIMAL TEXT, because that is the reference's type: its `StringMap`
+/// codec is `Map<string, string>`, so `sampled_slots` stringifies and this parses back.  A
+/// non-numeric value is a NAMED error rather than a silent 0 — a class id that failed to parse and
+/// defaulted would re-seat that column on a resume.
+pub fn class_map(slots: &SlotList, name: &str) -> Result<FxHashMap<String, usize>, String> {
+    let mut out = FxHashMap::default();
+    for (k, v) in string_map(slots, name)? {
+        let id: usize = v
+            .parse()
+            .map_err(|_| format!("slot '{name}' maps '{k}' to '{v}', which is not a class id"))?;
+        out.insert(k.clone(), id);
+    }
+    Ok(out)
+}
+
+/// Re-chunk a FLATTENED per-class slot (`cat.profiles`, `mix.frequencies`, `partition.freqs`, …)
+/// at `width`.
+///
+/// ⛔ THE WIDTH COMES FROM THE RESIDENT, NOT FROM THE PAYLOAD, and the COUNT comes from the payload.
+/// That asymmetry is the whole point: the width is the alphabet size, fixed by the run's own
+/// configuration, while the class COUNT is GROWABLE (the CAT DP adds classes as the chain runs), so
+/// a restore that derived the count from the resident would silently truncate a checkpoint written
+/// by a longer chain.  ⚠ A resident with no current class has no width to re-chunk at; that is an
+/// ERROR here rather than a silent skip, because a silently skipped restore is the defect.
+pub fn chunked(flat: &[f64], width: usize, name: &str) -> Result<Vec<Vec<f64>>, String> {
+    if width == 0 {
+        return Err(format!(
+            "slot '{name}' is a flattened per-class array, but this resident has no class to take \
+             the row width from — the restore cannot know how to re-chunk it"
+        ));
+    }
+    if !flat.len().is_multiple_of(width) {
+        return Err(format!(
+            "slot '{name}' has {} element(s), which is not a whole number of rows of width {width}",
+            flat.len()
+        ));
+    }
+    Ok(flat.chunks(width).map(|c| c.to_vec()).collect())
+}
+
+/// A CONFIGURATION slot: VERIFY, never adopt.
+///
+/// ⛔ `gtr.normalize` is the measured case, and the reference registers it in `stateSchema`
+/// deliberately — *"so the term reads it as a field rather than capturing it in a closure"* — so a
+/// checkpoint carries it.  It is NOT sampler state: it comes from the command line every run.
+/// Restoring it would let a checkpoint silently OVERRIDE the user's flags, which is the run-identity
+/// fingerprint's job to REFUSE.
+///
+/// ⚠ **Unreachable today, and that is why it is a backstop rather than a behaviour change.** The
+/// fingerprint covers every chain-defining flag (`gtrNormalize` is `manifestRole: binding`) and is
+/// compared BEFORE any restore runs, so a disagreement cannot get this far.  This is the same shape
+/// as `run.rs`'s `!(summed_out && resume_rng_hex)` assert: a lib-level guard for a direct-engine or
+/// wasm caller that does not go through the CLI's fingerprint.
+pub fn verify_config_flag(slots: &SlotList, name: &str, current: bool) -> Result<(), String> {
+    let got = scalar(slots, name)? != 0.0;
+    if got == current {
+        return Ok(());
+    }
+    Err(format!(
+        "slot '{name}' is CONFIGURATION, not sampler state: the payload says {got} and this run is \
+         configured {current}.  A checkpoint must not override the command line — re-run with the \
+         flags the checkpoint was written under."
+    ))
+}
+
 /// What a resident declares about ITSELF: which of its fields are sampled state.
 ///
 /// ⛔ The one judgement this trait exists to make ONCE: a resident's fields split into SAMPLED
@@ -155,6 +305,31 @@ pub trait SampledSlots {
     /// shape the HARD RULE explicitly permits ("a class method reading `this.params` ... is also
     /// fine — the state is a readable field, not buried").
     fn trace_entries(&self) -> Vec<(String, f64)>;
+
+    /// Put the state back — the INVERSE of [`SampledSlots::sampled_slots`].
+    ///
+    /// ⛔ THIS IS THE HALF THAT MAKES THE DECLARATION WORTH ANYTHING.  `sampled_slots` says what a
+    /// resident holds; without an inverse the generic checkpoint channel can WRITE a file and not
+    /// read it back, so every resume stays on its bespoke `resume_*` field.  The plan names this
+    /// explicitly: *"`SampledSlots` grows a `restore_slots` half, the trait gains the round-trip
+    /// property a census can assert over every implementor"*.
+    ///
+    /// ⛔ **EVERY FAILURE IS A NAMED ERROR, NEVER A SKIP.** A payload missing a slot, carrying the
+    /// wrong kind, or carrying a flattened array that is not a whole number of rows is a checkpoint
+    /// that does not fit this run — and the one thing that must never happen is for the restore to
+    /// quietly do nothing and let the chain continue from a state it never had.
+    ///
+    /// ⚠ **THE RESIDENT MUST ALREADY BE CONSTRUCTED.** This fills VALUES into an existing resident;
+    /// it does not build one.  That is the resume path's actual shape — `EngineState::new` builds
+    /// every resident from the run's own argv and the restore then overwrites the sampled values —
+    /// and it is what lets a flattened slot be re-chunked at a width the resident already knows
+    /// ([`chunked`]).
+    ///
+    /// ⚠ **A CONFIGURATION slot is VERIFIED, not adopted** — see [`verify_config_flag`].  The slot
+    /// map is a SERIALISATION surface, not a resume payload: the reference registers `gtr.normalize`
+    /// in its `stateSchema` so the term can read it as a field, and restoring it would let a
+    /// checkpoint override the user's command line.
+    fn restore_slots(&mut self, slots: &SlotList) -> Result<(), String>;
 }
 
 
@@ -337,6 +512,82 @@ mod slot_census {
         }
     }
 
+    /// ★★ **THE ROUND TRIP — capture, PERTURB, restore, compare.**
+    ///
+    /// ⛔ The non-vacuity is the perturbation, and it is the whole test.  `restore_slots(x)` followed
+    /// by `sampled_slots() == x` passes trivially for an inverse that does NOTHING, provided the
+    /// resident already held `x`.  ⇒ the payload is taken from resident A and restored into a
+    /// resident B holding DIFFERENT values, so an inverse that silently skips a field leaves B's own
+    /// value in place and the comparison fails naming the slot.
+    ///
+    /// ⚠ Scoped to the residents that are CHEAP TO CONSTRUCT.  Most need an alphabet, a model file
+    /// and a tree, so the estate-wide property is carried by the SOURCE census
+    /// (`every_impl_restores_every_slot_it_declares`), which needs no instance at all.  This is the
+    /// end-to-end evidence that the two halves really are inverses on the cases it can reach.
+    #[test]
+    fn capture_then_restore_reproduces_the_payload() {
+        use super::SampledSlots;
+        fn round_trip<T: SampledSlots>(name: &str, a: &T, b: &mut T) {
+            let payload = a.sampled_slots();
+            assert_ne!(
+                payload,
+                b.sampled_slots(),
+                "{name}: the two fixtures hold the SAME state, so this round trip could not tell a \
+                 working inverse from one that does nothing — perturb the second fixture"
+            );
+            b.restore_slots(&payload)
+                .unwrap_or_else(|e| panic!("{name}: restore_slots refused its own payload: {e}"));
+            assert_eq!(payload, b.sampled_slots(), "{name}: the round trip did not reproduce the payload");
+        }
+
+        let a = gtr();
+        let mut b = gtr();
+        b.sampled.exch = vec![2.5; 6];
+        b.sampled.freq = vec![0.1, 0.2, 0.3, 0.4];
+        round_trip("GtrModel", &a, &mut b);
+
+        let a = raser();
+        let mut b = raser();
+        b.sampled.nu = 9.0;
+        b.sampled.alpha = 7.0;
+        round_trip("RaserModel", &a, &mut b);
+
+        let a = cmix_stub();
+        let mut b = cmix_stub();
+        b.sampled.weights = vec![0.25, 0.75];
+        b.sampled.frequencies = vec![vec![0.4, 0.3, 0.2, 0.1], vec![0.1, 0.2, 0.3, 0.4]];
+        b.sampled.exchangeabilities = vec![3.0; 6];
+        round_trip("CMixtureResident", &a, &mut b);
+
+        let mut a = tkfdp();
+        a.sampled.partition.insert("c0".to_string(), "k1".to_string());
+        a.sampled.partition.insert("c1".to_string(), "k0".to_string());
+        let mut b = tkfdp();
+        b.sampled.potts_slot = vec![1.0, 2.0, 3.0, 4.0];
+        b.sampled.alpha_z = 5.0;
+        round_trip("TkfDpResident", &a, &mut b);
+    }
+
+    /// ⛔ A CONFIGURATION slot is VERIFIED, not adopted — the one asymmetry in the inverse, and the
+    /// one a reader is most likely to "fix" into an assignment.
+    ///
+    /// ✔ `gtr.normalize` is registered in the reference's own `stateSchema` (*"so the term reads it
+    /// as a field rather than capturing it in a closure"*), so a checkpoint carries it — and it is
+    /// not sampler state: it comes from the command line every run.  Adopting it would let a
+    /// checkpoint override the user's flags, which is the run-identity fingerprint's job to refuse.
+    #[test]
+    fn a_configuration_slot_is_refused_rather_than_adopted() {
+        use super::SampledSlots;
+        let a = gtr(); // cfg.normalize = true
+        let mut b = gtr();
+        b.cfg.normalize = false;
+        let err = b.restore_slots(&a.sampled_slots()).expect_err(
+            "a payload whose gtr.normalize disagrees with this run must be REFUSED, not adopted",
+        );
+        assert!(err.contains("gtr.normalize"), "the refusal must name the slot, got: {err}");
+        assert!(!b.cfg.normalize, "the refused restore must not have mutated the configuration");
+    }
+
     /// ⛔ The load-bearing direction: for every prefix whose resident has been MIGRATED, the
     /// declared names and the writer's names must be EQUAL as sets, BOTH WAYS.  A one-directional
     /// subset check would miss the defect that actually occurs here — the writer emitting a slot
@@ -480,10 +731,12 @@ mod slot_census {
     /// unchecked scraper deciding a census population is how the old trace predicate stood).
     #[test]
     fn the_census_still_has_every_test_it_is_supposed_to() {
-        // ⚠ 11 -> 10: `the_sixth_checkpoint_resident_is_declared_outstanding` was DELETED when
-        // `SummedOutResident` got its impl — which is what that self-disposing test told the next
-        // reader to do.  A count that went DOWN is the normal end of an outstanding declaration.
-        const EXPECTED: usize = 10;
+        // ⚠ 11 -> 10 -> 11.  DOWN when `the_sixth_checkpoint_resident_is_declared_outstanding` was
+        // deleted (its own message told the next reader to do exactly that, once `SummedOutResident`
+        // got an impl); back UP when `every_impl_restores_every_slot_it_declares` landed with the
+        // inverse half of the trait; and on to 13 with the round trip and the configuration-slot
+        // refusal that land with it.
+        const EXPECTED: usize = 13;
         let src = include_str!("slots.rs");
         // ⛔ The needle is ASSEMBLED, not written literally.  ✔ MEASURED: a literal `"#[test]"` here
         // matches ITSELF in the harvested source, so the first run reported 7 for 6 tests — the
@@ -655,6 +908,15 @@ mod slot_vocabulary_census {
     "raser.nu",
     "rates.gammaAlpha",
     "rates.gammaK",
+    // ⛔ THE FOUR THE TRANSCRIPTION MISSED, and they share one cause: a SYSTEM-OWNED slot is set by
+    // a MOVE with a bare literal (`extra.set('tree.nodeTimes', …)`) rather than registered in a
+    // term's `stateSchema` or named by a `*_SLOT` constant — the two idioms the original scrape
+    // looked for.  ⇒ the cross-tier census passed over them because BOTH halves were blind in the
+    // same way, which is the one shape a two-sided set comparison cannot catch.
+    // ⚠ Three of the four are the DATED TREE'S CORE STATE — node ages, per-branch clock rates and
+    // the explicit root — i.e. exactly what `Mode2State` holds and could not have declared, because
+    // the names were not in the vocabulary a declaration is checked against.
+    "rates.invariantFraction",
     "seirphydyn.gamma",
     "seirphydyn.migration",
     "seirphydyn.N",
@@ -676,6 +938,9 @@ mod slot_vocabulary_census {
     "trait.indicators",
     "trait.rate",
     "tree.branchLengths",
+    "tree.clockRates",
+    "tree.nodeTimes",
+    "tree.root",
     "yule.lambda",
     ];
 
@@ -796,6 +1061,46 @@ mod slot_vocabulary_census {
         assert!(checked >= 14, "only {checked} impl(s) found — the scraper is broken");
     }
 
+    /// ⛔⛔ EVERY IMPL'S **INVERSE** MUST MENTION EVERY SLOT IT DECLARES.
+    ///
+    /// `restore_slots` is where a port silently loses state: an inverse that reads three of a
+    /// resident's four slots compiles, type-checks, round-trips the three it knows about, and
+    /// resumes a chain from a state it never had.  Nothing about that is visible at the call site.
+    ///
+    /// ★ **THIS CENSUS IS CHEAP ONLY BECAUSE THE SLOT NAME IS A LITERAL IN BOTH BODIES.** The
+    /// declaration names the slot and so must the restore, so a set comparison over the two bodies'
+    /// string literals catches the omission without constructing a single resident — which matters,
+    /// because most of these residents need an alphabet, a model file and a tree to build.
+    ///
+    /// ⚠ It is a NECESSARY condition, not the round trip. It says the inverse MENTIONS the slot,
+    /// not that it writes it to the right field. The round trip is asserted separately, on the
+    /// residents that are cheap to construct.
+    #[test]
+    fn every_impl_restores_every_slot_it_declares() {
+        let mut checked = 0usize;
+        for (file, src) in engine_sources() {
+            for (ty, names_body, _) in impl_bodies(&src) {
+                let declared: Vec<String> = string_literals(&names_body);
+                let at = src.find(&format!("SampledSlots for {ty}")).expect("impl start");
+                let restore = fn_body(&src[at..], "fn restore_slots").unwrap_or_else(|| {
+                    panic!(
+                        "{file}: `{ty}` implements `SampledSlots` but has no `restore_slots` body — \
+                         the generic channel could capture its state and never put it back"
+                    )
+                });
+                let missing: Vec<&String> = declared.iter().filter(|n| !restore.contains(*n)).collect();
+                assert!(
+                    missing.is_empty(),
+                    "{file}: `{ty}` declares {declared:?} but its `restore_slots` never mentions \
+                     {missing:?}.  A slot captured and not restored is a resume that SUCCEEDS with \
+                     that state reset."
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 14, "only {checked} impl(s) found — the scraper is broken");
+    }
+
     /// `(type, slot_names body, sampled_slots body)` for every `SampledSlots` impl in `src`.
     /// PURE, so it is driven over synthetic input below.
     fn impl_bodies(src: &str) -> Vec<(String, String, String)> {
@@ -911,7 +1216,22 @@ impl crate::engine::slots::SampledSlots for Bad1 {
     /// `branchSite.*`, the three site-MutSel, the four `trait.*`), and 85 - 14 = 71 EXACTLY.  An
     /// arithmetic that did not come out even would mean a name was adopted that the reference does
     /// not declare, which the sibling test catches from the other side.
-    /// ✔ **AND IT MOVED AGAIN, 71 -> 69, when the last two declarations landed.**
+    /// ⚠ **AND UP, 65 -> 69, which is the one direction that is NOT a slot being adopted.**  Four
+    /// production reference slots were missing from `REFERENCE_SLOT_NAMES` itself
+    /// (`tree.nodeTimes`, `tree.clockRates`, `tree.root`, `rates.invariantFraction`) because the
+    /// transcription and the live extractor were blind the SAME way — see the list's own note.
+    /// Adding them makes the unowned count go UP, correctly: they are reference slots this engine
+    /// has no resident for, and pretending otherwise was the previous state.
+    ///
+    /// ✔ **AND AGAIN, 66 -> 65: `mix.normalize`**, the C-mixture's configuration slot, found by the
+    /// same per-term comparison one row further down the table.
+    ///
+    /// ✔ **AND AGAIN, 69 -> 66, when CAT's declaration was COMPLETED.**  Writing the inverse
+    /// exposed that `CatResident` declared ONE slot and holds FOUR — the reference registers
+    /// `column.catClass`, `cat.profiles`, `cat.alphaZ` and (under CAT-GTR) `cat.rho`, and
+    /// `CatResumeState` carries all four.  69 - 3 = 66 EXACTLY.
+    ///
+    /// ✔ **AND IT MOVED, 71 -> 69, when the last two declarations landed.**
     /// `SummedOutResident` adopted `ancestral.sequences` and `MixDomResident` adopted
     /// `indel.ordering` — 71 - 2 = 69 EXACTLY.  The self-disposing test that declared
     /// `SummedOutResident` OUTSTANDING is DELETED in the same change, as its own failure message

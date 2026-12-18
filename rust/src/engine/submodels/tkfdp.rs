@@ -745,6 +745,15 @@ impl crate::engine::slots::SampledSlots for TkfDpResident {
             ("cluster.alphaZ".to_string(), SlotValue::scalar(self.sampled.alpha_z)),
         ]
     }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::{reals, scalar, string_map};
+        self.sampled.partition =
+            string_map(slots, "column.partition")?.iter().cloned().collect();
+        self.sampled.potts_slot = reals(slots, "cluster.pottsMatrix")?.to_vec();
+        self.sampled.alpha_z = scalar(slots, "cluster.alphaZ")?;
+        Ok(())
+    }
     /// ⚠ The slot prefix (`cluster.` / `column.`) is RENAMED to `tkfdp.` by the writer, and the
     /// per-column partition — a StringMap — has no scalar column at all.
     fn trace_entries(&self) -> Vec<(String, f64)> {

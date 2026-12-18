@@ -208,6 +208,15 @@ impl crate::engine::slots::SampledSlots for GtrModel {
             ("gtr.normalize".to_string(), SlotValue::scalar(if self.cfg.normalize { 1.0 } else { 0.0 })),
         ]
     }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::{reals, verify_config_flag};
+        self.sampled.exch = reals(slots, "gtr.exchangeabilities")?.to_vec();
+        self.sampled.freq = reals(slots, "gtr.frequencies")?.to_vec();
+        // ⚠ CONFIGURATION, verified not adopted — see `verify_config_flag`.
+        verify_config_flag(slots, "gtr.normalize", self.cfg.normalize)?;
+        Ok(())
+    }
     /// ⚠ NOT the identity: the writer FLATTENS each array into indexed columns under an ABBREVIATED
     /// prefix (`gtr.exchangeabilities` -> `gtr.exch{i}`), and does not trace `gtr.normalize` at all —
     /// it is configuration carried in the slot map (TS seeds it `[normalize ? 1 : 0]` so the term
@@ -225,7 +234,7 @@ impl crate::engine::slots::SampledSlots for GtrModel {
 /// C-mixture: class weights, per-class equilibria and the shared exchangeabilities.
 impl crate::engine::slots::SampledSlots for CMixtureResident {
     fn slot_names(&self) -> Vec<String> {
-        ["mix.weights", "mix.frequencies", "mix.exchangeabilities"]
+        ["mix.weights", "mix.frequencies", "mix.exchangeabilities", "mix.normalize"]
             .iter().map(|s| s.to_string()).collect()
     }
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
@@ -240,7 +249,23 @@ impl crate::engine::slots::SampledSlots for CMixtureResident {
                 "mix.exchangeabilities".to_string(),
                 SlotValue::RealArray(self.sampled.exchangeabilities.clone()),
             ),
+            // ⚠ CONFIGURATION, registered by the reference for the same reason `gtr.normalize` is
+            // (`m.set('mix.normalize', { kind: 'RealArray', value: [normalize ? 1 : 0] })`) — so the
+            // term reads it as a field rather than capturing it.  It was MISSING here, found by the
+            // same per-term comparison against the reference's `stateSchema` that found CAT's three.
+            ("mix.normalize".to_string(), SlotValue::scalar(if self.cfg.normalize { 1.0 } else { 0.0 })),
         ]
+    }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::{chunked, reals, verify_config_flag};
+        self.sampled.weights = reals(slots, "mix.weights")?.to_vec();
+        let w = self.sampled.frequencies.first().map(|r| r.len()).unwrap_or(0);
+        self.sampled.frequencies =
+            chunked(reals(slots, "mix.frequencies")?, w, "mix.frequencies")?;
+        self.sampled.exchangeabilities = reals(slots, "mix.exchangeabilities")?.to_vec();
+        verify_config_flag(slots, "mix.normalize", self.cfg.normalize)?;
+        Ok(())
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         let mut out: Vec<(String, f64)> = self
@@ -274,6 +299,23 @@ impl crate::engine::slots::SampledSlots for MutSelModel {
         }
         v
     }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::{opt_slot, reals, scalar};
+        self.sampled.fitness = reals(slots, "mutsel.fitness")?.to_vec();
+        // ⚠ κ is emitted only when the run samples it, so its ABSENCE is meaningful and a
+        // disagreement between payload and run is a checkpoint that does not fit.
+        match (opt_slot(slots, "mutsel.kappa").is_some(), self.cfg.sample_kappa) {
+            (true, true) => self.sampled.kappa = scalar(slots, "mutsel.kappa")?,
+            (false, false) => {}
+            (present, sampling) => {
+                return Err(format!(
+                    "slot 'mutsel.kappa' present={present} but this run samples kappa={sampling}"
+                ))
+            }
+        }
+        Ok(())
+    }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         let mut out: Vec<(String, f64)> = self
             .cfg.free_indices.iter().map(|&i| (format!("mutsel.f{i}"), self.sampled.fitness[i])).collect();
@@ -286,15 +328,68 @@ impl crate::engine::slots::SampledSlots for MutSelModel {
 
 /// CAT: the per-class profiles, rendered with NESTED indices `cat.p{c}_{a}`.
 impl crate::engine::slots::SampledSlots for CatResident {
+    /// ⛔⛔ IT DECLARED **ONE** SLOT AND HOLDS **FOUR** PIECES OF STATE — found by writing the
+    /// INVERSE, which is the only thing that could have.  ✔ MEASURED: `ts/cluster/cat.ts` registers
+    /// `column.catClass`, `cat.profiles`, `cat.alphaZ` and (under CAT-GTR) `cat.rho`; the port
+    /// declared `cat.profiles` alone, while `CatResumeState` — the independently-derived answer to
+    /// *"what must survive a checkpoint"* — carries all four (`z_map`, `profiles`, `alpha_z`,
+    /// `rho`).  A generic channel built on the old declaration would have written a CAT checkpoint
+    /// with the partition, the DP concentration and the shared exchangeabilities missing, and the
+    /// resume would have succeeded.
+    ///
+    /// ★ `cat.rho` is CONDITIONAL, exactly as the reference makes it
+    /// (`...(gtr ? [CAT_RHO_SLOT] : [])`): F81/Poisson CAT has no shared ρ, and emitting an empty
+    /// slot would restore as "ρ is the empty vector" rather than "there is no ρ".
     fn slot_names(&self) -> Vec<String> {
-        vec!["cat.profiles".to_string()]
+        let mut v = vec![
+            "column.catClass".to_string(),
+            "cat.profiles".to_string(),
+            "cat.alphaZ".to_string(),
+        ];
+        if self.sampled.rho.is_some() {
+            v.push("cat.rho".to_string());
+        }
+        v
     }
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
-        vec![(
-            "cat.profiles".to_string(),
-            SlotValue::RealArray(self.sampled.profiles.iter().flatten().copied().collect()),
-        )]
+        // ⛔ SORTED + stringified, the convention every StringMap slot in this file uses
+        // ([[canonical-enumeration-ledger-reproducibility]]).
+        let mut z: Vec<(String, String)> =
+            self.sampled.z_map.iter().map(|(k, v)| (k.clone(), v.to_string())).collect();
+        z.sort();
+        let mut out = vec![
+            ("column.catClass".to_string(), SlotValue::StringMap(z)),
+            (
+                "cat.profiles".to_string(),
+                SlotValue::RealArray(self.sampled.profiles.iter().flatten().copied().collect()),
+            ),
+            ("cat.alphaZ".to_string(), SlotValue::scalar(self.sampled.alpha_z)),
+        ];
+        if let Some(rho) = self.sampled.rho.as_ref() {
+            out.push(("cat.rho".to_string(), SlotValue::RealArray(rho.clone())));
+        }
+        out
+    }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::{chunked, class_map, opt_slot, reals, scalar};
+        self.sampled.z_map = class_map(slots, "column.catClass")?;
+        // ⛔ The width is the alphabet (fixed by this run); the COUNT comes from the payload,
+        // because the DP grows K as the chain runs.
+        let w = self.sampled.profiles.first().map(|r| r.len()).unwrap_or(0);
+        self.sampled.profiles = chunked(reals(slots, "cat.profiles")?, w, "cat.profiles")?;
+        self.sampled.alpha_z = scalar(slots, "cat.alphaZ")?;
+        match (opt_slot(slots, "cat.rho").is_some(), self.sampled.rho.is_some()) {
+            (true, true) => self.sampled.rho = Some(reals(slots, "cat.rho")?.to_vec()),
+            (false, false) => {}
+            (present, gtr) => {
+                return Err(format!(
+                    "slot 'cat.rho' present={present} but this run is CAT-GTR={gtr}"
+                ))
+            }
+        }
+        Ok(())
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         let mut out = Vec::new();
@@ -608,6 +703,13 @@ impl crate::engine::slots::SampledSlots for Gy94Model {
             ("codon.kappa".to_string(), SlotValue::scalar(self.sampled.kappa)),
         ]
     }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::scalar;
+        self.sampled.omega = scalar(slots, "codon.omega")?;
+        self.sampled.kappa = scalar(slots, "codon.kappa")?;
+        Ok(())
+    }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         vec![("codon.omega".into(), self.sampled.omega), ("codon.kappa".into(), self.sampled.kappa)]
     }
@@ -747,6 +849,13 @@ impl crate::engine::slots::SampledSlots for RaserModel {
             ("raser.nu".to_string(), SlotValue::scalar(self.sampled.nu)),
             ("raser.gammaAlpha".to_string(), SlotValue::scalar(self.sampled.alpha)),
         ]
+    }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::scalar;
+        self.sampled.nu = scalar(slots, "raser.nu")?;
+        self.sampled.alpha = scalar(slots, "raser.gammaAlpha")?;
+        Ok(())
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         vec![("raser.nu".into(), self.sampled.nu), ("raser.gammaAlpha".into(), self.sampled.alpha)]
@@ -1236,6 +1345,12 @@ impl crate::engine::slots::SampledSlots for BranchOmegaResident {
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
         vec![("branchSub.classParams".to_string(), SlotValue::RealArray(self.sampled.grid_omegas.clone()))]
+    }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::reals;
+        self.sampled.grid_omegas = reals(slots, "branchSub.classParams")?.to_vec();
+        Ok(())
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         self.sampled.grid_omegas.iter().enumerate().map(|(c, w)| (format!("branchOmega.w{c}"), *w)).collect()
@@ -1793,6 +1908,16 @@ impl crate::engine::slots::SampledSlots for PartitionResident {
             ("partition.exch".to_string(), SlotValue::RealArray(self.sampled.exch.iter().flatten().copied().collect())),
         ]
     }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::{chunked, reals};
+        self.sampled.q = reals(slots, "partition.rates")?.to_vec();
+        let wf = self.sampled.freqs.first().map(|r| r.len()).unwrap_or(0);
+        self.sampled.freqs = chunked(reals(slots, "partition.freqs")?, wf, "partition.freqs")?;
+        let we = self.sampled.exch.first().map(|r| r.len()).unwrap_or(0);
+        self.sampled.exch = chunked(reals(slots, "partition.exch")?, we, "partition.exch")?;
+        Ok(())
+    }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         let mut out: Vec<(String, f64)> =
             (0..self.sampled.q.len()).map(|k| (format!("partition.q{k}"), self.sampled.q[k])).collect();
@@ -2115,6 +2240,13 @@ impl crate::engine::slots::SampledSlots for SiteOmegaResident {
             ("siteOmega.weights".to_string(), SlotValue::RealArray(self.sampled.weights.clone())),
         ]
     }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::{class_map, reals};
+        self.sampled.z_map = class_map(slots, "site.omegaClass")?;
+        self.sampled.weights = reals(slots, "siteOmega.weights")?.to_vec();
+        Ok(())
+    }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         Vec::new()
     }
@@ -2140,6 +2272,13 @@ impl crate::engine::slots::SampledSlots for SiteNuResident {
             ("site.nuClass".to_string(), SlotValue::StringMap(z)),
             ("siteNu.weights".to_string(), SlotValue::RealArray(self.sampled.weights.clone())),
         ]
+    }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::{class_map, reals};
+        self.sampled.z_map = class_map(slots, "site.nuClass")?;
+        self.sampled.weights = reals(slots, "siteNu.weights")?.to_vec();
+        Ok(())
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         Vec::new()
@@ -2172,6 +2311,27 @@ impl crate::engine::slots::SampledSlots for BranchSiteOmegaResident {
              SlotValue::RealArray(vec![self.sampled.omega0, self.sampled.omega2])),
         ]
     }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::{class_map, reals};
+        self.sampled.z_map = class_map(slots, "branchSite.siteClass")?;
+        self.sampled.weights = reals(slots, "branchSite.weights")?.to_vec();
+        // ⛔ ORDER IS THE REFERENCE'S `[omega0, omega2]` — a swap is a silently different model,
+        // since omega2 is the >=1 positive-selection class.  The arity is CHECKED, not assumed.
+        match reals(slots, "branchSite.omegas")? {
+            [o0, o2] => {
+                self.sampled.omega0 = *o0;
+                self.sampled.omega2 = *o2;
+            }
+            other => {
+                return Err(format!(
+                    "slot 'branchSite.omegas' has {} element(s), expected [omega0, omega2]",
+                    other.len()
+                ))
+            }
+        }
+        Ok(())
+    }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         Vec::new()
     }
@@ -2200,6 +2360,16 @@ impl crate::engine::slots::SampledSlots for MutSelSitesResident {
             ("siteMutsel.fitness".to_string(),
              SlotValue::RealArray(self.sampled.profiles.iter().flatten().copied().collect())),
         ]
+    }
+
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        use crate::engine::slots::{chunked, class_map, reals};
+        self.sampled.z_map = class_map(slots, "site.mutselClass")?;
+        self.sampled.weights = reals(slots, "siteMutsel.weights")?.to_vec();
+        let w = self.sampled.profiles.first().map(|r| r.len()).unwrap_or(0);
+        self.sampled.profiles =
+            chunked(reals(slots, "siteMutsel.fitness")?, w, "siteMutsel.fitness")?;
+        Ok(())
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         Vec::new()

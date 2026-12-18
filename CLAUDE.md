@@ -200,7 +200,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **452 suites / 5128 tests** (the SUM of the three tiers below — ✔ every one of the three FULLY MEASURED, so this total is exact rather than the ±a-few it carried while the native-cli tier's figure was inherited arithmetic), measured as three
+The MCMC kernel is validated and all three test tiers are green — **452 suites / 5131 tests** (the SUM of the three tiers below — ✔ every one of the three FULLY MEASURED, so this total is exact rather than the ±a-few it carried while the native-cli tier's figure was inherited arithmetic), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -208,9 +208,14 @@ lesson).  ★ **USE `npm run test:tier1`** (W10-3, 2026-11-23): `jest.config.tie
 that recipe must re-state all **TWELVE** config patterns (✔ counted at `jest.config.mjs:46-53`; the easily-missed one is
 `ledger-dynamodb-store` — omit it and the 0-skip property breaks) plus `engine-logsub-parity native-cli-`, or it silently pulls in
 the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **372 suites, 3286 tests,
-ZERO SKIPS, ~4.6 min** (✔ re-measured 2026-12-18 after I7b: 372/372 suites, 3286/3286 tests, **zero
-failures**, 278.6 s; +2 TESTS and +0 suites over the 372/3284 measured earlier the same day — the two
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **372 suites, 3289 tests,
+ZERO SKIPS, ~4.7 min** (✔ re-measured 2026-12-18 after I7c: 372/372 suites, 3289/3289 tests, **zero
+failures** — +3 over I7b's 3286: the per-term slot census, its map-coverage sibling, and the
+`NOT_A_STATE_SLOT` staleness guard.  ⚠ The run BEFORE it,
+taken while the wasm build was still going, showed ONE red: `smide-forward-shim`, the documented
+RSS-delta suite, which passes on the uncontended re-run — the self-inflicted-load case this file
+already warns about, observed again.  Earlier the same day after I7b: 372/372, 3286/3286, 278.6 s;
++2 TESTS and +0 suites over the 372/3284 measured earlier still — the two
 new cells are the cross-tier KIND census, added to the EXISTING `slot-vocabulary-parity` suite, so
 the suite count is unchanged by construction rather than by coincidence.  +2 suites / +22 tests over
 the 370/3264 recorded 2026-12-01 — the abstraction-parity batch added `slot-vocabulary-parity` and
@@ -273,7 +278,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **911 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ re-measured 2026-12-18 after I7b — UNCHANGED at 911 across 32 binaries, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **914 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ re-measured 2026-12-18 after I7c — 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -572,6 +577,76 @@ Plan + gap analysis + execution log: `doc/plans/rust-abstraction-parity.md`.
   rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` **4 of 4**
   reproducing their FROZEN digests.  ★ Unlike I7a the artifact hash DID move
   (`53a730ce…` → `e3b2e58e…`), so here the digest check is a real measurement rather than a tautology.
+- **⛔⛔ I7c — WRITING THE INVERSE IS WHAT FOUND THE CAPTURE WAS INCOMPLETE.**  `restore_slots` is
+  the half the plan always named, and it could not be written against the declarations as they
+  stood.  ✔ MEASURED: **`CatResident` declared ONE slot and holds FOUR** (the reference registers
+  `column.catClass`, `cat.profiles`, `cat.alphaZ` and, under CAT-GTR, `cat.rho`; `CatResumeState`
+  carries all four), and **`CMixtureResident` was missing `mix.normalize`**.  ⇒ a generic channel
+  built on the old declarations would have written a CAT checkpoint with the column partition, the
+  DP concentration and the shared exchangeabilities MISSING — and the resume would have SUCCEEDED.
+- **★★ THE FLAT-SET VOCABULARY CENSUS COULD NOT SEE EITHER, and the replacement is the lesson.**
+  It compares the two tiers' slot names as ONE set, so a resident declaring three of its term's four
+  passes — the fourth is declared by SOMEBODY.  ⇒ the comparison must be **PER TERM**, against the
+  reference file registering that term's `stateSchema`.  ✔ PROVEN TO BITE on the real defect:
+  reverting CAT fails with `CatResident does not declare ["cat.alphaZ","column.catClass"]` while the
+  flat-set census stays GREEN — the discrimination that justifies keeping both.
+- **⛔ A CONFIGURATION slot is VERIFIED, not adopted.**  `gtr.normalize`/`mix.normalize` are in the
+  reference's `stateSchema` deliberately (*"so the term reads it as a field rather than capturing it
+  in a closure"*), so a checkpoint carries them — and they come from the command line every run.
+  Adopting one would let a checkpoint silently override the user's flags.  ⚠ Unreachable today (the
+  fingerprint is compared first); it is the `!(summed_out && resume_rng_hex)` backstop shape.
+- **⛔ THE WIDTH COMES FROM THE RESIDENT, THE COUNT FROM THE PAYLOAD.**  A flattened per-class slot
+  is re-chunked at the alphabet width (fixed by this run) with the row count taken from the payload,
+  because the CAT DP GROWS K as the chain runs — deriving the count from the resident would silently
+  TRUNCATE a checkpoint written by a longer chain.
+- **★ THE ROUND TRIP'S NON-VACUITY *IS* THE PERTURBATION.**  `restore_slots(x)` then
+  `sampled_slots() == x` passes trivially for an inverse that does NOTHING, if the resident already
+  held `x`.  ⇒ the payload comes from resident A and is restored into a B holding DIFFERENT values,
+  so a skipped field leaves B's own value and the comparison fails naming the slot.
+- **⚠ STILL NOT THE CHANNEL, and the remaining gap is now ONE item.**  No `SLOT_CODECS`, no
+  `serialize_extra`, and the `Snapshot` still carries 13 bespoke per-model fields.  ⚠ And the ADAPT
+  half is owed: ✔ **12 of 16 checkpoint residents carry an `adapt` group** the slot channel does not
+  reach, so a channel built on slots alone would be a NARROWING for three residents in four — in the
+  worst direction, since a reset adaptation state is a chain that continues and looks plausible.
+  The reference has TWO generic channels (`serializeExtra` for slots, per-operator `serializeState`
+  for adaptation); so does the work.
+- **⚠ A METHOD NOTE, because it cost a rebuild.** The first insertion pass computed each impl's
+  offset from the PRE-mutation source and inserted into the MUTATED string, so in an eleven-impl
+  file everything after the first landed in the wrong impl.  The compiler caught all of it — which
+  is the argument for making the inverse a TRAIT METHOD rather than a free function: a mis-placed
+  free function compiles.
+- **⛔⛔ FOUR PRODUCTION REFERENCE SLOTS WERE IN NEITHER LIST — a blind spot the two halves
+  SHARED, and the sharpest methodological result here.**  ✔ MEASURED: the frozen
+  `REFERENCE_SLOT_NAMES` and the jest extractor that CERTIFIES it both looked for exactly two
+  idioms — a `*_SLOT… = '…'` constant and a `slotName: '…'` schema entry.  A **SYSTEM-OWNED** slot
+  has neither: a MOVE sets it with a bare literal (`extra.set('tree.nodeTimes', …)`) and it belongs
+  to no term's `stateSchema`.  ⇒ `tree.nodeTimes`, `tree.clockRates`, `tree.root` and
+  `rates.invariantFraction` were in **neither** list, and the cross-tier census passed.
+  ⛔ **A two-sided set comparison cannot catch a blind spot its two sides share** — the one failure
+  mode of the W2-5 shape, and the only defence is widening the EXTRACTOR on evidence.
+  ★ Three of the four are the DATED TREE'S CORE STATE, i.e. exactly what `Mode2State` holds and
+  could not have declared, because the names were not in the vocabulary a declaration is checked
+  against.  ★ The unowned literal goes **UP, 65 → 69**, and that is correct: every other move of it
+  recorded a slot being ADOPTED, this one records the vocabulary having been under-counted.
+  ⚠ The new pattern is receiver-agnostic, so its one false positive (`sampling.date`, a
+  leaf-annotation key) is DECLARED in `NOT_A_STATE_SLOT` with a reason that goes stale — not hidden
+  in a cleverer regex the next reader cannot audit.
+- **GATES (I7c):** cargo **914 / 0 across 32 binaries** (911 → 914: the inverse-coverage census,
+  the capture/restore round trip, the configuration-slot refusal) · tier-1 **372 suites / 3288
+  tests, zero failures, 282.2 s** · the **11 `native-cli-resume*` suites 43/43** — run because this
+  is resume-channel work, so "the resume path is untouched" is MEASURED not reasoned ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 ·
+  typecheck 0 · the unowned-slot literal **69 → 66 → 65** and the slots.rs self-count
+  **10 → 11 → 13**, each FIRING on its own at the step that moved it.  ⛔ **ENGINE SOURCE MOVED** ⇒
+  wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` **4 of 4**
+  reproducing their FROZEN digests — load-bearing here precisely BECAUSE the changed declarations
+  still have no production consumer.
+- **⬜ NAMED NEXT, with the measurement in hand: `Mode2State` is 216 FIELDS IN ONE STRUCT and
+  declares ONE slot.**  ✔ MEASURED — 45 move weights, 15 `sample_*` flags, 156 others, covering 13
+  `TreePriorKind` variants, against the reference's **12 separate tree-prior terms** each owning its
+  own `stateSchema` (the 12-vs-13 is the default coalescent, which the registry does not list).
+  ⇒ the 35 undeclared tree-prior slots are ONE structure, not 35 oversights, and it is the CAT
+  finding at ten times the scale.
 - **GATES (phases 2 + 3a):** cargo **907 passed / 0 failed** (`--no-fail-fast`; 901 → 903 with I5's two
   census tests, → 907 with I7a's two scraper self-tests, the consistency census and the
   outstanding-item declaration) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **UNMOVED across both

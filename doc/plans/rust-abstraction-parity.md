@@ -1014,3 +1014,175 @@ carries neither group. ✔ FALSE — my throwaway regex matched `pub struct` onl
 resident, which `TraitModel` is"*), walked into again in an ad-hoc script minutes after reading it.
 ⇒ a scraper written for one measurement needs the same visibility rules as the shipped ones, and the
 cheap check is that its totals are not suspiciously round.
+
+### ⛔⛔ I7c — writing the INVERSE is what found that the capture was incomplete
+
+`restore_slots` is the half the plan always named (*"`SampledSlots` grows a `restore_slots` half, the
+trait gains the round-trip property a census can assert over every implementor"*). Writing it could
+not be done against the declarations as they stood, and that is the increment's main result:
+
+| resident | declared | actually holds | found by |
+|---|---|---|---|
+| `CatResident` | **1** (`cat.profiles`) | **4** — the reference registers `column.catClass`, `cat.profiles`, `cat.alphaZ` and (under CAT-GTR) `cat.rho`, and `CatResumeState` carries all four | writing the inverse |
+| `CMixtureResident` | **3** | **4** — `mix.normalize` is registered by the reference exactly as `gtr.normalize` is | the per-term cross-tier comparison |
+
+⇒ a generic channel built on the old declarations would have written a CAT checkpoint with the
+column partition, the DP concentration and the shared exchangeabilities MISSING, and the resume would
+have **succeeded**. ★ Nothing in the port could have reported that: the capture was self-consistent,
+the trace was unaffected, and the hand-written `CatResumeState` — which has all four — is a separate
+piece of code that no census related to the declaration.
+
+### ★★ Why the flat-set vocabulary census could not see either, and what replaces it
+
+The shipped name census compares the two tiers' slot names as ONE flat set, so a resident declaring
+three of its term's four slots passes — the fourth is declared by *somebody*. ⇒ the comparison has to
+be **PER TERM**, which needs a map from a Rust resident to the reference file(s) registering its
+term's `stateSchema`. ⚠ That map is hand-written and therefore the drift class this repo keeps paying
+for, so every entry is CHECKED on both sides: a stale Rust type throws, a stale TS path throws, and a
+mismatch in either direction fails naming the slot. ✔ **PROVEN TO BITE on the real defect**: reverting
+CAT to its one slot fails with `CatResident does not declare ["cat.alphaZ","column.catClass"]` while
+the flat-set census stays GREEN — which is the discrimination that justifies having both.
+
+### I7c — SHIPPED: `restore_slots` on all 17, two completed declarations, three new censuses
+
+- **`fn restore_slots(&mut self, &SlotList) -> Result<(), String>` on the trait and all 17
+  implementors**, written against shared extractors (`reals` · `scalar` · `ints` · `string_map` ·
+  `class_map` · `ancestral_seqs` · `branch_paths` · `chunked` · `verify_config_flag`). ⛔ **Every
+  failure is a NAMED error, never a skip** — a missing slot, a wrong kind, or a flattened array that
+  is not a whole number of rows is a checkpoint that does not fit this run, and the one thing that
+  must never happen is a restore that quietly does nothing.
+- **A CONFIGURATION slot is VERIFIED, not adopted.** `gtr.normalize` and `mix.normalize` are in the
+  reference's `stateSchema` deliberately (*"so the term reads it as a field rather than capturing it
+  in a closure"*), so a checkpoint carries them — and they are not sampler state. Adopting one would
+  let a checkpoint silently override the user's command line. ⚠ **Unreachable today**, since the
+  fingerprint covers every binding flag and is compared before any restore runs; it is the
+  `!(summed_out && resume_rng_hex)` shape — a lib-level backstop for a direct-engine or wasm caller.
+- **⛔ The width comes from the RESIDENT, the COUNT from the PAYLOAD** (`chunked`). The width is the
+  alphabet, fixed by the run; the class count is GROWABLE (the CAT DP adds classes), so deriving the
+  count from the resident would silently TRUNCATE a checkpoint written by a longer chain.
+- **Three censuses.** (1) `every_impl_restores_every_slot_it_declares` — a source comparison, so it
+  needs no instance, which matters because most residents need an alphabet, a model file and a tree
+  to build. (2) `capture_then_restore_reproduces_the_payload` — the real round trip on the four
+  cheaply-constructible residents, where the **non-vacuity IS the perturbation**: the payload comes
+  from resident A and is restored into a B holding DIFFERENT values, so an inverse that skips a field
+  leaves B's own value and the comparison fails naming the slot. (3) the per-term cross-tier census
+  above. Plus `a_configuration_slot_is_refused_rather_than_adopted`.
+
+⚠ **STILL NOT THE CHANNEL, and the gap is now one item rather than several.** There is no
+`SLOT_CODECS`, no `serialize_extra`, and the `Snapshot` still carries 13 bespoke per-model fields.
+What changed is that the two halves of the state vocabulary now exist and are checked against each
+other and against the reference — which is what makes the wire flip a transport change rather than a
+discovery exercise. ⚠ And the **adapt half is still owed**: 12 of 16 residents carry an `adapt` group
+the slot channel does not reach (see the sizing correction above).
+
+**⚠ A METHOD NOTE, because it cost a rebuild.** The first insertion pass computed each impl's offset
+from the PRE-mutation source and then inserted into the MUTATED string, so in a file with eleven
+impls everything after the first landed in the wrong one — `restore_slots` bodies reading
+`self.sampled.z_map` inside `MutSelModel`. The compiler caught all of it (duplicate definitions,
+missing items, unknown fields), which is the argument for making the inverse a TRAIT METHOD rather
+than a free function: a mis-placed free function compiles.
+
+**GATES (I7c):** tier-1 **372 suites / 3289 tests, zero failures** (+3 over I7b: the per-term census, its
+map-coverage sibling, and the `NOT_A_STATE_SLOT` staleness guard).  ⚠ The run BEFORE it, taken while the wasm build was
+still going, showed ONE red — `smide-forward-shim`, the documented RSS-delta suite — which passes on
+the uncontended re-run; the self-inflicted-load case CLAUDE.md already warns about, observed again.
+· the **11 `native-cli-resume*` suites 43/43** — run because this is resume-channel work even
+though `restore_slots` has no production caller yet, so the claim that the resume path is untouched
+is MEASURED rather than reasoned · cargo **914 / 0 across 32 binaries** (911 → 914: the inverse-coverage census, the
+round trip, and the configuration-slot refusal) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+**unmoved** · both clippy seam-gates 0 · typecheck 0 · the unowned-slot literal **69 → 66 → 65**
+(CAT's three, then `mix.normalize`; both arithmetics even) · the slots.rs self-count **10 → 11 → 13**,
+which FIRED on its own at each step.  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt +
+`WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` **4 of 4** reproducing their
+FROZEN digests — the direct measurement that the increment moved no bit, which matters here because
+the declarations it changes still have no production consumer.  ⚠ The ~91-min backstop is not owed:
+`restore_slots` has no caller, and the two completed declarations are read only by censuses.
+
+### ★★ What the 65 unowned reference slots ACTUALLY are — the sizing for I7's remainder
+
+✔ MEASURED by differencing `REFERENCE_SLOT_NAMES` against every production `slot_names()` body.
+The headline number is not 65 units of work; it is four populations with different dispositions:
+
+| population | n | disposition |
+|---|---|---|
+| **the dated tree priors** — `bdmm.*` 5 · `seirphydyn.*` 5 · `bdsir.*` 4 · `growth.*` 4 · `phydyn.*` 4 · `bdsky.*` 3 · `epiinf.*` 3 · `bd.*` 2 · `fbd.*` 2 · `mascot.*` 2 · `yule.lambda` | **35** | ⛔ **ALL of them live on `Mode2State`, which declares ONE slot (`coalescent.Ne`)** |
+| **`dynfield.*`** | **11** | ⛔ NOT work — the cap>2 dynfield family is omitted from the port by standing owner directive |
+| **state that is on NO resident** — `indel.rates`, `indel.multiplier`, `rates.gammaAlpha`, `rates.gammaK`, `mixfrag.mixture`, `nt.kappa`, `time.*`, `tree.branchLengths` | **9** | the port keeps these on `EngineState` / `sub.mix` / the config, so there is no resident to declare them |
+| **reference test and toy slots** — `legacy.slot`, `private.shared`, `test.subScale`, `toy.counter`, `ovr.scale`, `family.rateMultiplier`, `column.siteClass`, `cluster.toReassign`, `gtr.exch`, `gtr.freq` | **10** | ⚠ these are in the FROZEN list because the transcription scraped the reference's own fixtures alongside its terms; they are not a port gap |
+
+⇒ **`Mode2State` is the CAT finding at ten times the scale, and it is the next declaration gap.**
+It declares `coalescent.Ne` and the hand-written `Mode2ResumeState` carries *"the SIMPLE tree priors'
+sampled scalars/vectors"* for eleven prior families. Same shape, same consequence: a generic channel
+built on the declaration as it stands would write a dated checkpoint with every tree-prior parameter
+missing. ⬜ It is NOT taken here because it is a different kind of work — eleven prior families whose
+Rust state lives in one struct against eleven separate reference terms, i.e. the reverse of the
+resident↔term correspondence every other row has, and it needs the `TreePriorKind` dispatch rather
+than a per-resident impl.
+
+⚠ **AND THE FOURTH ROW IS A DEFECT IN THE FROZEN LIST ITSELF, not in the port.** Ten of the 65 are
+the reference's own test fixtures and legacy names. They inflate the unowned count and will never be
+adopted, so the literal can never reach a meaningful floor. ⬜ Pruning them is a change to a FROZEN
+transcription and so owes its own measurement (which names are fixtures is a judgement, and the
+cross-tier census would have to stop scraping them too) — named rather than done silently.
+
+### ⛔⛔ `Mode2State` — 216 FIELDS IN ONE STRUCT, declaring ONE slot
+
+✔ MEASURED, and it is §1b's thesis in its purest available form. The reference has **12 separate
+tree-prior terms** in `ts/timetree/tree-prior-registry.ts`, each a descriptor owning its own
+`stateSchema`; the port has **one `Mode2State` with 216 fields** — 45 move weights, 15 `sample_*`
+flags and 156 others — covering **13** `TreePriorKind` variants (`Coalescent` · `Yule` ·
+`GrowthExp` · `GrowthLogistic` · `BirthDeath` · `Fbd` · `Bdsky` · `Bdsir` · `Phydyn` · `Epiinf` ·
+`Bdmm` · `Masco` · `Seir`), and it declares **`coalescent.Ne`**.  ✔ The 12-vs-13 is not a
+discrepancy: `tree-prior-registry.ts` holds the twelve SELECTABLE priors and the constant
+coalescent is the DEFAULT, which the registry does not list and `TreePriorKind` does.
+
+⇒ the 35 undeclared tree-prior slots are not 35 oversights; they are one structure. ⚠ And unlike
+every other resident, `Mode2State` is NOT split into `sampled`/`adapt`/`prior`/`cfg` — CLAUDE.md
+already records why: *"`Mode2State` is re-scoped: not a 4-way field split but ONE `Term` per tree
+prior (12, matching `ts/timetree/tree-prior-registry.ts`), declared in `NOT_YET_SPLIT`."*
+
+★ **TWO increments, and the smaller one is available now.** The DECLARATION can be made faithful
+without the split: `slot_names`/`sampled_slots`/`restore_slots` dispatch on `tree_prior_kind` and
+emit that prior's slots, which is the `TreePriorKind` match every density in that module already
+uses. That closes the resume-channel gap — the generic path would otherwise carry nothing for a
+dated chain — and leaves the structural question (12 residents, one per prior) where it belongs,
+with the `Term` work in phase 4.
+
+⚠ Stated plainly so the smaller one is not mistaken for the larger: a conditional declaration on a
+216-field struct is faithful about the STATE and still wrong about the STRUCTURE. It is worth doing
+first because a checkpoint written without it is wrong, and a struct shaped wrongly is merely
+expensive.
+
+### ⛔⛔ FOUR PRODUCTION REFERENCE SLOTS WERE IN NEITHER LIST — a blind spot the two halves SHARED
+
+Found while sizing `Mode2State`, and it is the sharpest methodological result of the batch.
+
+✔ MEASURED: `REFERENCE_SLOT_NAMES` (the frozen transcription) and the jest extractor that certifies
+it both looked for exactly two idioms — a `*_SLOT… = '…'` constant and a `slotName: '…'` schema
+entry. A **SYSTEM-OWNED** slot has neither: it is set by a MOVE with a bare literal
+(`extra.set('tree.nodeTimes', …)`) and belongs to no term's `stateSchema`. ⇒ **`tree.nodeTimes`,
+`tree.clockRates`, `tree.root` and `rates.invariantFraction` were in NEITHER the frozen list nor the
+live extraction**, and the cross-tier census passed.
+
+⛔ **A two-sided set comparison cannot catch a blind spot its two sides share.** That is the one
+failure mode of the W2-5 shape, and the only defence is to widen the EXTRACTOR on evidence —
+which is what the three-of-four being the DATED TREE'S CORE STATE provided: node ages, per-branch
+clock rates and the explicit root, i.e. precisely what `Mode2State` holds and could not have
+declared, because the names were not in the vocabulary a declaration is checked against.
+
+★ **The unowned literal goes UP, 65 → 69, and that is correct.** Every other move of that literal
+recorded a slot being ADOPTED; this one records the vocabulary getting BIGGER because it had been
+under-counted. A census whose population is wrong reports a smaller gap than exists, which is worse
+than reporting none.
+
+⚠ **ONE false positive, DECLARED rather than regex'd away.** The new pattern is receiver-agnostic —
+it cannot tell `extra.set` from `leafAnnotations.get` — so `sampling.date` (a leaf-annotation
+feature key) is listed in `NOT_A_STATE_SLOT` with its reason, and the list goes STALE if the
+reference stops using the name. A cleverer regex would have hidden the judgement where the next
+reader cannot audit it.
+
+⚠ **The third pattern is scoped to PRODUCTION files and the first two are not**, which is why the
+frozen list still carries ten of the reference's own test slots (`toy.counter`, `legacy.slot`,
+`test.subScale`, …). ⬜ Pruning those is a change to a FROZEN transcription — which names are
+fixtures is a judgement, and the extractor would have to stop scraping them too — so it is named,
+not done silently.
