@@ -215,11 +215,49 @@ decline stands for what it declined.
 | 1 | `Term` trait + impls for the 11 declared residents, **each split sampled/adapt/prior/cfg as it lands** | L |
 | 2 | the four UNDECLARED residents (`SiteOmega`, `SiteNu`, `BranchSiteOmega`, `MutSelSites`) join, same split | M |
 | 3 | `EngineState` → `Vec<Box<dyn Term>>`; the four declarations collapse | M |
-| 4 | `set_slot` + route checkpoint/resume through it | M |
+| 4 | the CHECKPOINT pair + route checkpoint/resume through it (⛔ **NOT `set_slot`** — see the correction below) | M |
 | 5 | the trace writer + linkage spec read `sampled` directly; the source-scrape census retires BY SUCCESS | S |
 | 6 | **move ownership**: the **85 term-op** arms relocate onto their terms, bodies verbatim; the 19 structural arms stay on the runner (⛔ §7: unclear owners NAMED, not guessed) | L |
 
 ⬜ Increment 4 changes the checkpoint format (versioned — `Snapshot.version` already exists).
+
+⛔⛔ **SHAPE CORRECTION, measured while scoping increment 4: the mechanism is NOT `set_slot`.**
+This section specified a string-keyed per-slot setter.  ✔ The thing increment 4 is FOR —
+checkpoint/resume — does not want per-slot writes at all; it wants the WHOLE `sampled` + `adapt`
+groups, because that is exactly what a resume must restore.  A string-keyed setter would introduce
+a **THIRD naming vocabulary** (after the TS slot names and the Rust field names) with nothing
+checking it, and it could not express the one field the groups do carry and the slot map does not.
+⇒ shipped as `ResidentCheckpoint { sampled, adapt }` + a capture/restore pair generated from ONE
+field list, so the two directions cannot disagree about which groups travel.
+★ `set_slot` is NOT dropped — it is simply not what the checkpoint needs, and it should be sized by
+the consumer that actually wants per-slot writes rather than by this one.
+
+★ **AND THE RULE THE SPLIT MADE STATABLE, which is what increment 4 rests on.**  ✔ MEASURED both
+ways, field for field: `GtrResumeState` is EXACTLY `GtrSampled ∪ GtrAdapt` (10 fields) and
+`CatResumeState` is EXACTLY `CatSampled ∪ CatAdapt` (4).  ⇒
+
+> a checkpoint carries `sampled` + `adapt`; `prior` and `cfg` come from the command line.
+
+That is §3's adaptation/auxiliary distinction applied rather than a second convention: restoring a
+step size RESUMES THE KERNEL, which is legitimate; restoring a prior hyperparameter would let a
+checkpoint silently OVERRIDE the user's flags, which is the run-identity fingerprint's job to
+REFUSE.  ⚠ Before the split the rule could not be written down — "which fields does the checkpoint
+carry" was a hand-written ten-field list per resident with nothing relating it to anything.
+
+⚠ **AND THE CHECKPOINT POPULATION IS NOT THE TRACE POPULATION** — measured, in both directions, so
+one declaration could not serve both.  **16 residents carry a `sampled` group and only 10 of them
+contribute trace entries**: six have sampler state and emit NO trace column (`site_omega`,
+`branch_site_omega`, `mutsel_sites`, `site_nu`, `trait_model`, `summed_out`), and `mode2` traces
+while having no `sampled` group at all.  ⇒ increment 3's `declare_trace_residents!` gained a
+SIBLING, `declare_checkpoint_residents!`, rather than being widened.
+
+⛔ **What increment 4 still owes, stated rather than implied:** the restore is NOT yet routed
+through the generic path — the `Snapshot` still carries 16 hand-written `resume_*` fields and 14
+restore blocks, and **10 of those 14 rebuild DERIVED state** (`q`/`pi`) or call `recompute_cur_ll()`,
+so the flip is not pure transport and cannot be a search-and-replace.  Until it lands, the five
+`captured_in_snapshot: false` refusals stand, now DECLARED per owner with the reason
+(`SNAPSHOT_REFUSED`) and checked: a row goes STALE the day its bool flips.  ⚠ One of the five costs
+more than transport — `summed-out` has a construction-time rng draw with no skip-on-resume guard.
 
 ⛔⛔ **SIZING CORRECTION, measured while executing increment 1: `Mode2State` is not a resident that
 needs splitting — it is TWELVE TERMS FLATTENED INTO ONE STRUCT.**  ✔ MEASURED: 196 fields, ~10×

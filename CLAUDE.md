@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-12-09)
+## Current state (last updated 2026-12-17)
 
 ★ **NEXT STEP — EXECUTE `doc/plans/rust-endgame.md`.** It **SUPERSEDES
 `doc/plans/rust-port-ts-retirement.md`**; ⛔ **do not follow the old one** — it is retained only for its
@@ -268,7 +268,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **820 cargo tests** (`cargo test --release --features cli`; ✔ re-measured 2026-12-02 at the end of the W12 burn-down batch below, +444 over the 376 recorded 2026-11-27 — i.e. the burn-down has DOUBLED the cargo estate; ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **889 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ re-measured 2026-12-17 at the end of the resident-split batch below, +17 over the 872 recorded 2026-12-16; ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -286,6 +286,99 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ★★ THE RESIDENT SPLIT — "which of my fields are sampled" is now a FIELD, and five censuses now bite (2026-12-17)
+Owner directive: *"Separate adaptation state from sampler state per-resident as the trait lands … Things
+that are separate in the spec should be separated in the code … There should be a consistent pattern used
+across all such cases, and ideally it would be codified."*  Proposal + live tracker:
+`doc/proposals/rust-term-abstraction.md`.  Every resident struct is split into
+**`sampled` / `adapt` / `prior` / `cfg`** sub-structs, so the question each consumer used to re-derive is a
+field.  Byte-neutrality MEASURED per increment: a pre/post binary A/B over **27 configs**, on `-o` AND the
+full `--trace --thinning 1`, stdout, stderr and exit code — **all byte-identical, all non-vacuous** (5-109
+distinct logL), every split resident exercised by at least one config and 4 controls carrying none.
+- **⛔⛔ THE SPEC'S OWN DISTINCTION, and it is NOT "auxiliary".**  An *auxiliary* variable (state paths
+  φ, `u_f ~ U(0,1)`; `main.tex:437-438, 2551, 3279-3304, 4223-4257`) is drawn INSIDE one proposal, enters
+  the Hastings ratio and is MARGINALIZED OUT — DB holds on the augmented space.  An *adaptation*
+  parameter (σ_κ, σ_s, σ_r, block K/S; `main.tex:3923, 3936, 4030, 4047, 6478`) persists ACROSS iterations,
+  enters NO Hastings ratio and is in NO target — correct by *"diminishing adaptation"*, which the spec
+  states five times.  ⇒ they are separate for OPPOSITE reasons and the code now says so.
+  ★ Three residents get a DECLARED no-adapt exception for a mathematical reason: their moves are Gibbs
+  draws from the exact conditional, which carry no tunable proposal width — an empty `adapt` struct would
+  assert they have adaptation state that happens to be empty.
+- **⛔ `sampled_slots()` IS NOT `self.sampled`, and the difference is load-bearing.**  The slot MAP mirrors
+  `ts/priors.ts`'s registration list (the cross-tier census contract) — and TS registers `gtr.normalize`
+  there even though it is CONFIGURATION, *"so the term reads it as a field rather than capturing it in a
+  closure"* (its own words).  ⇒ the TS slot map is a SERIALIZATION SURFACE, not an answer to "what does
+  this chain sample", and a checkpoint must not restore a config-carried slot as sampler state mid-chain.
+- **★★ THE RULE THE SPLIT MADE STATABLE.**  ✔ MEASURED both ways, field for field: `GtrResumeState` is
+  EXACTLY `GtrSampled ∪ GtrAdapt` (10 fields) and `CatResumeState` EXACTLY `CatSampled ∪ CatAdapt` (4).
+  ⇒ **a checkpoint carries `sampled` + `adapt`; `prior` and `cfg` come from the command line** — the
+  §3 distinction applied, not a second convention: restoring a step size RESUMES THE KERNEL (legitimate),
+  restoring a prior would let a checkpoint silently OVERRIDE the user's flags (the run-identity
+  fingerprint's job to REFUSE).  ⚠ Before the split the rule could not be written down: it was a
+  hand-written ten-field list per resident with nothing relating it to anything.
+- **⛔⛔ THE POPULATIONS DIFFER, in both directions, so ONE declaration could not serve both.**  ✔ MEASURED
+  over `EngineState`'s own fields: **16 residents carry a `sampled` group and only 10 contribute trace
+  entries.**  SIX have sampler state and emit NO trace column (`site_omega`, `branch_site_omega`,
+  `mutsel_sites`, `site_nu`, `trait_model`, `summed_out`); `mode2` traces while having no `sampled` group
+  at all.  ⇒ `declare_trace_residents!` gained a SIBLING, `declare_checkpoint_residents!`.
+- **★ THE FORGOTTEN-RESIDENT CLASS, closed by MEASUREMENT.**  Deleting `cat` from the trace declaration
+  makes the new census fail BY NAME, while the **old slot census reports 6 passed / 0 failed on the same
+  deletion** — a resident could be added to `EngineState` and silently never traced with all seven
+  slot-census tests green.  The writer's hand-written 11-element array is now DERIVED from the one
+  declaration.
+- **⛔⛔ AND THE CENSUS WAS BLIND TO THREE RESIDENTS — found by a population FLOOR, not by reading.**  An
+  omitted resident simply does not appear, so nothing fails without a count to fail against.  All three
+  are [[hand-maintained-list-drift-class]] INSIDE the census built to close it: `sources()` omitted
+  `summed_out.rs` and `trait_ctmc.rs` (so the shape census had never seen `SummedOutResident` or
+  `TraitModel` — two residents the previous increment split, in those very files); `struct_body` matched
+  only `pub struct`, blinding every body-reading test to a `pub(crate)` resident, which `TraitModel` is;
+  and `resident_shape_violations` matched only `pub <group>:` at three sites, so with the first two fixed
+  it reported a correctly-split `TraitModel` as having NO `sampled` group.  ⚠ A FOURTH of the same shape
+  in my own tooling: the derive pass matched `[A-Za-z]+(Sampled|Adapt)`, which excludes digits, so
+  `Gy94Sampled`/`Gy94Adapt` were skipped — the compiler caught that one.
+- **⛔ `captured_in_snapshot` was a BOOL nothing tied to a restore path**, and the dangerous direction is
+  `true`: a row claiming it with no mechanism behind it means the CLI ACCEPTS `--resume` and the state
+  silently RESETS — a chain continuing from a state it never had, exit 0, plausible output.  A row
+  claiming `false` with a mechanism available is only a narrowing, refused by name.  ⇒ two censuses, read
+  from the `OWNER_CAPS` const AT RUNTIME (no source scraping): `true` ⇒ the resident is in the checkpoint
+  declaration (9 owners, all backed); and a covered-but-still-refusing owner must be DECLARED with a
+  reason in `SNAPSHOT_REFUSED`, whose rows go STALE the day a bool flips, so the list empties itself.
+  An UNMAPPED owner is a hard PANIC — defaulting either way makes a census quietly cover less than it claims.
+- **⚠ The CANONICAL-ORDER property, because a checkpoint is a FILE.**  EIGHT fields in those groups are
+  `FxHashMap`s, so a naive serialization has bytes that depend on hash order — this estate's
+  canonical-enumeration rule applied to a file instead of a float sum.  `canonical_map` writes a SORTED
+  `Vec` of pairs; not a new decision (`SlotValue::StringMap` and `CatResumeState` already do it by hand),
+  but now a FUNCTION rather than something each resume state remembers.  Proven to bite BY TYPE.
+- **⛔⛔ AND THE INSTRUMENT HAD TO BE TESTED, after "failures: 0" twice meant a BUILD ERROR.**  Perturbing
+  a REAL resident (moving `freq_win` into `GtrSampled`; adding `a_pi` to `GtrResumeState`) breaks
+  COMPILATION — measured, 2 errors — so no test runs and cargo's output reads like a passing census.  ⇒
+  every scanner is a PURE function over a source string or a field list, driven over SYNTHETIC input where
+  a violation compiles because it is data.  The rename case is pinned separately: it must fail on BOTH
+  sides rather than netting out.
+- **★ SHAPE CORRECTIONS the proposal took, each from a measurement:** `EngineState → Vec<Box<dyn Term>>`
+  is WRONG (the GTR accept arm does `gm.adapt.freq_win.0 += 1`, which `&dyn Term` cannot reach — a trait
+  object forces a downcast at ~85 float-bearing sites), replaced by one declaration generating the
+  enumeration with the arms keeping concrete access; and increment 4's mechanism is NOT `set_slot` — a
+  checkpoint wants the WHOLE groups, and a string-keyed setter would add a THIRD naming vocabulary
+  (after the TS slot names and the Rust field names) with nothing checking it.
+- **⚠ STILL OWED, named not implied:** the restore is NOT yet routed through the generic path — the
+  `Snapshot` still carries 16 hand-written `resume_*` fields and 14 restore blocks, and **10 of the 14
+  rebuild DERIVED state (`q`/`pi`) or call `recompute_cur_ll()`**, so the flip is not pure transport.  The
+  five refusals (site-nu, partition, cmixture, summed-out, tkfdp) stand until it lands; `summed-out` costs
+  more than transport (a construction-time rng draw with no skip-on-resume guard).  `Mode2State` is
+  re-scoped: not a 4-way field split but **one `Term` per tree prior** (12, matching
+  `ts/timetree/tree-prior-registry.ts`), declared in `NOT_YET_SPLIT`.  And `adapt` is INCOMPLETE by
+  construction — the LIVE adapted step sizes live in `EngineState::guarded_log_sigma`, a flat per-op-code
+  array (37 refs in `state.rs`); a resident's `sigma` is only the SEED, and increment 6 absorbs it.
+- **GATES:** cargo **889 passed / 0 failed / 69 ignored across 32 binaries** (`--no-fail-fast`) ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **UNMOVED throughout** · clippy seam gate 0 errors, 0 new
+  warnings · the 27-config byte-identity A/B **PASS=27 FAIL=0 BAD-CONFIG=0**.  ⛔ Engine source moved, so
+  the batch carries a **wasm rebuild + `WASM-PROVENANCE.json` regenerated in the SAME commit**, with
+  `npm run test:wasm-tier` **4 of 4 digest-bearing cells** reproducing their FROZEN values — a trajectory
+  digest covers every move and every accept of a whole chain, so that is a direct measurement that the
+  split moved no bit.
+
 
 ### ★★ TWELVE MORE DEGENERATE-PARAMETER GAPS — the census was blind BY TYPE and BY NAME (2026-12-16)
 The group-B tail of the guard sweep.  Every one is the same shape the batch above it found: a value
