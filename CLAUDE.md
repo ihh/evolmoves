@@ -452,6 +452,31 @@ Plan + gap analysis + execution log: `doc/plans/rust-abstraction-parity.md`.
   **NOT a round trip**: there is no `restore_slots` yet, so there is nothing to compare a restored
   resident against.  ✔ The unowned-slot literal moved **85 → 71**, the five having adopted exactly
   fourteen reference slots — arithmetic that comes out even, which is itself the check.
+- **★ I9 (first target) — THE RESIDENT CENSUS READ 6 OF 44 ENGINE FILES FROM A LIST, and two
+  workarounds existed because of it.**  `residents.rs::sources()` was six hand-written
+  `include_str!`, and its own note records it had ALREADY drifted once (`summed_out.rs` +
+  `trait_ctmc.rs` missing ⇒ the shape census blind to two residents a prior increment had just
+  split, in those very files) — repaired by adding two entries, which works until the next file.
+  ⚠ **MEASURED, the list is COMPLETE TODAY** (every production resident and every production
+  `SampledSlots` impl is in one of the six), so the walk fixes nothing about coverage now; it removes
+  the next instance of a class that has already produced one measured blind spot here.
+  ★ **What it DOES fix today, enumerated by the compiler:** `mixdom.rs` was chained in as a SPECIAL
+  CASE at **two** sites (`impls_sampled_slots`, `trace_entries_body`), each with a comment saying
+  `sources()` *"deliberately does not list"* it — not a design, just the list being incomplete with
+  two hand-written compensations.  Both DELETED: a walk needs no exceptions, and every exception was
+  a place the list had to be remembered.
+- **⚠ AND THE BORROW CHECKER FOUND A PERFORMANCE BUG worth knowing before converting the other 14
+  lists.**  `sources()` was `include_str!` — FREE, compile-time — and a walk is disk I/O, with
+  several consumers calling it inside a loop over `EngineState`'s fields ⇒ the naive version re-reads
+  44 files PER FIELD.  It is now behind a `OnceLock`, which fixes the cost and the lifetime together
+  (the scrapers return `&str` INTO the source; a `String` built per call dies at the end of the
+  closure).  ⇒ swapping `include_str!` for a walk is not free, and the naive version is quadratic in
+  a way nothing else would have flagged.  ★ The conversion is **PROVEN NON-NARROWING** — every file
+  the six named must still be reached, the walk must reach MORE than six, and the production-only
+  truncation must hold — because a walk that silently covered LESS would make every census in the
+  module quietly weaker while staying green.  **GATES:** cargo **911 / 0** (+1) · `golden verify`
+  unmoved · both clippy seam-gates 0 · ⛔ TEST-ONLY (every hunk inside `#[cfg(test)] mod
+  resident_shape_census`), so no wasm rebuild is owed — a property of the diff, not a skipped step.
 - **★★ I12 — THE PRIOR ADMITTED N-ARY BLOCKS AND THE LIKELIHOOD TRUNCATED THEM.**  In
   `tkfdp_sub_logl` the pair marginal reads `block_idx[0..2]` while the excess loop subtracts
   `p_smarg` for EVERY member, so a 3-member block scores one subtraction with no term in the marginal

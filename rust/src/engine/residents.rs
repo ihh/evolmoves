@@ -239,19 +239,74 @@ mod resident_shape_census {
     use super::*;
 
     /// Every `.rs` under `engine/` that can define a resident.
-    fn sources() -> Vec<(&'static str, &'static str)> {
-        vec![
-            ("submodels/config.rs", include_str!("submodels/config.rs")),
-            ("submodels/tkfdp.rs", include_str!("submodels/tkfdp.rs")),
-            ("mixdom.rs", include_str!("mixdom.rs")),
-            ("timetree/state.rs", include_str!("timetree/state.rs")),
-            // ⚠ ADDED 2026-12-17.  These two were MISSING, so the shape census was blind to
-            // `SummedOutResident` and `TraitModel` — two residents increment 2 split, in a list
-            // that exists to notice exactly that.  The hand-maintained-list drift class, inside
-            // the census built to close it.  The checkpoint census found it by counting.
-            ("summed_out.rs", include_str!("summed_out.rs")),
-            ("trait_ctmc.rs", include_str!("trait_ctmc.rs")),
-        ]
+    /// Every engine source, WALKED from the filesystem rather than listed.
+    ///
+    /// ⛔⛔ IT WAS A HAND-WRITTEN LIST OF SIX, AND IT HAD ALREADY DRIFTED ONCE.  The note it replaces
+    /// says so: `summed_out.rs` and `trait_ctmc.rs` were MISSING, so the shape census was blind to
+    /// `SummedOutResident` and `TraitModel` — two residents a previous increment had just split, in
+    /// those very files.  That was repaired by adding two entries, which works until the next file.
+    ///
+    /// ⚠ **The list is COMPLETE TODAY** — ✔ MEASURED: every production resident and every production
+    /// `SampledSlots` impl lives in one of the six.  So this walk fixes NOTHING now; it removes the
+    /// next instance of a class that has already produced one measured blind spot here, and that is
+    /// the honest claim for it.  ✔ **6 of 44** engine files were being read.
+    ///
+    /// ★ The pattern is `slots.rs::engine_sources`, which has walked since it was written — including
+    /// its production-only truncation, because a scraper that reads `#[cfg(test)]` fixtures finds the
+    /// synthetic impls those fixtures exist to be wrong about.
+    fn sources() -> &'static [(String, String)] {
+        // ⛔ MEMOIZED, for two reasons that are not style.  (1) This used to be `include_str!`, i.e.
+        // FREE and compile-time; a walk is disk I/O, and several consumers call it inside a loop over
+        // `EngineState`'s fields, so an un-memoized walk would re-read 44 files per field.  (2) The
+        // borrow: `struct_body` returns a `&str` INTO the source, and a `String` built per call dies
+        // at the end of the closure that made it — `&'static` is what lets the scrapers keep
+        // returning slices instead of allocating a copy per probe.
+        static SRC: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+        SRC.get_or_init(build_sources).as_slice()
+    }
+
+    fn build_sources() -> Vec<(String, String)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>, root: &std::path::Path) {
+            for e in std::fs::read_dir(dir).expect("read_dir").flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out, root);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let src = std::fs::read_to_string(&p).expect("read");
+                    let cut = src.find("#[cfg(test)]").unwrap_or(src.len());
+                    let rel = p.strip_prefix(root).unwrap_or(&p).display().to_string();
+                    out.push((rel, src[..cut].to_string()));
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("engine");
+        let mut out = Vec::new();
+        walk(&root, &mut out, &root);
+        out.sort();
+        assert!(out.len() >= 40, "the engine walk found only {} file(s) — the scraper is broken", out.len());
+        out
+    }
+
+    /// ⛔ THE CONVERSION IS PROVEN NON-NARROWING, which is the only way to replace a hand list safely.
+    /// Every file the old six-entry list named must still be reached by the walk; a walk that silently
+    /// covered LESS would make every census in this module quietly weaker while staying green.
+    #[test]
+    fn the_walk_is_a_superset_of_the_hand_written_list_it_replaced() {
+        let found: std::collections::BTreeSet<&str> = sources().iter().map(|(f, _)| f.as_str()).collect();
+        for f in [
+            "submodels/config.rs", "submodels/tkfdp.rs", "mixdom.rs",
+            "timetree/state.rs", "summed_out.rs", "trait_ctmc.rs",
+        ] {
+            assert!(found.contains(f), "the walk lost `{f}`, which the hand-written list named");
+        }
+        // and it must reach MORE than the six, or the walk is the list with extra steps
+        assert!(found.len() > 6, "the walk found {} file(s) — no better than the list", found.len());
+        // the production-only truncation must be in force: this file's own synthetic fixtures declare
+        // `SampledSlots for Quiet`, and a scan that sees them is reading test source
+        let me = sources().iter().find(|(f, _)| f == "residents.rs").map(|(_, s)| s);
+        if let Some(src) = me {
+            assert!(!src.contains("SampledSlots for Quiet"), "the walk is reading #[cfg(test)] source");
+        }
     }
 
     /// ⛔⛔ THE POPULATION IS `EngineState`'s OWN RESIDENT FIELDS, not the set of types that happen
@@ -328,7 +383,7 @@ mod resident_shape_census {
     fn find_body(ty: &str) -> Option<(&'static str, &'static str)> {
         for (name, src) in sources() {
             if let Some(b) = struct_body(src, ty) {
-                return Some((name, b));
+                return Some((name.as_str(), b));
             }
         }
         None
@@ -702,8 +757,10 @@ mod resident_shape_census {
     fn impls_sampled_slots(ty: &str) -> bool {
         let needle = format!("SampledSlots for {ty} ");
         let needle2 = format!("SampledSlots for {ty}\n");
+        // ★ The `mixdom.rs` special case is GONE for the same reason as in `trace_entries_body`: it
+        // existed only because the hand-written list omitted that file.  A walk needs no exceptions,
+        // which is most of the point — every exception was a place the list had to be remembered.
         sources().iter().any(|(_, src)| src.contains(&needle) || src.contains(&needle2))
-            || include_str!("mixdom.rs").contains(&needle)
     }
 
     /// ⛔⛔ Does `ty` actually CONTRIBUTE a trace column?  This is NOT `impls_sampled_slots`, and the
@@ -737,12 +794,9 @@ mod resident_shape_census {
     /// mid-expression and then read as "not the empty form", which happens to be the SAFE direction
     /// but for the wrong reason.
     fn trace_entries_body(ty: &str) -> Option<String> {
-        sources()
-            .into_iter()
-            // ⚠ `sources()` is `Vec<(&'static str, &'static str)>` and deliberately does NOT list
-            // `mixdom.rs`; `impls_sampled_slots` chains it separately for the same reason.
-            .chain(std::iter::once(("mixdom.rs", include_str!("mixdom.rs"))))
-            .find_map(|(_, src)| trace_entries_body_in(src, ty))
+        // ★ The `mixdom.rs` special case that used to be chained here is GONE: it existed only
+        // because the hand-written list omitted that file, and the walk reaches it like any other.
+        sources().iter().find_map(|(_, src)| trace_entries_body_in(src, ty))
     }
 
     /// The PURE half, so the scanner can be driven over SYNTHETIC input in which a violation is DATA
