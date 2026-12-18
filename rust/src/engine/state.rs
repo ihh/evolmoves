@@ -544,6 +544,84 @@ declare_trace_residents!(
     gy94, raser, gtr, mixdom_term, mode2, tkfdp, partition, cmixture, mutsel, branch_omega, cat,
 );
 
+/// ⛔⛔ **The ONE declaration of which residents a CHECKPOINT carries**, the sibling of
+/// `declare_trace_residents!` — and the two populations are genuinely DIFFERENT, in both
+/// directions, which is why one list could not serve both.
+///
+/// ✔ MEASURED 2026-12-17 over `EngineState`'s own fields: **16 residents carry a `sampled`
+/// group; only 10 of them contribute trace entries.**  Six have sampler state and emit NO trace
+/// column at all (`site_omega`, `branch_site_omega`, `mutsel_sites`, `site_nu`, `trait_model`,
+/// `summed_out`), and `mode2` traces while having no `sampled` group to carry.
+///
+/// ⇒ *"contributes a trace column"* and *"has state a resume must restore"* are different
+/// questions, and a resident missing from THIS list silently RESETS on resume — the defect class
+/// the five `captured_in_snapshot: false` refusals exist to avoid.
+macro_rules! declare_checkpoint_residents {
+    ($( $field:ident ),* $(,)?) => {
+        pub(crate) const CHECKPOINT_RESIDENT_FIELDS: &[&str] = &[ $( stringify!($field) ),* ];
+        impl EngineState {
+            /// Capture every resident's `sampled` + `adapt`, keyed by its `EngineState` field name.
+            pub(crate) fn checkpoint_residents(
+                &self,
+            ) -> Result<std::collections::BTreeMap<String, crate::engine::checkpoint::ResidentCheckpoint>, serde_json::Error> {
+                use crate::engine::checkpoint::ResidentState;
+                let mut out = std::collections::BTreeMap::new();
+                $( if let Some(r) = self.$field.as_ref() {
+                    out.insert(stringify!($field).to_string(), r.checkpoint_state()?);
+                } )*
+                Ok(out)
+            }
+            /// Restore every resident present in BOTH the checkpoint and this chain.
+            ///
+            /// ⛔ A key the checkpoint carries for a resident this chain does NOT have is a hard
+            /// error, not a skip: it means the resume is being applied to a different composition
+            /// than the one that wrote it, and silently dropping that state is exactly the
+            /// reset-on-resume defect this list exists to prevent.
+            pub(crate) fn restore_checkpoint_residents(
+                &mut self,
+                m: &std::collections::BTreeMap<String, crate::engine::checkpoint::ResidentCheckpoint>,
+            ) -> Result<(), String> {
+                use crate::engine::checkpoint::ResidentState;
+                let mut seen = 0usize;
+                $( if let Some(c) = m.get(stringify!($field)) {
+                    match self.$field.as_mut() {
+                        Some(r) => { r.restore_checkpoint_state(c).map_err(|e| format!(
+                            "resume: resident '{}' state does not fit this build: {e}", stringify!($field)))?; seen += 1; }
+                        None => return Err(format!(
+                            "resume: the checkpoint carries '{}' state but this run has no such resident —                              the composition differs from the one that wrote it", stringify!($field))),
+                    }
+                } )*
+                if seen != m.len() {
+                    let known: std::collections::BTreeSet<&str> = CHECKPOINT_RESIDENT_FIELDS.iter().copied().collect();
+                    let unknown: Vec<&String> = m.keys().filter(|k| !known.contains(k.as_str())).collect();
+                    return Err(format!("resume: the checkpoint carries unknown resident key(s) {unknown:?}"));
+                }
+                Ok(())
+            }
+        }
+    };
+}
+
+declare_checkpoint_residents!(
+    gtr,
+    gy94,
+    raser,
+    mutsel,
+    site_omega,
+    branch_omega,
+    branch_site_omega,
+    mutsel_sites,
+    cat,
+    partition,
+    cmixture,
+    tkfdp,
+    site_nu,
+    mixdom_term,
+    trait_model,
+    summed_out,
+);
+
+
 impl EngineState {
     #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]

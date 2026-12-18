@@ -15,6 +15,7 @@ use crate::engine::*;
 /// One MixDom domain (wire).  The RAW reversible generator `Q_d = buildGtrRateMatrix(exch,freq,
 /// normalize=false)` (Q[a,b]=S·π, NO unit-rate norm) is rebuilt from `exch`+`freq` here; π = `freq`.
 /// `ext` is the F·F row-major fragment-extension matrix, `frag` the length-F initial fragment dist.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct MixDomDomainR {
     pub ins_rate: f64,
     pub del_rate: f64,
@@ -25,6 +26,7 @@ pub struct MixDomDomainR {
 }
 /// A MixDom model (wire): top-level geometric ratio κ_main, domain-class distribution ν, per-domain
 /// models.  `a` = alphabet size, `f` = the (uniform) fragtype count.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct MixDomParamsR {
     pub kappa_main: f64,
     pub dom_dist: Vec<f64>,
@@ -52,12 +54,15 @@ pub struct MixDomResident {
 }
 
 /// `MixDomResident`'s sampler state — the per-domain parameters and the indel ORDERING ψ.  ★ ψ belongs HERE even though `main.tex` and `ts/priors.ts` both call it an *auxiliary*: it is an OWNED auxiliary, persistent, with its own move (`resampleOrdering`), and `withIndelOrdering` composes it INTO the target — so it is chain state of the AUGMENTED chain, not a per-proposal draw.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct MixDomSampled {
     pub params: MixDomParamsR,
+    #[serde(with = "crate::engine::checkpoint::canonical_map")]
     pub psi: FxHashMap<BranchKey, Vec<u8>>,
 }
 
 /// `MixDomResident`'s adaptation machinery.  ⚠ INCOMPLETE BY CONSTRUCTION: the LIVE adapted step sizes live in `EngineState::guarded_log_sigma`, a flat per-OP array outside every resident; these are the SEEDS.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct MixDomAdapt {
     pub freq_k: usize,
     pub freq_s: f64,
@@ -1810,3 +1815,8 @@ mod joint_target_tests {
         );
     }
 }
+
+// ★ The CHECKPOINT pair for this file's residents, generated from ONE field list each so the
+// capture and the restore cannot disagree about which groups travel.  See
+// `engine::checkpoint` for the rule and `engine::residents` for the census that checks it.
+crate::impl_resident_state!(MixDomResident, sampled, adapt);

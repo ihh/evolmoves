@@ -20,7 +20,7 @@ pub(crate) struct TraitModel {
 }
 
 /// `TraitModel`'s sampler state — the chain's POSITION.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct TraitModelSampled {
     pub(crate) exch: Vec<f64>,
     pub(crate) freq: Vec<f64>,
@@ -29,7 +29,7 @@ pub(crate) struct TraitModelSampled {
 }
 
 /// `TraitModel`'s adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct TraitModelAdapt {
     pub(crate) exch_kappa: f64,
     pub(crate) freq_kappa: f64,
@@ -666,3 +666,8 @@ mod trait_generator_tests {
         assert!(spread > 0.1, "the four K-values span only {spread} — the prior barely reads K");
     }
 }
+
+// ★ The CHECKPOINT pair for this file's residents, generated from ONE field list each so the
+// capture and the restore cannot disagree about which groups travel.  See
+// `engine::checkpoint` for the rule and `engine::residents` for the census that checks it.
+crate::impl_resident_state!(TraitModel, sampled, adapt);

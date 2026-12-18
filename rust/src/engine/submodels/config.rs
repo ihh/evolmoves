@@ -133,14 +133,14 @@ pub struct GtrModel {
 }
 
 /// GTR sampler state: the two vectors a `--gtr` chain actually moves.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct GtrSampled {
     pub exch: Vec<f64>, // upper-tri i<j lex, length A(A−1)/2
     pub freq: Vec<f64>, // length A (= the GTR Q's eqm)
 }
 
 /// GTR adaptation state: the freq K-throughput hill-climb + the S acceptance-target tuning.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct GtrAdapt {
     pub freq_k: usize, // adaptive block size (init clamp(round(K0),2,A))
     pub freq_s: f64,   // adaptive concentration (init max(2,S0))
@@ -557,14 +557,14 @@ pub struct Gy94Model {
 /// GY94 sampler state: the two scalars the ω/κ slides move.
 /// ⚠ `kappa` is sampler state whenever `cfg.sample_kappa`; when that is false it is a fixed
 /// scalar that still lives here, because the SLOT it maps to does not change shape with a flag.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Gy94Sampled {
     pub omega: f64, // current ω (mutated by omegaSlide on accept)
     pub kappa: f64, // current κ (mutated by kappaSlide on accept, if sample_kappa)
 }
 
 /// GY94 adaptation state.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Gy94Adapt {
     pub sigma: f64, // INITIAL log-space RW step σ (CO-4 Tier B: seeds guarded_log_sigma[16/17]; adapted during burn-in, fixed at burnIn=0)
 }
@@ -697,14 +697,14 @@ pub struct RaserModel {
 }
 
 /// RASER sampler state: the switching rate and (when sampled) the Γ shape.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct RaserSampled {
     pub nu: f64,    // current ν switching rate (mutated by nuSlide on accept)
     pub alpha: f64, // current Γ shape α (mutated by alphaSlide on accept, if sample_alpha)
 }
 
 /// RASER adaptation state.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct RaserAdapt {
     pub sigma: f64, // INITIAL log-space RW step σ (CO-4 Tier B: seeds guarded_log_sigma[59 ν / 60 α]; adapted during burn-in, fixed at burnIn=0)
 }
@@ -830,14 +830,14 @@ pub struct MutSelModel {
 
 /// MutSel sampler state.  ⚠ `fitness` is the WHOLE vector including the pinned reference entry;
 /// which coordinates actually move is `cfg.free_indices`, a fixed index set.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct MutSelSampled {
     pub fitness: Vec<f64>, // scaled fitness (len 20 aa / 61 codon; reference held fixed)
     pub kappa: f64,        // current κ (mutated by kappaSlide on accept, if sample_kappa)
 }
 
 /// MutSel adaptation state: the two RW step sizes.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct MutSelAdapt {
     pub sigma_fitness: f64, // additive-RW step σ (fitnessSlide; fixed at burnIn=0)
     pub sigma_kappa: f64,   // multiplicative-RW step σ (kappaSlide; fixed at burnIn=0)
@@ -949,8 +949,9 @@ pub struct SiteOmegaResident {
 }
 
 /// `SiteOmegaResident`'s sampler state — the chain's POSITION.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SiteOmegaSampled {
+    #[serde(with = "crate::engine::checkpoint::canonical_map")]
     pub z_map: FxHashMap<String, usize>,
     pub weights: Vec<f64>,
 }
@@ -1044,8 +1045,9 @@ pub struct SiteNuResident {
 }
 
 /// `SiteNuResident`'s sampler state — the chain's POSITION.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SiteNuSampled {
+    #[serde(with = "crate::engine::checkpoint::canonical_map")]
     pub z_map: FxHashMap<String, usize>,
     pub weights: Vec<f64>,
 }
@@ -1197,13 +1199,13 @@ pub struct BranchOmegaResident {
 
 /// Branch-ω sampler state: the C per-class ω's.  ⚠ κ is NOT here — this term registers only
 /// `omegaSlide0`/`omegaSlide1`, so κ is a fixed input (`cfg.kappa`).
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct BranchOmegaSampled {
     pub grid_omegas: Vec<f64>, // the C per-class ω's (=branchSub.classParams; MUTATED by the slides)
 }
 
 /// Branch-ω adaptation state.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct BranchOmegaAdapt {
     pub sigma: Vec<f64>, // per-class RW σ (adapted in burn-in; classOf is {0,1} but all C slide)
 }
@@ -1387,16 +1389,17 @@ pub struct BranchSiteOmegaResident {
 }
 
 /// `BranchSiteOmegaResident`'s sampler state — the chain's POSITION.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct BranchSiteOmegaSampled {
     pub omega0: f64,
     pub omega2: f64,
+    #[serde(with = "crate::engine::checkpoint::canonical_map")]
     pub z_map: FxHashMap<String, usize>,
     pub weights: Vec<f64>,
 }
 
 /// `BranchSiteOmegaResident`'s adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct BranchSiteOmegaAdapt {
     pub sigma0: f64,
     pub sigma2: f64,
@@ -1517,15 +1520,16 @@ pub struct MutSelSitesResident {
 }
 
 /// `MutSelSitesResident`'s sampler state — the chain's POSITION.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct MutSelSitesSampled {
     pub profiles: Vec<Vec<f64>>,
+    #[serde(with = "crate::engine::checkpoint::canonical_map")]
     pub z_map: FxHashMap<String, usize>,
     pub weights: Vec<f64>,
 }
 
 /// `MutSelSitesResident`'s adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct MutSelSitesAdapt {
     pub sigma_fitness: f64,
 }
@@ -1621,8 +1625,9 @@ pub struct CatResident {
 }
 
 /// `CatResident`'s sampler state — the fields this term's moves MUTATE.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct CatSampled {
+    #[serde(with = "crate::engine::checkpoint::canonical_map")]
     pub z_map: FxHashMap<String, usize>, // coord-key → class-id 0..K-1 (absent ⇒ 0); growable across reassign
     pub profiles: Vec<Vec<f64>>,         // K × A profiles (class c = profiles[c]); K grows/shrinks with the DP
     pub alpha_z: f64,                    // DP concentration (mutated by the α slice)
@@ -1737,7 +1742,7 @@ pub struct PartitionResident {
 }
 
 /// `PartitionResident`'s sampler state — the fields this term's moves MUTATE.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct PartitionSampled {
     pub q: Vec<f64>,             // rate-mass simplex (length K; q_k=p_k·r_k; mutated by rateSlide); r_k=q_k/p_k
     pub freqs: Vec<Vec<f64>>,    // unlinked: per-category π_k (K×A); mutated by freqSlide
@@ -1745,7 +1750,7 @@ pub struct PartitionSampled {
 }
 
 /// `PartitionResident`'s adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct PartitionAdapt {
     pub freq_kappa: f64,
     pub exch_kappa: f64,
@@ -1961,7 +1966,7 @@ pub struct CMixtureResident {
 }
 
 /// `CMixtureResident`'s sampler state — the fields this term's moves MUTATE.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct CMixtureSampled {
     pub weights: Vec<f64>,           // C class weights (mutated by weightGibbs)
     pub frequencies: Vec<Vec<f64>>,  // C × A per-class equilibria π^(c) (mutated by profileGibbs)
@@ -1969,7 +1974,7 @@ pub struct CMixtureSampled {
 }
 
 /// `CMixtureResident`'s adaptation state — kernel tuning, outside π, correct by *diminishing adaptation* (`doc/tex/main.tex:3923` et seq).  ⛔ NOT an auxiliary variable: an auxiliary is drawn per-proposal and marginalized out, these persist across iterations and enter no Hastings ratio.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct CMixtureAdapt {
     pub profile_k: usize,
     pub profile_s: f64,
@@ -2184,3 +2189,19 @@ mod partition_spec_tests {
         }
     }
 }
+
+// ★ The CHECKPOINT pair for this file's residents, generated from ONE field list each so the
+// capture and the restore cannot disagree about which groups travel.  See
+// `engine::checkpoint` for the rule and `engine::residents` for the census that checks it.
+crate::impl_resident_state!(GtrModel, sampled, adapt);
+crate::impl_resident_state!(Gy94Model, sampled, adapt);
+crate::impl_resident_state!(RaserModel, sampled, adapt);
+crate::impl_resident_state!(MutSelModel, sampled, adapt);
+crate::impl_resident_state!(SiteOmegaResident, sampled);
+crate::impl_resident_state!(BranchOmegaResident, sampled, adapt);
+crate::impl_resident_state!(BranchSiteOmegaResident, sampled, adapt);
+crate::impl_resident_state!(MutSelSitesResident, sampled, adapt);
+crate::impl_resident_state!(CatResident, sampled);
+crate::impl_resident_state!(PartitionResident, sampled, adapt);
+crate::impl_resident_state!(CMixtureResident, sampled, adapt);
+crate::impl_resident_state!(SiteNuResident, sampled);

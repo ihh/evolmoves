@@ -352,8 +352,9 @@ pub struct SummedOutResident {
 }
 
 /// `SummedOutResident`'s sampler state — the chain's POSITION.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SummedOutSampled {
+    #[serde(with = "crate::engine::checkpoint::canonical_map")]
     pub anc: FxHashMap<Node, Vec<u32>>,
 }
 
@@ -803,3 +804,8 @@ mod ancestral_sampler_density_tests {
         assert_eq!(h.seqs.len(), 3, "the fixture has {} observed nodes", h.seqs.len());
     }
 }
+
+// ★ The CHECKPOINT pair for this file's residents, generated from ONE field list each so the
+// capture and the restore cannot disagree about which groups travel.  See
+// `engine::checkpoint` for the rule and `engine::residents` for the census that checks it.
+crate::impl_resident_state!(SummedOutResident, sampled);

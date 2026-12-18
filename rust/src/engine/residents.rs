@@ -122,7 +122,7 @@ pub(crate) fn sampled_structs_with_adapt_markers(file: &str, src: &str) -> (usiz
             for line in rest[body_start..body_end].lines() {
                 let t = line.trim_start();
                 if t.starts_with("//") { continue; }
-                if let Some(f) = t.strip_prefix("pub ").and_then(|r| r.split(':').next()) {
+                if let Some(f) = t.strip_prefix("pub ").or_else(|| t.strip_prefix("pub(crate) ")).and_then(|r| r.split(':').next()) {
                     let f = f.trim();
                     if ADAPT_MARKERS.iter().any(|m| f.contains(m)) {
                         bad.push(format!("{file}: `{ty}Sampled.{f}` is adaptation-shaped"));
@@ -138,8 +138,14 @@ pub(crate) fn sampled_structs_with_adapt_markers(file: &str, src: &str) -> (usiz
 /// Shape violations for one resident's struct BODY.  ⛔ PURE, for the same reason.
 pub(crate) fn resident_shape_violations(ty: &str, file: &str, body: &str, excepted: bool) -> Vec<String> {
     let mut out = Vec::new();
+    // ⚠ BOTH visibilities — `TraitModel`'s groups are `pub(crate)`, and matching only `pub `
+    // reported a correctly-split resident as having NO `sampled` group.  THIRD instance of this
+    // blind spot in one file; the other two were `sources()` and `struct_body`.
     let groups: Vec<&str> = ["sampled", "adapt", "prior", "cfg"]
-        .iter().copied().filter(|g| body.contains(&format!("pub {g}: "))).collect();
+        .iter()
+        .copied()
+        .filter(|g| body.contains(&format!("pub {g}: ")) || body.contains(&format!("pub(crate) {g}: ")))
+        .collect();
     if !groups.contains(&"sampled") {
         out.push(format!("{ty} ({file}) has no `sampled` group"));
         return out;
@@ -151,7 +157,7 @@ pub(crate) fn resident_shape_violations(ty: &str, file: &str, body: &str, except
     for line in body.lines() {
         let t = line.trim_start();
         if t.starts_with("//") { continue; }
-        if let Some(f) = t.strip_prefix("pub ").and_then(|r| r.split(':').next()) {
+        if let Some(f) = t.strip_prefix("pub ").or_else(|| t.strip_prefix("pub(crate) ")).and_then(|r| r.split(':').next()) {
             let f = f.trim();
             if !["sampled", "adapt", "prior", "cfg"].contains(&f) && !excepted {
                 out.push(format!("{ty} ({file}) carries a bare field `{f}` beside its groups — \
@@ -181,6 +187,7 @@ pub(crate) fn resume_state_delta(carried: &[String], sampled_plus_adapt: &[Strin
 
 #[cfg(test)]
 mod resident_shape_census {
+    use std::collections::BTreeSet;
     use super::*;
 
     /// Every `.rs` under `engine/` that can define a resident.
@@ -190,6 +197,12 @@ mod resident_shape_census {
             ("submodels/tkfdp.rs", include_str!("submodels/tkfdp.rs")),
             ("mixdom.rs", include_str!("mixdom.rs")),
             ("timetree/state.rs", include_str!("timetree/state.rs")),
+            // ⚠ ADDED 2026-12-17.  These two were MISSING, so the shape census was blind to
+            // `SummedOutResident` and `TraitModel` — two residents increment 2 split, in a list
+            // that exists to notice exactly that.  The hand-maintained-list drift class, inside
+            // the census built to close it.  The checkpoint census found it by counting.
+            ("summed_out.rs", include_str!("summed_out.rs")),
+            ("trait_ctmc.rs", include_str!("trait_ctmc.rs")),
         ]
     }
 
@@ -223,11 +236,45 @@ mod resident_shape_census {
         v
     }
 
+    /// ★ The ONE scraper for `EngineState`'s resident fields — `(field name, last path segment of
+    /// the type)` for every `Option<T>` field.  Both censuses read it, so "what counts as a
+    /// resident" is answered in one place rather than once per census.
+    ///
+    /// ⚠ Takes the LAST path segment: a path-qualified resident
+    /// (`Option<crate::models::mixfrag::MixFragMixture>`) would otherwise scan as "crate" and be
+    /// silently dropped — measured, that hid `MixFragMixture`.
+    fn engine_state_resident_fields() -> Vec<(String, String)> {
+        let state_src = include_str!("state.rs");
+        let mut out = Vec::new();
+        for line in state_src.lines() {
+            let t = line.trim();
+            if t.starts_with("//") { continue; }
+            let Some(colon) = t.find(": Option<") else { continue };
+            if !(t.starts_with("pub(crate) ") || t.starts_with("pub ")) { continue; }
+            let field = t[..colon].rsplit(' ').next().unwrap_or("").to_string();
+            let raw: String = t[colon + ": Option<".len()..]
+                .chars().take_while(|c| c.is_alphanumeric() || *c == ':' || *c == '_').collect();
+            let ty = raw.rsplit("::").next().unwrap_or("").to_string();
+            if field.is_empty() || ty.is_empty() { continue; }
+            out.push((field, ty));
+        }
+        out
+    }
+
+    /// ⚠ BOTH visibilities.  This matched only `pub struct` until 2026-12-17, so every census
+    /// test that reads a struct body was silently blind to a `pub(crate)` resident — which
+    /// `TraitModel` is.  Found by the checkpoint census's population FLOOR, not by reading: an
+    /// omitted resident simply does not appear, so nothing fails without a count to fail against.
     fn struct_body<'a>(src: &'a str, ty: &str) -> Option<&'a str> {
-        let needle = format!("\npub struct {ty} {{\n");
-        let i = src.find(&needle)? + needle.len();
-        let j = src[i..].find("\n}\n")? + i;
-        Some(&src[i..j])
+        for vis in ["pub", "pub(crate)"] {
+            let needle = format!("\n{vis} struct {ty} {{\n");
+            if let Some(k) = src.find(&needle) {
+                let i = k + needle.len();
+                let j = src[i..].find("\n}\n")? + i;
+                return Some(&src[i..j]);
+            }
+        }
+        None
     }
 
     fn find_body(ty: &str) -> Option<(&'static str, &'static str)> {
@@ -430,6 +477,67 @@ mod resident_shape_census {
         assert_eq!((e.len(), m.len()), (1, 1), "a renamed field must fail on BOTH sides");
     }
 
+
+    /// ⛔⛔ THE FORGOTTEN-CHECKPOINT CLASS, closed — the sibling of the trace census above,
+    /// over a DIFFERENT population, which is the whole reason it is a separate check.
+    ///
+    /// ✔ MEASURED: of `EngineState`'s resident fields, **16 carry a `sampled` group and only 10 of
+    /// those contribute trace entries**.  Six have sampler state and emit NO trace column
+    /// (`site_omega`, `branch_site_omega`, `mutsel_sites`, `site_nu`, `trait_model`, `summed_out`),
+    /// and `mode2` traces while having no `sampled` group at all.  ⇒ a single declaration could not
+    /// serve both, and a resident missing HERE silently RESETS on resume while every trace-census
+    /// test stays green.
+    #[test]
+    fn every_resident_with_sampler_state_is_in_the_checkpoint_declaration() {
+        let declared: BTreeSet<&str> = crate::engine::state::CHECKPOINT_RESIDENT_FIELDS
+            .iter().copied().collect();
+        let mut have_sampled: BTreeSet<String> = BTreeSet::new();
+        for (field, ty) in engine_state_resident_fields() {
+            let Some(body) = sources().iter().find_map(|(_, src)| struct_body(src, &ty)) else { continue };
+            if body.lines().any(|l| {
+                let t = l.trim_start();
+                t.starts_with("pub sampled:") || t.starts_with("pub(crate) sampled:")
+            }) {
+                have_sampled.insert(field);
+            }
+        }
+        assert!(
+            have_sampled.len() >= 16,
+            "only {} resident(s) found with a `sampled` group — the scraper is broken, not the code",
+            have_sampled.len()
+        );
+        let missing: Vec<&String> = have_sampled.iter().filter(|f| !declared.contains(f.as_str())).collect();
+        assert!(
+            missing.is_empty(),
+            "resident(s) {missing:?} carry a `sampled` group but are NOT in `declare_checkpoint_residents!` —              their sampler state (and any adaptation) would silently RESET on resume"
+        );
+        let stale: Vec<&&str> = declared.iter().filter(|d| !have_sampled.contains(**d)).collect();
+        assert!(
+            stale.is_empty(),
+            "`declare_checkpoint_residents!` names {stale:?}, which no longer carry a `sampled` group"
+        );
+    }
+
+    /// ⛔ The two declarations describe DIFFERENT populations, and that is CHECKED rather than
+    /// trusted — if they ever coincided, one of them is redundant and the reader should be told,
+    /// and if the checkpoint list ever became a SUBSET of the trace list a resident with state but
+    /// no trace column would have been dropped.
+    #[test]
+    fn the_checkpoint_population_is_not_the_trace_population() {
+        let ck: BTreeSet<&str> = crate::engine::state::CHECKPOINT_RESIDENT_FIELDS.iter().copied().collect();
+        let tr: BTreeSet<&str> = crate::engine::state::TRACE_RESIDENT_FIELDS.iter().copied().collect();
+        let state_only: Vec<&&str> = ck.difference(&tr).collect();
+        let trace_only: Vec<&&str> = tr.difference(&ck).collect();
+        assert!(
+            !state_only.is_empty(),
+            "every checkpoint resident also traces — then one declaration would do; re-read the              measurement in `declare_checkpoint_residents!` before collapsing them"
+        );
+        assert!(
+            !trace_only.is_empty(),
+            "every trace resident also checkpoints — `mode2` traces with no `sampled` group, so this              should not hold; if it now does, say so rather than leaving the comment stale"
+        );
+    }
+
     /// ⛔⛔ THE FORGOTTEN-RESIDENT CLASS, closed.  A resident that declares trace columns must be in
     /// `declare_trace_residents!` — otherwise it is simply never traced, and ✔ MEASURED, that
     /// failure is INVISIBLE to every other test: deleting an entry from the writer's old
@@ -453,19 +561,11 @@ mod resident_shape_census {
 
         // The POPULATION: every `EngineState` field whose type implements `SampledSlots`, i.e.
         // every field that HAS trace entries to contribute.
-        let mut traceable: Vec<String> = Vec::new();
-        for line in state_src.lines() {
-            let t = line.trim();
-            if t.starts_with("//") { continue; }
-            let Some(colon) = t.find(": Option<") else { continue };
-            if !(t.starts_with("pub(crate) ") || t.starts_with("pub ")) { continue; }
-            let field = t[..colon].rsplit(' ').next().unwrap_or("").to_string();
-            let raw: String = t[colon + ": Option<".len()..]
-                .chars().take_while(|c| c.is_alphanumeric() || *c == ':' || *c == '_').collect();
-            let ty = raw.rsplit("::").next().unwrap_or("");
-            if ty.is_empty() { continue; }
-            if impls_sampled_slots(ty) { traceable.push(field); }
-        }
+        let traceable: Vec<String> = engine_state_resident_fields()
+            .into_iter()
+            .filter(|(_, ty)| impls_sampled_slots(ty))
+            .map(|(f, _)| f)
+            .collect();
         assert!(traceable.len() >= 10, "found only {} traceable field(s) — the scraper is broken", traceable.len());
 
         let missing: Vec<&String> = traceable.iter().filter(|f| !declared.contains(f)).collect();
