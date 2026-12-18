@@ -20,6 +20,7 @@ pub mod newick;
 pub mod stockholm_annotations;
 pub mod beast_xml;
 pub mod decimal_year;
+pub mod taxon_names;
 
 use crate::engine::{HistoryData, PairwiseData};
 use crate::io::newick::parse_newick;

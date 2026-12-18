@@ -495,6 +495,21 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // B1: tree-TOLERANT parse — a Stockholm with NO `#=GF NH` tree line is a TREE-LESS input (the
     // native `mcmc` BioNJ-warm-starts a tree from the aligned rows, port of TS historyFromTreelessInput).
     let (newick_opt, rows) = evolmoves::io::parse_stockholm_min_opt(&text).unwrap_or_else(|e| die(e));
+    // ⛔⛔ Taxon identifiers are written VERBATIM into every Newick this run emits (`#=GF NH` in the
+    // output history and in each sample), and neither tier's Newick reader supports quoted labels —
+    // so a name carrying Newick syntax produces a file that cannot be read back.  ✔ MEASURED
+    // 2026-12-18: without this check the native exits 0 on a row named `a:one` and writes
+    // `#=GF NH (…,(a:one:0.0011…,d:0.304…)anc_4:…)anc_5;`, and re-reading THAT FILE fails with
+    // `parse_tree_and_msa: no branch length for edge (2,5)` — a message about an edge, from a file
+    // the tool itself produced.  ✔ Same round-trip failure for `:` `,` `(` `)` `;`.
+    // ⚠ UNCONDITIONAL, matching the reference (`build-run.ts` checks every stockholm/fasta ingest
+    // before it branches on whether the input carries a tree) — not just the tree-less BioNJ path,
+    // because the names are re-emitted either way.
+    if let Some(reason) =
+        evolmoves::io::taxon_names::first_newick_unsafe_reason(rows.iter().map(|(n, _)| n.as_str()))
+    {
+        die(reason);
+    }
     // TS `--strict-input`: reject an unknown input character instead of decoding it leniently to the
     // full wildcard (`build-run.ts tolerantInput(alphabet, strictInput, …)`).
     let tolerance = if strict_input {

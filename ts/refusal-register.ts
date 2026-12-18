@@ -236,8 +236,20 @@ export const DECLARED_DROPS: readonly string[] = [
  * written into three documents went stale within the hour.
  */
 export const STATED_COUNTS = {
-  /** `die()` call sites in the native binary. */
-  sites: 252,
+  /**
+   * `die()` call sites in the native binary.
+   *
+   * ⚠ **253 sites but still 227 rows, and the +1 is instructive rather than routine.** The site
+   * added 2026-12-18 is the Newick-unsafe-taxon-name refusal in `commands/mcmc.rs` — a BY-NAME
+   * refusal, but one whose message is COMPUTED (it names the offending character), so it is
+   * `die(reason)` rather than `die("…")`. The extractor keys on the message LITERAL, so a computed
+   * message extracts as the empty string and collapses into the file's existing bare-`die(e)` key.
+   * ⇒ the register cannot distinguish a named refusal with a computed message from an error
+   * propagation, and files it under the latter. Not fixed here: widening the extractor is a
+   * behaviour change for every existing row (T-15) and needs its own re-measurement. Recorded so
+   * the next reader does not conclude from the row count that no refusal was added.
+   */
+  sites: 253,
   /** Distinct `file + message` keys — the register's row count. */
   rows: 227,
   byClass: {
