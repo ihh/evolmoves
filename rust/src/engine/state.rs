@@ -507,6 +507,43 @@ pub(crate) const GUARDED_SLIDE_CODES: &[usize] = &[
     67, 68, 69, 70, 71, 73, 74,
 ];
 
+/// ⛔⛔ THE ONE DECLARATION OF WHICH RESIDENTS CONTRIBUTE TRACE COLUMNS, AND IN WHAT ORDER.
+///
+/// ✔ MEASURED 2026-12-17: before this, the list lived as a hand-written array of
+/// `s.<field>.as_ref().map(|r| r.trace_entries())` lines inside `run.rs`'s writer, and deleting one
+/// entry left ALL SEVEN slot-census tests green — a resident could be added to `EngineState` and
+/// silently never traced.  The file's own comment records that this already happened once
+/// (*"`--gtr`'s parameters went untraced until a later increment noticed"*).
+///
+/// ⚠ THE ORDER IS OBSERVABLE OUTPUT — it is the trace's column order — so this list is not merely a
+/// set.  It reproduces the hand-written array's order exactly; reordering it re-baselines every
+/// trace file.
+///
+/// ⛔ `indel.*`, `rates.*` and `bl.*` are NOT here: they are not residents (they read
+/// `EngineState`'s own scalars and its branch-length map), and half-declaring them would be a worse
+/// lie than leaving them visible at the writer.
+macro_rules! declare_trace_residents {
+    ($( $field:ident ),* $(,)?) => {
+        /// The field names, for the census that compares this list to `EngineState`'s own fields.
+        pub(crate) const TRACE_RESIDENT_FIELDS: &[&str] = &[ $( stringify!($field) ),* ];
+        impl EngineState {
+            /// Each resident's trace entries, in declaration order.  ★ DERIVED: a resident added to
+            /// the list above is traced automatically, and one that is NOT in the list fails the
+            /// census rather than going quietly untraced.
+            pub(crate) fn trace_resident_entries(&self) -> Vec<Vec<(String, f64)>> {
+                use crate::engine::slots::SampledSlots;
+                let mut out = Vec::new();
+                $( if let Some(r) = self.$field.as_ref() { out.push(r.trace_entries()); } )*
+                out
+            }
+        }
+    };
+}
+
+declare_trace_residents!(
+    gy94, raser, gtr, mixdom_term, mode2, tkfdp, partition, cmixture, mutsel, branch_omega, cat,
+);
+
 impl EngineState {
     #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]

@@ -311,6 +311,63 @@ mod resident_shape_census {
         }
     }
 
+
+    /// ⛔⛔ THE FORGOTTEN-RESIDENT CLASS, closed.  A resident that declares trace columns must be in
+    /// `declare_trace_residents!` — otherwise it is simply never traced, and ✔ MEASURED, that
+    /// failure is INVISIBLE to every other test: deleting an entry from the writer's old
+    /// hand-written array left all seven slot-census tests green.
+    ///
+    /// ⚠ Compared BOTH WAYS.  A missing entry is the silent one; a STALE entry (a field that no
+    /// longer exists) is the one that makes the list start lying about its own coverage.
+    #[test]
+    fn every_trace_contributing_resident_is_in_the_one_declaration() {
+        let state_src = include_str!("state.rs");
+
+        // The declared list, read out of the macro invocation itself.
+        let i = state_src.find("declare_trace_residents!(").expect("the declaration is gone");
+        let j = state_src[i..].find(");").expect("unterminated declaration") + i;
+        let declared: Vec<String> = state_src[i + "declare_trace_residents!(".len()..j]
+            .split(',')
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        assert!(declared.len() >= 10, "declared only {} resident(s) — the scraper is broken", declared.len());
+
+        // The POPULATION: every `EngineState` field whose type implements `SampledSlots`, i.e.
+        // every field that HAS trace entries to contribute.
+        let mut traceable: Vec<String> = Vec::new();
+        for line in state_src.lines() {
+            let t = line.trim();
+            if t.starts_with("//") { continue; }
+            let Some(colon) = t.find(": Option<") else { continue };
+            if !(t.starts_with("pub(crate) ") || t.starts_with("pub ")) { continue; }
+            let field = t[..colon].rsplit(' ').next().unwrap_or("").to_string();
+            let raw: String = t[colon + ": Option<".len()..]
+                .chars().take_while(|c| c.is_alphanumeric() || *c == ':' || *c == '_').collect();
+            let ty = raw.rsplit("::").next().unwrap_or("");
+            if ty.is_empty() { continue; }
+            if impls_sampled_slots(ty) { traceable.push(field); }
+        }
+        assert!(traceable.len() >= 10, "found only {} traceable field(s) — the scraper is broken", traceable.len());
+
+        let missing: Vec<&String> = traceable.iter().filter(|f| !declared.contains(f)).collect();
+        assert!(
+            missing.is_empty(),
+            "resident(s) {missing:?} contribute trace entries but are NOT in \
+             `declare_trace_residents!` — they would be silently untraced"
+        );
+        let stale: Vec<&String> = declared.iter().filter(|f| !traceable.contains(f)).collect();
+        assert!(stale.is_empty(), "`declare_trace_residents!` names {stale:?}, which no longer contribute trace entries (STALE)");
+    }
+
+    /// Does `ty` have a `SampledSlots` impl anywhere in the engine?
+    fn impls_sampled_slots(ty: &str) -> bool {
+        let needle = format!("SampledSlots for {ty} ");
+        let needle2 = format!("SampledSlots for {ty}\n");
+        sources().iter().any(|(_, src)| src.contains(&needle) || src.contains(&needle2))
+            || include_str!("mixdom.rs").contains(&needle)
+    }
+
     /// ⛔ The NOT_YET_SPLIT list must not outlive the work: a resident that HAS been split and is
     /// still listed is a stale declaration, which is how a register starts claiming credit.
     #[test]

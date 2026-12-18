@@ -1402,26 +1402,13 @@ pub(crate) fn engine_move_chain_inner_with_stop(
                         // ⚠ `indel.*`, `rates.*` and `bl.*` stay inline: they are not residents —
                         // they read `EngineState`'s own scalars and its branch-length map — and
                         // half-declaring them would be a worse lie than leaving them visible here.
-                        use crate::engine::slots::SampledSlots;
-                        for group in [
-                            s.gy94.as_ref().map(|r| r.trace_entries()),
-                            s.raser.as_ref().map(|r| r.trace_entries()),
-                            s.gtr.as_ref().map(|r| r.trace_entries()),
-                            s.mixdom_term.as_ref().map(|r| r.trace_entries()),
-                            s.mode2.as_ref().map(|r| r.trace_entries()),
-                            s.tkfdp.as_ref().map(|r| r.trace_entries()),
-                            s.partition.as_ref().map(|r| r.trace_entries()),
-                            s.cmixture.as_ref().map(|r| r.trace_entries()),
-                            s.mutsel.as_ref().map(|r| r.trace_entries()),
-                            s.branch_omega.as_ref().map(|r| r.trace_entries()),
-                            s.cat.as_ref().map(|r| r.trace_entries()),
-                        ]
-                        .into_iter()
-                        .flatten()
-                        {
+                        // ★ DERIVED from `declare_trace_residents!` (engine/state.rs) — the ONE place the
+                        // resident set and its column ORDER are declared.  The hand-written array that used to
+                        // live here could lose an entry with every slot-census test still green.
+                        for group in s.trace_resident_entries() {
                             for (name, v) in group {
                                 push(&name, v, &mut row);
-                            }
+                        }
                         }
                         // W5-26 — per-sample BRANCH LENGTHS, named `bl.{lo}_{hi}`.  ⚠ Only under
                         // `record_sampled`, and the schema is fixed from the first sample, so a
