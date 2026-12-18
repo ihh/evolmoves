@@ -570,6 +570,448 @@ requested 2026-12-12, not started) covers a *different* question: Rust-vs-LaTeX-
 of which were found by chasing a performance gap rather than by reading the spec. Not this
 catalogue's subject, but it should not be rediscovered as if new.
 
+## R. The runner (`ts/mcmc-runner.ts`) — audited in full
+
+### R1. One reattachment ENGINE, parameterised
+
+**`reattachMTM` + `ReattachOpts`** (`:2798` / `:2895`). `ReattachOpts` is a bundle of orthogonal
+axes — `realign`, `K` (length tries), `pendant`, `attach` (4-way), `dated?`, `batch?`, three
+envelope flags. ✔ MEASURED: **10 of the 19 built-in core moves are parameterisations of this one
+function** (pruneGraft(Align), nni(Align), slideNode(Align), reattachMtm, timeValidSlide(Mtm) route
+through it directly; `batchReattach` via a 10-line delegator). ⇒ one DB-validated MTM acceptance
+algebra, and the reductions (`N=1 carried` ⇒ `reattachMTM{K:1,likelihood}`; dated `N=1 uniform` ⇒
+`timeValidSlide`) are correctness ANCHORS, not coincidences.
+
+**`AttachmentProposal`** (`:435`) — a two-method interface pairing `sample()` with
+`logHRContribution()`. ★ The pairing is the abstraction: an implementor that samples non-uniformly
+must supply the matching reverse density, so correctness is LOCAL to the implementor. **4
+implementors** (uniform, nn, distance-weighted, likelihood-weighted), **2 consumption sites**.
+
+**The `Candidate` / wrapper algebra** (`:3305`, `:3311`, `:3403`, `:3332`) — a candidate is a length
+tuple with its Jacobian-already-folded forward and reverse densities. `undatedWrapper` is the
+free-branch-length coordinate; `makeDatedWrapper` is a factory bound to a state giving the
+node-age × clock-rate coordinate. **`reattachWeight` is written once and is blind to which
+coordinate produced the candidate.** ⇒ Mode-1 and Mode-2 share the entire MTM acceptance, and a new
+coordinate is a new wrapper, not a new move.
+
+**`InvariantAttachment`** (`:108`) — structurally `AttachmentPoint` MINUS `targetBranch`, existing so
+the persistence predicates are a pure function of the INVARIANT attachment, never of a sampled
+guide. ★ **A detailed-balance obligation encoded in a type signature**: reading a sampled quantity
+in a direction-symmetric predicate becomes a type error. The discipline is precise — the pin-column
+function deliberately does NOT take this type, with a note saying the pin set is state-dependent per
+direction.
+
+### R2. One accept for the alignment family
+
+**`buildAlignProposal`** (`:2211`) — the single place an alignment-family proposal is finished: fire
+the repair hook, fold `priorDelta + hookLogHR`, draw `acceptDraw` last. **4 call sites covering 6
+move types.** The invariant licensing the sharing is stated: the neighbourhood-SELECTION probability
+cancels because the topology is unchanged, "so every flavour shares this identical accept".
+
+**The realign-DECOUPLING protocol** (`:2177`, `:2269`, `:4134`) — a plugin declares
+`realignDecoupledFactors`; the framework strips exactly those overrides from the `TargetConfig`
+handed to the kernel, fires `onHistoryProposed`, and takes the prior delta on the PATCHED extra so
+the repair's proposal ratio and the patched prior cancel. **6 declaring plugins.** ⇒ a plugin owning
+a coupling factor gets correct moving-alignment sampling by declaring one array. ⚠ The protocol is
+FENCED, not assumed: two guards refuse the un-DB-validated composition, keyed on the DECLARED
+capability rather than on an observed non-zero hook ratio.
+
+**`RealignEnvProposers`** (`:2189`) — the PRESENCE of the triple is itself the signal switching the
+repair from born-only re-draw to key-preserving relabel; because the hook consumes RNG the runner
+enforces **at most one declaring term** and throws naming the count.
+
+### R3. The three-valued reject contract, and no silent rejection
+
+**`acceptDraw: undefined` = "no proposal, no RNG drawn"** (`:2062`, `rejectP` at `:2924`) — **16
+sites**, 15 through one helper. ⇒ the RNG stream position is a function of what the move actually
+did, which is what makes bit-exact resume possible at all.
+
+**The `logHR` contract is genuinely three-valued** (`:4780`): `undefined` = structural skip,
+`-Infinity` = genuine zero-density reject, **`NaN` = kernel bug**. The runner THROWS on NaN with
+iteration and move context, because `log(rng()) < NaN` is always false and would silently reject and
+bias the chain. Backed by a sibling rule: a kernel exception is **propagated, never swallowed as a
+rejection**.
+
+**Post-acceptance reversion is ONE rollback with TWO triggers** (`:4801`) — the length cap and
+Extension G's history-validity predicate feed a single `_forcedReject` with one
+`{currentLL, currentPrior}` rollback, explicitly so "a third post-acceptance reversion cannot
+reintroduce the defect by forgetting to roll back". The comment records the measured bug it closes.
+
+### R4. ★★ The SEVEN-CHANNEL snapshot/resume contract (`:960`, `:1605`)
+
+Not a data bag: **seven independent save/restore channels, each with a declared absent-⇒-legacy
+fallback, whose UNION is the bit-exactness claim.** Measured: `resumeIter`, `resumeRngCallCount`,
+`resumeRngState` (exact MT position, takes precedence over replay), **`resumeMoveState` (per-op
+`serializeState`/`restoreState`, keyed `${termName}.${op.name}`)**, **`resumeAdaptWindow`
+(mid-window acceptance counters)**, `resumeLogLikelihood` (adopted only if it agrees to `1e-9`
+relative, else the fresh value wins), `resumeExtra` (with a PARTIAL path that re-seeds only terms
+whose declared slots are absent, so a full resume consumes no RNG). Plus `manifestHash`, a
+run-identity stamp that makes resume REFUSE a checkpoint from a different run, and `traceRecords`, an
+explicitly HOST-OWNED slot the runner never writes.
+
+⇒ Enforced by `mcmc-resume-invariance.test.ts`, **13 cases** asserting straight-N == N/2 + resume-N/2
+byte-identically. ★ Adaptation state is carried **per operator**, keyed by name — not as a field
+group on a model struct.
+
+**`CheckpointStore`** — a 2-method port with **3 adapters**, where the interface and the in-memory
+adapter live in their own fs-free module *solely* so a static import cannot drag `fs` into a browser
+bundle; the Node adapter is reached through a guarded lazy require with an `import type` edge only.
+
+### R5. The dispatch and weighting spine
+
+**`CoreMove` / `coreMoveRegistry`** (`moves/core-moves.ts:119`) — `{ descriptor, execute(ctx) }` in a
+`Record<Exclude<MoveType,'termOperator'>, CoreMove>`: **19 entries, EXHAUSTIVE BY TYPE**, so adding a
+`MoveType` without a registry entry is a compile error. Replaces an ~18-branch `else if` chain.
+**`MoveExecContext`** is a 43-field capability bundle rebuilt once per iteration, of which **13
+fields are typed `typeof <the real function>`** so an argument-order drift is a COMPILE error — and
+it doubles as the import-cycle break.
+
+**`MoveSelection` + `selectMove`** (`:4511`) — a tagged union over built-ins and plugin operators,
+one cumulative-weight scan, so kernel moves and plugin moves share ONE proposal budget. The draw is
+one `Uniform(0, Σw)` per iteration ⇒ selection is **state-independent**, which is exactly why
+`kernelAccept`'s `extraLogHR` is 0 today and why it refuses to compose a non-zero ratio onto a Gibbs
+move.
+
+**The class×move product weight and its ORTHOGONALITY invariant** (`:4247`, `:4446`, `:5080`) —
+`w_i = C_class · m_i`, where adaptation renormalises **per class to a fixed class total**, so the
+adapter redistributes WITHIN a class and can never disturb the user's cross-class balance. Absent
+`classWeights` ⇒ `w_i = m_i` bit-exactly.
+
+**The diminishing-adaptation contract** (`:1186`) — `reweightMovesByESJD` compresses the
+Roberts-Rosenthal validity argument into three parameters (decaying gain, per-step clamps, an
+ergodicity floor applied by RESERVING floor mass before proportional distribution — the comment names
+the naive ordering as the bug that hides). ★ `mixedAdaptScores` does not reimplement it: it returns a
+SYNTHETIC score so the tested reweighter is reused verbatim. **Two adaptation regimes with
+deliberately different freeze rules**, each justified in code: operator step sizes freeze after
+burn-in ("validated only under burn-in freeze"); the move mix continues, justified by the
+diminishing-adaptation argument.
+
+### R6. Three "removed abstraction" disciplines
+
+**No derived-state cache** (`:3975`) — recorded as a rule: there is no `currentParams` mirror and no
+rebuild-on-accept invariant; `tkf92ParamsFromState` returns by identity as the zero-cost fast path
+and everything re-derives from the live extra. ⇒ the sampled-parameter ↔ likelihood coupling cannot
+go stale, because there is nothing to invalidate.
+
+**β enters at ONE site** (`:3969`) — injected once as `temperatureSub = 1/β` so the existing
+tempering axis carries it, making "substitution-only" and "universal" true BY CONSTRUCTION. The
+comment records the previous shape (one multiplier at `evalLL`, reaching only 3 move arms, so a hot
+rung had no single stationary law) and the runner refuses β combined with an explicit temperature.
+
+**The boundary-clock inversion** (`:1455`, `:4650`) — `shouldStop` is "the ONLY caller-driven early
+stop"; a wall-clock budget is converted at the BOUNDARY so the kernel reads no ambient time and its
+trajectory is machine-independent. `cooperativeYield` is its necessary companion (an all-microtask
+loop never drains the task queue, so a Stop message is never delivered), documented as consuming no
+RNG. ⚠ The firewall guard exempts this file BY NAME as the run-orchestration tier, with the
+exemption's scope written out.
+
+**`traceStopESS`** — ONE function owns the whole convergence-stop decision (auto-burn-in cut, lugsail
+logL ESS, lag-bounded structure ESS, frozen-quantity guard) behind a 4-valued metric selector, with
+**3 consumers**: the single-chain stop, the replica cold chain, and the CLI report. ⇒ "has this
+converged?" is answered identically in all three.
+
+⚠ **Correction to my earlier assumption:** replica exchange and multi-family are NOT in this file.
+What it contributes to them is `buildTargetConfig` (so the swap criterion scores the same
+distribution the rungs sample), the three `final*` channels for per-rung continuity, and
+`moveWeightAdaptCount0` so the adaptation gain keeps decaying across blocks instead of resetting.
+
+## S. The move kernels (`ts/mcmc.ts`), `ts/cluster/`, `ts/fsa/`
+
+### S1. The augmented-MH framework, as actual structure
+
+**The sampler/density PAIR — 4 of them.** Each kernel is a matched pair: a stochastic sampler
+returning `(draw, logProb)`, and a `log*Prob` that re-derives that density for a SUPPLIED draw.
+`SamplePaths`/`logSampledPathsProb`, `SampleMidpoint`/`logSampledMidpointPathProb`,
+`AlignNodes`/`logAlignNodesProb`, `SplitAndAlign`/`logSplitAndAlignProb`. The contract is an
+**inverse identity** — the density must equal the number the sampler returned for its own draw — and
+it is TESTED as such in four suites. ⇒ **every move's reverse density is the forward sampler's twin
+called on the other frame**; no move re-derives a reverse density by hand. ★ The composition is
+mirrored call-for-call: `logSplitAndAlignProb` = `logSampledMidpointPathProb` + `logAlignNodesProb`,
+exactly as `SplitAndAlign` = `SampleMidpoint` + `AlignNodes`.
+
+**The matched-reverse involution IS the peel/rewind pair** (`:1761` / `:2150`) — not ad hoc per move.
+`AlignSubtreeRecordSplits` peels leaves off recording an auxiliary trajectory;
+`AlignSubtreeRewindSplits` replays that list **in reverse index order**. Two PARALLEL `BranchPaths`
+are maintained throughout — `sampledPaths` (the forward auxiliary, fed to the REVERSE density) and
+`postRebuildPaths` (fed to the FORWARD one). ⇒ **the involution is a property of the data structure
+(two path sets, one reversed list), not of each move's algebra.**
+
+**`BranchPaths`** (`:117`) — the orientation algebra made structural: every path stored canonically
+`lo→hi`, `get(anc,desc)` transposes on read and `set` normalises on write. ⇒ the orientation
+convention is decided in exactly two methods and a move that re-roots a region is free. 4 consuming
+modules.
+
+**The envelope-coordinate proposer PAIR** `(proposeEnvCoords, logEnvCoordsProposalProb)` (`:2305`) —
+an optional paired parameter folded in as `logQ(coords|h′) − logQ(coords|h)`, **both evaluated at the
+same coords the forward drew**. 2 implementors: the spec default, and TKF-DP's pinned-pair built
+per move from the live partition with its cancellation argument written in.
+
+**`buildMinimalEnv` is a BUILDER, not a value** (`:2548`) — passed as a function so each direction
+constructs its OWN envelope. ⛔ The comment states why a shared set is a DB violation: it would be
+satisfied by construction forward while pinning a match the reverse cannot un-make, giving
+`q(H′→H)=0` against a finite computed density. Companion: **`nearFarEndpoints`**, a
+direction-INVARIANT topology query replacing an untrustworthy `l`/`n` labelling, 8 call sites, each
+paired fwd/rev.
+
+**Two DB firewall guards, deliberately ASYMMETRIC** (`:719`, `:1971`). The envelope-membership guard
+returns `-∞` for a path that leaves the envelope — *"the scored density must be 0 for a path the
+sampler cannot produce"*. The forward-underflow guard rejects when the FORWARD components are
+non-finite and **explicitly does not catch a NaN from the target**, so a target NaN *"still surfaces
+loudly as a real kernel bug rather than being masked"*. ★ **The asymmetry is the abstraction.**
+
+**The three-sum association discipline** (`:1021`) — `logSub`, `logIndel` and `logTrait` accumulate
+in SEPARATE canonical-order sums, combined only at the end, so the result is bit-identical to the
+component functions. The comment records the measurement: a single interleaved accumulator differed
+by ~1e-14 and was *"the align/topology/treeScale chain-logHR floor."*
+
+⚠ **TWO HONEST FINDINGS OF DUPLICATION IN TYPESCRIPT ITSELF** — recorded so the port is not held to a
+standard the original does not meet:
+- **The `h₁/h₂/p₁/p₂` vocabulary is a NAMED INVARIANT, not a shared computation.** Three breakdown
+  types name the same four roles with the same LaTeX symbols, and every kernel's accept is
+  `(h₂−h₁) + (p₁−p₂) + (π′−π)` — but no function takes the four terms and returns the ratio. The
+  arithmetic is retyped **three times**, and one copy is PINNED (*"Float expression preserved EXACTLY
+  so the bit-identical golden still holds"*). The vocabulary travels; the arithmetic does not.
+- **`PruneGraft` (`:1869`) is a FOURTH, older implementation** of `pruneGraftForward`'s algorithm
+  with **zero production consumers** — 5 call sites, all tests and DB harnesses.
+
+**`PGAForwardBreakdown`** (`:2475`) — a 17-field regraft forward-construction contract including the
+`w_z` decomposition, so a multiple-try caller forms MTM weights without re-deriving the augmented
+densities. **3 implementors + 1 dispatcher.** ⇒ one accept rule serves three structurally different
+proposals.
+
+### S2. `ts/cluster/` — a three-layer factoring, and two project-wide disciplines
+
+**Layer C: the model-agnostic seating kernel** (`reassign.ts:138`) — `freeAndWeighColumn` is
+parameterised ONLY by `(BlockScorer, maxBlockSize)` and weighs the CRP predictive over every block
+below cap. ⇒ the n-ary form is written once and **cap-2 falls out bit-identically** (`log 1 = 0`).
+ONE operator class serves both `--sample-tkfdp` and `--sample-dynfield`.
+
+**★★ The MASTER REDUCTION discipline — a project-wide convention, tooling-enforced.** Whenever a
+general form is introduced, the specialised form it replaces is shown to fall out **bit-identically**,
+and that identity is PINNED by a test. ✔ MEASURED: the literal phrase in 3 files; "bit-identical" in
+**18 of 24** cluster files (60 occurrences); **9 instances verified** (CRP density → cap-2; block ids
+→ pair ids; n-ary seating → pair weight; rate bins → single bin; archetype field → free tensor;
+annealed repair → plain repair; `p_pmarg` at `H≡0` → the singleton sum). Enforced with actual
+`Object.is` assertions. ⇒ a generalisation is not merely believed to preserve behaviour; the old form
+is a *checked special case of the new one*.
+
+**★★ The reverse-E-step FIREWALL, realised as a NAMING CONVENTION.** A data-informed proposal may use
+an arbitrarily clever sufficient statistic **provided** it is a deterministic function of state and
+the Hastings ratio recomputes it at the PROPOSED point — *"DB holds for ANY choice of the occupancy
+statistic (its quality only affects mixing, never correctness)"*. The convention: `alphaFwd` →
+draw → `alphaRev` → `logHR = logQ(old|alphaRev) − logQ(new|alphaFwd)`. ✔ MEASURED **12 sites across
+8 files**, spanning both blind Dirichlet random walks and genuine E-steps — which is what makes it a
+SHAPE rather than a model detail. One site escalates it to a tabulated *"four-count-state firewall
+table"* for a reversible-jump split/merge.
+
+**`clusterFactorDecomposition → {fSub, fCoupExcess}`** — the single place the cluster factor splits
+into a partition-INDEPENDENT half and a coupling half. ⇒ one decision serves 4 consumers that would
+otherwise each re-derive it, and it is what makes **three-axis tempering** (`1/T_sub` and `1/T_coup`
+separately) expressible at all.
+
+**`CredReduction`** — the column-identity diff (created / destroyed / persisting), whose load-bearing
+property is in its type doc: *"the persisting partition is identical whether read off H or H′ … so
+the cancellation in the accept ratio is exact."* One reduction serves both passes.
+
+**The lossless-key injectivity guard** — blocks are keyed by a lossless `columnCoordsKey`, and the
+builder **throws** if two distinct columns share one, with the reasoning stated: collisions are
+impossible BY CONSTRUCTION, so this is a true invariant assertion, not a probabilistic net. ⚠ The doc
+records that diffing by the fixed-width content hash instead *would* collide duplicate-content
+columns and misclassify the diff.
+
+**The cap-boundary LOUD-THROW discipline** — 4 sites throw on a block above cap, with the reason:
+*"keeping both the prior and the likelihood fail-loud on the SAME condition prevents a silent
+prior/likelihood disagreement over what a block is."*
+
+**The host-precompute / pure-kernel split** (`dynfield-kernel.ts`) — a flat typed-array input record
+plus a pure arithmetic kernel, deliberately so *"the parity tests feed the SAME precompute to the TS
+reference, the Rust/WASM kernel, and the WGSL kernel"*. ★ Its header names this as mirroring two
+PRIOR instances, so it is a recurring project pattern for making a three-tier port testable.
+
+### S3. `ts/fsa/` — interchange types as the seam
+
+**`(N, W)` — the sufficient-statistic interchange.** Expected transition counts + expected emission
+counts are the ONLY interface between "how you got the alignment evidence" and "how you fit τ".
+✔ **4 structurally different producers** (full-matrix FB, rolling-strip FB, profile FB, and a
+deterministic walk with no FB at all) feeding **1 objective** with 4+1 consumers. ⇒ one τ objective,
+four evidence sources.
+
+**The aligner tag + `{colAssignments, nCols}`** — a 3-way tag selects the warm-start algorithm; all
+three produce the same interchange and feed identical downstream stages, so a warm-start A/B is a
+one-word change. ⚠ Orthogonal to `FSAPipelineBackend`: that swaps the DP TIER, this swaps the
+ALGORITHM, and the docs say so.
+
+**`ProfileCol`** — sequences and profiles go through ONE pair HMM; the generalisation lives in the
+emission-table builder alone. ⇒ progressive profile alignment reuses the pairwise machinery wholesale.
+
+**`relabelTreeToInputOrder`** — the module-wide invariant *leaf `names[i]` is node `i`* is established
+in exactly one place, and RE-CHECKED on a user-supplied tree with an error naming the fix.
+
+**`gAndDerivs`** — `g(x) = (eˣ−1)/x` with a Taylor arm, so TKF91's β has **no λ=μ singularity and no
+branch**. ★ The project's "reformulate, don't clamp" rule applied — and worth flagging for any port,
+because the obvious transcription re-introduces the 0/0.
+
+## T. `ts/ledger/`, `ts/io/`, `ts/cli/`, `ts/evolbrew/`, `web/src/`
+
+### T1. The ledger — identity, canonicalisation and trust
+
+**★★ THE CONCORDANCE INVARIANT** (`block.ts:150`) — `blockId` is a pure function of the TRANSITION
+fields alone. Code/platform provenance (signed, separate digest) and the PoW nonce (unsigned) ride
+ALONGSIDE, deliberately outside the id. ⇒ two honest clients on different machines and builds that
+produce the same bit-exact transition get the SAME blockId, which is what makes cross-implementation
+confirmation mean anything. ★ Every later feature that wants to attach something to a block is
+forced to answer "inside the id or alongside it", and the answer is written down once. **Cited at 13
+further sites.**
+
+**`digestFields` + domain separation** (`:129`) — `sha256(domain ‖ len₃₂(f)‖f …)`, length-prefixed so
+no two distinct field vectors collide, with **5 domain constants** across the protocol. ⇒ a signature
+minted for one sub-protocol can never satisfy another.
+
+**Two DIFFERENT canonicalisations, for two different jobs.** `canonicalJson` (`:170`, sorted keys,
+`undefined` dropped) is the **forward-compatibility crux**: a verifier canonicalises *whatever keys
+arrive*, so provenance records can grow optional fields with no flag day, and the attestation becomes
+non-strippable (dropping it flips the digest branch). `canonicalStateString`/`f64hex`
+(`state-digest.ts:197`) is for STATE: every number as raw 64-bit hex, injective, deliberately free of
+`JSON.stringify`'s NaN/±Infinity lossiness. ⇒ the state hash distinguishes NaN, ±∞, ±0 and any
+last-ULP difference — which is exactly what makes the bit-exact tier *checkable* and the f32 tier's
+divergence *visible*.
+
+**★ The EPOCH chunk-invariance discipline** (`epoch.ts:155`) — `runEpoch` overrides exactly three
+fields (`burnIn: 0`, `adaptMoveWeights: false`, `resumeIter: 0`) and the comment states why: that
+combination makes the trajectory **iteration-index-independent**, so chunk₁+chunk₂ is bit-identical
+to one continuous run. ⇒ the entire partial-epoch design falls out of one invariant; 997 + 3 yields a
+block bit-identical to 1000. Paired with `verifyCheckpointChain`, which makes the stored trace
+**self-verifying** against the signed chain.
+
+**`ledger-safe.ts` — `manifestRole` as a DERIVED pre-flight** (`:99`), stating "there is no
+hand-maintained key list here". ✔ MEASURED **418 binding / 60 non-binding / 1 tier-forcing** over the
+479 specs. The sub-abstraction worth naming is **`isActiveValue`** — ONE definition of "deliberately
+active" (boolean ⇒ only `true`; valued ⇒ defined and ≠ its coerced default), exported specifically so
+provenance reuses it rather than duplicating.
+
+**The structurally-DERIVED "broad gate" rule** (`plugin-provenance.ts:112`) — within an exclusive
+group with >1 member active, keep the one selected by its OWN specific flag and drop members active
+only via a shared gate, where **"broad" is derived** (a `flagKey` shared by ≥2 descriptors). ⇒ no
+hand-written list of "which flags are defaults" — and the worked example is exactly the case such a
+list would get wrong.
+
+**`runDeterminismHashVector`** (`determinism-harness.ts:35`) — a PINNED fixture + move mix returning a
+state hash every *k* iterations, as a pure function of `(seed, numIter, hashEvery)`. ⇒ cross-engine
+determinism becomes a **measurable number**, run from **3 distinct hosts** (Node CI gate, a browser
+page, a Playwright V8-vs-JSC spec). ★ It is named as the *empirical* leg of a three-layer argument
+whose compile-time leg is the `ExecMode` brand.
+
+**`execModeToLedgerTier`** (`exec-mode.ts:100`) — a deliberate MANY-TO-ONE projection from a 3-value
+performance mode onto a 2-value trust tier, with the decision not to widen the tier written down: a
+reordered CPU-f64 run is no more cross-engine reproducible than a GPU run, so both are the
+statistical class. ⇒ a performance concept is prevented from leaking into a trust concept that would
+ripple into signing, storage and quorum.
+
+**Capability URLs** (`storage.ts:27`) — two independently-shareable unguessable tokens per manifest
+resolved through ONE port method returning `{manifest, kind}`, with each view **re-checking the
+kind**. ⇒ visibility control with no auth server and no accounts. **`consolidateKeys`**
+(`reputation.ts:199`) — union-find over MUTUAL key claims so one participant's keys are one graph
+node; the mutuality requirement is the load-bearing part, and the same consolidation governs both
+reputation and rank, so "you cannot cross-sign your way out of a burn".
+
+### T2. `ts/io/` — seams and refusals
+
+**`FileResolver`** (`file-resolver.ts:20`) — `(path) => string`, 2 implementors, **12 production call
+sites**. ⇒ every user-input read goes through one injected function, so the same code runs on Node and
+in a browser with an upload map.
+
+**`pamlToJSON`** (`paml-matrix.ts:118`) — the canonical empirical-matrix funnel: 6 built-ins, external
+`.dat` files and the +F variants all become ONE JSON shape with one normalisation convention and one
+amino-acid ordering decided once. ⇒ a new empirical model is a file plus one switch arm.
+
+**`StockholmAnnotations`** (`stockholm-annotations.ts:48`) — a symmetric codec over all four Stockholm
+markup grains, whose header states its intended mapping onto the `OutputType` grid
+(`scalar-posterior ↔ GF`, `site-* ↔ GC`, `node-* ↔ GS`). ⚠ That wiring is explicitly DEFERRED — the
+codec exists, the grid mapping is prose.
+
+**`assertNewickSafeTaxonNames`** (`taxon-names.ts:56`) — ★ a **refusal instead of an escape**: quoting
+is not an option because the parser cannot read it back, so names containing Newick metacharacters
+are refused at ingest, at both the CLI and the web entry point.
+
+**`UnsupportedConstruct`** (`beast-import.ts:51`) — `{construct, reason}` where the reason must name
+the closest alternative. **11 push sites.** ⇒ a BEAST construct with no equivalent is *recorded*,
+never dropped — the discipline that makes the compatibility matrix honest.
+
+⚠ **Two negative findings confirmed:** the export writers are **5 standalone functions with no
+registry, no format tag, no dispatch** — two of them near-identical TSV emitters. And the BEAST
+importer's XML→flag half is **hand-written per construct**, an ordered if/else whose ORDER is
+load-bearing (the code says so: match the specific model before the generic substring, or a
+structured coalescent silently selects a panmictic prior). Only the flag→config half is
+registry-derived.
+
+### T3. `ts/cli/` — the CLI is GENERATED, and the contract is checked at module load
+
+**`applyOptionSpecs`** (`evolmoves.ts:511`) — ✔ **9 of 11 commands are registered from
+`OPTION_SPECS`**; the only hand-written options in the file are 3 on `import`. ★★ And it ENFORCES the
+key↔flag contract at CLI-BUILD time: `commanderAttributeName` mirrors commander's own derivation and
+a mismatch **throws at module load**, with a message naming the failure class it prevents — *"This is
+a DEAD option — reads of `opts.<key>` are always undefined, so the flag is silently ignored"*, citing
+the real bug. A convention enforced by tooling, and not even deferred to a test.
+
+**`informational.ts:81`** — a registry-derived SHADOW PARSER: a second commander instance built from
+the same specs, purely to decide whether this invocation is `--help`/`--version` before the compute
+graph loads. ⚠ The reason it is a parser and not a regex is stated: *"a required value such as
+`-o --help` is a filename, not a help request"*.
+
+**`validMcmcOptionKeys`** — the manifest's valid-key set derived from the specs, so `readManifest`
+REJECTS a key the CLI does not understand instead of silently applying a default.
+
+### T4. `ts/evolbrew/` — composition validation is a TABLE
+
+**`validateComposition`** (`manifest-builder.ts:152`) — ✔ **six generic rules, each reading ONE
+declarative descriptor field**, with no per-plugin special-casing anywhere in the function:
+`exclusiveGroup`, `conflictsWith`, `requiresGroup`, `alphabetKinds`, `requiresInput`,
+`requiredOptionKeys`. `CompositionViolation.code` is a closed 6-member machine-readable vocabulary so
+a consumer can branch on the KIND of illegality, and the fail-loud wrapper aggregates ALL violations
+rather than reporting the first. ⇒ adding a plugin needs no edit here.
+
+**`buildOwnershipMap`** (`:269`) — one derivation from three descriptor fields replacing
+per-panel hand-clearing, and the comment records what it replaced: **six separate UI bugs**.
+
+**`isNegationBoolean`** (`options-spec.ts:152`) — the `--no-` convention as a derived predicate, so
+the coercion and the manifest emission stay in step automatically. The comment records the bug it
+fixed: the web previously serialised every negation boolean as literal `false`, which `launch` reads
+as "feature OFF", silently disabling a default-on feature.
+
+### T5. `web/src/` — mostly registry-derived, measured
+
+✔ All five panel groups are built from descriptor FIELDS alone; hard-coded plugin names across the
+whole of `web/src` measure **24 occurrences in 3 files**, four of which are *annotated as deliberate*.
+Notables: `enforceRequirements` runs the SAME `requiresGroup` field as `validateComposition`'s rule to
+a **fixpoint** (a drop can cascade) — one field, two enforcement points; `scalarsFromExtra`
+auto-discovers any numeric slot as a plot series, so a newly-sampled parameter appears in the live
+dashboard with no UI edit; `sampler-protocol.ts` is two discriminated unions as ONE source of truth
+for the worker boundary, consumed by 15 files; `RegistryFile` **refuses** a registry whose schema
+version exceeds what the app supports, naming both.
+
+⚠ **The honest summary of the gap:** the registry supplies membership, activation, conflicts,
+requirements, labels and within-group ordering; the UI still supplies **sub-group titles and their
+order** — the one field a descriptor could carry and does not.
+
+### T6. ⚠⚠ THREE MEASURED DUPLICATIONS — where TypeScript CLAIMS an abstraction it does not have
+
+Recorded because a port must follow the reality, not the doc comment, and because these are the
+clearest evidence that "the TypeScript has it" needs measuring too.
+
+1. **`web/src/data-input.ts` duplicates `ts/io/warm-init-input.ts`** — whose header states it exists
+   *"so BOTH the browser AND the CLI share one implementation with zero divergence"*. ✘ The browser
+   file does not import it. **9 functions, 6 byte-identical copies, and one BEHAVIOURAL drift**:
+   the shared `tokenizerFor` routes through the central fixed-width tokeniser (placeholder handling,
+   throws on a dangling final column, throws on a token mixing gap and non-gap, central gap set); the
+   browser copy is a bare slice loop. ⇒ **for a codon alignment the browser silently chunks where the
+   CLI refuses.**
+2. **The browser run path does not use `buildRunFromConfig`**, which is positioned as its
+   counterpart; the browser has an independent implementation whose fidelity is stated as a
+   convention — *"mirroring the CLI … EXACTLY"* — with nothing enforcing it.
+3. **`web/src/results-export.ts` re-implements two of the kernel writers**, and they have **already
+   diverged in format** (rooted + TRANSLATE block vs unrooted + inline labels). ★ This is the direct
+   consequence of the missing writer registry: there is no format tag either side could dispatch on.
+
 ---
 
 ## Honest notes
