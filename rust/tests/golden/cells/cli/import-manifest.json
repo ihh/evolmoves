@@ -25,8 +25,8 @@
       "layer": "outdir:manifest.json",
       "file": "cells/cli/import-manifest.manifest.json",
       "value": null,
-      "sha256": "523e8a596a08f6b3de02ad9c90e5f97c5e2bba37be7d38142d63d94255088fab",
-      "bytes": 8819,
+      "sha256": "fb2075273ed9032be1e38af0dbf9f12d1fe6ec2e56fff8988acfe2af9e933e09",
+      "bytes": 8944,
       "certified_by": "ts-cli"
     }
   ],
@@ -35,9 +35,9 @@
   },
   "non_vacuity": [],
   "minted": {
-    "date": "2026-11-25",
+    "date": "2026-12-18",
     "oracle": "ts-cli",
-    "git_sha": "aa356c478c85c4730a1a8a98f707171bbf527638",
+    "git_sha": "9cd943a31952f4e2c842bfa86418865cf9ff1430",
     "gate_at_mint": "ts/__tests__/native-cli-import-manifest.test.ts :: \"--no-provenance: the two tiers' manifest.json is byte-identical with ONLY the out-dir substituted\" (the W1-5 cell's own question: no redaction of the three provenance fields, because they are no longer stamped). ⚠ The 13 pre-existing per-XML rows in that suite compare the manifest through a FOUR-ENTRY REDACTION NORMALISER, which is the shape plan 4.5 refuses by name and which is BLIND to a divergence in any field it rewrites (measured: it hides evolmovesVersion 1.0.0 native vs 0.0.0 reference) -- so they are not this cell's evidence.",
     "cross_checks": [
       "ts-only",

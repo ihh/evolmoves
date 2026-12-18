@@ -2195,3 +2195,185 @@ mod spec_default_tests {
         }
     }
 }
+
+/// ★★ **THE SECOND HALF OF THE CLAP↔SPEC CONTRACT: the POPULATIONS, not just the defaults.**
+///
+/// `spec_default_tests` above compares the two declarations' DEFAULTS, and it is in full house style
+/// — but it compares only flags that appear on BOTH sides, so a flag with no spec row contributes no
+/// pair and the gate passes.  ✔ MEASURED 2026-12-18: it passed with **12** `mcmc` flags defined in
+/// clap and absent from the spec, five of them CHAIN-DEFINING (`--beta-power`,
+/// `--weight-trait-{exch,freq,rate,bssvs}`).
+///
+/// ⛔ **A MISSING SPEC ROW IS NOT COSMETIC.**  The spec IS the manifest vocabulary: `launch` refuses
+/// a manifest naming an option with no row, `manifest_option_flags` can only emit rows it knows, and
+/// `manifest_role` — which decides whether an option binds a run's identity — lives only here.  So a
+/// chain-defining flag outside the spec is unreachable through manifest replay on both tiers and
+/// invisible to the ledger's binding-key partition.
+///
+/// ⚠ **THE REVERSE DIRECTION IS DERIVED FROM `CommandFactory`, NOT FROM `--help`.**  `--help` hides
+/// the 26-flag dynfield family (omitted from the port by standing directive), so a `--help`-based
+/// population would report 26 false "spec-only" rows.  `get_arguments()` returns hidden args too.
+#[cfg(test)]
+mod spec_population_tests {
+    use clap::CommandFactory;
+    use std::collections::BTreeSet;
+
+    /// `(flag, why)` — flags the native binary defines that deliberately have NO spec row.
+    ///
+    /// ⛔ The bar for a row here is that the flag exists on the NATIVE tier ONLY and has no
+    /// TypeScript analogue to register.  That is not a loophole: the TypeScript CLI registers
+    /// commander options GENERICALLY from the spec (`ts/cli/evolmoves.ts`), so a spec row for a
+    /// native-only flag would make TypeScript PARSE it and silently ignore it — the issue-#159
+    /// silent-drop class, which is worse than the absence.  The test that the flag's absence from
+    /// TypeScript is REAL is the reason text; it is checked for substance, not for truth, so write
+    /// it as something the next reader can falsify in one grep.
+    ///
+    /// ⚠ `--gpu` is the counter-example that makes the rule a rule rather than a habit: it is a
+    /// top-level global exactly like `--fast`/`--reproducible`, and it DOES carry a spec row
+    /// (`manifest_role: "tier-forcing"`) — because the TypeScript CLI has `--gpu` too.  Being a
+    /// global is not the reason; having no other tier is.
+    const NATIVE_ONLY_MCMC_FLAGS: &[(&str, &str)] = &[
+        ("fast",
+         "Top-level global naming the native binary's DEFAULT fast numeric path (a deprecated no-op \
+          since the flip). The TypeScript kernel has no fast/Audit split at all — it is always the \
+          bit-identical path — so there is no TS option to register. grep '--fast' in ts/cli/."),
+        ("reproducible",
+         "Top-level global selecting the Audit (bit-identical, ledger-auditable) numeric tier, the \
+          opposite half of --fast. Same reason: TypeScript has no tier to select. Unlike --gpu, \
+          which IS in the spec because the TS CLI defines it, this names a native-only choice."),
+        ("dump-engine-config",
+         "W2-1 native-only diagnostic: writes the RESOLVED four-argument engine question so a Node \
+          harness can feed the native binary's own question to the WASM engine. There is nothing to \
+          dump on the TypeScript side, which builds that question in-process."),
+        ("move-stats",
+         "T4.2 native-only readout: the native binary prints NOTHING on a successful run, so the \
+          per-move accepted/proposed counts need a sink. The TypeScript CLI prints the same numbers \
+          as a human-readable acceptance table on stderr instead."),
+        ("sample-histories",
+         "Native-only sink for the thinned sampled histories. The TypeScript CLI exposes the same \
+          data through --samples, which IS in the spec; this is the native binary's separate \
+          whole-history stream and has no TS counterpart to register."),
+        ("trajectory-hash",
+         "INC-O0b native-only: the per-move trajectory digest that proves native==wasm move by move. \
+          It exists to compare the native binary against the WASM build, so a TypeScript option for \
+          it would have nothing to compare."),
+    ];
+
+    /// Hand-written, re-derived exactly by `the_stated_counts_are_re_derived_exactly`.
+    ///
+    /// ⛔ Deliberately NOT computed from the populations at load: a derived constant always agrees
+    /// with itself, so a flag quietly added to clap would move the number with no diff and no
+    /// failure. These are the figures a reader takes on trust, so they are the ones a test must
+    /// re-derive.
+    const STATED_COUNTS: &[(&str, usize)] = &[
+        ("clap mcmc flags", 386),
+        ("spec mcmc rows", 380),
+        ("declared native-only", 6),
+    ];
+
+    /// Every long flag a user can pass to `mcmc`: the subcommand's own arguments INCLUDING hidden
+    /// ones, UNIONED with the root command's GLOBAL arguments.
+    ///
+    /// ⛔⛔ **THE UNION IS NOT TIDINESS — without it the census reports a false narrowing.**
+    /// ✔ MEASURED: `--gpu`, `--fast` and `--reproducible` are declared on the ROOT command with
+    /// `global = true`, so `mcmc.get_arguments()` does not return them even though `mcmc --help`
+    /// lists them and a user may pass them there.  A subcommand-only population therefore reported
+    /// `--gpu` — which HAS a spec row — as "a spec row the native binary does not define", i.e. a
+    /// capability narrowing that does not exist.
+    ///
+    /// ⚠ And `--help` is in NEITHER: clap synthesises it at parse time rather than exposing it as an
+    /// argument, so it is not in this population and must not be declared native-only either.
+    fn clap_flags() -> BTreeSet<String> {
+        let cmd = super::Cli::command();
+        let mcmc = cmd
+            .get_subcommands()
+            .find(|c| c.get_name() == "mcmc")
+            .expect("the binary must have an `mcmc` subcommand");
+        mcmc.get_arguments()
+            .chain(cmd.get_arguments().filter(|a| a.is_global_set()))
+            .filter_map(|a| a.get_long().map(str::to_string))
+            .collect()
+    }
+
+    /// Every `mcmc` flag the option spec declares.
+    fn spec_flags() -> BTreeSet<String> {
+        evolmoves::cli::options_spec::specs_for("mcmc")
+            .iter()
+            .filter_map(|s| {
+                // `cli_flag` is e.g. "-i, --input <file>" or "--band-width <k>".
+                let i = s.cli_flag.find("--")?;
+                let name: String = s.cli_flag[i + 2..]
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '-')
+                    .collect();
+                (!name.is_empty()).then_some(name)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_mcmc_clap_flag_has_a_spec_row_or_a_declared_reason() {
+        let (clap, spec) = (clap_flags(), spec_flags());
+        // ⛔ NON-VACUITY: a broken extractor returning an empty set would make this pass while
+        //    asserting nothing. ✔ Measured 368 / 380.
+        assert!(clap.len() >= 300 && spec.len() >= 300,
+            "the flag extraction broke: clap={} spec={} — an empty or tiny population makes every \
+             comparison below vacuous", clap.len(), spec.len());
+
+        let declared: BTreeSet<&str> = NATIVE_ONLY_MCMC_FLAGS.iter().map(|(f, _)| *f).collect();
+        let undeclared: Vec<&String> =
+            clap.iter().filter(|f| !spec.contains(*f) && !declared.contains(f.as_str())).collect();
+        assert!(undeclared.is_empty(),
+            "{} `mcmc` flag(s) are defined in clap with NO option-spec row and no declared reason:\n  \
+             --{}\n\
+             A flag outside the spec cannot ride in a manifest (`launch` refuses an unknown key), \
+             carries no manifest_role, and never reaches the web UI. Either add a spec row — and, if \
+             the flag should work on BOTH tiers, the TypeScript hop that reads it, because a row \
+             alone makes TS parse it and silently ignore it — or declare it in \
+             NATIVE_ONLY_MCMC_FLAGS with a reason.",
+            undeclared.len(),
+            undeclared.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n  --"));
+    }
+
+    #[test]
+    fn every_mcmc_spec_row_is_defined_in_clap() {
+        let (clap, spec) = (clap_flags(), spec_flags());
+        let missing: Vec<&String> = spec.iter().filter(|f| !clap.contains(*f)).collect();
+        assert!(missing.is_empty(),
+            "{} spec row(s) name an `mcmc` flag the native binary does not define:\n  --{}\n\
+             The spec is what both tiers register from, so a row with no clap arg means the native \
+             binary REFUSES a command line the TypeScript accepts — a capability narrowing.",
+            missing.len(),
+            missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n  --"));
+    }
+
+    #[test]
+    fn no_native_only_declaration_is_stale() {
+        let (clap, spec) = (clap_flags(), spec_flags());
+        for (f, why) in NATIVE_ONLY_MCMC_FLAGS {
+            assert!(clap.contains(*f),
+                "--{f} is declared native-only but clap no longer defines it; an excuse must not \
+                 outlive its reason");
+            assert!(!spec.contains(*f),
+                "--{f} is declared native-only but NOW HAS a spec row — delete the declaration \
+                 rather than leaving a list that disagrees with the thing it describes");
+            // The placeholder bar: a reason nobody can act on is worse than no list at all.
+            assert!(why.len() > 80, "the declaration for --{f} is a placeholder, not a reason");
+        }
+    }
+
+    #[test]
+    fn the_stated_counts_are_re_derived_exactly() {
+        let (clap, spec) = (clap_flags(), spec_flags());
+        let actual = [
+            ("clap mcmc flags", clap.len()),
+            ("spec mcmc rows", spec.len()),
+            ("declared native-only", NATIVE_ONLY_MCMC_FLAGS.len()),
+        ];
+        for ((n, want), (_, got)) in STATED_COUNTS.iter().zip(actual.iter()) {
+            assert_eq!(*want, *got,
+                "{n}: stated {want}, measured {got} — move the literal in the same change that moves \
+                 the population, so the edit is visible in the diff");
+        }
+    }
+}

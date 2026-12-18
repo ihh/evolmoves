@@ -1237,7 +1237,17 @@ export async function buildAnalysisConfig(
             // F3.6(a) — the Lemey trait CTMC factor (annotations already loaded + attached above).
             const states = String(opts.traitCtmc).split(',').map((s) => s.trim()).filter((s) => s.length > 0);
             if (states.length < 2) { log(`Error: --trait-ctmc needs ≥2 comma-separated states\n`); fail(); }
-            pushTerm({ type: 'traitCTMC', opts: { states, annotationKind: opts.traitKind ?? 'phylogeography.deme', bssvs: !!opts.traitBssvs } });
+            // The four move weights: `traitCTMCTerm` has accepted `exchWeight`/`freqWeight`/
+            // `rateWeight`/`bssvsWeight` (default 1 each) since the term was written, and its own
+            // MoveDescriptors declare `--weight-trait-{exch,freq,rate,bssvs}` — but the option spec
+            // carried no row for them, so commander never registered the flags and nothing read them.
+            // The flags existed in the native clap; the spec rows + this line make them real on BOTH
+            // tiers, which is what lets a cross-tier gate compare them at all.
+            pushTerm({ type: 'traitCTMC', opts: {
+                states, annotationKind: opts.traitKind ?? 'phylogeography.deme', bssvs: !!opts.traitBssvs,
+                exchWeight: cfg.weightTraitExch, freqWeight: cfg.weightTraitFreq,
+                rateWeight: cfg.weightTraitRate, bssvsWeight: cfg.weightTraitBssvs,
+            } });
             if (!quiet) log(`Registered Lemey trait CTMC factor (states [${states.join(',')}]${opts.traitBssvs ? ', BSSVS on' : ''}; tempered axis 'trait').\n`);
         }
 
@@ -1664,6 +1674,11 @@ export async function buildAnalysisConfig(
             // minimalRealignEnvelope: opt-in `--minimal-realign-envelope` ⇒ default false.
             realignOnlyWhenNecessary: cfg.realignOnlyWhenNecessary,
             minimalRealignEnvelope: cfg.minimalRealignEnvelope,
+            // The single-rung stepping-stone primitive.  `runMCMC` has declared and VALIDATED
+            // `betaPower` (in [0,1]) all along; the native clap exposed `--beta-power`; only the
+            // spec row and this hop were missing, so the flag was native-only and unreachable
+            // through a manifest.  Default 1 ⇒ the untempered posterior ⇒ byte-identical.
+            betaPower: cfg.betaPower,
             // EvolBrew 0D: capture the reattach attachment-selection trajectory into
             // MoveOutcome.reattachTrace and stream it to JSONL via onProposal.  Only the
             // likelihood-weighted policy fills the trace; off ⇒ both undefined ⇒ bit-identical.

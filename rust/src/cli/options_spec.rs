@@ -1,6 +1,6 @@
 //! N5 — the options-spec: `coerce_option` / `parse_options` / `is_negation_boolean`, ported from
 //! `ts/options-spec.ts`.  MANIFEST infrastructure: lets the native binary PRODUCE / CONSUME a run
-//! manifest's `options` object (the full ~375-key mcmc spec with defaults) byte-identically to TS.
+//! manifest's `options` object (the full ~380-key mcmc spec with defaults) byte-identically to TS.
 //! It does NOT touch the run path (the mcmc chain still parses via clap) — purely additive.
 //!
 //! ★ **The spec DATA (defaults / kinds / choices) is AUTHORED HERE** since 2026-11-29, in
@@ -24,7 +24,7 @@ use serde_json::{Map, Value};
 /// four tenths of the spec would not survive the trip.
 ///
 /// ⚠ **The field order below is the CANONICAL one, and it is now the ONLY one.** While the spec was
-/// generated from TypeScript object literals its key order followed each literal — over 479 entries
+/// generated from TypeScript object literals its key order followed each literal — over 484 entries
 /// there were **7 distinct orders** (474 canonical; 3 put `default` before `group`, 2 moved `choices`),
 /// which is why the W8-1 gate had to assert SEMANTIC rather than byte equality. Authoring the table in
 /// Rust makes the order uniform by construction, so the emitted TypeScript IS byte-reproducible and
@@ -39,7 +39,7 @@ pub struct OptionSpec {
     pub cli_flag: String,
     pub kind: String,
     pub group: String,
-    /// Present on 15 of 479 entries; absent means "not mandatory", so it is skipped rather than
+    /// Present on 15 of 484 entries; absent means "not mandatory", so it is skipped rather than
     /// written as `false` — writing it would add a key the reference does not have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mandatory: Option<bool>,
@@ -372,7 +372,7 @@ mod w8_projection_tests {
     #[test]
     fn every_option_has_substantive_user_facing_help_and_a_unique_identity() {
         let specs = all_specs();
-        assert_eq!(specs.len(), 479, "option count changed — update this and regenerate the TS");
+        assert_eq!(specs.len(), 484, "option count changed — update this and regenerate the TS");
         let mut seen = std::collections::HashSet::new();
         for s in &specs {
             assert!(

@@ -41,7 +41,7 @@ pub(crate) struct SpecLit {
     pub help: &'static str,
 }
 
-/// The 479 options, in registration order.
+/// The 484 options, in registration order.
 pub(crate) static OPTION_SPEC_TABLE: &[SpecLit] = &[
     SpecLit {
         command: "mcmc", key: "input",
@@ -791,6 +791,13 @@ pub(crate) static OPTION_SPEC_TABLE: &[SpecLit] = &[
         kind: "number", group: "Sampling terms",
         mandatory: None, default: None, choices: None,
         help: "Register iid Exp(rate) per-branch length prior",
+    },
+    SpecLit {
+        command: "mcmc", key: "betaPower",
+        manifest_role: "binding", cli_flag: "--beta-power <beta>",
+        kind: "number", group: "MCMC parameters",
+        mandatory: None, default: Some("1"), choices: None,
+        help: "Raise the SUBSTITUTION likelihood to the power beta (in [0,1]) for this single chain: the one-rung primitive the stepping-stone marginal-likelihood estimator is built from. 1 (default) = the untempered posterior. 0 = the substitution likelihood is switched off entirely, leaving prior x indel. Only the substitution model is tempered; the indel model and the priors are not. For a full marginal likelihood use the `marginal-likelihood` subcommand, which drives a ladder of these rungs for you.",
     },
     SpecLit {
         command: "mcmc", key: "timeTree",
@@ -2576,6 +2583,34 @@ pub(crate) static OPTION_SPEC_TABLE: &[SpecLit] = &[
         kind: "boolean", group: "Sampling terms",
         mandatory: None, default: None, choices: None,
         help: "With --trait-ctmc: enable BSSVS (Bayesian Stochastic Search Variable Selection) — binary on/off indicators on each exchangeability pair with a truncated-Poisson prior on the number of active rates (favouring a sparse, connected migration graph), sampled by bit-flip Metropolis. Identifies the well-supported migration routes.",
+    },
+    SpecLit {
+        command: "mcmc", key: "weightTraitExch",
+        manifest_role: "binding", cli_flag: "--weight-trait-exch <w>",
+        kind: "number", group: "Move weights",
+        mandatory: None, default: Some("1"), choices: None,
+        help: "Selection weight of the trait-CTMC exchangeability move, a Dirichlet random walk on the symmetric migration-rate matrix of --trait-ctmc.",
+    },
+    SpecLit {
+        command: "mcmc", key: "weightTraitFreq",
+        manifest_role: "binding", cli_flag: "--weight-trait-freq <w>",
+        kind: "number", group: "Move weights",
+        mandatory: None, default: Some("1"), choices: None,
+        help: "Selection weight of the trait-CTMC frequency move, a Dirichlet random walk on the equilibrium state frequencies of --trait-ctmc.",
+    },
+    SpecLit {
+        command: "mcmc", key: "weightTraitRate",
+        manifest_role: "binding", cli_flag: "--weight-trait-rate <w>",
+        kind: "number", group: "Move weights",
+        mandatory: None, default: Some("1"), choices: None,
+        help: "Selection weight of the trait-CTMC clock-rate move, a multiplicative log-space random-walk slide on the overall rate at which the trait evolves relative to the sequence.",
+    },
+    SpecLit {
+        command: "mcmc", key: "weightTraitBssvs",
+        manifest_role: "binding", cli_flag: "--weight-trait-bssvs <w>",
+        kind: "number", group: "Move weights",
+        mandatory: None, default: Some("1"), choices: None,
+        help: "Selection weight of the BSSVS indicator move, a single-bit flip on the on/off indicators of individual migration routes. Only has an effect with --trait-ctmc --trait-bssvs.",
     },
     SpecLit {
         command: "mcmc", key: "masco",

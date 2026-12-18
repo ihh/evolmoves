@@ -15,7 +15,7 @@
  * `commander`, no `fs`).  Keep it that way — the CLI-only projection
  * (`applyOptionSpecs`) lives in the CLI layer, not here.
  *
- * ★ The 479 entries themselves are **AUTHORED IN RUST** since 2026-11-29
+ * ★ The 484 entries themselves are **AUTHORED IN RUST** since 2026-11-29
  * (`rust/src/cli/options_spec_table.rs`) and emitted here by
  * `npm run gen:options-spec`; this file contributes the TYPES, the coercion
  * helpers, and the two function-valued `parseArg` fields that data cannot carry.
@@ -77,7 +77,7 @@ export interface OptionSpec {
 /**
  * The registry — **GENERATED**, re-exported here with its two function-valued fields reattached.
  *
- * ★ **Authorship moved to Rust on 2026-11-29** (owner decision). The 479 entries used to be written
+ * ★ **Authorship moved to Rust on 2026-11-29** (owner decision). The 484 entries used to be written
  * out longhand in this file and dumped INTO the Rust tree; the authored source is now
  * `rust/src/cli/options_spec_table.rs`, and `npm run gen:options-spec` emits
  * `./options-spec.generated.ts` from it. Edit the Rust table, regenerate, commit both.
