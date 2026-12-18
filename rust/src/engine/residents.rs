@@ -48,6 +48,23 @@ const SHAPE_EXCEPTIONS: &[(&str, &str)] = &[
       split applies WITHIN each one."),
 ];
 
+
+/// ⛔⛔ WHAT A CHECKPOINT CARRIES, and why the split is what makes it statable.
+///
+/// ✔ MEASURED 2026-12-17: `GtrResumeState` is EXACTLY `GtrSampled` ∪ `GtrAdapt` (10 fields, both
+/// directions) and `CatResumeState` is EXACTLY `CatSampled` ∪ `CatAdapt` (4).  ⇒ the rule is
+///
+/// > a checkpoint carries `sampled` + `adapt`; `prior` and `cfg` come from the command line.
+///
+/// ★ And that rule is the §3 distinction applied, not a separate convention: restoring a step size
+/// RESUMES THE KERNEL, which is legitimate (`adapt` is kernel tuning, outside π); restoring a prior
+/// hyperparameter would let a checkpoint silently OVERRIDE the user's flags, which is the run-identity
+/// fingerprint's job to REFUSE, not the snapshot's job to re-supply.
+///
+/// ⚠ Before the split this rule could not be written down: "which fields does the checkpoint carry"
+/// was a hand-written 10-field list per resident, with nothing relating it to anything.
+const CHECKPOINT_GROUPS: &[&str] = &["sampled", "adapt"];
+
 /// ⛔ Residents NOT YET SPLIT.  This list is the remaining work, made COUNTABLE: an entry must say
 /// why it is still flat, and the census fails as STALE once it is split — so the list cannot outlive
 /// the work, and a new flat resident cannot quietly join it without a reason.
@@ -144,6 +161,22 @@ pub(crate) fn resident_shape_violations(ty: &str, file: &str, body: &str, except
         }
     }
     out
+}
+
+/// Does a resume state carry EXACTLY `sampled` ∪ `adapt`?  Returns the two one-sided differences:
+/// `(carries_but_should_not, omits_but_should_carry)`.
+///
+/// ⛔ PURE over the two field lists, for the reason the scanners above are: perturbing a REAL
+/// `*ResumeState` struct breaks compilation (its `apply_to`/`from` impls name the fields), so no
+/// test runs and a build error reads as a passing census — measured, twice.
+pub(crate) fn resume_state_delta(carried: &[String], sampled_plus_adapt: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut extra: Vec<String> = carried
+        .iter().filter(|f| !sampled_plus_adapt.contains(f)).cloned().collect();
+    let mut missing: Vec<String> = sampled_plus_adapt
+        .iter().filter(|f| !carried.contains(f)).cloned().collect();
+    extra.sort();
+    missing.sort();
+    (extra, missing)
 }
 
 #[cfg(test)]
@@ -311,6 +344,91 @@ mod resident_shape_census {
         }
     }
 
+
+
+    /// Field names of `pub struct <ty>`, in any of the resident sources.
+    fn struct_fields(ty: &str) -> Option<Vec<String>> {
+        for (_, src) in sources() {
+            if let Some(b) = struct_body(src, ty) {
+                return Some(
+                    b.lines()
+                        .map(|l| l.trim_start())
+                        .filter(|l| !l.starts_with("//"))
+                        .filter_map(|l| l.strip_prefix("pub ").or_else(|| l.strip_prefix("pub(crate) ")))
+                        .filter_map(|r| r.split(':').next())
+                        .map(|f| f.trim().to_string())
+                        .filter(|f| !f.is_empty())
+                        .collect(),
+                );
+            }
+        }
+        None
+    }
+
+    /// ⛔⛔ THE CHECKPOINT RULE, CHECKED: a `*ResumeState` carries EXACTLY its resident's
+    /// `sampled` ∪ `adapt` — no more (a prior/config field would let a checkpoint override the
+    /// user's flags) and no less (a missing one silently RESETS that state on resume, which is the
+    /// defect class the five `captured_in_snapshot: false` refusals exist to avoid).
+    ///
+    /// ⚠ Compared BOTH WAYS and over NAMES, so a renamed field fails rather than being absorbed.
+    #[test]
+    fn a_resume_state_carries_exactly_its_resident_sampled_plus_adapt() {
+        // (resume-state type, the resident's group prefix)
+        const PAIRS: &[(&str, &str)] = &[("GtrResumeState", "Gtr"), ("CatResumeState", "Cat")];
+        assert_eq!(CHECKPOINT_GROUPS, &["sampled", "adapt"], "the rule this test checks has moved");
+        let mut checked = 0usize;
+        for (rs, base) in PAIRS {
+            let Some(got) = struct_fields(rs) else { panic!("resume state {rs} not found — renamed?") };
+            let mut want: Vec<String> = Vec::new();
+            for g in CHECKPOINT_GROUPS {
+                let suffix = if *g == "sampled" { "Sampled" } else { "Adapt" };
+                if let Some(f) = struct_fields(&format!("{base}{suffix}")) {
+                    want.extend(f);
+                }
+            }
+            assert!(!want.is_empty(), "{base}Sampled/{base}Adapt not found — the scraper is broken");
+            let mut a = got.clone();
+            let mut b = want.clone();
+            a.sort();
+            b.sort();
+            assert_eq!(
+                a, b,
+                "{rs} does not carry exactly {base}'s sampled+adapt.\n                   a field it carries that is NOT sampled/adapt would let a checkpoint override a CLI flag;\n                   a sampled/adapt field it omits silently RESETS that state on resume."
+            );
+            checked += 1;
+        }
+        assert!(checked >= 2, "only {checked} resume state(s) checked");
+    }
+
+
+    /// ⛔ THE INSTRUMENT, TESTED: the two defects this rule exists for, on SYNTHETIC field lists
+    /// (where a violation compiles because it is data).
+    #[test]
+    fn the_resume_state_rule_detects_both_defects() {
+        let want: Vec<String> = ["exch", "freq", "freq_k", "exch_win"].iter().map(|s| s.to_string()).collect();
+
+        // clean
+        let (e, m) = resume_state_delta(&want, &want);
+        assert!(e.is_empty() && m.is_empty(), "a correct resume state was flagged: {e:?} {m:?}");
+
+        // (a) a PRIOR field smuggled in — a checkpoint that could override a CLI flag
+        let mut dirty = want.clone();
+        dirty.push("a_pi".to_string());
+        let (e, m) = resume_state_delta(&dirty, &want);
+        assert_eq!(e, vec!["a_pi".to_string()], "a non-sampled/adapt field was NOT flagged");
+        assert!(m.is_empty());
+
+        // (b) an ADAPT field dropped — tuning silently RESETS on resume
+        let short: Vec<String> = want.iter().filter(|f| *f != "exch_win").cloned().collect();
+        let (e, m) = resume_state_delta(&short, &want);
+        assert!(e.is_empty());
+        assert_eq!(m, vec!["exch_win".to_string()], "an omitted adapt field was NOT flagged");
+
+        // (c) a RENAME is both at once — it must not be absorbed as a wash
+        let renamed: Vec<String> = want.iter().map(|f| if f == "freq_k" { "freqK".to_string() } else { f.clone() }).collect();
+        let (e, m) = resume_state_delta(&renamed, &want);
+        assert_eq!((e.len(), m.len()), (1, 1), "a renamed field must fail on BOTH sides");
+    }
 
     /// ⛔⛔ THE FORGOTTEN-RESIDENT CLASS, closed.  A resident that declares trace columns must be in
     /// `declare_trace_residents!` — otherwise it is simply never traced, and ✔ MEASURED, that
