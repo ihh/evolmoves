@@ -973,21 +973,29 @@ pub fn run_mcmc_native_with_stop(
         let slots = crate::engine::slots::deserialize_extra(&v)
             .unwrap_or_else(|e| panic!("resume: {e}"));
         s.restore_sampled_slots(&slots).unwrap_or_else(|e| panic!("{e}"));
-        // CAT's post-restore: no derived q/pi (the profiles ARE the generator, rebuilt inside the
-        // peel), but `cur_ll` must be re-scored through the CAT OWNER factor.
-        if s.cat.is_some() {
-            let new_ll = {
-                let cr = s.cat.as_ref().expect("cat resident");
-                engine_likelihood(
-                    &s.history,
-                    &SubFactor::Cat(cr),
-                    &IndelFactor::Rates { lambda: s.lambda, mu: s.mu, r: s.r, temp_indel: s.t_indel },
-                    &s.obs_table,
-                    s.trait_model.as_ref(),
-                )
-            };
-            s.cur_ll = new_ll;
-        }
+        // The post-restore.  For every resident the channel currently carries this is a pure
+        // RE-SCORE with no derived rebuild (CAT's profiles ARE its generator, recomputed inside
+        // the peel), so one `recompute_cur_ll` serves them all.
+        //
+        // ⛔⛔ IT MUST BE `recompute_cur_ll`, NOT A HAND-SPELLED `engine_likelihood`, and the first
+        // version of this block got that wrong in the way this repo has paid for before.  It wrote
+        // `SubFactor::Cat(cr)` + `IndelFactor::Rates { .. }` inline.  The substitution half was
+        // merely redundant (`sub_owner()` already dispatches to `SubFactor::Cat`), but the INDEL
+        // half was a RE-SPELLED FACTOR: a substitution owner owns only the substitution factor, so
+        // `--sample-cat` composes with an INDEL owner, and `indel_factor()` then returns
+        // `Override` (`--mixfrag`) or `ConstantZero` (`--electric-monk`) where the literal said
+        // `Rates`.  That is the #86/#90D wrong-factor class — a resume that re-scores `cur_ll`
+        // against a factor the chain is not using, i.e. a silently wrong carried likelihood.
+        //
+        // ⚠ **LATENT, not live, and that is MEASURED rather than assumed:** both indel-owner
+        // compositions are already refused at checkpoint time (`--mixfrag --checkpoint` →
+        // *deferred-by-name*; electric-monk's resume likewise), so no reachable configuration
+        // could have taken the wrong branch.  It is fixed anyway, because the literal becomes
+        // wrong the day either refusal is lifted and nothing would connect the two changes —
+        // and because `recompute_cur_ll` is simply the correct shape: it reads BOTH factors off
+        // the resident state and additionally calls `resync_obs_tables()`, which the inline form
+        // skipped.
+        s.recompute_cur_ll();
     }
     // §I3b `--sample-raser` resume: restore the drifted (ν, α); RASER rebuilds the m·A COMPOUND q only (pi is
     // ν/α-independent, so the resident pi from new() already matches).  RASER is a generator-MUTATING
