@@ -1739,7 +1739,11 @@ pub struct MoveChainOut {
     /// §I3b — the full resumable CAT run-state (growable profiles + z_map + α [+ ρ]); `None` for a non-CAT
     /// chain.  Lossless (nested profiles, Option rho) — for a byte-identical `--sample-cat` resume (the
     /// WASM/parity `final_cat` above is lossy-shaped: flattened profiles, None-ρ collapsed to empty).
-    pub final_cat_resume: Option<CatResumeState>,
+    /// ★★ THE GENERIC SLOT PAYLOAD at the end of the chain — every resident's SAMPLED state by
+    /// its reference slot name, in `serializeExtra`'s own `{slotName: {kind, value}}` shape.
+    /// ⚠ `None` only if serialisation itself failed (a duplicate slot name), which the declaration
+    /// censuses make unreachable.
+    pub final_extra: Option<serde_json::Value>,
     /// §A1 the final resident TKF-DP cap-2 packed Potts-H slot (mutated by pottsSlide; `None` when off) —
     /// for parity vs the runner's `cluster.pottsMatrix` slot.
     pub final_tkfdp_potts: Option<Vec<f64>>,

@@ -26,7 +26,9 @@ use crate::*;
 /// λ/μ/r + the 3 slides' adaptation σ/window); `sub_mix` carries the `--gamma`/`--invariable` folded
 /// rate-mixture `[p_inv, gamma_alpha]` (its slides are non-adapting ⇒ no σ/window); `gtr` carries the `--gtr`
 /// run-state (drifted exch/freq + the K/S block-Gibbs adaptation); `gy94` carries the `--sample-gy-omega`
-/// codon `(ω, κ)` (non-adapting ⇒ just the two scalars); `cat` carries the `--sample-cat` DP run-state
+/// codon `(ω, κ)` (⚠ *not* "non-adapting", which this comment used to say: `Gy94Model` HAS an
+/// `adapt` group — it just holds the INITIAL σ that seeds `guarded_log_sigma`, which the resume
+/// re-derives from argv, so only the two scalars need to travel); `cat` carries the `--sample-cat` DP run-state
 /// (growable profiles + z_map + α [+ ρ]); `raser`/`mutsel` carry the `--sample-raser` `(ν,α)` /
 /// `--sample-mutsel` `(fitness,κ)` (folded derived-q owners); `site_omega`/`branch_omega`/`branch_site_omega`/
 /// `mutsel_sites` carry the per-column OWNER drifted state (z_map/weights/ω's/profiles, bare tuples mirroring
@@ -69,9 +71,20 @@ pub(crate) struct Snapshot {
     /// §I3b — `--sample-gy-omega` codon `(ω, κ)` (non-adapting ⇒ just the two scalars); absent otherwise.
     #[serde(default)]
     pub(crate) gy94: Option<(f64, f64)>,
-    /// §I3b — `--sample-cat` DP run-state (growable profiles + z_map + α [+ ρ]); absent otherwise.
+    /// ★★ **THE GENERIC SLOT CHANNEL** — `{slotName: {kind, value}}`, the reference's own
+    /// `serializeExtra` shape, carrying each resident's SAMPLED state by its REFERENCE slot name.
+    ///
+    /// ⛔ This is what the 13 bespoke per-model fields are being retired onto.  A resident that
+    /// declares a slot is carried here with NO edit to this struct, which is the whole point: the
+    /// bespoke fields are one Rust type per model, so adding a plugin meant editing the format.
+    ///
+    /// ⚠ **SAMPLED ONLY, and that is a NAMED residue not an oversight.**  ✔ MEASURED: 12 of the 16
+    /// checkpoint residents also carry an `adapt` group, and the reference carries adaptation
+    /// through a SEPARATE channel keyed `${termName}.${op.name}` — an operator-name vocabulary this
+    /// port does not have.  So a resident whose state is purely sampled moves here WHOLE; one with
+    /// adaptation keeps its bespoke field for that half until the operator vocabulary exists.
     #[serde(default)]
-    pub(crate) cat: Option<evolmoves::engine::CatResumeState>,
+    pub(crate) extra: Option<serde_json::Value>,
     /// §I3b — `--sample-raser` drifted `(ν, α)`; absent otherwise.
     #[serde(default)]
     pub(crate) raser: Option<(f64, f64)>,
@@ -162,17 +175,30 @@ pub(crate) struct IndelSnapshot {
 ///     registry is a capability LIST, where an older file simply offers fewer plugins; a checkpoint is
 ///     a demand for BIT-IDENTICAL continuation, so accepting a format you cannot fully interpret is
 ///     the one outcome that must not happen quietly.  Exact, both directions.
-pub(crate) const SNAPSHOT_VERSION: u32 = 1;
+/// ⚠ **1 → 2 (2026-12-18): the CAT run-state moved from the bespoke `cat` field onto the generic
+/// `extra` slot channel.**  This is EXACTLY the bump the field was written for — *"a new field
+/// whose ABSENCE can no longer be treated as 'that feature was off'"*.  A v1 file carries
+/// `"cat": {...}` and NO `extra`; this build ignores the first and finds nothing in the second, so
+/// a `--sample-cat` resume would silently RESET the DP partition, the profiles and α and continue
+/// from a state it never had.  ⇒ refused BY NAME, before the fingerprint, which is the whole point
+/// of the ordering `resume_snapshot_version.rs` pins.
+pub(crate) const SNAPSHOT_VERSION: u32 = 2;
 
 /// Map a deserialized [`Snapshot::version`] onto the version it actually IS.
 ///
 /// ★ **`0` is not an error, it is format 1, and that distinction is the whole reason this function
 /// exists rather than a bare `!=` comparison.**  `0` is what `#[serde(default)]` yields for a
-/// checkpoint written before the field existed — and such a file's CONTENT is exactly today's format,
-/// because introducing the field is the only change and it is additive.  Refusing `0` would therefore
-/// break every checkpoint already on disk, whose content is unchanged and which resumes correctly
-/// today: a capability loss created by a diagnostic, which the programme's no-capability-losses
-/// directive forbids.
+/// checkpoint written before the field existed, and such a file IS format 1.
+///
+/// ⛔ **This function answers "what format IS this file?", NOT "can this build read it?"** — and the
+/// two were indistinguishable until the format actually moved, which is why an earlier version of
+/// this comment conflated them.  It said a pre-versioning file's CONTENT "is exactly today's format,
+/// because introducing the field is the only change and it is additive".  That was true while
+/// `SNAPSHOT_VERSION` was 1 and is **FALSE now**: I6 replaced the bespoke `cat` field with the
+/// generic `extra` channel, so a v1 file's content is a format this build cannot read.  The
+/// readability question belongs to [`format_error_against`], which now refuses format 1 — and the
+/// grandfathering here is what lets it refuse with *"predates format versioning"* instead of a bare
+/// "format 0".
 ///
 /// ⛔ And it must grandfather to the LITERAL `1`, never to `SNAPSHOT_VERSION`.  Defaulting an
 /// un-versioned file to "whatever this build writes" would make it silently claim to be format 2 the
@@ -241,10 +267,21 @@ fn format_error_against(raw_version: u32, build_version: u32, path: &str) -> Opt
 mod version_tests {
     use super::*;
 
-    /// The grandfathering rule, pinned in both directions.
+    /// The grandfathering rule, pinned in both directions — then the ACCEPTANCE consequence DERIVED
+    /// from the build's own constant rather than frozen against it.
+    ///
+    /// ⚠ **This test's first version hardcoded `assert_eq!(SNAPSHOT_VERSION, 1)` with the note *"if
+    /// this bumps, the assertion below is the point of the row"*, and it fired on the first real bump
+    /// (I6: the bespoke `cat` field retired onto the generic `extra` channel).  The tripwire worked —
+    /// but the two SIBLING tests in this module, and the integration test
+    /// `a_pre_versioning_checkpoint_still_resumes`, were written BUMP-AWARE and passed the same bump
+    /// untouched, with their dormant `SNAPSHOT_VERSION > 1` branches going live.  That is the better
+    /// shape, so this one is rewritten to match: a test that must be hand-edited at a bump is a test
+    /// somebody edits in a hurry, on the day the format is in flux.
     #[test]
-    fn an_unversioned_checkpoint_is_format_1_and_is_accepted() {
-        // 0 is what `#[serde(default)]` yields for a pre-versioning file, and it IS format 1.
+    fn an_unversioned_checkpoint_is_format_1_and_acceptance_follows_the_build() {
+        // (a) THE MAPPING — permanent, and independent of what this build happens to write.
+        //     0 is what `#[serde(default)]` yields for a pre-versioning file, and it IS format 1.
         assert_eq!(normalise_snapshot_version(0), 1);
         assert_eq!(normalise_snapshot_version(1), 1);
         // ⛔ Non-zero versions pass through UNCHANGED — grandfathering must not swallow a real
@@ -252,11 +289,25 @@ mod version_tests {
         assert_eq!(normalise_snapshot_version(2), 2);
         assert_eq!(normalise_snapshot_version(99), 99);
 
-        // ⇒ at today's SNAPSHOT_VERSION, a pre-versioning checkpoint is ACCEPTED: no regression for
-        //    any checkpoint already on disk.
-        assert_eq!(SNAPSHOT_VERSION, 1, "if this bumps, the assertion below is the point of the row");
-        assert!(snapshot_format_error(0, "ck.json").is_none());
-        assert!(snapshot_format_error(1, "ck.json").is_none());
+        // (b) THE CONSEQUENCE — a checkpoint is accepted IFF its NORMALISED format is the one this
+        //     build reads.  Derived, so it survives every future bump by being re-read rather than
+        //     re-written.
+        for raw in [0u32, 1, 2, 3, 99] {
+            let v = normalise_snapshot_version(raw);
+            assert_eq!(
+                snapshot_format_error(raw, "ck.json").is_none(),
+                v == SNAPSHOT_VERSION,
+                "raw {raw} normalises to {v}; this build reads format {SNAPSHOT_VERSION}"
+            );
+        }
+
+        // ★ And the concrete consequence of the I6 bump, stated rather than left to be inferred from
+        //   the loop: a format-1 checkpoint carries `cat` and no `extra`, so this build would find
+        //   NOTHING for the CAT resident and a `--sample-cat` resume would succeed with the column
+        //   partition, the profiles and α silently RESET.  It is refused instead.
+        assert!(SNAPSHOT_VERSION >= 2, "the format only ever moves forward; I6 took it to 2");
+        assert!(snapshot_format_error(1, "ck.json").is_some(), "a format-1 checkpoint has no `extra` channel");
+        assert!(snapshot_format_error(0, "ck.json").is_some(), "...and neither has a pre-versioning one");
     }
 
     /// ★★ THE RULE THE PRODUCTION CODE CALLS LOAD-BEARING: grandfather to the **LITERAL 1**, never to

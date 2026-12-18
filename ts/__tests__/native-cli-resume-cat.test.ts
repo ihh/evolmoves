@@ -59,11 +59,28 @@ const ready = fs.existsSync(NATIVE);
       const half1 = path.join(dir, `h1-${tag}.sto`);
       expect(runNative(base(['--iterations', '80', '--checkpoint', cp, '-o', half1])).status).toBe(0);
       expect(fs.existsSync(cp)).toBe(true);
-      // Confirm the DP actually drifted (non-vacuity at the structural level): >1 profile OR a populated z_map.
-      const snap = JSON.parse(fs.readFileSync(cp, 'utf-8')) as { cat?: { profiles: number[][]; z_map: [string, number][] } };
-      const kGrew = !!snap.cat && (snap.cat.profiles.length > 1 || snap.cat.z_map.length > 0);
+      // ★ RE-POINTED 2026-12-18 and STRENGTHENED: CAT's run-state moved from a bespoke `cat` field
+      //   onto the GENERIC slot channel (`extra`), keyed by the REFERENCE's own slot names, and
+      //   `SNAPSHOT_VERSION` bumped 1 -> 2 so an old file is refused rather than silently reset.
+      //   ⛔ The primary assertion below (straight == 80+resume, byte-for-byte) is UNCHANGED — only
+      //   this non-vacuity probe reads the format. It now also pins that the channel carries CAT by
+      //   the reference's names, which the bespoke field could not express.
+      const snap = JSON.parse(fs.readFileSync(cp, 'utf-8')) as {
+        version?: number;
+        extra?: Record<string, { kind: string; value: unknown }>;
+      };
+      expect(snap.version).toBe(2);
+      const extra = snap.extra ?? {};
+      // the reference's four CAT slot names, not Rust field names
+      expect(Object.keys(extra)).toEqual(expect.arrayContaining(['cat.profiles', 'cat.alphaZ', 'column.catClass']));
+      expect(extra['cat.profiles'].kind).toBe('RealArray');
+      expect(extra['column.catClass'].kind).toBe('StringMap');
+      const profiles = extra['cat.profiles'].value as number[];
+      const zmap = extra['column.catClass'].value as Record<string, string>;
+      // the DP actually drifted: more than one profile's worth of values, OR a populated z_map
+      const kGrew = profiles.length > 4 || Object.keys(zmap).length > 0;
       // eslint-disable-next-line no-console
-      console.log(`[c1 cat ${v.name}] K=${snap.cat?.profiles.length} zmap=${snap.cat?.z_map.length} grew=${kGrew}`);
+      console.log(`[c1 cat ${v.name}] flatProfiles=${profiles.length} zmap=${Object.keys(zmap).length} grew=${kGrew}`);
       expect(kGrew).toBe(true);
 
       const resumed = path.join(dir, `resumed-${tag}.sto`);

@@ -1347,3 +1347,161 @@ self-contained and can land now. The ADAPTATION half needs the operator-name voc
 be taken WITH phase 4 rather than bolted onto phase 3 — which means the `Snapshot` keeps a
 hand-written adaptation carry in the interim, and that must be said in the commit rather than left
 to look like an oversight.
+
+### ★★ I6 — THE CHANNEL EXISTS AND HAS A PRODUCTION CONSUMER
+
+`serialize_extra` / `deserialize_extra` in the reference's own wire shape —
+`{slotName: {kind, value}}`, slot names SORTED — plus a generic capture/restore on `EngineState`
+driven by `declare_checkpoint_residents!`, and the `Snapshot`'s first bespoke per-model field
+RETIRED onto it.
+
+⛔ **THE SEQUENCING SELF-CHECK IS SATISFIED, NOT WAIVED.** It said *"I6 shipped on its own would be
+a third declaration with no consumer"*. The consumer is `--sample-cat`'s resume: CAT's run-state no
+longer has a `Snapshot` field, and its four slots travel by their REFERENCE names. ✔ PROVEN
+LOAD-BEARING: disabling `restore_sampled_slots` turns both CAT byte-identity cells RED while the
+fingerprint cell correctly stays green.
+
+**✔ CROSS-TIER, against a fixture generated from the LIVE reference.** `serializeExtra` was run on a
+map built deliberately OUT of sorted order with its inner maps out of key order — a fixture built in
+sorted order cannot tell a SORTING serialiser from one that preserves insertion order. The port
+matches its slot-name order and EVERY map's key order:
+
+```text
+  slot names        alpha.ints · ancestral.sequences · beta.realmap · indel.ordering · mid.strmap · zeta.scalar
+  beta.realmap      {"2":…,"9":…,"10":…}          ← NUMERIC; a lexicographic sort gives 10,2,9
+  mid.strmap        {"a":…,"b":…,"c":…}           ← lexicographic, so the rule is not "always numeric"
+  indel.ordering    {"2":…,"134217732":…}         ← packed BranchKeys, same rule
+```
+
+⚠ **CONTENT AND ORDER, NOT BYTES, and the difference is measured.** ✔ JS writes `1` where
+`serde_json` writes `1.0`; both agree on `-1.5`, `0.1` and `1e-300`. The test ASSERTS the
+difference, so a gate cannot silently start claiming a byte-identity it does not have.
+
+**⛔ NOT PURE TRANSPORT, exactly as §3 predicted.** The values go back generically; the *post*-restore
+— rebuilding derived `q`/`pi`, re-scoring `cur_ll` through the owner's factor — stays per-resident,
+because that is per-resident arithmetic rather than serialisation.
+
+**★ `SNAPSHOT_VERSION` 1 → 2, and the field earned its keep without an edit.** A v1 file carries
+`"cat": {...}` and no `extra`, so this build would find nothing and a `--sample-cat` resume would
+silently RESET the partition, the profiles and α. That is precisely the bump the constant documents
+(*"a new field whose ABSENCE can no longer be treated as 'that feature was off'"*). ✔ And
+`a_pre_versioning_checkpoint_still_resumes` **INVERTED BY ITSELF**: it was written to branch on
+`snapshot_version() != 1` and now asserts the refusal wording instead — the self-disposing shape
+working on its first real bump, with the test re-read rather than edited.
+
+**⚠ WHAT IS NOT DONE, named rather than implied.** Twelve of the thirteen bespoke fields remain.
+`indel` and `sub_mix` CANNOT move — their state lives on `EngineState`/`sub.mix`, so no resident
+owns those slots (they are two of the fourteen genuinely-unowned names). The other ten can move
+their SAMPLED half but carry adaptation too, and the adaptation channel needs the operator-name
+vocabulary. ⇒ the next slice is mechanical for the pure-sampled residents and blocked for the rest.
+
+**★ A gate was RE-POINTED and came out STRONGER, which is the only acceptable form of that move.**
+`native-cli-resume-cat`'s non-vacuity probe read `snap.cat.profiles`. Its PRIMARY assertion —
+straight-200 == 80 + resume-120, byte-for-byte — is UNCHANGED; only the probe reads the format, and
+it now also pins that the channel carries CAT under the reference's own slot names with the right
+kinds, which the bespoke field could not express.
+
+**⚠⚠ THE BUMP TESTED THE VERSION-TEST MODULE, AND ONE OF FOUR FAILED THE TEST.**
+`SNAPSHOT_VERSION` 1 → 2 is the first real exercise of the W6.D-3 machinery, so it is worth
+recording which of its tests survived contact. **Three did, untouched**:
+`a_pre_versioning_checkpoint_still_resumes` branches on `snapshot_version() != 1` and inverted to
+assert the *"predates format versioning"* refusal; the two dormant `SNAPSHOT_VERSION > 1` branches
+inside `a_mismatched_version_is_refused_by_name_saying_the_format_changed` went live and are green.
+**The fourth, `an_unversioned_checkpoint_is_format_1_and_is_accepted`, went RED**, because it
+hardcoded `assert_eq!(SNAPSHOT_VERSION, 1, "if this bumps, the assertion below is the point of the
+row")`.
+
+★ That tripwire did its job — it named its own remedy in its own failure message, which is far
+better than a silent inversion. But the comparison with its three siblings is the lesson: a test
+that must be **hand-edited at a bump** is a test somebody edits on the one day the format is in
+flux and the pressure is to make it green. ⇒ rewritten into the bump-proof shape the siblings
+already had — the MAPPING (`normalise(0) == 1`, permanent, no constant mentioned) asserted
+separately from the ACCEPTANCE, which is now DERIVED over a raw-version sweep:
+`snapshot_format_error(raw, …).is_none() ⟺ normalise(raw) == SNAPSHOT_VERSION`. The I6-specific
+consequence (a format-1 file has no `extra` channel, so a `--sample-cat` resume would reset the
+partition) is kept as a named assertion rather than left to be inferred from the loop.
+
+**⚠ AND TWO DOC COMMENTS EXPIRED AT THE BUMP, both carrying the same reason.**
+`normalise_snapshot_version` and the integration test each said a pre-versioning file's CONTENT
+*"is exactly today's format, because adding the field is the only change and it is additive"*.
+✔ True at v1 and **FALSE at v2**: a v1 file's content is `cat`, which this build cannot read.
+★ The repair is the distinction the two had conflated *because at v1 it was invisible*:
+`normalise_snapshot_version` answers **"what format IS this file?"** and `format_error_against`
+answers **"can this build read that format?"**. The grandfathering itself is unchanged and is
+precisely what lets the refusal say *"predates format versioning"* instead of blaming a corrupt
+file — i.e. the back-compat path survives its own obsolescence by changing role, from acceptance
+to diagnosis.
+
+### ★ THE NEXT SLICE, MEASURED — and it is one field, not ten
+
+The I6 landmark first said *"two of the thirteen cannot move, the other ten can move their SAMPLED
+half"*. ✔ Classified properly (scrape each resident struct for a `sampled` / `adapt` group):
+**16 of 16 checkpoint residents carry `sampled`, 12 carry `adapt`, 4 are PURE-SAMPLED** —
+`site_omega`, `cat`, `site_nu`, `summed_out`.
+
+| bespoke `Snapshot` field | resident | disposition |
+|---|---|---|
+| `cat` | `CatResident` | ✔ **RETIRED** onto the channel (I6) |
+| `gy94`, `raser`, `mutsel`, `site_omega`, `branch_omega`, `branch_site_omega`, `mutsel_sites` | 7 residents | **movable with NO behaviour change** — ✔ MEASURED at the wire: each `final_*` reads ONLY `.sampled.*` |
+| `gtr`, `mixdom` | `GtrResumeState`, `MixDomResumeState` | carry REAL K/S block-Gibbs adaptation (`freq_k/freq_s/freq_n_adapt/exch_k/train_window`) ⇒ blocked on the adaptation channel |
+| `indel`, `sub_mix` | *(none)* | ⛔ **cannot move** — no resident owns those slots |
+| `mode2` | `Mode2State` | ⛔ not in `declare_checkpoint_residents!` (no `sampled` group) — but I7d gave it **38** slot declarations, so adding it is an OPTION, not a blocker |
+
+**⛔⛔ THAT SEVEN-VS-TWO SPLIT OVERTURNED THIS SECTION'S OWN FIRST ANSWER, which said
+`site_omega` was the ONE field movable today.** That came from reading each RESIDENT's struct for
+an `adapt` group and concluding the eight that have one are blocked. ✔ Re-measured at the WIRE —
+what `run.rs` actually assembles — seven of them never touch `.adapt.*`
+(`final_gy94` is `(sampled.omega, sampled.kappa)`; `final_branch_omega` is `sampled.grid_omegas`;
+and so on), so their bespoke fields ALREADY drop the adapt group and moving them loses nothing
+that is not lost today. ★ **The class, hit twice in one session: inferring from a NEIGHBOURING
+structure instead of measuring the thing itself.** (The first was a throwaway scraper matching
+`pub struct` and missing `pub(crate)`.)
+
+**⛔⛔ The `adapt` groups are NOT one thing, so "blocked on the adaptation channel" must be
+re-measured per resident rather than inherited.** `Gy94Adapt`/`RaserAdapt`/`MutSelAdapt` hold an
+**initial σ that SEEDS `guarded_log_sigma`** — re-derived from argv on every run, and the
+fingerprint already pins argv identical — whereas `GtrAdapt` holds the K/S block-Gibbs state,
+which genuinely drifts. ⚠ And what actually drifts for every scalar slide, the live
+`EngineState::guarded_log_sigma`, is captured by **NO bespoke field**: ✔ MEASURED, `grep
+guarded_log_sigma rust/src/bin/evolmoves/snapshot.rs` returns **0** — although the engine DOES
+already emit it, as `MoveChainOut.final_guarded_log_sigma`. A resume today therefore already resets
+the live step sizes: PRE-EXISTING, not introduced by the channel, and **already a documented census
+row** (`ts/unit-census.ts:2561` — *"it is EMITTED but NOT RESTORED: there is no
+`resume_guarded_log_sigma` in `NativeRunConfig` and no field for it in `Snapshot` … the exact
+property this suite pins is UNGUARDED on the Rust side for all ~25 guarded slide axes"*), which this
+measurement reproduced independently rather than discovered. ⇒ the adaptation channel's real subject
+is `guarded_log_sigma`, not the per-resident seed, and its READOUT half already exists.
+
+**★ One refusal is liftable now and one is not, for a reason that is not effort.** Of the five
+`SNAPSHOT_REFUSED` owners, **`site-nu` is pure-sampled and the generic path already covers its
+resident**, so transport is the whole job — ✔ independently confirmed by the wire: `final_site_nu`
+ALREADY exists (`run.rs`, reading `sn.sampled.{z_map, weights}`) and there is simply no `site_nu`
+field in `Snapshot` for it to land in, which is the refusal's own stated reason. ⛔ `summed-out` is pure-sampled too and is NOT liftable
+by transport: its row names an independent blocker — the ancestral overlay is DRAWN AT CONSTRUCTION
+with no skip-on-resume guard. `partition`/`cmixture`/`tkfdp` carry `adapt`.
+
+⚠ **A refusal must not be traded for a sampled-only resume wherever adaptation genuinely drifts.**
+A refusal is safe; a chain that resumes with its adaptation silently reset continues and looks
+plausible, which is the worse direction.
+
+
+### ⛔⛔ A doc comment moves the wasm artifact — the artifact-tier rule, corrected by measurement
+
+While gating I6 I reasoned that doc-only edits to engine source owe no wasm rebuild, since comments
+cannot reach codegen. ✔ **FALSE.** One doc comment added to `slots.rs` moved
+`rust/pkg/evolmoves_bg.wasm` from `063e39f3…` to `a2a83525…`; a **no-change rebuild reproduces
+`a2a83525…` exactly**, so the build is deterministic and the comment is the cause.
+
+★ The mechanism is Rust's strict version hash: `#[doc]` attributes are part of crate metadata, so a
+doc edit perturbs the SVH, which perturbs mangled symbol names, which perturbs the wasm **name
+section**. No instruction changes.
+
+⇒ **`WASM-PROVENANCE.json` answers *"was this artifact built from this source?"*, not *"does this
+artifact behave differently?"***. The second question belongs to the FROZEN trajectory digests, and
+✔ all four reproduce unchanged (`mcmc/base-dna 3596ac42a66ac461`, `gtr`, `gamma4`, `gy94-codon`;
+0 failures). So the bytes moved and no bit of the chain did — which is the distinction the two gates
+exist to separate, and it only becomes visible when something moves one without the other.
+
+⚠ Practical consequence for every future increment: **any** edit under `rust/src/engine/`, comments
+included, owes `npm run build:wasm` + `write-provenance.mjs` in the same commit, or the next
+`test:wasm-tier` exits 2 at the staleness gate.

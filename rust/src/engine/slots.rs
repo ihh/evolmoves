@@ -128,6 +128,169 @@ impl SlotValue {
 /// (not an object) so iteration order is insertion order — useful for deterministic serialization."*
 pub type SlotList = Vec<(String, SlotValue)>;
 
+// ───────────────────────────────────────── the CHANNEL: `serialize_extra` / `deserialize_extra`
+//
+// ⛔ THE WIRE SHAPE IS THE REFERENCE'S, not a convenient Rust one: `{slotName: {kind, value}}` with
+// the slot names SORTED.  `ts/priors.ts serializeExtra` says why it sorts, and the reason is the
+// one this estate keeps paying for: *"the serialized snapshot/checkpoint JSON — and any block
+// content-address or digest over it — must be a pure function of CONTENT, not of slot INSERTION
+// order (build-history-dependent).  Two nodes serializing the same state would otherwise emit
+// byte-different (hence hash-different) checkpoints."*
+//
+// ⚠ **IT MATCHES THE REFERENCE'S CONTENT AND KEY ORDER, AND CANNOT MATCH ITS BYTES.** ✔ MEASURED:
+// JS emits `2` where `serde_json` emits `2.0`; both agree on `-1.5`, `0.1` and `1e-300` (both use
+// the shortest round-trip form).  ⇒ a gate here asserts content + order and DECLARES the formatting
+// difference with its measurement, rather than claiming a byte-identity it does not have.  That is
+// not a new limitation — cross-tier checkpoint interop is already a named deferral — but a gate
+// that CLAIMED byte-identity and passed because nothing compared the bytes would be.
+
+/// Serialise a slot list to the reference's `{slotName: {kind, value}}` form.
+///
+/// ⛔ Slot names SORTED, and the per-slot value in the reference's own emission order (map kinds go
+/// through [`sort_js_object_keys`]).  ⚠ A DUPLICATE slot name is a hard error rather than a
+/// last-one-wins overwrite: two residents claiming one name is a collision the declaration censuses
+/// exist to prevent, and silently dropping one at the wire would hide it at the worst moment.
+///
+/// ⛔⛔ **THE EMITTED ORDER RESTS ON `serde_json`'s `preserve_order` FEATURE, which this crate
+/// enables** (`Cargo.toml`; it is already load-bearing for the wasm boundary, alongside
+/// `float_roundtrip`).  With it, `serde_json::Map` is an insertion-ordered `IndexMap` and the
+/// sorted inserts below survive; WITHOUT it `Map` is a `BTreeMap` that re-sorts every key
+/// **lexicographically**, which is exactly the convention JS does NOT use for integer-like keys:
+/// `tree.nodeTimes` would silently emit `10,2,9` where the reference emits `2,9,10`.
+/// ✔ That is not merely noted — `the_channel_matches_the_live_reference_shape_and_key_order` reads
+/// the key order out of the emitted object, so dropping the feature fails it by name.
+pub fn serialize_extra(slots: &SlotList) -> Result<serde_json::Value, String> {
+    use serde_json::{json, Map, Value};
+    let mut names: Vec<&str> = slots.iter().map(|(n, _)| n.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    if names.len() != slots.len() {
+        let mut seen = std::collections::BTreeSet::new();
+        let dup: Vec<&str> =
+            slots.iter().map(|(n, _)| n.as_str()).filter(|n| !seen.insert(*n)).collect();
+        return Err(format!("duplicate slot name(s) {dup:?} in one payload"));
+    }
+    let mut out = Map::new();
+    for name in names {
+        let v = &slots.iter().find(|(n, _)| n == name).expect("sorted from the same list").1;
+        let value: Value = match v {
+            SlotValue::RealArray(a) => json!(a),
+            SlotValue::IntegerArray(a) => json!(a),
+            SlotValue::StringMap(m) => {
+                let mut o = Map::new();
+                for (k, val) in m {
+                    o.insert(k.clone(), Value::String(val.clone()));
+                }
+                Value::Object(o)
+            }
+            SlotValue::RealMap(m) => {
+                let mut o = Map::new();
+                for (k, val) in m {
+                    o.insert(k.clone(), json!(val));
+                }
+                Value::Object(o)
+            }
+            SlotValue::AncestralSeqs(rows) | SlotValue::BranchPaths(rows) => {
+                let mut o = Map::new();
+                for (k, seq) in rows {
+                    o.insert(k.to_string(), json!(seq));
+                }
+                Value::Object(o)
+            }
+        };
+        out.insert(name.to_string(), json!({ "kind": v.kind(), "value": value }));
+    }
+    Ok(Value::Object(out))
+}
+
+/// The inverse.  ⛔ Every failure is NAMED — an unknown kind, a malformed entry, a value whose shape
+/// does not match its declared kind.  A payload that half-parsed and silently dropped the rest is a
+/// resume that continues from a state it never had.
+pub fn deserialize_extra(v: &serde_json::Value) -> Result<SlotList, String> {
+    let obj = v.as_object().ok_or_else(|| "extra payload is not an object".to_string())?;
+    let mut out: SlotList = Vec::with_capacity(obj.len());
+    for (name, entry) in obj {
+        let e = entry.as_object().ok_or_else(|| format!("slot '{name}' is not an object"))?;
+        let kind = e
+            .get("kind")
+            .and_then(|k| k.as_str())
+            .ok_or_else(|| format!("slot '{name}' has no 'kind'"))?;
+        let value = e.get("value").ok_or_else(|| format!("slot '{name}' has no 'value'"))?;
+        let bad = |what: &str| format!("slot '{name}' ({kind}): {what}");
+        let sv = match kind {
+            "RealArray" => SlotValue::RealArray(
+                value
+                    .as_array()
+                    .ok_or_else(|| bad("value is not an array"))?
+                    .iter()
+                    .map(|x| x.as_f64().ok_or_else(|| bad("a member is not a number")))
+                    .collect::<Result<_, _>>()?,
+            ),
+            "IntegerArray" => SlotValue::IntegerArray(
+                value
+                    .as_array()
+                    .ok_or_else(|| bad("value is not an array"))?
+                    .iter()
+                    .map(|x| x.as_i64().ok_or_else(|| bad("a member is not an integer")))
+                    .collect::<Result<_, _>>()?,
+            ),
+            "StringMap" => {
+                let o = value.as_object().ok_or_else(|| bad("value is not an object"))?;
+                let mut rows: Vec<(String, String)> = Vec::with_capacity(o.len());
+                for (k, x) in o {
+                    rows.push((
+                        k.clone(),
+                        x.as_str().ok_or_else(|| bad("a value is not a string"))?.to_string(),
+                    ));
+                }
+                SlotValue::string_map(rows)
+            }
+            "RealMap" => {
+                let o = value.as_object().ok_or_else(|| bad("value is not an object"))?;
+                let mut rows: Vec<(String, f64)> = Vec::with_capacity(o.len());
+                for (k, x) in o {
+                    rows.push((k.clone(), x.as_f64().ok_or_else(|| bad("a value is not a number"))?));
+                }
+                SlotValue::real_map(rows)
+            }
+            "AncestralSeqs" | "BranchPaths" => {
+                let o = value.as_object().ok_or_else(|| bad("value is not an object"))?;
+                let mut rows: Vec<(i64, Vec<i64>)> = Vec::with_capacity(o.len());
+                for (k, x) in o {
+                    let key: i64 = k.parse().map_err(|_| bad("a key is not an integer"))?;
+                    let seq: Vec<i64> = x
+                        .as_array()
+                        .ok_or_else(|| bad("a value is not an array"))?
+                        .iter()
+                        .map(|y| y.as_i64().ok_or_else(|| bad("a member is not an integer")))
+                        .collect::<Result<_, _>>()?;
+                    rows.push((key, seq));
+                }
+                rows.sort_by_key(|(k, _)| *k);
+                if kind == "AncestralSeqs" {
+                    SlotValue::AncestralSeqs(rows)
+                } else {
+                    SlotValue::BranchPaths(rows)
+                }
+            }
+            // ⛔ NOT a skip: an unknown kind means this build cannot represent the payload, and
+            // carrying on without it is the silent-reset defect the channel exists to avoid.
+            other => {
+                return Err(format!(
+                    "slot '{name}' declares kind '{other}', which this build has no codec for \
+                     (known: {:?})",
+                    SlotValue::KINDS
+                ))
+            }
+        };
+        out.push((name.clone(), sv));
+    }
+    // ⚠ serde_json preserves insertion order with `preserve_order` (this crate enables it), so the
+    // list comes back in the file's order; sorting makes the round trip an identity regardless.
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}
+
 /// ⛔⛔ **JS OBJECT KEY ORDER — the rule a map-valued slot must emit in, MEASURED not assumed.**
 ///
 /// Every map-valued slot (`StringMap`, `RealMap`) serialises to a JSON OBJECT, and ECMAScript
@@ -570,6 +733,126 @@ mod slot_census {
         }
     }
 
+    /// ★★ **THE CHANNEL AGAINST THE LIVE REFERENCE — content and KEY ORDER, both directions.**
+    ///
+    /// The fixture below is `ts/priors.ts serializeExtra`'s own output, generated by running it on a
+    /// map built deliberately OUT of sorted order with its inner maps out of key order. ⛔ That
+    /// construction is the point: a fixture built in sorted order cannot tell a SORTING serialiser
+    /// from one that merely preserves insertion order.
+    ///
+    /// ⚠ **CONTENT AND ORDER, NOT BYTES, and the difference is measured rather than waved at.**
+    /// ✔ JS emits `1` where `serde_json` emits `1.0` (and `2` for `2.0`); both agree on `-1.5`,
+    /// `0.1` and `1e-300`, since both use the shortest round-trip form. ⇒ the port can match the
+    /// reference's CONTENT and its KEY ORDER exactly and cannot match its BYTES without a
+    /// JS-compatible float printer. A gate that claimed byte-identity would pass only because
+    /// nothing compared the bytes.
+    #[test]
+    fn the_channel_matches_the_live_reference_shape_and_key_order() {
+        use super::{serialize_extra, SlotValue};
+        // ✔ `npx tsx` over `serializeExtra`, 2026-12-18 — the reference's own output, verbatim.
+        const TS: &str = r#"{"alpha.ints":{"kind":"IntegerArray","value":[3,1,2]},"ancestral.sequences":{"kind":"AncestralSeqs","value":{"2":[3],"10":[1,2]}},"beta.realmap":{"kind":"RealMap","value":{"2":0.2,"9":0.9,"10":1}},"indel.ordering":{"kind":"BranchPaths","value":{"2":[0],"134217732":[1,2]}},"mid.strmap":{"kind":"StringMap","value":{"a":"1","b":"10","c":"2"}},"zeta.scalar":{"kind":"RealArray","value":[2,-1.5,0.1,1e-300]}}"#;
+
+        // the SAME payload, built in the SAME deliberately-unsorted order
+        let slots: super::SlotList = vec![
+            ("zeta.scalar".into(), SlotValue::RealArray(vec![2.0, -1.5, 0.1, 1e-300])),
+            ("alpha.ints".into(), SlotValue::IntegerArray(vec![3, 1, 2])),
+            ("mid.strmap".into(), SlotValue::string_map(vec![
+                ("c".into(), "2".into()), ("a".into(), "1".into()), ("b".into(), "10".into())])),
+            ("beta.realmap".into(), SlotValue::real_map(vec![
+                ("9".into(), 0.9), ("10".into(), 1.0), ("2".into(), 0.2)])),
+            ("ancestral.sequences".into(), SlotValue::AncestralSeqs(vec![(2, vec![3]), (10, vec![1, 2])])),
+            ("indel.ordering".into(), SlotValue::BranchPaths(vec![(2, vec![0]), (134217732, vec![1, 2])])),
+        ];
+        let got = serialize_extra(&slots).expect("serialise");
+        let want: serde_json::Value = serde_json::from_str(TS).expect("the TS fixture parses");
+
+        // (1) the SLOT NAMES, in order
+        let keys = |v: &serde_json::Value| -> Vec<String> {
+            v.as_object().unwrap().keys().cloned().collect()
+        };
+        assert_eq!(keys(&got), keys(&want), "slot-name order must match the reference's");
+        assert_eq!(
+            keys(&got),
+            ["alpha.ints", "ancestral.sequences", "beta.realmap", "indel.ordering", "mid.strmap", "zeta.scalar"],
+            "and it must be SORTED — the fixture was built unsorted on purpose"
+        );
+
+        // (2) each slot's kind, and its map keys IN ORDER — the half a lexicographic sort fails
+        for name in keys(&want) {
+            let (g, w) = (&got[&name], &want[&name]);
+            assert_eq!(g["kind"], w["kind"], "{name}: kind");
+            if let Some(wo) = w["value"].as_object() {
+                let go = g["value"].as_object().unwrap_or_else(|| panic!("{name}: not an object"));
+                let gk: Vec<&String> = go.keys().collect();
+                let wk: Vec<&String> = wo.keys().collect();
+                assert_eq!(gk, wk, "{name}: map KEY ORDER must match the reference's emission");
+            }
+        }
+        // ⛔ the decisive one, stated separately so it cannot be lost in the loop: a RealMap over
+        //    integer-like keys emits 2,9,10 — a lexicographic sort would give 10,2,9.
+        let rm: Vec<&String> = got["beta.realmap"]["value"].as_object().unwrap().keys().collect();
+        assert_eq!(rm, ["2", "9", "10"]);
+        // and a StringMap over NON-integer keys is lexicographic, so the rule is not "always numeric"
+        let sm: Vec<&String> = got["mid.strmap"]["value"].as_object().unwrap().keys().collect();
+        assert_eq!(sm, ["a", "b", "c"]);
+
+        // (3) the DECLARED formatting difference, asserted so it cannot quietly become false
+        let ts_txt = TS;
+        let rs_txt = serde_json::to_string(&got).unwrap();
+        assert!(ts_txt.contains(r#""10":1,"#) || ts_txt.contains(r#""10":1}"#),
+                "the reference writes 1, not 1.0");
+        assert!(rs_txt.contains(r#""10":1.0"#), "serde_json writes 1.0 — if this ever changes, the \
+                bytes may now be comparable and this test should say so");
+        assert_ne!(ts_txt, rs_txt, "bytes are NOT expected to match; content and order are");
+    }
+
+    /// The round trip is an identity over every kind, including the two plugin-registered ones.
+    #[test]
+    fn the_channel_round_trips_every_kind() {
+        use super::{deserialize_extra, serialize_extra, SlotValue};
+        let slots: super::SlotList = vec![
+            ("a.reals".into(), SlotValue::RealArray(vec![1.5, -0.25, 1e-300])),
+            ("b.ints".into(), SlotValue::IntegerArray(vec![-3, 0, 7])),
+            ("c.smap".into(), SlotValue::string_map(vec![("k2".into(), "v".into()), ("k1".into(), "w".into())])),
+            ("d.rmap".into(), SlotValue::real_map(vec![("10".into(), 1.0), ("2".into(), 0.5)])),
+            ("e.anc".into(), SlotValue::AncestralSeqs(vec![(2, vec![0, 1]), (10, vec![])])),
+            ("f.psi".into(), SlotValue::BranchPaths(vec![(7, vec![1])])),
+        ];
+        let back = deserialize_extra(&serialize_extra(&slots).unwrap()).unwrap();
+        let mut want = slots.clone();
+        want.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(back, want);
+    }
+
+    /// ⛔ Every refusal is NAMED.  A payload that half-parsed and silently dropped the rest is a
+    /// resume continuing from a state it never had — the defect the whole channel exists to avoid.
+    #[test]
+    fn the_channel_refuses_rather_than_dropping() {
+        use super::{deserialize_extra, serialize_extra, SlotValue};
+        // a duplicate slot name is a collision, not a last-one-wins
+        let dup: super::SlotList = vec![
+            ("x.y".into(), SlotValue::scalar(1.0)),
+            ("x.y".into(), SlotValue::scalar(2.0)),
+        ];
+        let e = serialize_extra(&dup).expect_err("a duplicate name must be refused");
+        assert!(e.contains("x.y"), "{e}");
+
+        // an unknown kind names itself AND the kinds this build has
+        let v: serde_json::Value =
+            serde_json::from_str(r#"{"q.r":{"kind":"Quaternion","value":[1]}}"#).unwrap();
+        let e = deserialize_extra(&v).expect_err("an unknown kind must be refused");
+        assert!(e.contains("Quaternion") && e.contains("RealArray"), "{e}");
+
+        // a value whose SHAPE contradicts its kind
+        let v: serde_json::Value =
+            serde_json::from_str(r#"{"q.r":{"kind":"RealArray","value":{"a":1}}}"#).unwrap();
+        assert!(deserialize_extra(&v).expect_err("shape mismatch").contains("not an array"));
+
+        // a missing 'kind' / 'value'
+        let v: serde_json::Value = serde_json::from_str(r#"{"q.r":{"value":[1]}}"#).unwrap();
+        assert!(deserialize_extra(&v).expect_err("no kind").contains("no 'kind'"));
+    }
+
     /// ⛔⛔ **THE JS OBJECT KEY ORDER, pinned against the MEASURED V8 output.**
     ///
     /// A map-valued slot serialises to a JSON object, and ECMAScript's own key order is not
@@ -848,8 +1131,9 @@ mod slot_census {
         // deleted (its own message told the next reader to do exactly that, once `SummedOutResident`
         // got an impl); back UP when `every_impl_restores_every_slot_it_declares` landed with the
         // inverse half of the trait; on to 13 with the round trip and the configuration-slot
-        // refusal; and to 15 with the JS object key order and its no-op proof.
-        const EXPECTED: usize = 15;
+        // refusal; 15 with the JS object key order and its no-op proof; 18 with the CHANNEL
+        // (`serialize_extra`/`deserialize_extra`) and its live-reference pin.
+        const EXPECTED: usize = 18;
         let src = include_str!("slots.rs");
         // ⛔ The needle is ASSEMBLED, not written literally.  ✔ MEASURED: a literal `"#[test]"` here
         // matches ITSELF in the harvested source, so the first run reported 7 for 6 tests — the

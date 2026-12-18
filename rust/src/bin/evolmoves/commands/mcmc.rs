@@ -3055,7 +3055,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         resume_sub_mix: None,
         resume_gtr: None,
         resume_gy94: None,
-        resume_cat: None,
+        resume_extra: None,
         resume_raser: None,
         resume_mutsel: None,
         resume_site_omega: None,
@@ -3228,7 +3228,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // §I3b `--sample-gy-omega` resume: restore the drifted codon (ω, κ).
         cfg.resume_gy94 = snap.gy94;
         // §I3b `--sample-cat` resume: restore the drifted DP state (run_mcmc_native re-scores via SubFactor::Cat).
-        cfg.resume_cat = snap.cat.clone();
+        // ★ the GENERIC slot channel — carried as the serialised payload and routed back by NAME.
+        cfg.resume_extra = snap.extra.as_ref().map(|v| v.to_string());
         // §I3b `--sample-raser` / `--sample-mutsel` resume: restore the drifted (ν,α) / (fitness,κ).
         cfg.resume_raser = snap.raser;
         cfg.resume_mutsel = snap.mutsel.clone();
@@ -3568,8 +3569,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             gtr: out.final_gtr_resume.clone(),
             // §I3b — capture the codon (ω, κ) for a --sample-gy-omega chain (None otherwise).
             gy94: out.final_gy94,
-            // §I3b — capture the full CAT DP run-state (growable profiles + z_map + α [+ ρ]) for a --sample-cat chain.
-            cat: out.final_cat_resume.clone(),
+            // ★★ the GENERIC slot channel: every resident's SAMPLED state, by reference slot name.
+            extra: out.final_extra.clone(),
             // §I3b — capture the drifted RASER (ν,α) / MutSel (fitness,κ) (None otherwise).
             raser: out.final_raser,
             mutsel: out.final_mutsel.clone(),

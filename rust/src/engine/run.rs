@@ -130,7 +130,7 @@ pub fn run_mcmc_minimal(
         resume_sub_mix: None,
         resume_gtr: None,
         resume_gy94: None,
-        resume_cat: None,
+        resume_extra: None,
         resume_raser: None,
         resume_mutsel: None,
         resume_site_omega: None,
@@ -520,7 +520,12 @@ pub struct NativeRunConfig {
     /// `apply_to` the resident `CatResident`, then re-score `cur_ll` through `SubFactor::Cat` (NOT the folded
     /// path).
     #[serde(default)]
-    pub resume_cat: Option<CatResumeState>,
+    /// ★★ THE GENERIC SLOT CHANNEL on the resume wire — the serialised
+    /// `{slotName: {kind, value}}` payload, routed back to whichever residents OWN those names.
+    ///
+    /// ⛔ Replaces a bespoke `resume_*` field per model.  ⚠ Carries the SAMPLED half only; see
+    /// `Snapshot::extra` for why the adaptation half waits on an operator-name vocabulary.
+    pub resume_extra: Option<String>,
     /// §I3b — `--sample-raser` resume: the drifted `(ν, α)` (folded derived-q owner, like GTR; pi is
     /// ν/α-independent).  `None` ⇒ not a RASER resume.
     #[serde(default)]
@@ -955,21 +960,34 @@ pub fn run_mcmc_native_with_stop(
     // peel).  Re-score cur_ll through the CAT OWNER factor (SubFactor::Cat) — which `recompute_cur_ll`
     // does automatically via `SubOwnerRef::sub_factor` (the former `recompute_cur_ll_folded`, which
     // hardcoded `SubFactor::Folded` and would have silently corrupted cur_ll here, no longer exists).
-    if let Some(cs) = cfg.resume_cat.as_ref() {
-        if let Some(cr) = s.cat.as_mut() {
-            cs.apply_to(cr);
+    // ★★ THE GENERIC SLOT RESTORE — route the payload back to the residents that OWN its names,
+    // then run each affected resident's own post-restore (derived rebuild and/or re-score).
+    //
+    // ⛔ NOT PURE TRANSPORT, and the plan said so before this was written: the values go back
+    // generically, but 10 of the 14 bespoke blocks ALSO rebuilt derived state (`q`/`pi`) or
+    // re-scored `cur_ll`, and that half stays per-resident because it is per-resident arithmetic,
+    // not serialisation.
+    if let Some(json) = cfg.resume_extra.as_ref() {
+        let v: serde_json::Value = serde_json::from_str(json)
+            .unwrap_or_else(|e| panic!("resume: the slot payload is not JSON: {e}"));
+        let slots = crate::engine::slots::deserialize_extra(&v)
+            .unwrap_or_else(|e| panic!("resume: {e}"));
+        s.restore_sampled_slots(&slots).unwrap_or_else(|e| panic!("{e}"));
+        // CAT's post-restore: no derived q/pi (the profiles ARE the generator, rebuilt inside the
+        // peel), but `cur_ll` must be re-scored through the CAT OWNER factor.
+        if s.cat.is_some() {
+            let new_ll = {
+                let cr = s.cat.as_ref().expect("cat resident");
+                engine_likelihood(
+                    &s.history,
+                    &SubFactor::Cat(cr),
+                    &IndelFactor::Rates { lambda: s.lambda, mu: s.mu, r: s.r, temp_indel: s.t_indel },
+                    &s.obs_table,
+                    s.trait_model.as_ref(),
+                )
+            };
+            s.cur_ll = new_ll;
         }
-        let new_ll = {
-            let cr = s.cat.as_ref().expect("resume_cat without a cat resident");
-            engine_likelihood(
-                &s.history,
-                &SubFactor::Cat(cr),
-                &IndelFactor::Rates { lambda: s.lambda, mu: s.mu, r: s.r, temp_indel: s.t_indel },
-                &s.obs_table,
-                s.trait_model.as_ref(),
-            )
-        };
-        s.cur_ll = new_ll;
     }
     // §I3b `--sample-raser` resume: restore the drifted (ν, α); RASER rebuilds the m·A COMPOUND q only (pi is
     // ν/α-independent, so the resident pi from new() already matches).  RASER is a generator-MUTATING
@@ -1159,7 +1177,7 @@ pub fn run_mcmc_minimal_mix(
         resume_sub_mix: None,
         resume_gtr: None,
         resume_gy94: None,
-        resume_cat: None,
+        resume_extra: None,
         resume_raser: None,
         resume_mutsel: None,
         resume_site_omega: None,
@@ -1661,7 +1679,7 @@ pub(crate) fn engine_move_chain_inner_with_stop(
         s.sub_owner().sub_factor(&s.q, &s.pi, mix_ut).log_sub(&s.history, &s.obs_table)
     };
     let final_log_indel_untempered = log_indel_history(&s.history, s.lambda, s.mu, s.r, 1.0);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, sampled_psi, state_key_trace, state_key_move_type, proposal_rows, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_cat_resume: s.cat.as_ref().map(CatResumeState::from_model), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, sampled_psi, state_key_trace, state_key_move_type, proposal_rows, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_extra: crate::engine::slots::serialize_extra(&s.capture_sampled_slots()).ok(), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma }
 }
 
 /// ★★ **W2-1 — the `--dump-engine-config` round-trip contract.**

@@ -575,6 +575,79 @@ macro_rules! declare_checkpoint_residents {
                 } )*
                 Ok(out)
             }
+            /// ★★ **THE GENERIC SLOT CHANNEL — capture every resident's SAMPLED state by its
+            /// reference slot NAME**, as one `{slotName: {kind, value}}` payload.
+            ///
+            /// ⛔ This is the half `serialize_extra` exists for, and the half the 13 bespoke
+            /// `Snapshot` fields are being retired onto.  Each resident contributes
+            /// `sampled_slots()`; a NEW plugin that declares a slot is carried with no edit here,
+            /// which is clause 4's acceptance test.
+            ///
+            /// ⚠ **SAMPLED ONLY.**  ✔ MEASURED: 12 of these 16 residents also carry an `adapt`
+            /// group, and the reference carries adaptation through a SEPARATE channel keyed on
+            /// `${termName}.${op.name}` — an operator-name vocabulary this port does not yet have.
+            /// So the bespoke fields keep the adaptation carry until that vocabulary exists, and
+            /// this is a NAMED residue rather than an oversight.
+            pub(crate) fn capture_sampled_slots(&self) -> crate::engine::slots::SlotList {
+                use crate::engine::slots::SampledSlots;
+                let mut out: crate::engine::slots::SlotList = Vec::new();
+                $( if let Some(r) = self.$field.as_ref() { out.extend(r.sampled_slots()); } )*
+                out.sort_by(|a, b| a.0.cmp(&b.0));
+                out
+            }
+
+            /// Route a slot payload back to the residents that OWN its names.
+            ///
+            /// ⛔ **A SLOT NO RESIDENT CLAIMS IS A HARD ERROR, never a skip** — it means the
+            /// checkpoint was written by a different composition, and dropping it silently is
+            /// exactly the reset-on-resume defect the checkpoint declaration exists to prevent.
+            /// ⛔ And a resident present in THIS chain whose slots the payload does not carry is
+            /// equally an error, for the mirror reason.
+            pub(crate) fn restore_sampled_slots(
+                &mut self, slots: &crate::engine::slots::SlotList,
+            ) -> Result<(), String> {
+                use crate::engine::slots::SampledSlots;
+                let mut claimed = 0usize;
+                $( if let Some(r) = self.$field.as_mut() {
+                    let names = r.slot_names();
+                    let mine: crate::engine::slots::SlotList = slots
+                        .iter()
+                        .filter(|(n, _)| names.iter().any(|m| m == n))
+                        .cloned()
+                        .collect();
+                    if mine.len() != names.len() {
+                        let missing: Vec<&String> = names
+                            .iter()
+                            .filter(|n| !mine.iter().any(|(m, _)| m == *n))
+                            .collect();
+                        return Err(format!(
+                            "resume: resident '{}' declares {} slot(s) and the payload carries {} — \
+                             missing {missing:?}.  The checkpoint was written by a different \
+                             composition than this run.",
+                            stringify!($field), names.len(), mine.len()
+                        ));
+                    }
+                    claimed += mine.len();
+                    r.restore_slots(&mine).map_err(|e| format!(
+                        "resume: resident '{}': {e}", stringify!($field)))?;
+                } )*
+                if claimed != slots.len() {
+                    let owned: std::collections::BTreeSet<String> = {
+                        let mut o = std::collections::BTreeSet::new();
+                        $( if let Some(r) = self.$field.as_ref() {
+                            for n in r.slot_names() { o.insert(n); } } )*
+                        o
+                    };
+                    let orphan: Vec<&String> =
+                        slots.iter().map(|(n, _)| n).filter(|n| !owned.contains(*n)).collect();
+                    return Err(format!(
+                        "resume: the checkpoint carries slot(s) {orphan:?} that NO resident in this \
+                         run owns — the composition differs from the one that wrote it"
+                    ));
+                }
+                Ok(())
+            }
+
             /// Restore every resident present in BOTH the checkpoint and this chain.
             ///
             /// ⛔ A key the checkpoint carries for a resident this chain does NOT have is a hard

@@ -241,16 +241,20 @@ fn the_version_check_runs_before_the_fingerprint_check() {
 /// ★ NO REGRESSION for a checkpoint already on disk — the trap the row's literal reading would have
 /// walked into.
 ///
-/// `#[serde(default)]` makes an absent `version` read as `0`. Refusing `0` is the obvious
-/// implementation and it is WRONG: a pre-versioning checkpoint's CONTENT is exactly today's format,
-/// because adding the field is the only change and it is additive. Refusing it would break every
-/// checkpoint a previous build wrote — a capability loss manufactured by a diagnostic, which the
-/// programme's no-capability-losses directive forbids.
+/// `#[serde(default)]` makes an absent `version` read as `0`. Refusing `0` **as a parse error** is the
+/// obvious implementation and it is wrong whichever format this build reads: the file is format 1, and
+/// saying so is what lets the refusal name *"predates format versioning"* rather than blame a corrupt
+/// file.
 ///
-/// ⚠ This test is the one that will need a decision when `SNAPSHOT_VERSION` bumps: at that point an
-/// un-versioned file IS a mismatch (it is format 1, the build reads a later one) and must be refused with the
-/// *"predates format versioning"* wording. The assertion below is written to fail loudly then rather
-/// than silently invert, so the bump is a deliberate edit here.
+/// ★ **THE BUMP HAPPENED (I6, `cat` → the generic `extra` channel), and this test inverted BY ITSELF.**
+/// While `SNAPSHOT_VERSION` was 1 the branch below asserted exit 0 — a pre-versioning file's content
+/// really was today's format, since adding the field was the only change and it was additive, so
+/// refusing it would have been a capability loss manufactured by a diagnostic.  At format 2 that
+/// reason has EXPIRED: a v1 file carries `cat` and no `extra`, so its content is one this build cannot
+/// read, and the `snapshot_version() != 1` branch now owns the test and requires the refusal wording.
+/// ⇒ the bump needed this test RE-READ, not edited — which is the shape the sibling unit test
+/// `an_unversioned_checkpoint_is_format_1_and_acceptance_follows_the_build` was rewritten into after
+/// IT had to be hand-edited at the same bump.
 #[test]
 fn a_pre_versioning_checkpoint_still_resumes() {
     let w = work("legacy");
