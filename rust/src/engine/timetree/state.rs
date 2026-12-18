@@ -1315,11 +1315,11 @@ pub struct Mode2State {
 /// only the traced column, and must NOT be read as "Mode-2 samples one scalar".
 impl crate::engine::slots::SampledSlots for Mode2State {
     fn slot_names(&self) -> Vec<String> {
-        vec!["tree.ne".to_string()]
+        vec!["coalescent.Ne".to_string()]
     }
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
-        vec![("tree.ne".to_string(), SlotValue::scalar(self.ne))]
+        vec![("coalescent.Ne".to_string(), SlotValue::scalar(self.ne))]
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         vec![("tree.ne".to_string(), self.ne)]

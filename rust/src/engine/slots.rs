@@ -383,6 +383,17 @@ mod slot_census {
     /// `column-crp.ts` the `cluster.*` / `column.*` trio — all `kind: 'RealArray'`, which is why a
     /// scalar is a length-1 `RealArray` here rather than a `Real` variant.
     /// ⚠ A tidier Rust-side name would silently break every cross-tier comparison keyed on these.
+    ///
+    /// ⛔⛔ **THIS TEST IS FOUR NAMED CASES, NOT THE POPULATION CHECK — and reading it as the latter
+    /// is how nine wrong names were written.**  ✔ MEASURED 2026-12-18: it asserts over 4 of the 11
+    /// implementors, exactly the four whose names already agreed, while 9 of the 24 declared names
+    /// existed NOWHERE in the reference.  The population property is
+    /// `slot_vocabulary_census::every_declared_slot_name_is_one_the_reference_declares`, which
+    /// scans every `fn slot_names` body in the engine tree.
+    ///
+    /// ★ It is KEPT rather than replaced because it carries something the census does not: the
+    /// proof that slot names and TRACE COLUMNS are different vocabularies (the `assert_ne!` below),
+    /// which is exactly the distinction that makes the census's per-method scoping necessary.
     #[test]
     fn the_declared_names_are_the_typescript_slot_names() {
         assert_eq!(gy94().slot_names(), vec!["codon.omega", "codon.kappa"]);
@@ -422,9 +433,15 @@ mod slot_census {
     /// cross-tier vocabulary pin among them — by a text slice that spanned them, and the suite still
     /// reported `ok`, because a test that no longer exists cannot fail.  Silent coverage loss is the
     /// defect class this whole file exists to fight; the count makes it a red test instead.
+    ///
+    /// ⚠ **IT COUNTS THE WHOLE FILE, not this module** — `include_str!("slots.rs")` is the file —
+    /// and until 2026-12-18 its failure message said *"slot_census has N tests"*, which is a claim
+    /// about a scope it does not have.  ✔ The whole-file scan is the STRONGER property and is kept
+    /// (a slice spanning either module's tests is caught); what changed is that the message now says
+    /// what it measures.  The two modules are `slot_census` (6) and `slot_vocabulary_census` (2).
     #[test]
     fn the_census_still_has_every_test_it_is_supposed_to() {
-        const EXPECTED: usize = 6;
+        const EXPECTED: usize = 8;
         let src = include_str!("slots.rs");
         // ⛔ The needle is ASSEMBLED, not written literally.  ✔ MEASURED: a literal `"#[test]"` here
         // matches ITSELF in the harvested source, so the first run reported 7 for 6 tests — the
@@ -445,8 +462,9 @@ mod slot_census {
             .count();
         assert_eq!(
             n, EXPECTED,
-            "slot_census has {n} tests, expected {EXPECTED}.  If a test was deliberately added or \
-             removed, change EXPECTED in the SAME commit — do not let the count drift silently."
+            "slots.rs has {n} tests across its two census modules, expected {EXPECTED}.  If a test \
+             was deliberately added or removed, change EXPECTED in the SAME commit — do not let the \
+             count drift silently."
         );
     }
 
@@ -475,5 +493,224 @@ mod slot_census {
         let mut seen = FxHashMap::default();
         extend_slots(&mut acc, &mut seen, gy94().sampled_slots());
         extend_slots(&mut acc, &mut seen, gy94().sampled_slots());
+    }
+}
+
+/// ★★ **THE SLOT-VOCABULARY CENSUS — every declared name, not a sample of four.**
+///
+/// ⛔⛔ **WHAT THIS REPLACES, and why the replacement is part of the rename rather than a
+/// follow-up.**  `the_declared_names_are_the_typescript_slot_names` asserts over **4 of 11**
+/// implementors — exactly the four whose names already agreed — while its own doc states the
+/// property for all of them (*"⚠ A tidier Rust-side name would silently break every cross-tier
+/// comparison keyed on these"*).  ✔ MEASURED 2026-12-18, before the rename: **9 of 24** declared
+/// names existed NOWHERE in the reference, and every one of the nine was in the 7 implementors the
+/// guard does not reach.  A guard that names a property and checks a subset is how they were
+/// written in the first place.
+///
+/// ⚠ **THE POPULATION IS WALKED FROM THE TREE, not read from a file list.**  `residents.rs`'s
+/// sibling census was blind to two residents because `sources()` was a hand-written list that had
+/// drifted — the [[hand-maintained-list-drift-class]] inside the census built to close it.  Here a
+/// new engine file is in the population the moment it exists.
+#[cfg(test)]
+mod slot_vocabulary_census {
+    use std::collections::BTreeSet;
+
+    /// The reference's slot names, transcribed 2026-12-18 from every `*_SLOT… = '…'` constant and
+    /// every dotted `slotName: '…'` literal under `ts/`.
+    ///
+    /// ⛔ FROZEN rather than read at test time, deliberately: the reference is being retired, and a
+    /// census that reads `ts/` dies with it.  ⚠ The transcription itself is checked against the LIVE
+    /// reference by `ts/__tests__/slot-vocabulary-parity.test.ts` for as long as `ts/` exists — the
+    /// W2-5 shape, where the durable half is the frozen list and the cross-tier half is what proves
+    /// the freeze was faithful on the day it was taken.
+    const REFERENCE_SLOT_NAMES: &[&str] = &[
+    "ancestral.sequences",
+    "bd.diversification",
+    "bdmm.delta",
+    "bdmm.migration",
+    "bdmm.originFreq",
+    "bdmm.Re",
+    "bdmm.s",
+    "bdsir.delta",
+    "bdsir.N",
+    "bdsir.R0",
+    "bdsir.s",
+    "bdsky.delta",
+    "bdsky.Re",
+    "bdsky.s",
+    "bd.turnover",
+    "branchSite.omegas",
+    "branchSite.siteClass",
+    "branchSite.weights",
+    "branchSub.classParams",
+    "cat.alphaZ",
+    "cat.profiles",
+    "cat.rho",
+    "cluster.alphaZ",
+    "cluster.pottsMatrix",
+    "cluster.toReassign",
+    "coalescent.Ne",
+    "codon.kappa",
+    "codon.omega",
+    "column.catClass",
+    "column.partition",
+    "column.siteClass",
+    "dynfield.alphaArch",
+    "dynfield.archAssign",
+    "dynfield.eta",
+    "dynfield.fieldRate",
+    "dynfield.piArch",
+    "dynfield.piClass",
+    "dynfield.rhoArch",
+    "dynfield.rhoBetas",
+    "dynfield.rhoChain",
+    "dynfield.S",
+    "dynfield.siteRate",
+    "epiinf.delta",
+    "epiinf.Re",
+    "epiinf.s",
+    "family.rateMultiplier",
+    "fbd.sampledAncestors",
+    "fbd.serialRate",
+    "growth.growthRate",
+    "growth.K",
+    "growth.N0",
+    "growth.Ne0",
+    "gtr.exch",
+    "gtr.exchangeabilities",
+    "gtr.freq",
+    "gtr.frequencies",
+    "gtr.normalize",
+    "indel.multiplier",
+    "indel.ordering",
+    "indel.rates",
+    "legacy.slot",
+    "mascot.migration",
+    "mascot.Ne",
+    "mixdom.indel",
+    "mixdom.sub.exchangeabilities",
+    "mixdom.sub.frequencies",
+    "mixdom.top.kappa",
+    "mixdom.top.nu",
+    "mix.exchangeabilities",
+    "mixfrag.mixture",
+    "mix.frequencies",
+    "mix.normalize",
+    "mix.weights",
+    "mutsel.fitness",
+    "mutsel.kappa",
+    "nt.kappa",
+    "ovr.scale",
+    "partition.exch",
+    "partition.freqs",
+    "partition.rates",
+    "phydyn.gamma",
+    "phydyn.N",
+    "phydyn.origin",
+    "phydyn.R0",
+    "private.shared",
+    "raser.gammaAlpha",
+    "raser.nu",
+    "rates.gammaAlpha",
+    "rates.gammaK",
+    "seirphydyn.gamma",
+    "seirphydyn.migration",
+    "seirphydyn.N",
+    "seirphydyn.origin",
+    "seirphydyn.R0",
+    "site.mutselClass",
+    "siteMutsel.fitness",
+    "siteMutsel.weights",
+    "site.nuClass",
+    "siteNu.weights",
+    "site.omegaClass",
+    "siteOmega.weights",
+    "test.subScale",
+    "time.gridMode",
+    "time.gridPoints",
+    "toy.counter",
+    "trait.exchangeabilities",
+    "trait.frequencies",
+    "trait.indicators",
+    "trait.rate",
+    "tree.branchLengths",
+    "yule.lambda",
+    ];
+
+    /// Every `.rs` file under `src/engine`, walked from the tree.
+    fn engine_sources() -> Vec<(String, String)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).expect("read_dir").flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push((p.display().to_string(), std::fs::read_to_string(&p).expect("read")));
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("engine");
+        let mut out = Vec::new();
+        walk(&root, &mut out);
+        out
+    }
+
+    /// The string literals inside every `fn slot_names` body.  ⛔ Scoped to that method: the SAME
+    /// strings appear in `trace_entries` as TRACE COLUMN names, which are a different, user-visible
+    /// vocabulary — the two must not be conflated, which is the point the guard this replaces makes
+    /// about GTR and TKF-DP.
+    fn declared_slot_names() -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for (_f, src) in engine_sources() {
+            let mut from = 0usize;
+            while let Some(i) = src[from..].find("fn slot_names(&self)") {
+                let a = from + i;
+                let b = src[a..].find("\n    fn ").map(|k| a + k).unwrap_or(src.len());
+                let mut rest = &src[a..b];
+                while let Some(q) = rest.find('"') {
+                    rest = &rest[q + 1..];
+                    let Some(e) = rest.find('"') else { break };
+                    let lit = &rest[..e];
+                    if lit.contains('.') && !lit.contains(' ') {
+                        out.insert(lit.to_string());
+                    }
+                    rest = &rest[e + 1..];
+                }
+                from = b;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_declared_slot_name_is_one_the_reference_declares() {
+        let rust = declared_slot_names();
+        // ⛔ NON-VACUITY: a scan that found nothing would make the comparison pass while asserting
+        //    nothing. ✔ Measured 24 declared names across 11 implementors.
+        assert!(rust.len() >= 20,
+            "the slot-name scan found only {} names — the extraction broke, and an empty population \
+             makes this gate vacuous", rust.len());
+        let reference: BTreeSet<&str> = REFERENCE_SLOT_NAMES.iter().copied().collect();
+        let invented: Vec<&String> = rust.iter().filter(|n| !reference.contains(n.as_str())).collect();
+        assert!(invented.is_empty(),
+            "{} slot name(s) exist in the Rust port and NOWHERE in the reference:\n  {}\n\
+             A slot name is the key a checkpoint, a linkage spec and a cross-tier census all use, so \
+             a Rust-local name makes that state unreachable from the other tier. Rename it to the \
+             reference's name — the `SampledSlots` doc already says these ARE the reference's names.",
+            invented.len(),
+            invented.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n  "));
+    }
+
+    /// The reverse direction, COUNTED rather than failed: the reference declares slots this engine
+    /// has no resident for (plugins the port has not reached, plus a handful of test-only slots).
+    /// ⚠ A hard failure here would be wrong — the port is incomplete BY PLAN — but an uncounted gap
+    /// is how it grows without anyone deciding. The literal moves only in a deliberate edit.
+    #[test]
+    fn the_reference_slots_with_no_rust_owner_are_counted() {
+        let rust = declared_slot_names();
+        let unowned = REFERENCE_SLOT_NAMES.iter().filter(|n| !rust.contains(**n)).count();
+        assert_eq!(unowned, 85,
+            "the reference declares {unowned} slots this engine has no resident for (stated 85). Moving this literal is the deliberate edit that records a slot being \
+             adopted — or a new one appearing in the reference's vocabulary.");
     }
 }

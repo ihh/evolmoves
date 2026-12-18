@@ -308,10 +308,10 @@ export const TRUNCATED_PROSE_UNRECOVERABLE: readonly string[] = [
 
 export const STATED_COUNTS = {
   /** Every candidate suite on disk (the test asserts set equality with the filesystem separately). */
-  rows: 337,
+  rows: 338,
   byPopulation: {
     'kernel-plugin-unit': 220,
-    'tooling-or-io': 90,
+    'tooling-or-io': 91,
     'wasm-parity': 15,
     'golden-or-fixture': 8,
     other: 3,
@@ -3502,6 +3502,17 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'THREE homes, because the suite is three populations wearing one filename. (1) The bulk (~30 of 42 blocks: the three ANALYTIC empty-sequence log-Forward formulas, the hand-computed Forward cells, forwardLikelihoodLinearSpace == full matrix, the budget-varying traceback distribution checks) => rust/src/kernels/smide.rs `mod tests` (12 tests today). (2) The path-algebra describes (ComposeSmideStatePaths, MostProbableStatePath, TransposeSmideStatePath) => rust/src/engine/tests.rs, where they are PARTLY DISCHARGED already — most_probable_state_path has 3 cases at :176/:183/:194 and a transpose round-trip at :415; the Rust peers are compose_smide_state_paths (engine/surgery.rs:240) and transpose_smide_state_path (engine/topology/attach.rs:428). (3) ⛔ The entire `linSpaceSampleOrScore — reverse-cut replay density` describe (5 blocks, incl. the two STRONGEST invariants in the suite: score(pi) === the sampler\'s reported logProb to 12 dp, and Sum_pi exp(score(pi)) === 1 over the enumerated support at every budget) has NO RUST SUBJECT AT ALL — `grep -rn \'linear_space_score|sample_or_score\' rust/src/` returns NOTHING. Its only production consumer is ts/webgpu/dispatchers/smide-linspace.ts:236 (the GPU linear-space proposal), so it routes to W2-8, not W12-3, and it needs the SUBJECT ported before the assertion can be re-expressed.',
     size: 'L',
     blockers: 'For 5 of 42 blocks: port linSpaceSampleOrScore (the sample-OR-score pair) + W2-8\'s WebGPU-oracle decision, since its sole consumer is the WGSL linspace dispatcher. For the other ~37: nothing.',
+    ported: 'no',
+  },
+  {
+    suite: 'slot-vocabulary-parity.test.ts',
+    population: 'tooling-or-io',
+    subject: "rust/src/engine/slots.rs `REFERENCE_SLOT_NAMES` — the frozen transcription of every slot name the reference declares (its `*_SLOT…` constants and dotted `slotName:` literals) — compared BOTH DIRECTIONS against a LIVE extraction from `ts/`. A cross-tier drift guard over a NAME VOCABULARY, not an assertion about the kernel's maths.",
+    assertKinds: ['wiring-or-registration', 'other'],
+    rustCounterpart: 'n/a-not-kernel',
+    destination: "DIES WITH THE REFERENCE, by design — it is the cross-tier HALF of a two-part guard whose durable half (`slot_vocabulary_census` in `rust/src/engine/slots.rs`) is already in cargo and walks the engine tree for its own population. ★ The split is the W2-5 shape: a census keyed on the reference's vocabulary cannot read `ts/` after retirement, so the list is frozen in Rust and THIS test is what proves the freeze was faithful on the day it was taken. ⇒ when `ts/` goes to the attic this suite goes with it and nothing is lost: the frozen list and its both-directions comparison against the Rust source survive.",
+    size: 'XS',
+    blockers: 'nothing — the durable half already exists; this is the certification of its transcription.',
     ported: 'no',
   },
   {

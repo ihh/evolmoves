@@ -102,21 +102,29 @@ pub struct MixDomCfg {
 /// a scalar, a flat vector, and then TWO nested levels per domain (`mixdom.freq{d}_{a}`).
 impl crate::engine::slots::SampledSlots for MixDomResident {
     fn slot_names(&self) -> Vec<String> {
-        ["mixdom.kappaMain", "mixdom.domDist", "mixdom.domains"].iter().map(|s| s.to_string()).collect()
+        // The reference's names, in the order `mixdom-train.ts` registers them.
+        ["mixdom.sub.frequencies", "mixdom.sub.exchangeabilities", "mixdom.indel",
+         "mixdom.top.kappa", "mixdom.top.nu"].iter().map(|s| s.to_string()).collect()
     }
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
-        let mut flat: Vec<f64> = Vec::new();
+        // ⛔ THREE arrays, not one interleaved blob — the shapes `mixDomSlotsFromParams` produces.
+        // The port carried `[ins, del, freq…, exch…]` per domain in a single slot, which is not a
+        // naming difference: a checkpoint written that way is unreadable by the other tier, and a
+        // linkage spec sharing only the per-domain frequencies has no slot to name.
+        let (mut freq, mut exch, mut indel) = (Vec::new(), Vec::new(), Vec::new());
         for d in self.sampled.params.domains.iter() {
-            flat.push(d.ins_rate);
-            flat.push(d.del_rate);
-            flat.extend(d.freq.iter().copied());
-            flat.extend(d.exch.iter().copied());
+            freq.extend(d.freq.iter().copied());
+            exch.extend(d.exch.iter().copied());
+            indel.push(d.ins_rate);
+            indel.push(d.del_rate);
         }
         vec![
-            ("mixdom.kappaMain".to_string(), SlotValue::scalar(self.sampled.params.kappa_main)),
-            ("mixdom.domDist".to_string(), SlotValue::RealArray(self.sampled.params.dom_dist.clone())),
-            ("mixdom.domains".to_string(), SlotValue::RealArray(flat)),
+            ("mixdom.sub.frequencies".to_string(), SlotValue::RealArray(freq)),
+            ("mixdom.sub.exchangeabilities".to_string(), SlotValue::RealArray(exch)),
+            ("mixdom.indel".to_string(), SlotValue::RealArray(indel)),
+            ("mixdom.top.kappa".to_string(), SlotValue::scalar(self.sampled.params.kappa_main)),
+            ("mixdom.top.nu".to_string(), SlotValue::RealArray(self.sampled.params.dom_dist.clone())),
         ]
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {

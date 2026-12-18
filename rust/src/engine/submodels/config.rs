@@ -225,19 +225,19 @@ impl crate::engine::slots::SampledSlots for GtrModel {
 /// C-mixture: class weights, per-class equilibria and the shared exchangeabilities.
 impl crate::engine::slots::SampledSlots for CMixtureResident {
     fn slot_names(&self) -> Vec<String> {
-        ["cmixture.weights", "cmixture.frequencies", "cmixture.exchangeabilities"]
+        ["mix.weights", "mix.frequencies", "mix.exchangeabilities"]
             .iter().map(|s| s.to_string()).collect()
     }
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
         vec![
-            ("cmixture.weights".to_string(), SlotValue::RealArray(self.sampled.weights.clone())),
+            ("mix.weights".to_string(), SlotValue::RealArray(self.sampled.weights.clone())),
             (
-                "cmixture.frequencies".to_string(),
+                "mix.frequencies".to_string(),
                 SlotValue::RealArray(self.sampled.frequencies.iter().flatten().copied().collect()),
             ),
             (
-                "cmixture.exchangeabilities".to_string(),
+                "mix.exchangeabilities".to_string(),
                 SlotValue::RealArray(self.sampled.exchangeabilities.clone()),
             ),
         ]
@@ -1231,11 +1231,11 @@ pub struct BranchOmegaCfg {
 /// current `classOf` assigns, because every one gets a slide and enters the prior.
 impl crate::engine::slots::SampledSlots for BranchOmegaResident {
     fn slot_names(&self) -> Vec<String> {
-        vec!["branchOmega.gridOmegas".to_string()]
+        vec!["branchSub.classParams".to_string()]
     }
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
-        vec![("branchOmega.gridOmegas".to_string(), SlotValue::RealArray(self.sampled.grid_omegas.clone()))]
+        vec![("branchSub.classParams".to_string(), SlotValue::RealArray(self.sampled.grid_omegas.clone()))]
     }
     fn trace_entries(&self) -> Vec<(String, f64)> {
         self.sampled.grid_omegas.iter().enumerate().map(|(c, w)| (format!("branchOmega.w{c}"), *w)).collect()
@@ -1783,12 +1783,12 @@ pub struct PartitionCfg {
 /// ⚠ NESTED indices (`partition.freq{k}_{a}`) — a two-level rendering.
 impl crate::engine::slots::SampledSlots for PartitionResident {
     fn slot_names(&self) -> Vec<String> {
-        ["partition.q", "partition.freqs", "partition.exch"].iter().map(|s| s.to_string()).collect()
+        ["partition.rates", "partition.freqs", "partition.exch"].iter().map(|s| s.to_string()).collect()
     }
     fn sampled_slots(&self) -> crate::engine::slots::SlotList {
         use crate::engine::slots::SlotValue;
         vec![
-            ("partition.q".to_string(), SlotValue::RealArray(self.sampled.q.clone())),
+            ("partition.rates".to_string(), SlotValue::RealArray(self.sampled.q.clone())),
             ("partition.freqs".to_string(), SlotValue::RealArray(self.sampled.freqs.iter().flatten().copied().collect())),
             ("partition.exch".to_string(), SlotValue::RealArray(self.sampled.exch.iter().flatten().copied().collect())),
         ]

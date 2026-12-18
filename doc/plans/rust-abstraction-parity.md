@@ -704,3 +704,92 @@ cross-tier refusal assertion has to name both signals.
 `file(1)` calls `data` (reading as "absent"), and a `| head -8` truncated a combined jest run's FAIL
 list so a failing suite read as passing — which is why the count here is five rather than the four I
 first wrote. ⇒ when a tool reports an absence, check the tool before the code.
+
+### ⚠⚠ CORRECTION to §7's I7 surface — the hand-written channel is THREE layers, not one
+
+My earlier note said CLAUDE.md's *"16 hand-written `resume_*` fields and 14 restore blocks"* was
+wrong because the `Snapshot` has 13. ✔ Re-measured: **both are right and they describe DIFFERENT
+STRUCTS.** The channel is three layers deep, and I7 has to decide which of them it generalises:
+
+| layer | what it is | size |
+|---|---|---|
+| `Snapshot` (`bin/evolmoves/snapshot.rs`) | the **FILE** format on disk | **13** per-model fields |
+| `NativeRunConfig` (`engine/run.rs`) | the **ENGINE's** wire | **16** `resume_*` fields |
+| `engine/run.rs` body | where they are APPLIED | **85** `resume_` references |
+
+⛔⛔ **AND THE MIDDLE LAYER CROSSES THE WASM BOUNDARY** (`NativeRunConfig` appears in
+`wasm_api.rs`), so changing its shape changes a cross-tier contract that TypeScript builds. That is
+a materially different risk from reshaping a file format the same tier reads back, and it is not
+something the earlier sizing accounted for.
+
+⇒ **I7 is bigger than §7 implies and should be re-sized before it is started.** The honest reading
+is that it is at least two increments: the `Snapshot`/file layer (same tier reads it back; the
+version field already specifies the refusal path) and the `NativeRunConfig`/engine layer (a wasm
+contract, so it owes the full cross-tier gate treatment). ⚠ Doing the engine layer first would put a
+wasm-wire change under a resume path — the one path where a defect means *a chain continuing from a
+state it never had* — which is the worst place in this codebase to be wrong.
+
+★ The measurement that makes this tractable is still the one in §7: 6 of the 16 checkpoint residents
+have no `SampledSlots` impl, and three of those carry a bespoke `Snapshot` field. Those six are the
+prerequisite for EITHER layer, they are additive, and they are independently checkable by the
+round-trip census. ⇒ that is the first increment, whichever layer goes next.
+
+### The six missing `SampledSlots` impls, measured — five are uniform, the sixth needs a new KIND
+
+✔ Every one of the six owners' reference slot names and KINDS read off the TypeScript `stateSchema`:
+
+| resident | reference slots | kinds | `trace_entries()` |
+|---|---|---|---|
+| `SiteOmega` | `site.omegaClass`, `siteOmega.weights` | StringMap, RealArray | empty |
+| `SiteNu` | `site.nuClass`, `siteNu.weights` | StringMap, RealArray | empty |
+| `BranchSiteOmega` | `branchSite.siteClass`, `branchSite.weights`, `branchSite.omegas` | StringMap, RealArray ×2 | empty |
+| `MutSelSites` | `site.mutselClass`, `siteMutsel.weights`, `siteMutsel.fitness` | StringMap, RealArray ×2 | empty |
+| `TraitModel` | `trait.exchangeabilities`, `trait.frequencies`, `trait.rate`, `trait.indicators` | RealArray ×3, IntegerArray | empty |
+| `SummedOut` | `ancestral.sequences` | **`AncestralSeqs`** | empty |
+
+⚠ The `trace_entries()` column is EMPTY for all six by construction, not by omission — these are exactly
+the six residents the resident-split measured as carrying sampler state while emitting no trace column.
+
+★ **FIVE of the six need no new machinery at all**: their `sampled` groups are already split out
+(`z_map` + `weights`, plus `profiles` for MutSelSites), the kinds are ones `SlotValue` already has, and
+the names are already in the frozen list. ⛔ **The sixth is a different proposition.**
+`ancestral.sequences` declares kind `'AncestralSeqs'` — a SEVENTH codec kind, which Rust's `SlotValue`
+enum does not have — and `summed-out` is independently the one owner CLAUDE.md records as costing more
+than transport, because it draws its overlay at construction with no skip-on-resume guard.
+
+⇒ the increment is **five impls plus the round-trip census**, with `SummedOut` declared outstanding by
+name. ⚠ That is NOT the forbidden "step 4 for a subset": nothing is being wired into a production
+restore path here. It is the additive declaration layer, complete for every owner whose kind exists,
+with the one owner that needs a new kind named rather than quietly skipped.
+
+★ A side benefit worth having: `siteMutsel.weights` / `siteMutsel.fitness` are in the frozen list, which
+is a second, independent confirmation that the extractor read `mutsel-sites.ts` — a file an earlier grep
+of mine was too narrow to see, and which I briefly suspected it had missed.
+
+### ⛔⛔ A PREDICATE BUG the five impls expose: "implements the trait" was standing in for "traces"
+
+✔ MEASURED before writing a line of the five impls, by reading what the sibling census actually does.
+`residents.rs`'s trace census derives its population as *"every `EngineState` field whose type
+implements `SampledSlots`, i.e. every field that HAS trace entries to contribute"* — via
+`impls_sampled_slots(ty)`, a TEXT SCAN for `SampledSlots for <Ty>`. Its failure message says the
+resident *"contributes trace entries but is NOT in `declare_trace_residents!` — it would be silently
+untraced"*.
+
+⛔ **The `i.e.` in that comment is the bug.** Implementing the trait and contributing a trace column
+are different properties, and they coincided only because every implementor so far happened to trace.
+All five impls added here return an EMPTY `trace_entries()` BY CONSTRUCTION — they are five of the six
+residents the resident split measured as carrying sampler state and emitting no trace column — so each
+one makes that census fail with a message that is **false in both halves**: they contribute no trace
+entries, and they are not silently untraced.
+
+★ This is NOT a cost of the five impls; it is a defect they SURFACE. The census would have fired the
+same false failure for anyone adding a `SampledSlots` impl to a non-tracing resident, which is exactly
+what the plan calls for in six places. ⚠ And the repair cannot be "bump a count": there is no count —
+the assertion is a set difference, and the sets genuinely differ now.
+
+⇒ the fix is the house SELF-DISPOSING ESCAPE LIST: a resident may be declared as implementing the
+trait while contributing no trace column, with a reason — and the declaration is CHECKED, by requiring
+that resident's `trace_entries` body to be the empty form. A declared exemption whose resident later
+grows a trace column goes STALE and fails, so the list empties itself rather than accumulating. That
+is the shape `SNAPSHOT_REFUSED` and the refusal register already use here, applied to the one place
+where the trait's two populations were conflated.
