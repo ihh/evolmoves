@@ -30,8 +30,9 @@ always read innermost-first.
 | 1 | spec rows · Newick-safe taxon names · NaN accept guard · `manifestRole` as a type | ✅ done |
 | 2 | I5 slot-name vocabulary | ✅ done |
 | 3 | **declaration layer** — what state each resident holds, and its inverse | ✅ done (17 residents, 5 censuses) |
-| 3 | **the channel** — `SLOT_CODECS`, `serialize_extra`, the `Snapshot`/`NativeRunConfig`/`run.rs` flip | ⬜ **NOT STARTED — the live item** |
-| 4 | I8 `Term` trait retiring the 93-arm `run_move` | ⛔ blocked on 3; **owner decision owed on granularity** |
+| 3 | **the channel** — `SLOT_CODECS`, `serialize_extra`, the `Snapshot`/`NativeRunConfig`/`run.rs` flip | ✅ done (I6/I6b/I6c: format 2, 8 bespoke fields retired, the `site-nu` resume refusal LIFTED). ⚠ The **adaptation** half is still owed — it needs the operator-name vocabulary noted below |
+| 4a | I8a/I8b — the PRIOR half: one `PriorTerms` registry, one fold | ✅ done (owner chose option (a); 8 spellings of which 5 disagreed) |
+| 4b | I8c — the MOVE half: `run_move`'s arms | 🟡 partial — 26 of 76 arms onto five Mode-2 slide drivers (3339 → 2994 lines); 50 still spelled out, and the residue is not another family |
 | 5 | I9 guards derive from the tree (1 of 15) · I10 refusal taxonomy gets a Rust home · I11 three tier downgrades | ⬜ open |
 | 6 | I12 cap guard ✅ · I13 n-ary seating · I14 `clusterFactorDecomposition` | ⬜ mostly open |
 

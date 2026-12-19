@@ -672,6 +672,45 @@ not `a − b`. This repo calls that the **Class-E** pattern and has now been bit
 | `the_prior_fold_is_written_in_exactly_two_declared_places` | a NEW hand-spelled fold anywhere in the engine |
 | `prior-term-registration-order` (jest) | a slot order that is not the reference's registration order; an undispositioned or stale term |
 
+## Mode-2 tree-prior slides — don't spell one out either
+
+The same argument the prior fold makes about ORDER, the slide drivers make about **rng draws and
+float form**. A Mode-2 tree-prior scalar is sampled by one of five kernels in
+`rust/src/engine/timetree/slides.rs`, and an arm of `run_move` is a six-line call into one:
+
+```rust
+38 => mode2_log_slide(
+    38,
+    |m: &mut Mode2State| -> &mut f64 { &mut m.bdsir_r0 },
+    |m: &Mode2State| m.bdsir_slide_sigma,
+    mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+),
+```
+
+Pick the driver by the three axes the reference fixes, NOT by what looks tidiest:
+
+| axis | values | why it is not cosmetic |
+|---|---|---|
+| σ | `guarded_slide_sigma` (a `ln`→`exp` round-trip keyed on the move code) vs read DIRECTLY | the round-trip moves σ by a ULP, and hence the proposal |
+| index draw | always, or skipped at length 1 | an unspent `rng.random()` re-phases the whole chain |
+| Jacobian | `ln x′ − ln x` vs `σz` | equal in exact arithmetic, DIFFERENT f64s |
+
+⇒ there is **one driver per combination that actually occurs**, so a combination that does not occur
+is unrepresentable rather than merely untested. ⛔ If your operator's combination is new, add a
+driver and a `STATED` row — do not add a flag to an existing one, because a flag hides exactly the
+axis that decides whether the chain stays in rng lockstep with the reference.
+
+⚠ **The reference is not internally uniform here, and the port reproduces it rather than tidying
+it.** `PositiveVectorSlide` (`ts/phylogeo/mascot.ts`) and `ReSlideOperator` (`ts/timetree/bdmm.ts`)
+draw the element index unconditionally — `Math.floor(rng() * 1)` still consumes a draw at length 1 —
+while `DeltaSlideOperator` and `SamplingProportionSlideOperator` in that same file write
+`this.len === 1 ? 0 : …   // len 1 ⇒ no extra rng`. ⇒ read YOUR operator, not its neighbour.
+
+`mode2_slide_census` (same file) holds you to it: no two arms may slide the same field, each arm
+passes its own match code, both selectors must name real `Mode2State` fields with the σ one ending
+in `_sigma`, and the per-driver counts are stated literals. An arm left inline must be DECLARED with
+a reason AND still have the property it was declared for.
+
 ## Putting it all together — a worked example
 
 A minimal coupling-prior term that exercises four extensions:

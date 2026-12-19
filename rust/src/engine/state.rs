@@ -3485,7 +3485,6 @@ impl EngineState {
                 // FULL sumPrior (engine_prior[bl/indel] + own ν/α Gamma) so a co-registered const term (bl-prior)
                 // cancels bit-exactly with the runner's `sumPrior(proposed)−currentPrior` (Finding 1); engine_prior
                 // is ν-independent ⇒ identical cur/new ⇒ byte-identical when bl/indel are off (adds 0.0).
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(raser_scalar_prior(cur_nu, rs.sampled.alpha, rs.prior.nu_shape, rs.prior.nu_rate, rs.prior.alpha_shape, rs.prior.alpha_rate, rs.cfg.sample_alpha)), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_sub_owner(raser_scalar_prior(new_nu, rs.sampled.alpha, rs.prior.nu_shape, rs.prior.nu_rate, rs.prior.alpha_shape, rs.prior.alpha_rate, rs.cfg.sample_alpha)), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -3512,7 +3511,6 @@ impl EngineState {
                 let sw = vec![1.0 / rs.cfg.m as f64; rs.cfg.m];
                 let (q_prime, _pi_prime) = crate::models::raser::build_raser_compound_q(&rs.cfg.base_q, &rs.cfg.base_pi, &rates, rs.sampled.nu, &sw);
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(raser_scalar_prior(rs.sampled.nu, cur_alpha, rs.prior.nu_shape, rs.prior.nu_rate, rs.prior.alpha_shape, rs.prior.alpha_rate, rs.cfg.sample_alpha)), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_sub_owner(raser_scalar_prior(rs.sampled.nu, new_alpha, rs.prior.nu_shape, rs.prior.nu_rate, rs.prior.alpha_shape, rs.prior.alpha_rate, rs.cfg.sample_alpha)), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -3544,7 +3542,6 @@ impl EngineState {
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_prime, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
                 // FULL sumPrior (engine_prior[bl/indel] + own fitness prior) — Finding 1; fitness-independent
                 // engine_prior cancels ⇒ byte-identical when bl/indel off.
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(mutsel_scalar_prior(&ms.sampled.fitness, &ms.cfg.free_indices, ms.prior.fitness_prior_sd, ms.sampled.kappa, ms.prior.kappa_shape, ms.prior.kappa_rate, ms.cfg.sample_kappa)), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_sub_owner(mutsel_scalar_prior(&new_fitness, &ms.cfg.free_indices, ms.prior.fitness_prior_sd, ms.sampled.kappa, ms.prior.kappa_shape, ms.prior.kappa_rate, ms.cfg.sample_kappa)), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (additive symmetric)
@@ -3570,7 +3567,6 @@ impl EngineState {
                 let op_log_hr = new_kappa.dln() - cur_kappa.dln();
                 let (q_prime, _pi_prime) = ms.build_q(&ms.sampled.fitness, new_kappa);
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref());
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(mutsel_scalar_prior(&ms.sampled.fitness, &ms.cfg.free_indices, ms.prior.fitness_prior_sd, cur_kappa, ms.prior.kappa_shape, ms.prior.kappa_rate, ms.cfg.sample_kappa)), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_sub_owner(mutsel_scalar_prior(&ms.sampled.fitness, &ms.cfg.free_indices, ms.prior.fitness_prior_sd, new_kappa, ms.prior.kappa_shape, ms.prior.kappa_rate, ms.cfg.sample_kappa)), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -3593,7 +3589,6 @@ impl EngineState {
                 let rs = site_omega.as_mut().unwrap();
                 // FULL sumPrior (engine_prior[bl/indel] + own site-ω prior) — Finding 1; engine_prior is
                 // z-INDEPENDENT (bl unchanged by the sweep) ⇒ cancels ⇒ byte-identical when bl/indel off.
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior_so = full_prior_from_param(prior_terms.with_sub_owner(site_omega_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 site_omega_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (two-phase rng order)
                 let new_ll = engine_likelihood(history, &SubFactor::SiteOmega(rs), &indel_factor, obs_table, trait_model.as_ref());
@@ -3610,7 +3605,6 @@ impl EngineState {
                 let rs = site_omega.as_mut().unwrap();
                 // FULL sumPrior (engine_prior[bl/indel] + own site-ω prior) — Finding 1; w-independent engine_prior
                 // cancels ⇒ byte-identical when bl/indel off.
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior_so = full_prior_from_param(prior_terms.with_sub_owner(site_omega_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 let n = omega_block_sizes(rs, history);
                 let post: Vec<f64> = n.iter().map(|&ng| rs.prior.delta + ng as f64).collect();
@@ -3626,7 +3620,6 @@ impl EngineState {
                 let rs = site_nu.as_mut().unwrap();
                 // FULL sumPrior (engine_prior[bl/indel] + own raserPerSite prior) — #74; engine_prior is
                 // z-INDEPENDENT (bl unchanged by the sweep) ⇒ cancels ⇒ byte-identical when bl/indel off.
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner (task #83)
                 let cur_prior_sn = full_prior_from_param(prior_terms.with_sub_owner(site_nu_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 site_nu_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (two-phase rng order)
                 let new_ll = engine_likelihood(history, &SubFactor::SiteNu(rs), &indel_factor, obs_table, trait_model.as_ref());
@@ -3640,7 +3633,6 @@ impl EngineState {
                 // nu_block_sizes, full-G).  kind:'gibbs' ⇒ deterministic accept; the sub override is
                 // w-INDEPENDENT ⇒ ΔLL=0 exactly ⇒ reported logHR = Δ(raserPerSite prior).  TWIN of arm 66.
                 let rs = site_nu.as_mut().unwrap();
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner (task #83)
                 let cur_prior_sn = full_prior_from_param(prior_terms.with_sub_owner(site_nu_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 let n = nu_block_sizes(rs, history);
                 let post: Vec<f64> = n.iter().map(|&ng| rs.prior.delta + ng as f64).collect();
@@ -3759,7 +3751,6 @@ impl EngineState {
                 // deterministic accept; the runner reports Δll+Δprior).  Full sumPrior (e_prior[bl/indel] +
                 // branch-site prior) — e_prior is z-independent ⇒ cancels; new_ll = full override (new z) + indel.
                 let rs = branch_site_omega.as_mut().unwrap();
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior_bs = full_prior_from_param(prior_terms.with_sub_owner(branch_site_omega_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 branch_site_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (two-phase rng)
                 let new_ll = engine_likelihood(history, &SubFactor::BranchSiteOmega(rs), &indel_factor, obs_table, trait_model.as_ref());
@@ -3772,7 +3763,6 @@ impl EngineState {
                 // branch-site-ω weightGibbs: conjugate Dirichlet `p | z ~ Dir(δ + n)` (kind:'gibbs').  ΔLL=0
                 // (w doesn't enter the override) ⇒ report Δ(sumPrior) = e_prior cancels + Δ(branch-site prior).
                 let rs = branch_site_omega.as_mut().unwrap();
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior_bs = full_prior_from_param(prior_terms.with_sub_owner(branch_site_omega_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 let n = branch_site_block_sizes(rs, history);
                 let post: Vec<f64> = (0..4).map(|k| rs.prior.delta + n[k] as f64).collect();
@@ -3791,7 +3781,6 @@ impl EngineState {
                 let z = sample_normal(rng);
                 let new = cur * (sigma * z).dexp();
                 let op_log_hr = new.dln() - cur.dln();
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior_bs = full_prior_from_param(prior_terms.with_sub_owner(branch_site_omega_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 if is_omega2 { rs.sampled.omega2 = new; } else { rs.sampled.omega0 = new; }
                 let new_ll = engine_likelihood(history, &SubFactor::BranchSiteOmega(rs), &indel_factor, obs_table, trait_model.as_ref());
@@ -3814,7 +3803,6 @@ impl EngineState {
                 // Δll+Δprior).  Full sumPrior (e_prior[bl/indel] + mutsel-sites prior) — e_prior is z-INDEPENDENT
                 // ⇒ cancels; new_ll = full override (new z) + indel.  new_ll matches the runner's newLL sum order.
                 let rs = mutsel_sites.as_mut().unwrap();
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior_ms = full_prior_from_param(prior_terms.with_sub_owner(mutsel_sites_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 mutsel_sites_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (one draw/column, build_msa order)
                 let new_ll = engine_likelihood(history, &SubFactor::MutSelSites(rs), &indel_factor, obs_table, trait_model.as_ref());
@@ -3827,7 +3815,6 @@ impl EngineState {
                 // MutSel-sites weightGibbs: conjugate Dirichlet `w | z ~ Dir(δ + n)` (kind:'gibbs').  ΔLL=0
                 // (w doesn't enter the override) ⇒ report Δ(sumPrior) = e_prior cancels + Δ(mutsel-sites prior).
                 let rs = mutsel_sites.as_mut().unwrap();
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior_ms = full_prior_from_param(prior_terms.with_sub_owner(mutsel_sites_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 let n = mutsel_sites_block_sizes(rs, history);
                 let post: Vec<f64> = (0..rs.k()).map(|k| rs.prior.delta + n[k] as f64).collect();
@@ -3852,7 +3839,6 @@ impl EngineState {
                 let cur_val = rs.sampled.profiles[kk][a];
                 // FULL sumPrior (engine_prior[bl/indel] + own mutsel-sites prior) — Finding 1; profile-independent
                 // engine_prior cancels ⇒ byte-identical when bl/indel off.
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior_ms = full_prior_from_param(prior_terms.with_sub_owner(mutsel_sites_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 rs.sampled.profiles[kk][a] = cur_val + sigma * z;
                 let new_ll = engine_likelihood(history, &SubFactor::MutSelSites(rs), &indel_factor, obs_table, trait_model.as_ref());
@@ -3873,7 +3859,6 @@ impl EngineState {
                 // sweep mutates z + profiles + K; new_ll = the full CAT override under the new state.  Full
                 // sumPrior (e_prior[bl/indel] + cat prior) — e_prior is z/profile-independent ⇒ cancels.
                 let rs = cat.as_mut().unwrap();
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(cat_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 cat_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map + rs.profiles (Neal Alg-8 rng order)
                 let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table, trait_model.as_ref());
@@ -3899,7 +3884,6 @@ impl EngineState {
                 let t_new = slice_sample(&g, t0, width, 50, rng);
                 let alpha_new = t_new.dexp();
                 // Reported logHR = full sumPrior diff (gibbs, ΔLL=0): e_prior cancels + Δ(cat prior over α).
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(cat_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 rs.sampled.alpha_z = alpha_new;
                 let new_prior = full_prior_from_param(prior_terms.with_sub_owner(cat_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
@@ -3915,7 +3899,6 @@ impl EngineState {
                 let rs = cat.as_mut().unwrap();
                 let occupied = cat_occupied_first_appearance(rs, history);
                 let n = occupied.len();
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 if n == 0 || rs.sampled.profiles.is_empty() {
                     // TS no-op proposal (logHR 0, state unchanged); the runner still draws the accept.
                     let ad = rng.random().dln();
@@ -4023,7 +4006,6 @@ impl EngineState {
                 // scheduled under CAT-GTR (rho Some); None ⇒ the TS no-op.  Non-finite HR ⇒ self-reject.  new_ll
                 // = the full CAT override under s'.  rng order: sample_dirichlet(nExch) → accept(1).
                 let rs = cat.as_mut().unwrap();
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 match rs.sampled.rho.clone() {
                     None => {
                         let ad = rng.random().dln();
@@ -4062,7 +4044,6 @@ impl EngineState {
                 // HR ⇒ self-reject (accept draw still taken).  new_ll = the full partition override under q'.
                 let rs = partition.as_mut().unwrap();
                 let k = rs.k();
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 if k < 2 {
                     let ad = rng.random().dln();
                     (82, 0.0, kernel_accept(ad, 0.0, &history, &caps))
@@ -4099,7 +4080,6 @@ impl EngineState {
                 // self-reject.  new_ll = the full unlinked override under the proposed per-category vector.
                 let is_exch = axis == 84;
                 let rs = partition.as_mut().unwrap();
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let k_count = if is_exch { rs.sampled.exch.len() } else { rs.sampled.freqs.len() };
                 if k_count == 0 {
                     // TS early-return (slot absent/empty): logHR 0, state unchanged, NO pick rng; runner draws accept.
@@ -4147,7 +4127,6 @@ impl EngineState {
                 // CURRENT state; op logHR = logDir(w|α_w+n_c(rev)) − logDir(w'|α_w+n_c(fwd)) with n_c(rev)
                 // the E-step classMass at the PROPOSED state (the reverse-E-step firewall ⇒ DB-exact).
                 // The E-step consumes NO rng (1 sample_dirichlet then 1 accept draw, matching TS).
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let rs = cmixture.as_mut().unwrap();
                 let (_, _pc, mass_cur) = cmixture_estep(rs, history);
                 let a_f: Vec<f64> = mass_cur.iter().map(|&n| rs.prior.alpha_w + n).collect();
@@ -4177,7 +4156,6 @@ impl EngineState {
                 // (K rng), uniformization-Dirichlet sub-simplex resample of that class's π^(c) from its
                 // responsibility-weighted stats; op logHR = freqSubSimplexLogQ(qCur,B,S,αRev) −
                 // freqSubSimplexLogQ(qNew,B,S,αFwd), αRev from the E-step at the PROPOSED state (firewall).
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let rs = cmixture.as_mut().unwrap();
                 let a = rs.cfg.a;
                 let (_, pc_cur, _) = cmixture_estep(rs, history);
@@ -4219,7 +4197,6 @@ impl EngineState {
                 // resample a block of the shared ρ from the POOLED Gamma conditional ρ_ij~Gamma(a_ρ +
                 // Σ_c(N^c_ij+N^c_ji), b_ρ + Σ_c(T^c_i π^c_j + T^c_j π^c_i)) (each class's flux at its own
                 // π^(c)); op logHR = gammaBlockLogQ(e_old; cond_rev) − gammaBlockLogQ(e_new; cond_fwd).
-                let _e_prior = engine_prior(history, *lambda, *mu, *r, None, indel_h, sub_snap, None, None); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)
                 let rs = cmixture.as_mut().unwrap();
                 let a = rs.cfg.a;
                 let a_rho = rs.prior.a_rho;
@@ -4634,75 +4611,34 @@ impl EngineState {
                 }
                 (axis, log_accept, accepted)
             }
-            31 => {
-                // bd.diversificationSlide (ts birth-death.ts DiversificationSlideOperator): kind:'mh',
-                // MULTIPLICATIVE log-space RW `d' = d·exp(exp(logSigma)·Z)`, Jacobian op_log_hr =
-                // ln(d')−ln(d); σ FIXED (adapt guards isBurnIn).  d is tree-prior-only ⇒ ΔLL=0.
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bd_slide_sigma);
-                let d_old = mode2.as_ref().unwrap().bd_diversification;
-                let z = sample_normal(rng);
-                let d_new = d_old * (sigma * z).dexp();
-                let op_log_hr = d_new.dln() - d_old.dln();
-                mode2.as_mut().unwrap().bd_diversification = d_new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accept_draw = rng.random().dln();
-                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().bd_diversification = d_old;
-                }
-                (31, log_accept, accepted)
-            }
-            32 => {
-                // bd.turnoverSlide (ts birth-death.ts TurnoverSlideOperator): kind:'mh', LOGIT-space RW
-                // `y=logit(ε); y'=y+exp(logSigma)·Z; ε'=σ(y')`; Jacobian op_log_hr = ln(ε'(1−ε')) −
-                // ln(ε(1−ε)).  σ FIXED.  ε tree-prior-only ⇒ ΔLL=0.  Boundary ε∉(0,1): TS returns
-                // logHR=−∞ WITHOUT a stdNormal draw ⇒ the accept draw always rejects (state unchanged).
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let eps_old = mode2.as_ref().unwrap().bd_turnover;
-                if !(eps_old > 0.0) || !(eps_old < 1.0) {
-                    let accept_draw = rng.random().dln();
-                    let accepted = accept_draw < f64::NEG_INFINITY; // always false; ε unchanged
-                    (32, f64::NEG_INFINITY, accepted)
-                } else {
-                    let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bd_slide_sigma);
-                    let z = sample_normal(rng);
-                    let y = (eps_old / (1.0 - eps_old)).dln();
-                    let y_new = y + sigma * z;
-                    let eps_new = 1.0 / (1.0 + (-y_new).dexp());
-                    let op_log_hr = (eps_new * (1.0 - eps_new)).dln() - (eps_old * (1.0 - eps_old)).dln();
-                    mode2.as_mut().unwrap().bd_turnover = eps_new;
-                    let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                    let log_accept = op_log_hr + (new_prior - cur_prior);
-                    let accept_draw = rng.random().dln();
-                    let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                    if !accepted {
-                        mode2.as_mut().unwrap().bd_turnover = eps_old;
-                    }
-                    (32, log_accept, accepted)
-                }
-            }
-            33 => {
-                // fbd.serialRateSlide (ts fbd.ts SerialRateSlideOperator): kind:'mh', MULTIPLICATIVE
-                // ψ'=ψ·exp(exp(ln σ)·sample_normal), Jacobian op_log_hr=ln(ψ')−ln(ψ); σ FIXED (adapt
-                // guards isBurnIn); uses bd_slide_sigma (= FBD's initialSigma).  ψ tree-prior-only ⇒ ΔLL=0.
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bd_slide_sigma);
-                let psi_old = mode2.as_ref().unwrap().fbd_serial_rate;
-                let z = sample_normal(rng);
-                let psi_new = psi_old * (sigma * z).dexp();
-                let op_log_hr = psi_new.dln() - psi_old.dln();
-                mode2.as_mut().unwrap().fbd_serial_rate = psi_new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accept_draw = rng.random().dln();
-                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().fbd_serial_rate = psi_old;
-                }
-                (33, log_accept, accepted)
-            }
+            // bd.diversificationSlide (ts birth-death.ts DiversificationSlideOperator): kind:'mh',
+            // MULTIPLICATIVE log-space RW `d' = d·exp(exp(logSigma)·Z)`, Jacobian op_log_hr =
+            // ln(d')−ln(d); σ FIXED (adapt guards isBurnIn).  d is tree-prior-only ⇒ ΔLL=0.
+            31 => mode2_log_slide(
+                31,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.bd_diversification },
+                |m: &Mode2State| m.bd_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // bd.turnoverSlide (ts birth-death.ts TurnoverSlideOperator): kind:'mh', LOGIT-space RW
+            // `y=logit(ε); y'=y+exp(logSigma)·Z; ε'=σ(y')`; Jacobian op_log_hr = ln(ε'(1−ε')) −
+            // ln(ε(1−ε)).  σ FIXED.  ε tree-prior-only ⇒ ΔLL=0.  Boundary ε∉(0,1): TS returns
+            // logHR=−∞ WITHOUT a stdNormal draw ⇒ the accept draw always rejects (state unchanged).
+            32 => mode2_logit_slide(
+                32,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.bd_turnover },
+                |m: &Mode2State| m.bd_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // fbd.serialRateSlide (ts fbd.ts SerialRateSlideOperator): kind:'mh', MULTIPLICATIVE
+            // ψ'=ψ·exp(exp(ln σ)·sample_normal), Jacobian op_log_hr=ln(ψ')−ln(ψ); σ FIXED (adapt
+            // guards isBurnIn); uses bd_slide_sigma (= FBD's initialSigma).  ψ tree-prior-only ⇒ ΔLL=0.
+            33 => mode2_log_slide(
+                33,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.fbd_serial_rate },
+                |m: &Mode2State| m.bd_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
             34 => {
                 // tipDateSlide (ts tip-dates.ts TipDateSlideMove): pick an uncertain leaf (1 draw),
                 // t' = t + Uniform(−W,W) (1 draw, SYMMETRIC ⇒ op_log_hr=0).  Guard t' < t_parent (else a
@@ -4745,311 +4681,119 @@ impl EngineState {
                     })
                 }
             }
-            35 => {
-                // bdsky.ReSlide: pick interval i (1 rng draw) THEN multiplicative log-space slide on Re[i]
-                // (sample_normal = 2 draws), op_log_hr=ln(Re')−ln(Re); σ FIXED (adapt guards isBurnIn).
-                // Re is tree-prior-only ⇒ ΔLL=0.  RNG ORDER: [interval-pick, u1, u2, accept] — the pick
-                // draw comes BEFORE sample_normal (the ONLY tree-prior slide with a pre-normal draw).
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsky_slide_sigma);
-                let len = mode2.as_ref().unwrap().bdsky_re.len();
-                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
-                let re_old = mode2.as_ref().unwrap().bdsky_re[i];
-                let z = sample_normal(rng);
-                let re_new = re_old * (sigma * z).dexp();
-                let op_log_hr = re_new.dln() - re_old.dln();
-                mode2.as_mut().unwrap().bdsky_re[i] = re_new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accept_draw = rng.random().dln();
-                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().bdsky_re[i] = re_old;
-                }
-                (35, log_accept, accepted)
-            }
-            36 => {
-                // bdsky.deltaSlide: multiplicative log-space RW δ'=δ·exp(exp(ln σ)·sample_normal),
-                // op_log_hr=ln(δ')−ln(δ); σ FIXED.  δ tree-prior-only ⇒ ΔLL=0.
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsky_slide_sigma);
-                let d_old = mode2.as_ref().unwrap().bdsky_delta;
-                let z = sample_normal(rng);
-                let d_new = d_old * (sigma * z).dexp();
-                let op_log_hr = d_new.dln() - d_old.dln();
-                mode2.as_mut().unwrap().bdsky_delta = d_new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accept_draw = rng.random().dln();
-                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().bdsky_delta = d_old;
-                }
-                (36, log_accept, accepted)
-            }
-            37 => {
-                // bdsky.sSlide: LOGIT-space RW on s ∈ (0,1) (like bd.turnoverSlide/arm 32): y=logit(s);
-                // y'=y+σ·Z; s'=σ(y'); op_log_hr=ln(s'(1−s'))−ln(s(1−s)); σ FIXED.  s tree-prior-only ⇒
-                // ΔLL=0.  Boundary s∉(0,1) → logHR=−∞ WITHOUT a stdNormal draw ⇒ the accept-draw rejects.
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let s_old = mode2.as_ref().unwrap().bdsky_s;
-                if !(s_old > 0.0) || !(s_old < 1.0) {
-                    let accept_draw = rng.random().dln();
-                    let accepted = accept_draw < f64::NEG_INFINITY;
-                    (37, f64::NEG_INFINITY, accepted)
-                } else {
-                    let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsky_slide_sigma);
-                    let z = sample_normal(rng);
-                    let y = (s_old / (1.0 - s_old)).dln();
-                    let y_new = y + sigma * z;
-                    let s_new = 1.0 / (1.0 + (-y_new).dexp());
-                    let op_log_hr = (s_new * (1.0 - s_new)).dln() - (s_old * (1.0 - s_old)).dln();
-                    mode2.as_mut().unwrap().bdsky_s = s_new;
-                    let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                    let log_accept = op_log_hr + (new_prior - cur_prior);
-                    let accept_draw = rng.random().dln();
-                    let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                    if !accepted {
-                        mode2.as_mut().unwrap().bdsky_s = s_old;
-                    }
-                    (37, log_accept, accepted)
-                }
-            }
-            38 => {
-                // bdsir.R0Slide: multiplicative log-space R0'=R0·exp(exp(ln σ)·sample_normal); σ FIXED.
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsir_slide_sigma);
-                let x_old = mode2.as_ref().unwrap().bdsir_r0;
-                let z = sample_normal(rng);
-                let x_new = x_old * (sigma * z).dexp();
-                let op_log_hr = x_new.dln() - x_old.dln();
-                mode2.as_mut().unwrap().bdsir_r0 = x_new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accept_draw = rng.random().dln();
-                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().bdsir_r0 = x_old;
-                }
-                (38, log_accept, accepted)
-            }
-            39 => {
-                // bdsir.deltaSlide: multiplicative log-space on bdsir_delta.
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsir_slide_sigma);
-                let x_old = mode2.as_ref().unwrap().bdsir_delta;
-                let z = sample_normal(rng);
-                let x_new = x_old * (sigma * z).dexp();
-                let op_log_hr = x_new.dln() - x_old.dln();
-                mode2.as_mut().unwrap().bdsir_delta = x_new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accept_draw = rng.random().dln();
-                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().bdsir_delta = x_old;
-                }
-                (39, log_accept, accepted)
-            }
-            40 => {
-                // bdsir.sSlide: LOGIT-space (mirrors arm 37); s∉(0,1) → −∞ WITHOUT a sample_normal draw.
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let s_old = mode2.as_ref().unwrap().bdsir_s;
-                if !(s_old > 0.0) || !(s_old < 1.0) {
-                    let accept_draw = rng.random().dln();
-                    let accepted = accept_draw < f64::NEG_INFINITY;
-                    (40, f64::NEG_INFINITY, accepted)
-                } else {
-                    let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsir_slide_sigma);
-                    let z = sample_normal(rng);
-                    let y = (s_old / (1.0 - s_old)).dln();
-                    let y_new = y + sigma * z;
-                    let s_new = 1.0 / (1.0 + (-y_new).dexp());
-                    let op_log_hr = (s_new * (1.0 - s_new)).dln() - (s_old * (1.0 - s_old)).dln();
-                    mode2.as_mut().unwrap().bdsir_s = s_new;
-                    let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                    let log_accept = op_log_hr + (new_prior - cur_prior);
-                    let accept_draw = rng.random().dln();
-                    let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                    if !accepted {
-                        mode2.as_mut().unwrap().bdsir_s = s_old;
-                    }
-                    (40, log_accept, accepted)
-                }
-            }
-            41 => {
-                // bdsir.NSlide: multiplicative log-space on bdsir_n (only pushed when sample_bdsir_n).
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdsir_slide_sigma);
-                let x_old = mode2.as_ref().unwrap().bdsir_n;
-                let z = sample_normal(rng);
-                let x_new = x_old * (sigma * z).dexp();
-                let op_log_hr = x_new.dln() - x_old.dln();
-                mode2.as_mut().unwrap().bdsir_n = x_new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accept_draw = rng.random().dln();
-                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().bdsir_n = x_old;
-                }
-                (41, log_accept, accepted)
-            }
-            42 => {
-                // phydyn.R0Slide: multiplicative log-space on phydyn_r0; σ FIXED (adapt guards !isBurnIn).
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().phydyn_slide_sigma);
-                let x_old = mode2.as_ref().unwrap().phydyn_r0;
-                let z = sample_normal(rng);
-                let x_new = x_old * (sigma * z).dexp();
-                let op_log_hr = x_new.dln() - x_old.dln();
-                mode2.as_mut().unwrap().phydyn_r0 = x_new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accept_draw = rng.random().dln();
-                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().phydyn_r0 = x_old;
-                }
-                (42, log_accept, accepted)
-            }
-            43 => {
-                // phydyn.gammaSlide: multiplicative log-space on phydyn_gamma (recovery rate γ≡δ).
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().phydyn_slide_sigma);
-                let x_old = mode2.as_ref().unwrap().phydyn_gamma;
-                let z = sample_normal(rng);
-                let x_new = x_old * (sigma * z).dexp();
-                let op_log_hr = x_new.dln() - x_old.dln();
-                mode2.as_mut().unwrap().phydyn_gamma = x_new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accept_draw = rng.random().dln();
-                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().phydyn_gamma = x_old;
-                }
-                (43, log_accept, accepted)
-            }
-            44 => {
-                // phydyn.originSlide: multiplicative log-space on phydyn_origin (the origin>rootAge
-                // constraint enters ONLY through new_prior=−∞, not the proposal — matching TS).
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().phydyn_slide_sigma);
-                let x_old = mode2.as_ref().unwrap().phydyn_origin;
-                let z = sample_normal(rng);
-                let x_new = x_old * (sigma * z).dexp();
-                let op_log_hr = x_new.dln() - x_old.dln();
-                mode2.as_mut().unwrap().phydyn_origin = x_new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accept_draw = rng.random().dln();
-                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().phydyn_origin = x_old;
-                }
-                (44, log_accept, accepted)
-            }
-            45 => {
-                // phydyn.NSlide: multiplicative log-space on phydyn_n (only pushed when sample_phydyn_n).
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().phydyn_slide_sigma);
-                let x_old = mode2.as_ref().unwrap().phydyn_n;
-                let z = sample_normal(rng);
-                let x_new = x_old * (sigma * z).dexp();
-                let op_log_hr = x_new.dln() - x_old.dln();
-                mode2.as_mut().unwrap().phydyn_n = x_new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accept_draw = rng.random().dln();
-                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().phydyn_n = x_old;
-                }
-                (45, log_accept, accepted)
-            }
-            46 => {
-                // epiinf.ReSlide: multiplicative log-space on epiinf_re; σ FIXED (adapt guards !isBurnIn).
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().epiinf_slide_sigma);
-                let x_old = mode2.as_ref().unwrap().epiinf_re;
-                let z = sample_normal(rng);
-                let x_new = x_old * (sigma * z).dexp();
-                let op_log_hr = x_new.dln() - x_old.dln();
-                mode2.as_mut().unwrap().epiinf_re = x_new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accept_draw = rng.random().dln();
-                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().epiinf_re = x_old;
-                }
-                (46, log_accept, accepted)
-            }
-            47 => {
-                // epiinf.deltaSlide: multiplicative log-space on epiinf_delta (becoming-uninfectious δ).
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().epiinf_slide_sigma);
-                let x_old = mode2.as_ref().unwrap().epiinf_delta;
-                let z = sample_normal(rng);
-                let x_new = x_old * (sigma * z).dexp();
-                let op_log_hr = x_new.dln() - x_old.dln();
-                mode2.as_mut().unwrap().epiinf_delta = x_new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accept_draw = rng.random().dln();
-                let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().epiinf_delta = x_old;
-                }
-                (47, log_accept, accepted)
-            }
-            48 => {
-                // epiinf.sSlide: LOGIT-space (mirrors bdsir arm 40); s∉(0,1) → −∞ WITHOUT a sample_normal draw.
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let s_old = mode2.as_ref().unwrap().epiinf_s;
-                if !(s_old > 0.0) || !(s_old < 1.0) {
-                    let accept_draw = rng.random().dln();
-                    let accepted = accept_draw < f64::NEG_INFINITY;
-                    (48, f64::NEG_INFINITY, accepted)
-                } else {
-                    let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().epiinf_slide_sigma);
-                    let z = sample_normal(rng);
-                    let y = (s_old / (1.0 - s_old)).dln();
-                    let y_new = y + sigma * z;
-                    let s_new = 1.0 / (1.0 + (-y_new).dexp());
-                    let op_log_hr = (s_new * (1.0 - s_new)).dln() - (s_old * (1.0 - s_old)).dln();
-                    mode2.as_mut().unwrap().epiinf_s = s_new;
-                    let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                    let log_accept = op_log_hr + (new_prior - cur_prior);
-                    let accept_draw = rng.random().dln();
-                    let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
-                    if !accepted {
-                        mode2.as_mut().unwrap().epiinf_s = s_old;
-                    }
-                    (48, log_accept, accepted)
-                }
-            }
-            49 => {
-                // bdmm.ReSlide: multiplicative log-space over the L·K Re vector — ALWAYS draws the
-                // interval-pick (like bdsky arm 35), NO len==1 special-case. σ round-tripped.
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = guarded_slide_sigma(guarded_log_sigma, axis as usize, mode2.as_ref().unwrap().bdmm_slide_sigma);
-                let len = mode2.as_ref().unwrap().bdmm_re.len();
-                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
-                let old = mode2.as_ref().unwrap().bdmm_re[i];
-                let z = sample_normal(rng);
-                let new = old * (sigma * z).dexp();
-                let op_log_hr = new.dln() - old.dln();
-                mode2.as_mut().unwrap().bdmm_re[i] = new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().bdmm_re[i] = old;
-                }
-                (49, log_accept, accepted)
-            }
+            // bdsky.ReSlide: pick interval i (1 rng draw) THEN multiplicative log-space slide on Re[i]
+            // (sample_normal = 2 draws), op_log_hr=ln(Re')−ln(Re); σ FIXED (adapt guards isBurnIn).
+            // Re is tree-prior-only ⇒ ΔLL=0.  RNG ORDER: [interval-pick, u1, u2, accept] — the pick
+            // draw comes BEFORE sample_normal (the ONLY tree-prior slide with a pre-normal draw).
+            35 => mode2_vector_log_slide(
+                35,
+                |m: &mut Mode2State| -> &mut Vec<f64> { &mut m.bdsky_re },
+                |m: &Mode2State| m.bdsky_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // bdsky.deltaSlide: multiplicative log-space RW δ'=δ·exp(exp(ln σ)·sample_normal),
+            // op_log_hr=ln(δ')−ln(δ); σ FIXED.  δ tree-prior-only ⇒ ΔLL=0.
+            36 => mode2_log_slide(
+                36,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.bdsky_delta },
+                |m: &Mode2State| m.bdsky_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // bdsky.sSlide: LOGIT-space RW on s ∈ (0,1) (like bd.turnoverSlide/arm 32): y=logit(s);
+            // y'=y+σ·Z; s'=σ(y'); op_log_hr=ln(s'(1−s'))−ln(s(1−s)); σ FIXED.  s tree-prior-only ⇒
+            // ΔLL=0.  Boundary s∉(0,1) → logHR=−∞ WITHOUT a stdNormal draw ⇒ the accept-draw rejects.
+            37 => mode2_logit_slide(
+                37,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.bdsky_s },
+                |m: &Mode2State| m.bdsky_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // bdsir.R0Slide: multiplicative log-space R0'=R0·exp(exp(ln σ)·sample_normal); σ FIXED.
+            38 => mode2_log_slide(
+                38,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.bdsir_r0 },
+                |m: &Mode2State| m.bdsir_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // bdsir.deltaSlide: multiplicative log-space on bdsir_delta.
+            39 => mode2_log_slide(
+                39,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.bdsir_delta },
+                |m: &Mode2State| m.bdsir_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // bdsir.sSlide: LOGIT-space (mirrors arm 37); s∉(0,1) → −∞ WITHOUT a sample_normal draw.
+            40 => mode2_logit_slide(
+                40,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.bdsir_s },
+                |m: &Mode2State| m.bdsir_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // bdsir.NSlide: multiplicative log-space on bdsir_n (only pushed when sample_bdsir_n).
+            41 => mode2_log_slide(
+                41,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.bdsir_n },
+                |m: &Mode2State| m.bdsir_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // phydyn.R0Slide: multiplicative log-space on phydyn_r0; σ FIXED (adapt guards !isBurnIn).
+            42 => mode2_log_slide(
+                42,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.phydyn_r0 },
+                |m: &Mode2State| m.phydyn_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // phydyn.gammaSlide: multiplicative log-space on phydyn_gamma (recovery rate γ≡δ).
+            43 => mode2_log_slide(
+                43,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.phydyn_gamma },
+                |m: &Mode2State| m.phydyn_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // phydyn.originSlide: multiplicative log-space on phydyn_origin (the origin>rootAge
+            // constraint enters ONLY through new_prior=−∞, not the proposal — matching TS).
+            44 => mode2_log_slide(
+                44,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.phydyn_origin },
+                |m: &Mode2State| m.phydyn_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // phydyn.NSlide: multiplicative log-space on phydyn_n (only pushed when sample_phydyn_n).
+            45 => mode2_log_slide(
+                45,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.phydyn_n },
+                |m: &Mode2State| m.phydyn_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // epiinf.ReSlide: multiplicative log-space on epiinf_re; σ FIXED (adapt guards !isBurnIn).
+            46 => mode2_log_slide(
+                46,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.epiinf_re },
+                |m: &Mode2State| m.epiinf_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // epiinf.deltaSlide: multiplicative log-space on epiinf_delta (becoming-uninfectious δ).
+            47 => mode2_log_slide(
+                47,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.epiinf_delta },
+                |m: &Mode2State| m.epiinf_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // epiinf.sSlide: LOGIT-space (mirrors bdsir arm 40); s∉(0,1) → −∞ WITHOUT a sample_normal draw.
+            48 => mode2_logit_slide(
+                48,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.epiinf_s },
+                |m: &Mode2State| m.epiinf_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // bdmm.ReSlide: multiplicative log-space over the L·K Re vector — ALWAYS draws the
+            // interval-pick (like bdsky arm 35), NO len==1 special-case. σ round-tripped.
+            49 => mode2_vector_log_slide(
+                49,
+                |m: &mut Mode2State| -> &mut Vec<f64> { &mut m.bdmm_re },
+                |m: &Mode2State| m.bdmm_slide_sigma,
+                mode2, history, rng, guarded_log_sigma, prior_terms, *bl_prior_rate, &caps,
+            ),
             50 => {
                 // bdmm.deltaSlide: multiplicative log-space; len==1 ⇒ i=0 (NO pick draw) else pick.
                 let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
@@ -5095,26 +4839,14 @@ impl EngineState {
                     (51, log_accept, accepted)
                 }
             }
-            52 => {
-                // bdmm.migSlide (PositiveVectorSlide): σ stored DIRECTLY (NOT log-round-tripped); z=σ·N;
-                // new=old·exp(z); op_log_hr=z. Only pushed when n_off>0 (so len>0 here).
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = mode2.as_ref().unwrap().bdmm_mig_sigma; // NO .dln().dexp()
-                let len = mode2.as_ref().unwrap().bdmm_migration.len();
-                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
-                let old = mode2.as_ref().unwrap().bdmm_migration[i];
-                let z = sigma * sample_normal(rng);
-                let new = old * z.dexp();
-                let op_log_hr = z;
-                mode2.as_mut().unwrap().bdmm_migration[i] = new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().bdmm_migration[i] = old;
-                }
-                (52, log_accept, accepted)
-            }
+            // bdmm.migSlide (PositiveVectorSlide): σ stored DIRECTLY (NOT log-round-tripped); z=σ·N;
+            // new=old·exp(z); op_log_hr=z. Only pushed when n_off>0 (so len>0 here).
+            52 => mode2_vector_z_slide(
+                52,
+                |m: &mut Mode2State| -> &mut Vec<f64> { &mut m.bdmm_migration },
+                |m: &Mode2State| m.bdmm_mig_sigma,
+                mode2, history, rng, prior_terms, *bl_prior_rate, &caps,
+            ),
             53 => {
                 // bdmm.originFreqSlide (Dirichlet-RW): reuse block_gibbs::sample_dirichlet + log_dirichlet_density
                 // VERBATIM (a hand-rolled Gamma would desync the rng). Non-finite logHR ⇒ self-reject (draws
@@ -5328,132 +5060,55 @@ impl EngineState {
                 // (sa→leaf) t_p + accept draws internally; returns (56, log_accept, accepted).
                 fbd_sa_toggle_move(history, cur_ll, rng, mode2.as_mut().unwrap(), q, pi, *lambda, *mu, *r, sub_snap, SubOwnerRef { tkfdp: None, site_nu: None, ..sub_owner }, &indel_factor, caps, obs_table, prior_terms, *bl_prior_rate, trait_model.as_ref())
             }
-            57 => {
-                // mascot.NeSlide (PositiveVectorSlide): σ stored DIRECTLY (NOT log-round-tripped); z=σ·N;
-                // new=old·exp(z); op_log_hr=z.  Tree-prior-only ⇒ ΔLL=0 (mode2_log_prior carries the density).
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = mode2.as_ref().unwrap().mascot_ne_sigma; // NO .dln().dexp()
-                let len = mode2.as_ref().unwrap().mascot_ne.len();
-                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
-                let old = mode2.as_ref().unwrap().mascot_ne[i];
-                let z = sigma * sample_normal(rng);
-                let new = old * z.dexp();
-                let op_log_hr = z;
-                mode2.as_mut().unwrap().mascot_ne[i] = new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().mascot_ne[i] = old;
-                }
-                (57, log_accept, accepted)
-            }
-            58 => {
-                // mascot.migSlide (PositiveVectorSlide): identical to arm 57 on the migration vector.  Only
-                // pushed when n_off>0 (so len>0 here).
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = mode2.as_ref().unwrap().mascot_mig_sigma; // NO .dln().dexp()
-                let len = mode2.as_ref().unwrap().mascot_migration.len();
-                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
-                let old = mode2.as_ref().unwrap().mascot_migration[i];
-                let z = sigma * sample_normal(rng);
-                let new = old * z.dexp();
-                let op_log_hr = z;
-                mode2.as_mut().unwrap().mascot_migration[i] = new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = op_log_hr + (new_prior - cur_prior);
-                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().mascot_migration[i] = old;
-                }
-                (58, log_accept, accepted)
-            }
+            // mascot.NeSlide (PositiveVectorSlide): σ stored DIRECTLY (NOT log-round-tripped); z=σ·N;
+            // new=old·exp(z); op_log_hr=z.  Tree-prior-only ⇒ ΔLL=0 (mode2_log_prior carries the density).
+            57 => mode2_vector_z_slide(
+                57,
+                |m: &mut Mode2State| -> &mut Vec<f64> { &mut m.mascot_ne },
+                |m: &Mode2State| m.mascot_ne_sigma,
+                mode2, history, rng, prior_terms, *bl_prior_rate, &caps,
+            ),
+            // mascot.migSlide (PositiveVectorSlide): identical to arm 57 on the migration vector.  Only
+            // pushed when n_off>0 (so len>0 here).
+            58 => mode2_vector_z_slide(
+                58,
+                |m: &mut Mode2State| -> &mut Vec<f64> { &mut m.mascot_migration },
+                |m: &Mode2State| m.mascot_mig_sigma,
+                mode2, history, rng, prior_terms, *bl_prior_rate, &caps,
+            ),
             // SEIR-PhyDyn PositiveVectorSlides (ops 99-103): R0(Vec)/γ(scalar)/origin(scalar)/mig(Vec)/N(Vec).
             // Each clones arm 57: σ stored DIRECTLY; draw the index (even a len-1 scalar draws one rng for
             // sync, floor→0), z=σ·N, new=old·exp(z), op_log_hr=z; tree-prior-only ⇒ ΔLL=0.
-            99 => {
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = mode2.as_ref().unwrap().seir_r0_sigma;
-                let len = mode2.as_ref().unwrap().seir_r0.len();
-                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
-                let old = mode2.as_ref().unwrap().seir_r0[i];
-                let z = sigma * sample_normal(rng);
-                let new = old * z.dexp();
-                mode2.as_mut().unwrap().seir_r0[i] = new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = z + (new_prior - cur_prior);
-                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().seir_r0[i] = old;
-                }
-                (99, log_accept, accepted)
-            }
-            100 => {
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = mode2.as_ref().unwrap().seir_gamma_sigma;
-                let _ = (rng.random() * 1.0_f64).floor(); // len-1 slot: draw the index (→0) for rng sync
-                let old = mode2.as_ref().unwrap().seir_gamma;
-                let z = sigma * sample_normal(rng);
-                let new = old * z.dexp();
-                mode2.as_mut().unwrap().seir_gamma = new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = z + (new_prior - cur_prior);
-                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().seir_gamma = old;
-                }
-                (100, log_accept, accepted)
-            }
-            101 => {
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = mode2.as_ref().unwrap().seir_origin_sigma;
-                let _ = (rng.random() * 1.0_f64).floor();
-                let old = mode2.as_ref().unwrap().seir_origin;
-                let z = sigma * sample_normal(rng);
-                let new = old * z.dexp();
-                mode2.as_mut().unwrap().seir_origin = new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = z + (new_prior - cur_prior);
-                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().seir_origin = old;
-                }
-                (101, log_accept, accepted)
-            }
-            102 => {
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = mode2.as_ref().unwrap().seir_mig_sigma;
-                let len = mode2.as_ref().unwrap().seir_migration.len();
-                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
-                let old = mode2.as_ref().unwrap().seir_migration[i];
-                let z = sigma * sample_normal(rng);
-                let new = old * z.dexp();
-                mode2.as_mut().unwrap().seir_migration[i] = new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = z + (new_prior - cur_prior);
-                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().seir_migration[i] = old;
-                }
-                (102, log_accept, accepted)
-            }
-            103 => {
-                let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let sigma = mode2.as_ref().unwrap().seir_n_sigma;
-                let len = mode2.as_ref().unwrap().seir_n.len();
-                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
-                let old = mode2.as_ref().unwrap().seir_n[i];
-                let z = sigma * sample_normal(rng);
-                let new = old * z.dexp();
-                mode2.as_mut().unwrap().seir_n[i] = new;
-                let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
-                let log_accept = z + (new_prior - cur_prior);
-                let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
-                if !accepted {
-                    mode2.as_mut().unwrap().seir_n[i] = old;
-                }
-                (103, log_accept, accepted)
-            }
+            99 => mode2_vector_z_slide(
+                99,
+                |m: &mut Mode2State| -> &mut Vec<f64> { &mut m.seir_r0 },
+                |m: &Mode2State| m.seir_r0_sigma,
+                mode2, history, rng, prior_terms, *bl_prior_rate, &caps,
+            ),
+            100 => mode2_unit_z_slide(
+                100,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.seir_gamma },
+                |m: &Mode2State| m.seir_gamma_sigma,
+                mode2, history, rng, prior_terms, *bl_prior_rate, &caps,
+            ),
+            101 => mode2_unit_z_slide(
+                101,
+                |m: &mut Mode2State| -> &mut f64 { &mut m.seir_origin },
+                |m: &Mode2State| m.seir_origin_sigma,
+                mode2, history, rng, prior_terms, *bl_prior_rate, &caps,
+            ),
+            102 => mode2_vector_z_slide(
+                102,
+                |m: &mut Mode2State| -> &mut Vec<f64> { &mut m.seir_migration },
+                |m: &Mode2State| m.seir_mig_sigma,
+                mode2, history, rng, prior_terms, *bl_prior_rate, &caps,
+            ),
+            103 => mode2_vector_z_slide(
+                103,
+                |m: &mut Mode2State| -> &mut Vec<f64> { &mut m.seir_n },
+                |m: &Mode2State| m.seir_n_sigma,
+                mode2, history, rng, prior_terms, *bl_prior_rate, &caps,
+            ),
             // ── §A5 trait-CTMC term-ops (phylogeography) ─────────────────────────────────────────────
             // The trait DATA-LL (`trait_log_likelihood`, folded into `engine_likelihood` via `Some(tm)`) changes
             // when the trait params change; the trait PRIOR (`trait_prior`: Dir(exch)+Dir(freq)+Gamma(rate)[+BSSVS])

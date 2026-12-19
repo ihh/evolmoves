@@ -1024,9 +1024,19 @@ pub(crate) fn mode2_log_prior_onto(acc: f64, m2: &Mode2State, tree: &Tree) -> f6
 /// `+0.0`, and the accumulator is seeded `+0.0`, so it is `+0.0 + t` and never `-0.0`
 /// (`engine/target.rs::log_bl_prior`, pinned by `log_bl_prior_never_returns_negative_zero`).  Since a sum
 /// is `-0.0` only when BOTH addends are, the running total entering `+ t.trait_ctmc` cannot be `-0.0`.
-/// ⛔ **SCOPE — that argument covers this site only.** It does NOT cover the four reattach-family weight
-/// priors in `topology/moves.rs`, which are still a SEPARATE fold shape (`E(bl folded IN) + (T + O)`, with
-/// no mixfrag and no mixdom at all) — see the DEFERRED-BY-NAME note there and plan row W6.A-9b / §A5g.
+/// ★ **I8b MADE THAT ARGUMENT UNIVERSAL, and this paragraph used to say the opposite.** It read:
+/// *"SCOPE — that argument covers this site only.  It does NOT cover the four reattach-family weight
+/// priors in `topology/moves.rs`, which are still a SEPARATE fold shape (`E(bl folded IN) + (T + O)`,
+/// with no mixfrag and no mixdom at all)."*  Those fifteen sites now call THIS function, so the
+/// invariant above is a property of the ONE fold rather than of one call site, and plan row
+/// W6.A-9b / §A5g is CLOSED.  ⚠ Left here as a correction rather than deleted: I8b moved the code and
+/// not this doc, which is the Pattern-8 shape — a comment asserting a fact about code that has moved —
+/// and the gap between the two is the thing worth reading.
+///
+/// ⛔ **TWO consumers of `engine_prior` survive and are deliberate SUBSETS, not rival spellings of this
+/// fold:** `EngineState::current_log_target` (a documented readout that omits the owner/Mode-2 families)
+/// and `slice_branch_move`'s `gtilde` slice density, whose reference counterpart is likewise not the full
+/// prior.  Neither is an accept arm.
 #[inline]
 pub(crate) fn full_prior_from_param(t: PriorTerms, bl_rate: Option<f64>, h: &History, mode2: Option<&Mode2State>) -> f64 {
     let p = t.fold_to_bl() + log_bl_prior(h, bl_rate) + t.trait_ctmc;

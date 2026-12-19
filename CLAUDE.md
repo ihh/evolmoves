@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-12-18)
+## Current state (last updated 2026-12-19)
 
 ★★ **WHERE THE WORK LIVES, ONE PLACE: `doc/plans/TODO.md`.**  The answer to *"what is
 outstanding"* had fragmented across a roadmap, forty plan files, twenty-two proposals, six GitHub
@@ -285,7 +285,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **929 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ FULLY re-measured 2026-12-18 after I8a: **929 passed / 0 failed** across 32 binaries. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **933 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ FULLY re-measured 2026-12-19 after I8c: **933 passed / 0 failed / 69 ignored** across 32 binaries — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -388,6 +388,109 @@ though"***.  ⇒ the §5 register's one open owner-level item is **CLOSED**; pha
   TS's registration order the fold reproduces today's values exactly and (a) is byte-neutral.
   Where it does NOT, those sites are precisely where Rust's grouping already diverges from the
   reference — worth knowing either way.
+
+### ★★★ I8c — PHASE 4's MOVE HALF: 26 of `run_move`'s arms were FIVE algorithms written out 26 times (2026-12-19)
+The 2026-10-29 owner-composition sweep DECLINED a descriptor table for `run_move`, naming **the float
+association of the prior fold** as the binding constraint — three incompatible spellings, so "a table
+would need either a stored per-op fold closure (FORBIDDEN) or ~one enum variant per arm: no dedup".
+✔ I8a removed that constraint (every arm now folds ONE `full_prior_from_param` over the registry), and
+the re-measurement the standing rule demands shows the dedup it said did not exist.
+`rust/src/engine/timetree/slides.rs` (5 drivers + a 4-test census); `run_move` **3339 → 2994 lines**.
+- **✔ MEASURED by normalising each arm's body modulo (field, σ-field, arm code): FIVE exact-duplicate
+  families cover 26 of the 76 arms and 517 of their lines**, every member textually identical to its
+  siblings.  The arms become **156 lines** (26 × a six-line call) over **159 lines** of driver.
+  | driver | arms | shape |
+  |---|---|---|
+  | `mode2_log_slide` | 12 | scalar, GUARDED σ, `x·e^{σz}`, `logHR = ln x′ − ln x` |
+  | `mode2_logit_slide` | 4 | scalar, GUARDED σ, logit space, + an out-of-support guard draw |
+  | `mode2_vector_z_slide` | 6 | vector element, DIRECT σ, `logHR = z` |
+  | `mode2_unit_z_slide` | 2 | len-1 slot stored as a SCALAR, DIRECT σ, `logHR = z` |
+  | `mode2_vector_log_slide` | 2 | vector element, GUARDED σ, `logHR = ln x′ − ln x` |
+- **⚠⚠ IT TOOK FIVE READINGS AND FOUR FIXES TO THE NORMALIZER, AND EVERY INTERMEDIATE ONE LOOKED
+  CONVERGED.**  Each undercount was a defect in the MEASUREMENT, not in the code: (1) only line-LEADING
+  `//` was stripped, so an arm carrying a TRAILING comment read as unique (arm 32's
+  `// always false; ε unchanged`, arm 100's `// len-1 slot: draw the index (→0) for rng sync`);
+  (2) stripping them left the trailing WHITESPACE, so arm 32 still did; (3) local `old`/`new` names were
+  canonicalised from a HAND-WRITTEN prefix list (`x_|d_|s_|eps_|…`) that omitted `psi_`, so arm 33 did;
+  (4) a BOUND `let accept_draw = …;` and an INLINE `kernel_accept(rng.random()…)` are the same evaluation
+  order spelled two ways, so arms 35 and 49 did.  **20 → 22 → 23 → 24 → 26.**  ★ The reusable rule: a textual
+  duplicate-detector calls a near-duplicate unique over *whitespace*, and its own ignore-lists drift
+  exactly like the lists it is hunting — re-run after each fix, and never stop at the first answer.
+  ⇒ it is also why the final count is stated with its method.
+- **★ THE ACCESSORS ARE `fn` POINTERS, which the no-closures HARD RULE sanctions**: a field selector
+  `fn(&mut Mode2State) -> &mut f64` captures NOTHING, and the rule's REQUIRED pattern is "a REGISTRY of
+  PURE functions keyed by a tag".  ⚠ The selector is called FRESH at each use rather than held, because
+  `full_prior_from_param` needs `&Mode2State` while the slide needs `&mut f64` INTO it — each
+  `*field(m2.as_mut().unwrap())` reborrow ends at its own semicolon.  ✔ That was the whole feasibility
+  question and it compiled on the first attempt.
+- **⛔ FIVE DRIVERS, NOT ONE WITH FLAGS, and the reason is three rng/float axes that are NOT cosmetic.**
+  (1) σ GUARDED (a `ln`→`exp` round-trip keyed on the move code, so an adapted σ survives) vs DIRECT —
+  one ULP apart.  (2) the Jacobian `ln(x·e^{σz}) − ln x` vs `σz` — equal in exact arithmetic, different
+  f64s.  (3) the out-of-support branch SPENDS an `rng.random()` and takes NO `sample_normal`.  ⇒ one
+  driver per OCCURRING combination, so an unoccurring one is unrepresentable rather than tested.
+- **★★ AND THE REFERENCE CARRIES TWO OPPOSITE len-1 CONVENTIONS, which is why arms 50 and 51 stay
+  INLINE.**  ✔ MEASURED in `ts/`: `PositiveVectorSlide` (`phylogeo/mascot.ts`) evaluates
+  `Math.floor(rng() * 1)` at length 1 and so CONSUMES a draw; `ReSlideOperator` (`timetree/bdmm.ts`)
+  likewise; but its siblings `DeltaSlideOperator` and `SamplingProportionSlideOperator` write
+  `this.len === 1 ? 0 : …   // len 1 ⇒ no extra rng`.  The port reproduces each exactly — so what looks
+  like a port defect (arm 49 draws, arm 50 does not, both bdmm) is FAITHFUL.  ⚠ `--bdmm-intervals`
+  DEFAULTS TO 1, so this is the common path.  ⇒ arms 50/51 have an rng signature no other arm shares, a
+  driver used once is a rename rather than a dedup, and they are DECLARED in the census with that
+  measurement as the reason — greppable instead of discoverable only by diffing arm 49 against arm 50.
+- **★ THE CENSUS GUARDS THE ONE FAILURE A 26-ARM MECHANICAL CONVERSION INVITES: a copy-pasted selector.**
+  A pre/post A/B catches it today; after that binary is gone, nothing does — and two arms sliding the
+  SAME Mode-2 scalar means one tree-prior parameter is NEVER SAMPLED while the chain still runs, still
+  accepts and still writes a plausible file.  Four tests: no duplicate field; every arm passes its OWN
+  match code (it is what the trace and `--move-stats` report); both selectors name real `Mode2State`
+  fields and the σ one ends in `_sigma` (⚠ NOT a prefix rule — arm 33 slides `fbd_serial_rate` with
+  `bd_slide_sigma`); and a `STATED` per-driver count plus the two declared inline arms, each required to
+  carry a substantive reason AND still have the len-1 skip it is declared for.
+- **⛔⛔ ONE OF THE FOUR WAS GREEN AGAINST ITS OWN DEFECT, AND ONLY PERTURBING FOUND IT.** The
+  declared-inline check took a **fixed 1600-character window** from arm 50's opening line; the arm's body
+  is ~900, so the window spilled into arm 51 — whose OWN `if len == 1 { 0 }` satisfied arm 50's
+  assertion.  ✔ MEASURED: deleting arm 50's skip left the test PASSING.  Now brace-matched.  ★ Third
+  instance of this class here (after W11-1's 22-line `neighbours_of` sort window and the `_diag_`
+  self-match): **a guard whose window reaches a neighbour lets the neighbour vouch for the site under
+  test.**  All four are now proven to bite, the fourth in BOTH directions (losing the skip; converting
+  the arm to a driver).
+- **★ `kernel_accept` is `#[track_caller]`, so twenty-six arms collapsing onto five call sites would make
+  a NaN acceptance ratio report the DRIVER, not the move.**  ⇒ each driver asserts the same invariant first, naming the
+  **move code** — which cannot drift from the arm, since the arm's `match` pattern IS the code, and which
+  is closer to the reference's own throw (`Term operator '…' produced NaN logAccept`) than a `file:line`.
+- **★ AND 23 DEAD `engine_prior` CALLS WERE DELETED IN THE SAME PASS — a different set of arms, found
+  while reading for this one.** Every owner param arm carried
+  `let _e_prior = engine_prior(…); // bl folded AFTER owner by full_prior_from_param (CLI order; task #83)`
+  — a pure call whose result is discarded, left behind when I8a moved the fold.  The comment's claim is
+  true and is now stated once, in `full_prior_from_param`'s doc, next to the code that performs it.
+- **⛔ PLUS A PATTERN-8 CORRECTION TO I8b's OWN DOC, found while reading for this increment.**
+  `full_prior_from_param` still said *"SCOPE — that argument covers this site only.  It does NOT cover the
+  four reattach-family weight priors in `topology/moves.rs`, which are still a SEPARATE fold shape."*
+  I8b moved those fifteen sites ONTO this function one commit earlier and did not move the doc.  Corrected
+  in place (the gap is the thing worth reading), and the two surviving `engine_prior` consumers — the
+  `current_log_target` readout and `slice_branch`'s `gtilde` — are now named there as deliberate SUBSETS.
+- **✔ BYTE-NEUTRAL BY CONSTRUCTION, AND MEASURED: 31 of 31 configurations byte-identical** to the
+  pre-change binary on `-o`, the full `--trace --thinning 1`, the `--checkpoint` JSON (which is where the
+  Mode-2 scalars live), stdout, stderr and the exit code — every tree prior that owns a converted arm, at
+  L=1 AND L>1, UCLN AND strict clock, plus Mode-2 and Mode-1 controls and the five owner families whose
+  dead `_e_prior` was deleted.  Each driver is the normalised arm body verbatim, so the A/B is a CHECK on
+  the transcription rather than the argument.  ✔ Its POWER is a measured control, not an assumption: the
+  two binaries differ (`7c87dd81…` vs `e042c7be…`) and the same comparison with the post leg at a
+  changed seed reports a DIFFERENT trace.
+- **GATES:** cargo **933 passed / 0 failed / 69 ignored across 32 binaries** (`--no-fail-fast`; +4 over
+  I8b's 929 = the census, and the arithmetic comes out even) · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 · tier-1 **373 suites /
+  3293 tests, zero failures** · ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit
+  (`736b30f6…` → `958e1d47…`, both targets identical), with `npm run test:wasm-tier` reproducing
+  **4 of 4** FROZEN trajectory digests (`base-dna 3596ac42a66ac461`, gtr, gamma4, gy94-codon),
+  0 failures — the direct cross-tier measurement that no bit moved, since a trajectory digest covers
+  every move and every accept of a whole chain · the full `native-cli` tier **86 suites / 920 tests,
+  0 failures** (2472 s, clean on the first pass — unlike I8a's, which found two pre-existing reds).
+  ⛔ The ~90-min `engine-logsub-parity` backstop is **NOT owed**, and that is a statement about the change
+  surface rather than a skipped step: not one float operation changed — the drivers are the arm bodies
+  verbatim, `assert_not_nan` is a predicate over an already-computed `f64`, and the 31-config A/B plus the
+  four frozen wasm trajectory digests are the direct measurement that no bit moved.
+  ★ And a no-change REBUILD reproduces the binary EXACTLY (`e042c7be…`), so the committed source and both
+  verified artifacts are provably in step rather than assumed to be.
 
 ### ★★ I8b — the reattach WEIGHT fold joins the registry; W6.A-9b / §A5g CLOSED (2026-12-18)
 The fifteen reattach-family weight priors in `topology/moves.rs` now call the SAME
@@ -709,7 +812,9 @@ Plan + gap analysis + execution log: `doc/plans/rust-abstraction-parity.md`.
   which is this session's own work.  `RateMatrix` has 1 Rust impl against 3 in TS.  There is **no
   Move or Operator trait at all**: the reference's 87-implementor abstraction is a **93-arm match in
   a 3,369-line `run_move`**.  ⇒ *the port expressed as DATA AND CONTROL FLOW what the original
-  expressed as ABSTRACTIONS, and then grew to the same size.*
+  expressed as ABSTRACTIONS, and then grew to the same size.*  ⚠ Those two figures are the AUDIT's
+  baseline and are no longer current: after I8c the match is **50 spelled-out arms in 2,994 lines**
+  (26 moved onto five drivers).  Quote them as the starting point, not as the state.
 - **⛔⛔ THE FORCED ORDERING the audit found, and it is why phase 3 did not start first.**  Slot NAMES
   must be canonical BEFORE a generic checkpoint channel lands, or the format freezes the wrong
   vocabulary into every file on disk.  ✔ MEASURED: **9 of 24** Rust slot names exist nowhere in the
@@ -8318,6 +8423,13 @@ uncovered cells instead of rediscovering them one defect at a time.
   `mode2_log_prior_onto(param_prior_const+log_bl_prior)` vs a **telescoped** `owner_prior−cur+new`). A table
   would need either a stored per-op fold closure (FORBIDDEN) or ~one enum variant per arm: no dedup, large
   byte-risk, no gain.
+  ⛔⛔ **SUPERSEDED 2026-12-19 — REFUTED ON ITS OWN GROUND, do NOT inherit it.** Phase 4 (I8a) deleted all
+  three of the fold spellings it names and routed every arm through ONE `full_prior_from_param`; the
+  re-measurement the standing rule demands then found **FIVE exact-duplicate families covering 26 of
+  `run_move`'s 76 arms and 517 of their lines**, and I8c collapsed them onto five drivers (see that
+  landmark).  ⚠ The *other* three differences it lists — rng draw count/order, mutate-in-place vs clone,
+  whether the likelihood is recomputed — are REAL and SURVIVE; they are why there are five drivers and
+  not one with flags, and why 50 arms are still spelled out.
 - **Gate discipline:** engine numerics UNTOUCHED — the only `rust/src/engine/` hunk is inside `#[cfg(test)]`
   and the **wasm artifact is byte-identical after a full rebuild** (sha256 `3d70196903cbc74d…` before and
   after), which is a stronger proof than the 95-min backstop it makes a formality.

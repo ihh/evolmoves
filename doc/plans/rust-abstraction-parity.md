@@ -386,8 +386,14 @@ prerequisite, not its sibling.
   **W6.A-9b / §A5g** and the `mixfragSampling`/`mixdom` omission this audit found there. ⛔ It was
   NOT the "deliberate re-baseline" this row first called it: measured byte-neutral on 12 of 12
   configurations, because the two missing terms cancel analytically across a topology move. See §10.
-- ⬜ **I8c — the MOVE half**: the 93-arm `run_move` match. Untouched by I8a; the arms now thread
-  ONE `PriorTerms` instead of ~16 prior params, which is a prerequisite rather than the work.
+- ✔ **I8c — the MOVE half: PARTLY SHIPPED, and the `TERM_OPS` decline is REFUTED on its own ground.**
+  Phase 4 removed the prior-fold constraint the 2026-10-29 sweep named, and the re-measurement found
+  **FIVE exact-duplicate families covering 26 of `run_move`'s 76 arms and 517 of their lines** — the
+  Mode-2 tree-prior scalar slides, now five drivers in `engine/timetree/slides.rs` with a four-test
+  census; `run_move` 3339 → 2994 lines.  See §12.  ⚠ The match is NOT retired: 50 arms remain, and
+  the residue is not another family (the align/topology kernels, the owner param arms, the Gibbs
+  arms, four one-of-a-kind slides).  ⬜ The next candidate, NOT taken, is the ~10-arm owner scalar
+  slide, which needs a per-owner generator-rebuild `fn` as well as a prior-slot `fn`.
 
 ### Phase 5 — enforcement parity
 
@@ -422,15 +428,23 @@ Per CLAUDE.md's artifact tiers, by change surface:
 "too big a refactor" escape.
 
 ✔ **CLOSED (2026-12-18): the owner chose option (a)** — *"I want A. Run the measurement first
-anyway, though"* — and I8a has shipped it for the prior half (§9). The paragraph below is the
-question as it stood when it was raised.
+anyway, though"*, then *"Yes, i choose A. Proceed"* — and it has SHIPPED: I8a/I8b for the prior half
+(§9, §10) and I8c for the move half (§12).
 
-⬜ **ONE decision is owner-level and is reached in phase 4:** the `Term` trait's granularity. TS has
-87 `Operator` implementors behind one interface; Rust has 93 match arms whose float folds differ
-per arm (`full_prior_from_param` vs `mode2_log_prior_onto` vs a telescoped owner delta). A trait
-that unifies them re-associates those folds ⇒ a deliberate cross-tier re-baseline. **That is the
-owner's call, not the executor's**, and it is raised when phase 4 begins — with the measurement in
-hand, not before.
+⛔ **THE PARAGRAPH BELOW IS ARCHIVAL — the question as it stood when it was raised, kept for the
+reasoning.** Two of its figures are now wrong: the per-arm fold spellings it names are GONE (one
+registry, one fold), and the match is 50 spelled-out arms, not 93. Do not quote it as current.
+
+> **ONE decision is owner-level and is reached in phase 4:** the `Term` trait's granularity. TS has
+> 87 `Operator` implementors behind one interface; Rust has 93 match arms whose float folds differ
+> per arm (`full_prior_from_param` vs `mode2_log_prior_onto` vs a telescoped owner delta). A trait
+> that unifies them re-associates those folds ⇒ a deliberate cross-tier re-baseline. **That is the
+> owner's call, not the executor's**, and it is raised when phase 4 begins — with the measurement in
+> hand, not before.
+
+⚠ What the measurement then showed, and the reason the predicted re-baseline did not happen: the
+flat fold is byte-neutral on 39 of 39 configurations (§9) and the slide drivers on 31 of 31 (§12),
+because each is the arm body's own float order written once rather than a new one.
 
 ---
 
@@ -1867,6 +1881,11 @@ measurement, **1025 / 1025 with every one of its 799 `maxHRΔ` readings exactly 
 
 ## 11. I8c sizing — the `TERM_OPS` decline is REFUTED, on the ground it named
 
+⚠⚠ **ITS COUNT IS SUPERSEDED: the families are 26 arms / 517 lines, not the 20 / 373 below.**
+The undercount was in the NORMALIZER, three times over — see §12's table.  The REFUTATION stands
+and is only strengthened; the numbers in this section are the first of three passes and must not
+be quoted.
+
 The 2026-10-29 owner-composition sweep DECLINED a `TERM_OPS` descriptor table for `run_move`'s arms.
 Its reasoning, quoted from CLAUDE.md:
 
@@ -1915,3 +1934,62 @@ My first pass extracted each arm's rng sequence TEXTUALLY and reported two famil
 `sample_normal` in the source but only one branch executes. Re-measured by asking whether the leading
 draw sits in a branch that returns `NEG_INFINITY`: **5 guard draws, 17 genuine index picks.** ⇒ read
 the table above as source-shape counts, and derive any table's arms from the EXECUTED path.
+
+⇒ ★ **That was the FIRST of FIVE corrections to this measurement, every one in the instrument.** §12's
+table has the other four and the reading each produced; together they are the argument for stating a
+survey's method next to its number.
+
+## 12. I8c — SHIPPED: five drivers for twenty-six arms
+
+Executing §11's conclusion.  `rust/src/engine/timetree/slides.rs`; `run_move` **3339 → 2994 lines**.
+
+### What shipped
+
+| driver | arms | shape (σ · index draw · Jacobian) |
+|---|---|---|
+| `mode2_log_slide` | 12 — 31, 33, 36, 38, 39, 41-47 | guarded · n/a · `ln x′ − ln x` |
+| `mode2_logit_slide` | 4 — 32, 37, 40, 48 | guarded · n/a (+ an out-of-support guard draw) · logit |
+| `mode2_vector_z_slide` | 6 — 52, 57, 58, 99, 102, 103 | direct · always · `z` |
+| `mode2_unit_z_slide` | 2 — 100, 101 | direct · always (len-1 slot kept as a scalar) · `z` |
+| `mode2_vector_log_slide` | 2 — 35, 49 | guarded · always · `ln x′ − ln x` |
+
+26 arms, **517 → 156** lines of arm over **159** lines of driver; the remaining ~165 lines of the module
+are its measurement record and ~130 are a census that did not exist before.
+
+### ⚠ §11's count was 20 and the right answer is 26 — FOUR fixes to the normalizer, not the code
+
+§11 reported 20 arms / 373 lines.  Both figures were low, and every undercount was a defect in the
+MEASUREMENT:
+
+| fix | what the normalizer was still missing | arms STILL mis-filed as unique | reading |
+|---|---|---|---|
+| — | (first attempt) | 32, 33, 35, 49, 100, 101 | 20 |
+| 1 | trailing (non-line-leading) comments | 32, 33, 35, 49 | 22 |
+| 2 | the whitespace a stripped trailing comment leaves | 33, 35, 49 | 23 |
+| 3 | local `old`/`new` names outside a hand-written prefix list (`psi_`) | 35, 49 | 24 |
+| 4 | a BOUND vs an INLINE accept draw — the same evaluation order, two spellings | — | **26** |
+
+⇒ **20 → 22 → 23 → 24 → 26**, and every intermediate reading looked converged (the groups each pass
+found were real).  ★ Record the method with the count: a textual duplicate-detector calls a
+near-duplicate unique over whitespace, and its own ignore-lists drift exactly like the lists it hunts.
+
+### ⛔ Arms 50 and 51 stay inline, and the reason is the REFERENCE, not effort
+
+✔ MEASURED in `ts/`: `PositiveVectorSlide` and `ReSlideOperator` evaluate the index draw
+unconditionally (`Math.floor(rng() * 1)` still consumes one at length 1), while `DeltaSlideOperator`
+and `SamplingProportionSlideOperator` write `this.len === 1 ? 0 : …   // len 1 ⇒ no extra rng`.  The
+port reproduces each, so arm 49 drawing where arm 50 does not — both bdmm — is FAITHFUL.
+⚠ `--bdmm-intervals` defaults to 1, so this is the common path.  A driver used once is a rename; the
+two arms are DECLARED in the census with that measurement, and the census asserts they still HAVE the
+skip, so the declaration cannot outlive its reason.
+
+### What is left of `run_move`
+
+76 arms before, **50 spelled out** after.  The residue is not another family: it is the align/topology
+movers (each a distinct kernel), the owner param arms (each rebuilding its own generator and prior
+slot), the Gibbs arms, and the genuinely one-of-a-kind slides (28 additive, 53 Dirichlet-RW, 50/51).
+⬜ The next candidate, if one is wanted, is the **owner scalar slide** — ~10 arms sharing
+`σ → z → x′ = x·e^{σz} → logHR = ln x′ − ln x → Δll → Δprior → kernel_accept → commit-on-accept` but
+differing in the generator rebuild and the `with_*` slot swap.  That needs a per-owner `fn` for the
+rebuild AND one for the prior slot, i.e. a table whose rows carry two selectors and a `SubFactor`
+constructor; it is a bigger decision than this one and is NOT taken here.
