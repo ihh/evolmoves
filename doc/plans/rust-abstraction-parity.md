@@ -2268,3 +2268,127 @@ that one pins the lists `tree.rs`/`target.rs`/`state.rs` named, this one pins th
 `residents.rs` named.  Fourth instance here of [[never-edit-by-string-index]] — and the reusable half
 is the detection: **reconcile the test COUNT against what the change implies, because a deleted test
 is silent.**
+
+---
+
+## 15. Phase 5 — I11: the tier downgrades, and the lesson that was never generalised (2026-12-19)
+
+`rust/src/global_state.rs` — a declared census of the crate's module-level mutable globals, plus the
+two RAII guards the measurement showed were owed. ⛔ No production Rust moved beyond two one-line
+`#[cfg(test)]` guard types: every edit is inside a `#[cfg(test)]` module or a test body.
+
+### ⛔ TWO PLAN CORRECTIONS, both measured
+
+The row reads **"the cache registry (7 `thread_local!` + 3 `OnceLock`)"**.
+
+**(1) The population is 16, not 10.** ✔ MEASURED over the crate's production source: **16**
+module-level mutable or lazy globals, in `engine/`, `kernels/`, `numerics/`, `models/`, `wgpu/` and
+`wgpu_host.rs` — **8 process-scoped `static`s and 8 `thread_local!`s**.
+
+**(2) Only TWO of them are caches.** So a *cache* registry would govern an eighth of the real
+surface. ★ The dangerous members are the **process-global MODE SWITCHES**, and that is not a guess:
+this estate has already paid for one.
+
+### ★★ The finding: ONE of sixteen had a guard
+
+`numerics/exec_mode.rs` carries, in its own comment, the record of a cross-test race — a test mutated
+the global `ExecMode` without taking the lock, and it surfaced only when cargo's scheduling shifted.
+The fix was `ExecModeGuard` (RAII + a shared lock), and the comment states the rule: *"a lock only
+works if every party takes it."*
+
+✔ MEASURED: of the 16 globals, **exactly one had an RAII guard**. The rule was applied to the global
+that paid for it and to nothing else.
+
+### ⛔ A LIVE instance in the DEFAULT build
+
+`engine/topology/carried_clv.rs::EDGE_PEEL_PAR_MODE` is a `static AtomicU8` — a PROCESS global, not a
+`thread_local!` — and `edge_peel_parallel_bit_identical_to_sequential` drove it with a bare
+`set(1) … set(2) … set(0)` trio. Three defects:
+
+1. **Leak on panic.** The restore is a plain line; a panic in either of its two chains left a forced
+   scheduling mode set for every later test on that thread.
+2. **No lock** — while **six tests in the SAME FILE** take the process-global lock for `ExecMode`.
+   Cargo runs tests on parallel threads, so every concurrently-running reattach test read whichever
+   value this one had last stored.
+3. **★ No non-vacuity check.** The test compares two trajectory hashes and asserts they are equal. If
+   both legs took the SAME route the hashes match trivially — *a forced-route A/B is most exposed to
+   exactly that*, and nothing asserted the parallel path ran.
+
+⇒ `EdgePeelParGuard`: RAII over the SAME lock, restoring AUTO on drop, plus `mode()` read back after
+each leg. `edge_peel_use_par` maps `1 ⇒ true` / `2 ⇒ false` unconditionally, so **the flag still
+holding its forced value IS the proof the leg took the route it claims**.
+
+### ⚠ The same class one build flag away
+
+`GPU_POLICY` is mutated **nine times across three tests** with bare restores. Milder, and said so
+rather than inflated: all three already hold this lock (for `ExecMode`) so they were serialised, and
+all three are `#[cfg(feature = "gpu")]` so the leak cannot reach the canonical `--features cli` run.
+⇒ folded onto the guard those tests already hold — ★ **a second guard type over the same lock would
+DEADLOCK**, since `std::sync::Mutex` is not reentrant, which is why there is no `GpuPolicyGuard`.
+
+### ⚠ What this does NOT port, and why
+
+TS's registry gives FLUSH, TRACE and VISIBILITY. ✔ MEASURED: FLUSH and TRACE have **no Rust
+consumer** — both caches key LOSSLESSLY (`REV_EXP_CACHE` compares the exact `(q_row, pi)` bits;
+`PAIR_MATRIX_CACHE`'s FNV digest is only a pre-filter ahead of a full `key_matches`), so a stale
+entry is returnable only for an input that rebuilds identically, and every counter already resets at
+its own loop start. Inventing 16 fn-pointer `reset`/`size` hooks would be a declaration nothing reads
+— the `slot_names()` shape this estate has twice criticised. ⇒ what is owed is **VISIBILITY**.
+
+### ⛔ THREE defects in my own census, each found by running it
+
+| defect | what it was |
+|---|---|
+| the scanner matched `static` only at LINE START | it found the MULTI-LINE `thread_local! {` form and **missed the one-line `thread_local! { … static X … }`** — reporting `LENGTH_CAP_REJ` and `WHOLE_TREE_PEEL`, both real, as nonexistent |
+| the nesting check SELF-MATCHED | it names both guards in string literals, so it flagged the rule itself as an instance of what it forbids — **third occurrence of that class here** |
+| my `STATED_PROCESS` literal was 6; derived **8** | I had counted only the MUTABLE process globals, not `models/codon.rs`'s two `OnceLock` tables — the re-derivation caught it, which is why the literal is hand-written |
+
+✔ And a blind-spot check the census itself cannot make: scanning RAW (untruncated) source finds **18**
+globals against the production scan's **15**, and all three extras (`SRC`, `SIB`,
+`PROCESS_GLOBAL_TEST_LOCK`) are genuinely `#[cfg(test)]` ⇒ **no production global hides below a test
+module**, so the production-truncated population is complete.
+
+### ★ The third sub-item — the `BranchKey` brand — MEASURED to protect against nothing reachable
+
+The downgrade is real as stated: TS's is a nominal branded `number`, Rust's is `pub type BranchKey =
+u64`. But the defect class the brand closes **does not exist here**, and that is a measurement:
+
+1. TS brands because `Node` and `BranchKey` are **both `number`**. Here `Node` is `u32` and
+   `BranchKey` is `u64` — different primitives, and Rust has no implicit widening, so the confusion
+   is **already a compile error**.
+2. ✔ `: u64` appears 16 times outside `BranchKey`'s own uses, and every one is a hash, seed, counter
+   or tie-break in `fsa/`, `detgemm`, `sha256` or a test helper — no engine-path function takes a
+   bare `u64` a key could cross into.
+3. ✔ The packing arithmetic appears at exactly **three** sites, all inside `make_branch_key` /
+   `parse_branch`. Nothing hand-packs a key.
+
+⇒ what a newtype would ADD over **249 mentions and 392 call sites** is that a NON-CANONICAL key
+becomes unrepresentable rather than merely never constructed. That property is worth holding, and it
+does not need a type to hold it: `branch_key_canonicality` asserts the packing lives in one file,
+with a non-vacuity leg pinning its own three sites. ⚠ A newtype would also give `BranchKey` an `Ord`
+that LOOKS like the key order — and it is not the sort this estate uses: `analysis/state_lumping.rs`
+sorts branch keys **lexicographically on their decimal rendering**, because the reference's
+`[...tree].sort()` has no comparator. A type implying numeric order would make that landmine harder
+to see.
+
+### ★ And the `ExecMode` type witness, measured the same way
+
+TS's `ExecMode<T>` makes a result carry its tier (`TaggedRun`), so the ledger's `tier` is derived
+from the type. ✔ MEASURED, the mismatch it prevents is unreachable here: `detgemm::is_reproducible()`
+DERIVES `mode()` — detgemm holds **no global of its own**, so there is one authority, not two drifting
+booleans — the mode is set once per process before any computation (`main.rs dispatch()`, or
+`golden.rs` forcing Audit for the golden subcommand), and the only labeller (`build_info`) reads that
+same global. ⇒ a witness would carry evidence for a disagreement that cannot occur. What the global
+DID owe was enumeration and a guard, which is what shipped.
+
+### ⛔⛔ A correction to the byte-identity INSTRUMENT, not just to this increment
+
+I predicted byte-identity (every changed line is `#[cfg(test)]`) and the binary sha MOVED. ✔ MEASURED
+section by section: **same size (9 565 680 B), identical `.text` / `.rodata` / `.data` / `.comment`,
+ZERO symbol-name differences in both directions** — the sole difference is the **GNU build-id**, a
+hash over build INPUTS, and `#[cfg(test)]` items feed crate metadata even when stripped from codegen.
+
+⇒ **a sha MATCH proves identity; a sha MISMATCH proves nothing.** I8c, I9 and I10 used that sha as
+their instrument — their matches stand, but a future mismatch must not be read as a regression
+without the section diff. Sound instruments in order: frozen trajectory digests (behaviour) > ELF
+section + symbol comparison (codegen) > whole-file sha (inputs).

@@ -91,7 +91,9 @@ pub(crate) mod census {
     /// DECLARATION?"* — read the other way round.  One rule, two uses: it must not truncate at a
     /// declaration, and a declaration is exactly what marks a file test-only.
     fn test_only_modules() -> Vec<String> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("engine");
+        // ⚠ Rooted at `src/`, not `src/engine/`: `lib.rs` declares test-only modules too
+        // (`stat_harness`, `test_tiers`), and the crate-wide walk must exclude those as well.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut out = Vec::new();
         let mut stack = vec![root.clone()];
         while let Some(dir) = stack.pop() {
@@ -99,7 +101,7 @@ pub(crate) mod census {
                 let p = e.path();
                 if p.is_dir() {
                     stack.push(p);
-                } else if p.file_name().is_some_and(|n| n == "mod.rs") {
+                } else if p.file_name().is_some_and(|n| n == "mod.rs" || n == "lib.rs") {
                     let src = std::fs::read_to_string(&p).unwrap_or_default();
                     let mut from = 0usize;
                     while let Some(rel) = src[from..].find("#[cfg(test)]") {
@@ -151,6 +153,32 @@ pub(crate) mod census {
                 out.len() >= 40,
                 "the engine walk found only {} file(s) — the scraper is broken, and every census \
                  built on it would pass while reading almost nothing",
+                out.len()
+            );
+            out
+        })
+        .as_slice()
+    }
+
+    /// Every PRODUCTION `.rs` under `src/` — the whole crate — production-truncated, keyed by its
+    /// path relative to `src/`, sorted.  The crate-wide sibling of [`engine_sources`], for a census
+    /// whose subject is not confined to the engine.
+    ///
+    /// ★ I11's global-state census needs this: the 16 module-level mutable globals live in `engine/`,
+    /// `kernels/`, `numerics/`, `models/`, `wgpu/` and `wgpu_host.rs`, so an engine-only walk would
+    /// see 6 of them and report the other 10 as not existing — the blind-population failure I9 exists
+    /// to remove, reintroduced one directory up.
+    pub(crate) fn crate_sources() -> &'static [(String, String)] {
+        static SRC: OnceLock<Vec<(String, String)>> = OnceLock::new();
+        SRC.get_or_init(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+            let skip = test_only_modules();
+            let mut out = Vec::new();
+            walk(&root, &root, &skip, &mut out);
+            out.sort();
+            assert!(
+                out.len() >= 90,
+                "the crate walk found only {} file(s) — the scraper is broken",
                 out.len()
             );
             out

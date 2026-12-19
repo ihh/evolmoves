@@ -36,6 +36,12 @@ pub mod analysis;
 pub mod cli;
 pub mod iupac;
 pub mod runner;
+/// ⛔ TEST-TIER ONLY: the I11 census of the crate's module-level mutable globals.  Its job is
+/// VISIBILITY — a new hidden global cannot land unnoticed — so it has no production consumer
+/// by design.  ★ Declared `#[cfg(test)] mod <ident>;`, the shape port-debt I-5 names.
+#[cfg(test)]
+pub(crate) mod global_state;
+
 #[cfg(test)]
 pub(crate) mod stat_harness;
 #[cfg(test)]

@@ -17,11 +17,15 @@ fn edge_peel_parallel_bit_identical_to_sequential() {
         serde_json::from_str(include_str!("../../tests/data/o3c-prefill/config.json")).unwrap();
     let cfg_seq: NativeRunConfig =
         serde_json::from_str(include_str!("../../tests/data/o3c-prefill/config.json")).unwrap();
-    set_edge_peel_par_mode(1); // force parallel (rayon) regardless of fixture size
+    // ⛔ RAII + the process-global lock (I11).  The bare `set_edge_peel_par_mode` trio this replaces
+    //    leaked a forced mode on a panic and raced every concurrently-running reattach test.
+    let g = EdgePeelParGuard::new(1);
     let out_par = run_mcmc_native(&d, &q, &pi, cfg_par);
-    set_edge_peel_par_mode(2); // force sequential
+    assert_eq!(g.mode(), 1, "the force-PARALLEL flag did not hold for its own leg — this comparison \
+                             would be sequential-vs-sequential, i.e. green and vacuous");
+    g.set(2);
     let out_seq = run_mcmc_native(&d, &q, &pi, cfg_seq);
-    set_edge_peel_par_mode(0); // restore auto
+    assert_eq!(g.mode(), 2, "the force-SEQUENTIAL flag did not hold for its own leg");
     assert_eq!(
         trajectory_fnv1a(&out_par),
         trajectory_fnv1a(&out_seq),
@@ -2196,7 +2200,7 @@ fn o6a_gpu_log_sub_matches_cpu_and_is_deterministic() {
         eprintln!("No GPU adapter available; skipping O6a GPU log_sub parity.");
         return;
     }
-    let _g = crate::numerics::exec_mode::ExecModeGuard::audit();
+    let g = crate::numerics::exec_mode::ExecModeGuard::audit();
 
     // Fixed 8-leaf topology with branch lengths.
     let newick = "((((L0:0.12,L1:0.15):0.1,L2:0.2):0.08,L3:0.18):0.05,((L4:0.11,L5:0.16):0.09,(L6:0.13,L7:0.17):0.07):0.06);";
@@ -2234,13 +2238,13 @@ fn o6a_gpu_log_sub_matches_cpu_and_is_deterministic() {
         let q = crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true);
         let table = ObsTable::default();
 
-        set_gpu_policy(GpuPolicy::Neither);
+        g.set_gpu_policy(GpuPolicy::Neither);
         let cpu = engine_log_sub(&d, &q, &pi, &table);
 
-        set_gpu_policy(GpuPolicy::Felsenstein);
+        g.set_gpu_policy(GpuPolicy::Felsenstein);
         let gpu1 = engine_log_sub(&d, &q, &pi, &table);
         let gpu2 = engine_log_sub(&d, &q, &pi, &table);
-        set_gpu_policy(GpuPolicy::Neither);
+        g.set_gpu_policy(GpuPolicy::Neither);
 
         assert!(cpu.is_finite() && gpu1.is_finite(), "A={a}: non-finite cpu={cpu} gpu={gpu1}");
         // Determinism: bit-exact reduction stability (the DB-critical property).
@@ -2276,7 +2280,7 @@ fn o6a_gpu_log_sub_timing() {
         eprintln!("No GPU adapter; skipping O6a timing probe.");
         return;
     }
-    let _g = crate::numerics::exec_mode::ExecModeGuard::audit();
+    let g = crate::numerics::exec_mode::ExecModeGuard::audit();
     let a = 20usize; // protein — the regime O6 targets
     let alphabet: Vec<String> = "ACDEFGHIKLMNPQRSTVWY".chars().map(|c| c.to_string()).collect();
     let symch: Vec<char> = alphabet.iter().map(|s| s.chars().next().unwrap()).collect();
@@ -2315,19 +2319,19 @@ fn o6a_gpu_log_sub_timing() {
             let n_nodes = 2 * n_leaves - 1;
             let reps = 15usize; // each GPU call blocks on readback (~ms) ⇒ keep rep count small
 
-            set_gpu_policy(GpuPolicy::Neither);
+            g.set_gpu_policy(GpuPolicy::Neither);
             let _ = engine_log_sub(&d, &q, &pi, &table); // warm up
             let t = Instant::now();
             let mut acc = 0.0;
             for _ in 0..reps { acc += engine_log_sub(&d, &q, &pi, &table); }
             let cpu_ms = t.elapsed().as_secs_f64() * 1e3 / reps as f64;
 
-            set_gpu_policy(GpuPolicy::Felsenstein);
+            g.set_gpu_policy(GpuPolicy::Felsenstein);
             let _ = engine_log_sub(&d, &q, &pi, &table); // warm up (compiles+caches pipelines once)
             let t = Instant::now();
             for _ in 0..reps { acc += engine_log_sub(&d, &q, &pi, &table); }
             let gpu_ms = t.elapsed().as_secs_f64() * 1e3 / reps as f64;
-            set_gpu_policy(GpuPolicy::Neither);
+            g.set_gpu_policy(GpuPolicy::Neither);
 
             eprintln!(
                 "  {n_leaves:6} {n_nodes:6} {n_cols:6}  {cpu_ms:9.4}  {gpu_ms:9.4}  {:6.2}x",
@@ -2357,7 +2361,7 @@ fn o6g_gpu_resident_ceiling() {
         eprintln!("No GPU adapter; skipping O6g resident-ceiling probe.");
         return;
     }
-    let _g = crate::numerics::exec_mode::ExecModeGuard::audit();
+    let g = crate::numerics::exec_mode::ExecModeGuard::audit();
     let a = 20usize;
     let alphabet: Vec<String> = "ACDEFGHIKLMNPQRSTVWY".chars().map(|c| c.to_string()).collect();
     let symch: Vec<char> = alphabet.iter().map(|s| s.chars().next().unwrap()).collect();
@@ -2391,14 +2395,14 @@ fn o6g_gpu_resident_ceiling() {
             let d = crate::io::parse_tree_and_msa(&newick, &rows, &alphabet, '-').unwrap().history;
             let reps = 15usize;
 
-            set_gpu_policy(GpuPolicy::Neither);
+            g.set_gpu_policy(GpuPolicy::Neither);
             let _ = engine_log_sub(&d, &q, &pi, &table);
             let t = Instant::now();
             let mut acc = 0.0;
             for _ in 0..reps { acc += engine_log_sub(&d, &q, &pi, &table); }
             let cpu_ms = t.elapsed().as_secs_f64() * 1e3 / reps as f64;
 
-            set_gpu_policy(GpuPolicy::Felsenstein);
+            g.set_gpu_policy(GpuPolicy::Felsenstein);
             let _ = engine_log_sub(&d, &q, &pi, &table); // warm (compile + cache pipelines)
             set_fels_phase_timing(true);
             let (mut gpu_tot, mut up, mut comp, mut rb) = (0.0, 0.0, 0.0, 0.0);
@@ -2412,7 +2416,7 @@ fn o6g_gpu_resident_ceiling() {
                 rb += r;
             }
             set_fels_phase_timing(false);
-            set_gpu_policy(GpuPolicy::Neither);
+            g.set_gpu_policy(GpuPolicy::Neither);
             let n = reps as f64;
             let (gpu_ms, up, comp, rb) = (gpu_tot / n, up / n, comp / n, rb / n);
             let resident_gpu = gpu_ms - up; // resident eliminates the per-call upload

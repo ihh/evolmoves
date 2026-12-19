@@ -271,7 +271,7 @@ pub fn gpu_smide() -> bool {
 // reproducibility-sensitive engine tests that READ it (e.g. `engine_move_chain_runs_natively`, which runs
 // the engine twice and asserts an identical trajectory digest).  Without it, cargo's parallel test runner
 // can interleave a `set_mode(Throughput)` between the two engine calls ⇒ a spurious digest mismatch.
-// Any test that depends on the default-Audit global must `let _g = EXEC_MODE_TEST_LOCK.lock()`.
+// Any test that depends on the default-Audit global must hold the process-global lock.
 //
 // ★ That "any test must…" sentence was a HAND-MAINTAINED DISCIPLINE, and it had already drifted: the
 // `updown_sweep_throughput_db_neutral_vs_audit` test in `kernels/felsenstein_probspace.rs` mutated the
@@ -281,9 +281,25 @@ pub fn gpu_smide() -> bool {
 // [`ExecModeGuard`] instead of a bare `set_mode` in tests: it takes the lock AND restores `Audit` on
 // drop, so neither obligation can be forgotten.
 #[cfg(test)]
-pub(crate) static EXEC_MODE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static PROCESS_GLOBAL_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// RAII test guard for the process-global [`ExecMode`]: holds [`EXEC_MODE_TEST_LOCK`] for its whole
+/// ⛔⛔ **THE lock is for EVERY mutable PROCESS global, not just this one — and the generalisation is
+/// what the incident above was missing.**  ✔ MEASURED (I11): `src/` holds **16** module-level mutable
+/// globals, and for a long time exactly ONE of them — [`ExecMode`] — had an RAII guard.  Its sibling
+/// `EDGE_PEEL_PAR_MODE` (`engine/topology/carried_clv.rs`) is also a `static AtomicU8`, is also mutated
+/// by a test, and restored with a BARE call whose line sits before the assert, in the SAME FILE where
+/// six tests take this lock.  ⇒ a panic in either of its two chains leaked a non-default scheduling
+/// mode into every later test on that thread, and nothing serialised it against them.
+///
+/// ⇒ a test that mutates ANY process global takes THIS lock, through that global's own RAII guard.
+/// The name says so, so the next global cannot read the sentence as being about `ExecMode` alone.
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn process_global_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    PROCESS_GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// RAII test guard for the process-global [`ExecMode`]: holds [`PROCESS_GLOBAL_TEST_LOCK`] for its whole
 /// lifetime and restores [`ExecMode::Audit`] on drop.
 ///
 /// This is the ONLY way a test should touch the global mode.  A bare `set_mode` in a test is a race
@@ -303,7 +319,7 @@ impl ExecModeGuard {
 
     /// Hold the lock and set `m` — for a test that deliberately exercises a non-default mode.
     pub(crate) fn new(m: ExecMode) -> Self {
-        let g = EXEC_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let g = process_global_test_lock();
         set_mode(m);
         Self(g)
     }
@@ -312,12 +328,32 @@ impl ExecModeGuard {
     pub(crate) fn set(&self, m: ExecMode) {
         set_mode(m);
     }
+
+    /// Switch the global GPU POLICY while holding the lock.
+    ///
+    /// ⛔ The guard covers this module's OTHER mutable process global, because the three
+    /// `#[cfg(feature = "gpu")]` tests that drive it did so with a BARE
+    /// `set_gpu_policy(Neither) … set_gpu_policy(Felsenstein) … set_gpu_policy(Neither)` trio —
+    /// nine mutations whose final restore a panic in between would skip, leaking a GPU policy into
+    /// every later test.  ⚠ Milder than the `EDGE_PEEL_PAR_MODE` instance: all three already held
+    /// this lock (for `ExecMode`), so they were serialised, and all three are gpu-feature-gated so
+    /// the leak cannot reach the canonical `--features cli` test run.  It is the same defect one
+    /// build flag away, and the fix is to make the restore structural rather than remembered.
+    ///
+    /// ★ A SECOND guard type over this same lock would DEADLOCK (`std::sync::Mutex` is not
+    /// reentrant) — which is why the policy rides on the guard those tests already hold.
+    #[allow(dead_code)] // only the `gpu`-feature tests call it
+    pub(crate) fn set_gpu_policy(&self, p: GpuPolicy) {
+        crate::numerics::exec_mode::set_gpu_policy(p);
+    }
 }
 
 #[cfg(test)]
 impl Drop for ExecModeGuard {
     fn drop(&mut self) {
-        set_mode(ExecMode::Audit); // restore the default before releasing the lock
+        // Restore EVERY mutable process global this module owns, before releasing the lock.
+        set_mode(ExecMode::Audit);
+        set_gpu_policy(GpuPolicy::Neither);
     }
 }
 

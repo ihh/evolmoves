@@ -285,7 +285,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **944 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ FULLY re-measured 2026-12-19 after I9: **944 passed / 0 failed / 69 ignored** across 32 binaries — 933 (I8c) → 941 (I10's refusal census, +8) → 944 (I9's shared source census, +3) — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **950 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ FULLY re-measured 2026-12-19 after I11: **950 passed / 0 failed / 69 ignored** across 32 binaries — 933 (I8c) → 941 (I10's refusal census, +8) → 944 (I9's shared source census, +3) → 950 (I11's global-state census +4 and BranchKey canonicality +2) — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -388,6 +388,108 @@ though"***.  ⇒ the §5 register's one open owner-level item is **CLOSED**; pha
   TS's registration order the fold reproduces today's values exactly and (a) is byte-neutral.
   Where it does NOT, those sites are precisely where Rust's grouping already diverges from the
   reference — worth knowing either way.
+
+### ★★ I11 — PHASE 5: ONE of the crate's SIXTEEN mutable globals had the guard the incident bought (2026-12-19)
+`rust/src/global_state.rs` — a declared census of every module-level mutable global, plus the two RAII
+guards the measurement showed were owed.  ⛔ No production Rust moved: every edit is inside a
+`#[cfg(test)]` module or a test body.
+- **⛔ TWO PLAN CORRECTIONS.**  The row reads *"the cache registry (7 `thread_local!` + 3
+  `OnceLock`)"*.  ✔ MEASURED: the crate holds **16** module-level mutable/lazy globals — **8
+  process-scoped `static`s and 8 `thread_local!`s** — across `engine/`, `kernels/`, `numerics/`,
+  `models/`, `wgpu/` and `wgpu_host.rs`; and **only TWO are caches**, so a *cache* registry would have
+  governed an eighth of the real surface.  ★ The dangerous members are the process-global MODE
+  SWITCHES, and that is not a guess — this estate has already paid for one.
+- **★★ THE FINDING: the lesson was never generalised.**  `numerics/exec_mode.rs` carries, in its own
+  comment, the record of a cross-test race (a test mutated the global `ExecMode` without taking the
+  lock; it surfaced only when cargo's scheduling shifted) and states the rule — *"a lock only works if
+  every party takes it."*  ✔ MEASURED: **of the 16, exactly ONE had an RAII guard.**  The rule was
+  applied to the global that paid for it and to nothing else.
+- **⛔ A LIVE INSTANCE IN THE DEFAULT BUILD.**  `EDGE_PEEL_PAR_MODE`
+  (`engine/topology/carried_clv.rs`) is a `static AtomicU8` — a PROCESS global, not a `thread_local!`
+  — and `edge_peel_parallel_bit_identical_to_sequential` drove it with a bare
+  `set(1) … set(2) … set(0)` trio.  THREE defects: a panic in either chain **skipped the restore**,
+  leaking a forced scheduling mode into every later test on that thread; it took **no lock**, while
+  SIX tests in the SAME FILE take the process-global lock for `ExecMode` and cargo runs tests on
+  parallel threads; and ★ it had **no non-vacuity check** — it asserts two trajectory hashes are
+  EQUAL, so two legs that took the SAME route match trivially, which is the failure a forced-route A/B
+  is most exposed to.  ⇒ `EdgePeelParGuard`: RAII over the SAME lock, restoring AUTO on drop, plus the
+  flag read back after each leg (`edge_peel_use_par` maps `1 ⇒ true` unconditionally, so **the flag
+  still holding IS the proof the leg took the route it claims**).
+- **⚠ THE SAME CLASS ONE BUILD FLAG AWAY, stated rather than inflated.**  `GPU_POLICY` is mutated
+  **nine times across three tests** with bare restores — but all three already hold this lock (for
+  `ExecMode`) so they were serialised, and all three are `#[cfg(feature = "gpu")]` so the leak cannot
+  reach the canonical `--features cli` run.  ⇒ folded onto the guard those tests already hold:
+  ★ **a second guard type over the same lock would DEADLOCK**, since `std::sync::Mutex` is not
+  reentrant — which is why there is no `GpuPolicyGuard`.
+- **⚠ WHAT THIS DOES NOT PORT.**  TS's registry gives FLUSH, TRACE and VISIBILITY.  ✔ MEASURED: the
+  first two have **no Rust consumer** — both caches key LOSSLESSLY (`REV_EXP_CACHE` compares the exact
+  `(q_row, pi)` bits; `PAIR_MATRIX_CACHE`'s FNV digest is only a pre-filter ahead of a full
+  `key_matches`), so a stale entry is returnable only for an input that rebuilds identically, and every
+  counter already resets at its own loop start.  Inventing 16 fn-pointer `reset`/`size` hooks would be
+  a declaration nothing reads — the `slot_names()` shape.  ⇒ what is owed is **VISIBILITY**.
+- **⛔ THREE DEFECTS IN MY OWN CENSUS, each found by RUNNING it.**  (1) the scanner matched `static`
+  only at LINE START, so it found the multi-line `thread_local! {` form and **missed the one-line
+  `thread_local! { … static X … }`** — reporting `LENGTH_CAP_REJ` and `WHOLE_TREE_PEEL`, both real, as
+  nonexistent (the one-idiom blindness I10 recorded, in a new place).  (2) the nesting check
+  **SELF-MATCHED** on its own string literals, flagging the rule as an instance of what it forbids —
+  THIRD occurrence of that class here.  (3) my hand-written `STATED_PROCESS` literal was **6** against
+  a derived **8** — I had counted only the MUTABLE process globals, not `models/codon.rs`'s two
+  `OnceLock` tables; the re-derivation caught it, which is why the literal is hand-written.
+  ✔ And a blind-spot check the census cannot make on itself: a RAW (untruncated) scan finds **18**
+  globals against the production scan's **15**, and all three extras are genuinely `#[cfg(test)]` ⇒
+  **no production global hides below a test module**.
+- **★ THE OTHER TWO SUB-ITEMS ARE MEASURED TO PROTECT AGAINST NOTHING REACHABLE** — reported, not
+  built, and the ground is a measurement rather than a cost.  **`BranchKey`:** TS brands because `Node`
+  and `BranchKey` are BOTH `number`; here they are `u32` and `u64`, different primitives with no
+  implicit widening, so the confusion is **already a compile error** — and ✔ the packing arithmetic
+  appears at exactly THREE sites, all inside `make_branch_key`/`parse_branch`, with no engine-path
+  function taking a bare `u64` a key could cross into.  What a newtype would ADD over **249 mentions
+  and 392 call sites** is that a NON-CANONICAL key is unrepresentable rather than merely never
+  constructed — held instead by `branch_key_canonicality`, which pins the packing to one file with a
+  non-vacuity leg on its own three sites.  ⚠ A newtype would also give `BranchKey` an `Ord` that LOOKS
+  like the key order, and it is NOT the sort this estate uses (`analysis/state_lumping.rs` sorts
+  LEXICOGRAPHICALLY on the decimal rendering, because the reference's `[...tree].sort()` has no
+  comparator) — a type implying numeric order would make that landmine harder to see.
+  **`ExecMode`'s witness:** ✔ `detgemm::is_reproducible()` DERIVES `mode()` and detgemm holds **no
+  global of its own**, so there is one authority; the mode is set once per process before any
+  computation; and the only labeller (`build_info`) reads that same global ⇒ a `TaggedRun` would carry
+  evidence for a disagreement that cannot occur.  What the global DID owe was enumeration and a guard.
+- **PROVEN TO BITE — four perturbations, each failing BY NAME, every source restored byte-exact:** a
+  NEW undeclared one-line `thread_local!` global FAILS *"1 module-level mutable global(s) are
+  UNDECLARED"* naming it; reverting the one-line scanner fix FAILS naming `LENGTH_CAP_REJ` and
+  `WHOLE_TREE_PEEL` as nonexistent (so the blind spot is closed, not merely patched); a hand-packed
+  key outside `tree.rs` FAILS the packing census; and a test taking BOTH guards FAILS the
+  nesting rule.  ⚠ One perturbation had to be re-run twice — planted after line 1 it broke the `//!`
+  inner-doc block, and the harness printed compiler warnings with no `test result` line: the
+  compile-error-reads-as-a-short-suite trap, hit a second time after I9 recorded it.
+- **⛔⛔ AND A CORRECTION TO THIS FILE'S OWN BYTE-IDENTITY INSTRUMENT: `sha256(binary)` IS NOT A TEST
+  OF "DID PRODUCTION CODE CHANGE".**  I predicted this increment would be byte-identical (every
+  changed line is under `#[cfg(test)]`) and the sha MOVED — `e042c7be…` → `e0e31ab9…` — which I first
+  read as a real change.  ✔ MEASURED instead, section by section: the two binaries have the **SAME
+  SIZE (9 565 680 bytes), an IDENTICAL `.text`, `.rodata`, `.data` and `.comment`, and ZERO
+  symbol-name differences in BOTH directions**.  The ONLY difference is the **GNU build-id note**
+  (`87d11885…` vs `3936e4da…`), which hashes the build INPUTS — and `#[cfg(test)]` items feed the
+  crate metadata even though they are stripped from codegen.  ⇒ **a sha MATCH is still proof of
+  identity, but a sha MISMATCH is not proof of a behaviour change** — and I8c, I9 and I10 all used
+  that sha as their byte-identity instrument, so read those landmarks' MATCHES as sound and never
+  read a future mismatch as a regression without the section diff.  ★ The sound instruments, in
+  order: the frozen trajectory digests (behaviour) > the ELF section + symbol comparison (codegen) >
+  the whole-file sha (inputs).  The same logic is why `WASM-PROVENANCE.json` answers *"was this built
+  from this source?"* and not *"does it behave differently?"* — the I6 correction, one level out.
+- **GATES:** cargo **950 passed / 0 failed / 69 ignored** across 32 binaries (`--no-fail-fast`;
+  944 + 4 census + 2 BranchKey, the arithmetic even) · tier-1 **372 suites / 3288 tests, 0 failures**
+  — IDENTICAL to I10's figure, so no TS-side movement · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 ·
+  `cargo check --features "cli gpu" --tests` clean (the `GPU_POLICY` routing compiles ONLY there;
+  ⚠ the gpu TEST TIER was not run — it needs a gpu build that overwrites the binary the native-cli
+  suites spawn — so that is a stated skip, not a pass).  ⛔ **The artifact bytes MOVED and NO BIT
+  DID, measured both ways:** the native binary is identical in `.text`/`.rodata`/`.data` and in its
+  whole symbol table (build-id only), and the rebuilt wasm reproduces **4 of 4** FROZEN trajectory
+  digests (`base-dna 3596ac42a66ac461`, gtr, gamma4, gy94-codon), 0 failures — a trajectory digest
+  covers every move and every accept of a whole chain.  `WASM-PROVENANCE.json` is regenerated in
+  THIS commit (`958e1d47…` → `60e248f0…`).  ⇒ the ~90-min `engine-logsub-parity` backstop is a
+  formality here and is stated as a measured property rather than a skipped step: its predicate is
+  *"does the change move EITHER leg?"*, and neither moved.
 
 ### ★★ I9 — PHASE 5: a census's POPULATION is the filesystem, not a list of seven (2026-12-19)
 `rust/src/engine/source_census.rs` — ONE shared memoized walk over `src/engine/` + ONE shared

@@ -536,6 +536,53 @@ pub fn set_edge_peel_par_mode(m: u8) {
     EDGE_PEEL_PAR_MODE.store(m, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// RAII test guard for the process-global [`EDGE_PEEL_PAR_MODE`] — the sibling of
+/// [`crate::numerics::exec_mode::ExecModeGuard`], and it exists because that one's lesson was never
+/// generalised (I11).
+///
+/// ⛔ The test this serves used to `set_edge_peel_par_mode(1)` → run a chain → `(2)` → run a chain →
+/// `(0)`, with the restore on a BARE line.  Two defects, both of the recorded class:
+/// 1. **A panic in either chain skipped the restore**, leaking a forced scheduling mode into every
+///    later test on that thread — exactly the incident that produced `ExecModeGuard`.
+/// 2. **It took no lock**, while six tests in the SAME FILE take the process-global lock for
+///    `ExecMode`.  `EDGE_PEEL_PAR_MODE` is a `static AtomicU8` (a PROCESS global, not a
+///    `thread_local!`), and cargo runs tests on parallel threads, so every concurrently-running
+///    reattach test read whichever value this test had last stored.
+///
+/// ★ Holding [`crate::numerics::exec_mode::PROCESS_GLOBAL_TEST_LOCK`] — the SAME lock, deliberately —
+/// is what makes the exclusion real: two different process globals held under two different locks are
+/// not serialised against each other at all.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) struct EdgePeelParGuard(std::sync::MutexGuard<'static, ()>);
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl EdgePeelParGuard {
+    /// Take the process-global lock and force mode `m` (1 = parallel, 2 = sequential).
+    pub(crate) fn new(m: u8) -> Self {
+        let g = crate::numerics::exec_mode::process_global_test_lock();
+        set_edge_peel_par_mode(m);
+        Self(g)
+    }
+    /// Switch the forced mode WHILE holding the lock (the A/B inside one test).
+    pub(crate) fn set(&self, m: u8) {
+        set_edge_peel_par_mode(m);
+    }
+    /// ⛔ NON-VACUITY: read the mode back.  `edge_peel_use_par` maps `1 ⇒ true` / `2 ⇒ false`
+    /// UNCONDITIONALLY, so the flag still holding its forced value IS the proof that the leg took the
+    /// route it claims.  Without it, a bit-identity test comparing two legs that took the SAME route
+    /// passes trivially — the failure mode a forced-route A/B is most exposed to.
+    pub(crate) fn mode(&self) -> u8 {
+        EDGE_PEEL_PAR_MODE.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl Drop for EdgePeelParGuard {
+    fn drop(&mut self) {
+        set_edge_peel_par_mode(0); // restore AUTO before releasing the lock
+    }
+}
+
 impl CarriedClvScorer {
     /// Canonical content key for the T′-restricted column: sorted `(node, residue|−1)` over the column's
     /// nodes that are in T′ (−1 = present-without-residue = internal, TS's `'I'`).  Fully determines the

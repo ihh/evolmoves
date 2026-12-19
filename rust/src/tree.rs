@@ -465,3 +465,91 @@ mod positional_selection_guards {
         );
     }
 }
+
+// ============================================================================
+// ★ I11 — the `BranchKey` brand, MEASURED rather than ported.
+//
+// ⛔ **A PLAN CORRECTION.**  The row lists "the `BranchKey` brand" among three tier downgrades, and
+// the downgrade is real as stated: TS's `BranchKey` is a NOMINAL branded `number` obtainable only
+// from `makeBranchKey`, while this crate's is `pub type BranchKey = u64` — a plain alias, so any
+// `u64` is one.  ✔ But the DEFECT CLASS the brand closes in TypeScript **does not exist here**, and
+// that is a measurement, not a size argument:
+//
+//   1. TS brands because `Node` and `BranchKey` are BOTH `number`, so the compiler cannot separate
+//      them.  Here `Node` is `u32` and `BranchKey` is `u64` — DIFFERENT primitive types, and Rust
+//      has no implicit widening, so passing a node where a branch key belongs is ALREADY a compile
+//      error.  The brand's main job is done by the type system for free.
+//   2. ✔ MEASURED: `: u64` appears 16 times outside `BranchKey`'s own uses, and every one is a hash,
+//      a seed, a counter or a tie-break in `fsa/`, `detgemm`, `sha256` or a test helper — there is no
+//      engine-path function taking a bare `u64` that a branch key could cross into.
+//   3. ✔ MEASURED: the packing arithmetic appears at exactly THREE sites, all of them the two
+//      functions above.  Nothing hand-packs a key.
+//
+// ⇒ what a newtype would ADD, over 249 `BranchKey` mentions and 392 `make_branch_key` call sites, is
+// that a NON-CANONICAL key (`hi` in the low half) becomes unrepresentable rather than merely never
+// constructed.  That property is worth having; it does not need a type to hold it, and the check
+// below is what holds it.  ⚠ A newtype would also make `Ord` look like the key order — and it is NOT
+// the sort this estate uses everywhere: `analysis/state_lumping.rs` sorts branch keys
+// LEXICOGRAPHICALLY on their DECIMAL rendering, because the reference's `[...tree].sort()` has no
+// comparator.  A type implying numeric order would make that landmine harder to see, not easier.
+// ============================================================================
+#[cfg(test)]
+mod branch_key_canonicality {
+    use super::*;
+
+    /// **The packing convention is written in exactly ONE place.**
+    ///
+    /// ⛔ This is the brand's real guarantee — that no caller can mint a key the canonicalising
+    /// constructor would not have produced — asserted directly instead of through a type.  A
+    /// hand-packed `(hi, lo)` compiles today and would collide `(i,j)` with `(j,i)` into two
+    /// different keys, silently splitting one branch into two map entries.
+    #[test]
+    fn the_packing_arithmetic_lives_only_in_this_file() {
+        let needles = ["<< 32", "<<32", ">> 32", ">>32", "0xFFFF_FFFF", "0xffff_ffff"];
+        let mut outside = Vec::new();
+        let mut here = 0usize;
+        for (file, src) in crate::engine::source_census::census::crate_sources() {
+            for (i, raw) in src.lines().enumerate() {
+                if raw.trim_start().starts_with("//") {
+                    continue;
+                }
+                if needles.iter().any(|n| raw.contains(n)) {
+                    if file == "tree.rs" {
+                        here += 1;
+                    } else {
+                        outside.push(format!("{file}:{}: {}", i + 1, raw.trim()));
+                    }
+                }
+            }
+        }
+        assert!(
+            outside.is_empty(),
+            "{} site(s) pack or unpack a BranchKey outside `tree.rs` — the canonicalising \
+             constructor is then not the only way to mint one, and a hand-packed (hi, lo) splits \
+             one branch into two map entries:\n{}",
+            outside.len(),
+            outside.join("\n")
+        );
+        // ⛔ NON-VACUITY: the scan must still be finding this file's own three sites, or it has
+        //    stopped matching and would report "no hand-packing" against any number of new ones.
+        assert_eq!(
+            here, 3,
+            "the scan found {here} packing site(s) in tree.rs, not the 3 that make up \
+             `make_branch_key` + `parse_branch` — the scanner has drifted from its subject"
+        );
+    }
+
+    /// The property the packing exists for: orientation is erased, and the round trip is exact.
+    #[test]
+    fn a_branch_key_is_orientation_free_and_round_trips() {
+        for (i, j) in [(0u32, 1u32), (1, 0), (7, 3), (3, 7), (0, 0), (5, 5), (u32::MAX, 0)] {
+            assert_eq!(
+                make_branch_key(i, j),
+                make_branch_key(j, i),
+                "({i},{j}) and ({j},{i}) must be the SAME key"
+            );
+            let (lo, hi) = parse_branch(make_branch_key(i, j));
+            assert_eq!((lo, hi), (i.min(j), i.max(j)), "round trip lost ({i},{j})");
+        }
+    }
+}
