@@ -1862,3 +1862,56 @@ cargo **929 / 0** · tier-1 **373 suites / 3293 tests** · the full `native-cli`
 rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` **4 of 4** frozen
 digests · the 12-config A/B · and the full `engine-logsub-parity` backstop as the certifying
 measurement, **1025 / 1025 with every one of its 799 `maxHRΔ` readings exactly `0.00e+0`**.
+
+---
+
+## 11. I8c sizing — the `TERM_OPS` decline is REFUTED, on the ground it named
+
+The 2026-10-29 owner-composition sweep DECLINED a `TERM_OPS` descriptor table for `run_move`'s arms.
+Its reasoning, quoted from CLAUDE.md:
+
+> three nominally-similar slides differ in rng draw count/order, mutate-in-place vs clone, whether the
+> likelihood is recomputed at all, and — **the binding constraint** — the **float association of the
+> prior fold** (`full_prior_from_param(e_prior+trait_prior)` vs
+> `mode2_log_prior_onto(param_prior_const+log_bl_prior)` vs a **telescoped**
+> `owner_prior−cur+new`). A table would need either a stored per-op fold closure (FORBIDDEN) or
+> ~one enum variant per arm: no dedup, large byte-risk, no gain.
+
+⛔ **All three fold spellings it names are GONE.** I8a replaced the telescoped
+`owner_prior − cur + new` with a field swap (`with_mixfrag`), deleted the inline
+`mode2_log_prior_onto(param_prior_const + log_bl_prior)` spelling, and routed every arm through one
+`full_prior_from_param`. ✔ MEASURED over `run_move`'s 83 arms: **80 of 83 fold the registry**; the
+three that do not are arms with no prior term at all. The binding constraint no longer exists.
+
+⇒ **the decline must be re-derived, not inherited** — the standing rule this repo learned from W5-51,
+where a shipped workstream left 26 rows citing a blocker that no longer applied.
+
+### What the remaining variation actually is, measured
+
+| axis | split |
+|---|---|
+| prior fold | **80 registry / 3 none** — uniform |
+| likelihood recompute | 37 `engine_likelihood` · 6 owner-specific target · 39 none |
+| accept | 69 `kernel_accept` · 14 Gibbs-or-deterministic |
+| leading rng draw | 17 a genuine INDEX/compound pick · 5 an out-of-support GUARD draw · 61 neither |
+
+The dominant family is a scalar slide — `[index pick?] → sample_normal → [likelihood?] →
+kernel_accept`, with the registry fold on both sides — and it is roughly **40 of the 83 arms**. That
+is the dedup the decline said did not exist.
+
+### ⚠ Three constraints the decline named that SURVIVE, and they are what a table must express
+
+1. **The out-of-support guard draw consumes rng.** Five arms spend an `rng.random()` on an
+   always-false accept when the parameter is already outside its support (e.g. arm 32's `ε ∉ (0,1)`).
+   That is not decoration: a table that skipped it would re-phase the chain.
+2. **Likelihood recompute is not uniform** — 39 arms never touch `cur_ll` (prior-only params), 37 call
+   `engine_likelihood`, 6 call an owner's own target. The #86/#90D wrong-factor class lives here.
+3. **mutate-in-place vs clone** differs per arm and decides what a reject must restore.
+
+### ⚠ A caveat on this measurement itself, stated because it already bit
+
+My first pass extracted each arm's rng sequence TEXTUALLY and reported two families of 16 and 14.
+✔ That split was partly an artifact: a *guarded* early-reject `rng.random()` appears before
+`sample_normal` in the source but only one branch executes. Re-measured by asking whether the leading
+draw sits in a branch that returns `NEG_INFINITY`: **5 guard draws, 17 genuine index picks.** ⇒ read
+the table above as source-shape counts, and derive any table's arms from the EXECUTED path.
