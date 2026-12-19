@@ -320,25 +320,18 @@ mod positional_selection_guards {
 
     /// The scanned region: the engine plus this file, truncated at this module so the guard's own
     /// prose cannot satisfy or trip it.
-    fn scanned() -> Vec<(&'static str, &'static str)> {
-        const TREE: &str = include_str!("tree.rs");
-        const DENS: &str = include_str!("engine/timetree/densities.rs");
-        const DISP: &str = include_str!("engine/timetree/dispatch.rs");
-        const STATE: &str = include_str!("engine/state.rs");
-        const INDEL: &str = include_str!("engine/indel.rs");
-        const LIKE: &str = include_str!("engine/likelihood.rs");
-        const SURG: &str = include_str!("engine/surgery.rs");
-        let marker = "mod positional_selection_guards {";
-        let tree = &TREE[..TREE.find(marker).expect("the guard module marks the end of the scanned region")];
-        vec![
-            ("tree.rs", tree),
-            ("engine/timetree/densities.rs", DENS),
-            ("engine/timetree/dispatch.rs", DISP),
-            ("engine/state.rs", STATE),
-            ("engine/indel.rs", INDEL),
-            ("engine/likelihood.rs", LIKE),
-            ("engine/surgery.rs", SURG),
-        ]
+    /// The scanned region: every production engine source (the SHARED walk) plus this file.
+    ///
+    /// ⛔ It was SEVEN `include_str!`s while the scope note above claimed *"the ENGINE"* — 7 of 44
+    /// files.  A positional pick written in any of the other 37 was invisible to the lint whose whole
+    /// subject is a pick somebody writes LATER.  ✔ MEASURED non-narrowing: the walk finds exactly the
+    /// one declared `common_clock_rate` pick the list found.
+    fn scanned() -> Vec<(String, &'static str)> {
+        use crate::engine::source_census::census as census;
+        let mut v: Vec<(String, &'static str)> =
+            vec![("tree.rs".to_string(), census::sibling_source("tree.rs"))];
+        v.extend(census::engine_sources().iter().map(|(f, s)| (format!("engine/{f}"), s.as_str())));
+        v
     }
 
     /// Enclosing functions permitted a positional pick off a hash collection, each with the reason
@@ -353,7 +346,7 @@ mod positional_selection_guards {
     )];
 
     /// `(file, line, text, enclosing fn)` for every positional pick in the scanned region.
-    fn picks() -> Vec<(&'static str, usize, String, String)> {
+    fn picks() -> Vec<(String, usize, String, String)> {
         let needles = [".values().next()", ".keys().next()", ".iter().next()", ".into_iter().next()"];
         let mut out = Vec::new();
         for (file, text) in scanned() {
@@ -379,7 +372,7 @@ mod positional_selection_guards {
                     continue;
                 }
                 if needles.iter().any(|n| raw.contains(n)) {
-                    out.push((file, i + 1, raw.trim().to_string(), cur_fn.clone()));
+                    out.push((file.clone(), i + 1, raw.trim().to_string(), cur_fn.clone()));
                 }
             }
         }

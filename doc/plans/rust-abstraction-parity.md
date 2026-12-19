@@ -2175,3 +2175,96 @@ VERIFIED by reading the reference's source — `ts/cli/evolmoves.ts:2294-2298` r
 validations whose class is determined by their shape; none is a capability claim.  ⚠ A row that
 needed a measurement and did not get one would be a wrongly-dismissed capability, so the classes
 owing prose are exactly the ones where that risk lives, and all three carry it.
+
+---
+
+## 14. Phase 5 — I9: a census's POPULATION is the filesystem, not a list of seven (2026-12-19)
+
+`rust/src/engine/source_census.rs` — one shared, memoized walk over `src/engine/` plus one shared
+production-only truncation, consumed by the three source-text censuses and by `residents.rs`'s two
+inline copies of the cut.  ⛔ No production Rust moved: every edit is inside a `#[cfg(test)]` module.
+
+### The defect is the POPULATION, and these are guards about code that does not exist yet
+
+Each of the three censuses is a *"a NEW arm written the old way is in a NEW function and therefore
+still fails"* guard — a positional pick off a hash collection (`tree.rs`), a ninth hand-spelled prior
+fold (`target.rs`), a re-spelled likelihood factor (`state.rs`).  ✔ MEASURED: `src/engine/` holds
+**46** `.rs` files, two of them test-only modules, so the production population is **44** — and the
+three read **7, 6 and 4** of it.  A list of seven cannot see a forty-fifth file, and the thing these
+guards protect against is by definition a file that does not exist yet.
+
+★ `tree.rs`'s scope note said it covered *"the ENGINE (`rust/src/engine/`) and this file"* while
+reading six engine files.  The walk makes the sentence true.
+
+★★ And `slots.rs::engine_sources` — the ORIGINAL walk — carries a comment calling itself *"the
+shared reader … the only place it cannot be forgotten by the next scraper"*.  ✔ Three later scrapers
+then COPIED it instead of calling it, and two of them hand-listed their files as well: **the drift
+class it names, applied to itself.**  It is shared in fact now.
+
+### ⛔ ONE measured population hole
+
+`engine/target.rs` carries a production `engine_likelihood(` call and was **absent from the
+factor-source guard's four-file list**, so a factor re-spelled there was invisible to the guard built
+to catch exactly that.  ✔ The site complies today — the hole was in the POPULATION, not the code —
+and the perturbation below shows the widened census now names it.
+
+### ⚠⚠ A finding of mine that was WRONG, and how it was caught
+
+I measured that several engine files keep only **21–39 %** of their lines above the first
+`#[cfg(test)]` (`indel.rs` 261 of 1198, `tree.rs` 148 of 474, `densities.rs` 2474 of 6351) and nearly
+filed it as *"the scrapers are blind to most of their own subject"* — a far bigger claim than I9's.
+✔ FALSE: every one of those files puts production FIRST and then a RUN of test modules, so the cut is
+correct for all 44.  ⛔ My throwaway brace-matcher said otherwise, and the tell was in its own output:
+it reported **"9 of 9 production fns lost"** in a file that is *entirely* `#[cfg(test)]`.  ⇒ when an
+instrument reports a defect in a file that cannot have it, fix the instrument before writing up the
+subject.
+
+### ★★ The walk needed a derivation the hand lists satisfied by not listing
+
+A file declared `#[cfg(test)] mod X;` is wholly test code, but its own TEXT carries no `#[cfg(test)]`
+near the top — the attribute is one file away, on the declaration.  ✔ MEASURED: `engine/tests.rs`
+holds **2 `engine_likelihood(` calls and 3 `log_bl_prior(` calls**, and its first `#[cfg(test)]` is at
+line **2535**, so a walk that merely production-truncated it would hand those to the factor-source and
+prior-fold censuses as PRODUCTION sites and **fail both**.  The hand lists excluded it implicitly, by
+never naming it; a walk has to derive the exclusion.
+
+★ **The predicate is the one port-debt I-5 already needs, read the other way round** — *"is this
+`#[cfg(test)]` a module DECLARATION?"*  One rule, two uses: it must not truncate at a declaration
+(I-5), and a declaration is exactly what marks a file test-only.  ⇒ `engine/mod.rs`'s declaration of
+this very module is a live instance of both halves, and the census asserts `engine/mod.rs` still reads
+whole.
+
+### ⛔ Widening exposed the DEFINITION, which is not a call site
+
+With `target.rs` in the population the factor guard sees
+`pub(crate) fn engine_likelihood(h: &History, sub: &SubFactor, indel: &IndelFactor, …)` — whose
+PARAMETERS match none of the permitted argument spellings, so it would be reported as re-spelling both
+the indel and the trait factor.  Excluded by name, exactly as the sibling census in `target.rs`
+excludes its own `log_bl_prior` definition.
+
+### Proven NON-NARROWING before the conversion, and proven to BITE after
+
+| check | result |
+|---|---|
+| region the shared cut drops from `tree.rs` | 170 lines, **0** top-level production items |
+| region it drops from `state.rs` | 1 line, **0** items |
+| `engine/tests.rs` contribution to the residents/slots censuses | **0** of every needle, so excluding it narrows nothing |
+| every file each hand list named | still reached (asserted per census, both the shared module's and `residents.rs`'s own) |
+
+| perturbation (all in files the old lists could NOT see) | verdict |
+|---|---|
+| a positional pick in `engine/coord_keys.rs` | FAILS: *"1 undeclared positional pick"* |
+| a `log_bl_prior(` fold in `engine/basic_moves.rs` | FAILS naming `engine/basic_moves.rs::_i9_fold_probe` |
+| a hand-spelled `IndelFactor::Rates` in `engine/target.rs` | FAILS naming **`target.rs:716 (fn apply_score_accept)`** — the measured hole |
+
+### ⚠ An over-wide edit of mine DELETED a test, and the suite stayed green
+
+Routing `residents.rs::sources()` onto the shared walk, my index-based cut ran to the *second*
+four-space closing brace and took `the_walk_is_a_superset_of_the_hand_written_list_it_replaced` with
+it.  ⛔ Nothing went red — the loss showed up only as **cargo reading 943 against the 944 that +3 new
+tests implied**.  ⇒ RESTORED, with an added leg (`residents.rs` must still be WALKED, since it is
+production and not a test-only module).  ★ It is not subsumed by the shared module's superset test:
+that one pins the lists `tree.rs`/`target.rs`/`state.rs` named, this one pins the six that
+`residents.rs` named.  Fourth instance here of [[never-edit-by-string-index]] — and the reusable half
+is the detection: **reconcile the test COUNT against what the change implies, because a deleted test
+is silent.**

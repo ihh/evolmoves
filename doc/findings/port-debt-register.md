@@ -1270,36 +1270,28 @@ below the cut.
 **FIXED in `refusals.rs`** (cut only at a `#[cfg(test)]` that is NOT followed by `mod <ident>;`), with
 a regression test on that exact shape.
 
-### ⬜ NOT FIXED: the two sibling sites in `engine/residents.rs`, and the reason is scope not oversight
+### ✔ CLOSED FOR THE ENGINE (2026-12-19, I9) — and the predicate turned out to do a second job
 
-✔ The same naive rule sits at `rust/src/engine/residents.rs:275` and `:853`.
-✔ **MEASURED INERT today:** residents walks `rust/src/engine/**`, and the only file in that walk
-carrying a `#[cfg(test)] mod x;` declaration is `engine/mod.rs` — whose cut is at line 119 of 125, with
-nothing below it but one test-only `pub(crate) use` re-export. No resident declaration, no
-`SampledSlots` impl, no trace entry is hidden.
+The two sibling sites in `engine/residents.rs` (`:275`, `:853`) and the two in `slots.rs`/`target.rs`
+are GONE: all four now call one shared `crate::engine::source_census::census::production_src`, which
+carries the corrected predicate.  ⇒ the engine spells the rule ONCE.
 
-⛔ **Why it is recorded rather than fixed as a rider:** `engine/residents.rs` is ENGINE SOURCE, so
-editing it turns a test-tier-only increment into one owing a wasm rebuild, a `WASM-PROVENANCE.json`
-regeneration in the same commit, and the `test:wasm-tier` digests — a disproportionate gate cycle for a
-defect measured to hide nothing. ⚠ It stops being inert the moment any engine module gains a
-`#[cfg(test)] mod x;` declaration with production code below it, which is exactly what happened in the
-bin crate within one increment of the idiom appearing there.
+★★ **And the same predicate answers a second question the hand lists had answered implicitly.**  A
+file declared `#[cfg(test)] mod X;` is wholly test code, but its own text carries no `#[cfg(test)]`
+near the top — the attribute is one file away.  ✔ MEASURED: `engine/tests.rs` holds **2
+`engine_likelihood(` calls and 3 `log_bl_prior(` calls**, with its first `#[cfg(test)]` at line 2535,
+so a walk that merely production-truncated it would feed those to two censuses as PRODUCTION sites and
+fail both.  ⇒ *"is this `#[cfg(test)]` a module DECLARATION?"* both (a) must not truncate the file and
+(b) marks the file test-only.  One rule, two uses.
 
-**NEXT ACTION:** fold the corrected predicate into a single shared helper when an increment is already
-paying the engine-source gate cycle, rather than copying the fix to a third site.
+⚠ **The engine instance was MEASURED INERT and is fixed anyway**, because `engine/mod.rs` now declares
+the shared census module that way — so the defect became live in the same increment that closed it,
+which is the second time this shape has done that (I7a, then I10).
 
-### F-n — `cargo clippy --all-targets` is RED at HEAD, outside the CI gate's scope (observed 2026-12-19, I10)
+### ⬜ STILL OPEN: the bin crate keeps its own copy, and that is structural
 
-✔ MEASURED while linting a new module: `cargo clippy --release --features cli --all-targets` reports
-**3 errors** — all `this operation will always return zero` on `0 * k` in
-`rust/src/kernels/felsenstein_paired.rs` TEST code (`:748`, `:752`, `:869`) — plus ~1159 warnings.
-
-⚠ **Not a regression and not gated.** The CI det-math seam gate is plain
-`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`,
-which does not compile `#[cfg(test)]` code, so these have never been in scope.  Recorded only so the
-next person who runs `--all-targets` on a new module does not spend time attributing them to their own
-change — which is what happened here.
-
-**NEXT ACTION:** none scheduled.  The `0 * k` forms are deliberate index arithmetic written for
-readability (`0 * k + 1`, `1 * k + 0` spell out a 2-leaf joint index); if `--all-targets` is ever
-added to CI they want `#[allow(clippy::erasing_op)]` with that reason, not a rewrite.
+`bin/evolmoves/refusals.rs::production_src` is a SEPARATE CRATE and cannot reach a `pub(crate)` item
+in the lib.  Two crates, two spellings — stated in both files rather than implied.  ⛔ Sharing it would
+mean exporting a test-only helper from the lib's public surface, which is a worse trade than one
+duplicated eight-line predicate.  **NEXT ACTION:** none scheduled; if a third crate ever needs it, that
+is the point to reconsider.

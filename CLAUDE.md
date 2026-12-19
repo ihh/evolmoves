@@ -285,7 +285,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **933 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ FULLY re-measured 2026-12-19 after I8c: **933 passed / 0 failed / 69 ignored** across 32 binaries — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **944 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ FULLY re-measured 2026-12-19 after I9: **944 passed / 0 failed / 69 ignored** across 32 binaries — 933 (I8c) → 941 (I10's refusal census, +8) → 944 (I9's shared source census, +3) — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -388,6 +388,76 @@ though"***.  ⇒ the §5 register's one open owner-level item is **CLOSED**; pha
   TS's registration order the fold reproduces today's values exactly and (a) is byte-neutral.
   Where it does NOT, those sites are precisely where Rust's grouping already diverges from the
   reference — worth knowing either way.
+
+### ★★ I9 — PHASE 5: a census's POPULATION is the filesystem, not a list of seven (2026-12-19)
+`rust/src/engine/source_census.rs` — ONE shared memoized walk over `src/engine/` + ONE shared
+production-only truncation, consumed by the three source-text censuses and by `residents.rs`'s two
+inline copies of the cut.  ⛔ No production Rust moved: every edit is inside a `#[cfg(test)]` module.
+- **★ THE DEFECT IS THE POPULATION, and these are guards about code that DOES NOT EXIST YET.**  Each
+  census is a *"a NEW arm written the old way is in a NEW function and therefore still fails"* guard —
+  a positional pick off a hash collection (`tree.rs`), a ninth hand-spelled prior fold (`target.rs`), a
+  re-spelled likelihood factor (`state.rs`).  ✔ MEASURED: `src/engine/` holds **46** `.rs` files, two
+  of them test-only modules ⇒ a production population of **44** — and the three read **7, 6 and 4** of
+  it.  `tree.rs`'s scope note claimed it covered *"the ENGINE"* while reading six engine files; the
+  walk makes the sentence true.  ★★ And `slots.rs::engine_sources`, the ORIGINAL walk, carries a
+  comment calling itself *"the shared reader … the only place it cannot be forgotten by the next
+  scraper"* — ✔ three later scrapers COPIED it instead of calling it, two of them hand-listing their
+  files as well: **the drift class it names, applied to itself.**
+- **⛔ ONE MEASURED POPULATION HOLE:** `engine/target.rs` carries a production `engine_likelihood(`
+  call and was ABSENT from the factor-source guard's four-file list, so a factor re-spelled there was
+  invisible to the guard built to catch exactly that.  ✔ The site complies today — the hole was in the
+  POPULATION, not the code.
+- **⚠⚠ A FINDING OF MINE THAT WAS WRONG, and the tell was in my own instrument's output.**  I measured
+  that several engine files keep only **21-39 %** of their lines above the first `#[cfg(test)]`
+  (`indel.rs` 261 of 1198, `densities.rs` 2474 of 6351) and nearly filed it as *"the scrapers are blind
+  to most of their own subject"* — far bigger than I9's stated subject.  ✔ FALSE: every one of those
+  files puts production FIRST and then a RUN of test modules, so the cut is correct for all 44.  My
+  throwaway brace-matcher said otherwise and reported **"9 of 9 production fns lost" in a file that is
+  ENTIRELY `#[cfg(test)]`**.  ⇒ *when an instrument reports a defect in a file that cannot have it, fix
+  the instrument before writing up the subject.*
+- **★★ THE WALK NEEDED A DERIVATION THE HAND LISTS SATISFIED BY NOT LISTING.**  A file declared
+  `#[cfg(test)] mod X;` is wholly test code, but its own TEXT carries no `#[cfg(test)]` near the top —
+  the attribute is one file away.  ✔ MEASURED: `engine/tests.rs` holds **2 `engine_likelihood(` calls
+  and 3 `log_bl_prior(` calls** with its first `#[cfg(test)]` at line **2535**, so a walk that merely
+  production-truncated it would hand those to two censuses as PRODUCTION sites and **fail both**.
+  ★ The predicate is port-debt **I-5**'s, read the other way round — *"is this `#[cfg(test)]` a module
+  DECLARATION?"* both must-not-truncate and marks-the-file-test-only.  **One rule, two uses**, and
+  `engine/mod.rs`'s declaration of this very module is a live instance of both halves.
+- **⛔ WIDENING EXPOSED THE DEFINITION, which is not a call site:**
+  `pub(crate) fn engine_likelihood(h: &History, sub: &SubFactor, indel: &IndelFactor, …)` matches none
+  of the permitted ARGUMENT spellings, so it would be reported as re-spelling both the indel and the
+  trait factor.  Excluded by name, exactly as `target.rs`'s sibling census excludes its own
+  `log_bl_prior` definition.
+- **PROVEN NON-NARROWING BEFORE, PROVEN TO BITE AFTER.**  Before: the region the shared cut drops from
+  `tree.rs` is 170 lines with **0** top-level production items (`state.rs`: 1 line, 0 items), and
+  `engine/tests.rs` contributes **0 of every needle** to the residents/slots censuses, so excluding it
+  narrows nothing.  After, each perturbation planted in a file the old lists could NOT see: a
+  positional pick in `engine/coord_keys.rs` FAILS; a `log_bl_prior(` fold in `engine/basic_moves.rs`
+  FAILS naming `engine/basic_moves.rs::_i9_fold_probe`; a hand-spelled `IndelFactor::Rates` in
+  `engine/target.rs` FAILS naming **`target.rs:716 (fn apply_score_accept)`** — the measured hole.
+  All sources restored byte-exact.
+- **⚠ AN OVER-WIDE EDIT OF MINE DELETED A TEST AND THE SUITE STAYED GREEN.**  Routing
+  `residents.rs::sources()` onto the shared walk, my index-based cut ran to the SECOND four-space
+  closing brace and took `the_walk_is_a_superset_of_the_hand_written_list_it_replaced` with it.
+  ⛔ Nothing went red — it showed up only as **cargo reading 943 against the 944 that +3 new tests
+  implied**.  RESTORED, with an added leg (`residents.rs` must still be WALKED, being production rather
+  than a test-only module).  ★ Fourth instance of [[never-edit-by-string-index]]; the reusable half is
+  the detection — **reconcile the test COUNT against what the change implies, because a deleted test is
+  silent.**
+- **GATES:** cargo **944 passed / 0 failed / 69 ignored** across 32 binaries (`--no-fail-fast`; 941 + 3
+  = the shared census's own guards, and the arithmetic coming out even is what caught the deleted test
+  above) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 (they
+  compile no `#[cfg(test)]` code, so this change surface is outside them by construction) · typecheck 0.
+  ⛔ **NO production Rust moved, and that is MEASURED twice over:** a `cargo build` A/B against a
+  stashed HEAD gives a **BYTE-IDENTICAL** native binary (`e042c7be…` on both legs — the same hash I10
+  recorded), and a full `npm run build:wasm` reproduces the **committed** `WASM-PROVENANCE.json`
+  digest `958e1d47…` on BOTH targets.  ⇒ no provenance regeneration, no `test:wasm-tier`, no tier-1
+  and no `engine-logsub-parity` backstop are owed: TypeScript reaches the engine over that wasm, and
+  an unchanged artifact cannot move it.  ⚠ Worth measuring rather than arguing — the I6 correction is
+  that a DOC comment on a production item moves the artifact; here every doc is on a `#[cfg(test)]`
+  item, which is a different claim.
+  ⚠ One hash caveat: the binary written by `cargo test` differs from the one written by `cargo build`
+  (different codegen metadata), so compare like with like — the A/B uses `cargo build` on both legs.
 
 ### ★★★ I10 — PHASE 5: THE REFUSAL TAXONOMY GETS A RUST HOME, and the population was 27.4 % too narrow (2026-12-19)
 `ts/refusal-register.ts` was **TypeScript describing Rust**, so **D-C's only instrument** (*"No

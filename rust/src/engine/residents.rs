@@ -254,41 +254,18 @@ mod resident_shape_census {
     /// its production-only truncation, because a scraper that reads `#[cfg(test)]` fixtures finds the
     /// synthetic impls those fixtures exist to be wrong about.
     fn sources() -> &'static [(String, String)] {
-        // ⛔ MEMOIZED, for two reasons that are not style.  (1) This used to be `include_str!`, i.e.
-        // FREE and compile-time; a walk is disk I/O, and several consumers call it inside a loop over
-        // `EngineState`'s fields, so an un-memoized walk would re-read 44 files per field.  (2) The
-        // borrow: `struct_body` returns a `&str` INTO the source, and a `String` built per call dies
-        // at the end of the closure that made it — `&'static` is what lets the scrapers keep
-        // returning slices instead of allocating a copy per probe.
-        static SRC: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
-        SRC.get_or_init(build_sources).as_slice()
-    }
-
-    fn build_sources() -> Vec<(String, String)> {
-        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>, root: &std::path::Path) {
-            for e in std::fs::read_dir(dir).expect("read_dir").flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    walk(&p, out, root);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    let src = std::fs::read_to_string(&p).expect("read");
-                    let cut = src.find("#[cfg(test)]").unwrap_or(src.len());
-                    let rel = p.strip_prefix(root).unwrap_or(&p).display().to_string();
-                    out.push((rel, src[..cut].to_string()));
-                }
-            }
-        }
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("engine");
-        let mut out = Vec::new();
-        walk(&root, &mut out, &root);
-        out.sort();
-        assert!(out.len() >= 40, "the engine walk found only {} file(s) — the scraper is broken", out.len());
-        out
+        crate::engine::source_census::census::engine_sources()
     }
 
     /// ⛔ THE CONVERSION IS PROVEN NON-NARROWING, which is the only way to replace a hand list safely.
     /// Every file the old six-entry list named must still be reached by the walk; a walk that silently
     /// covered LESS would make every census in this module quietly weaker while staying green.
+    ///
+    /// ⚠ RESTORED after an over-wide edit deleted it while routing `sources()` onto the shared walk
+    /// ([`crate::engine::source_census`]) — caught by the cargo total reading 943 against the 944 that
+    /// +3 new tests implied, not by a red suite.  ★ It is NOT subsumed by the shared module's own
+    /// superset test: that one pins the lists `tree.rs`, `target.rs` and `state.rs` named, and this
+    /// one pins the SIX files this module's own list named.
     #[test]
     fn the_walk_is_a_superset_of_the_hand_written_list_it_replaced() {
         let found: std::collections::BTreeSet<&str> = sources().iter().map(|(f, _)| f.as_str()).collect();
@@ -303,6 +280,7 @@ mod resident_shape_census {
         // the production-only truncation must be in force: this file's own synthetic fixtures declare
         // `SampledSlots for Quiet`, and a scan that sees them is reading test source
         let me = sources().iter().find(|(f, _)| f == "residents.rs").map(|(_, s)| s);
+        assert!(me.is_some(), "the walk must still reach residents.rs — it is production, not a test-only module");
         if let Some(src) = me {
             assert!(!src.contains("SampledSlots for Quiet"), "the walk is reading #[cfg(test)] source");
         }
@@ -850,10 +828,7 @@ mod resident_shape_census {
         // reachable today (the one caller filters on `EngineState`'s real field types, and no test
         // fixture shares a name with one), but a scraper that is right only by coincidence of naming
         // is the kind that fails on the next subject.
-        let src = match src.find("#[cfg(test)]") {
-            Some(i) => &src[..i],
-            None => src,
-        };
+        let src = crate::engine::source_census::census::production_src(src);
         let i = src
             .find(&format!("SampledSlots for {ty} "))
             .or_else(|| src.find(&format!("SampledSlots for {ty}\n")))?;

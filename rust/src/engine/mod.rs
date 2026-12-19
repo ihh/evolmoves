@@ -87,6 +87,13 @@ mod adapt;
 mod move_classes;
 mod state;
 mod run;
+/// ⛔ TEST-TIER ONLY: the shared source-census reader (I9) — the engine walk + the
+/// production-only truncation, so a census's POPULATION is the filesystem rather than a
+/// hand-written list of seven.  ★ Declared `#[cfg(test)] mod <ident>;` deliberately: that is
+/// the shape port-debt I-5 names, and the corrected predicate inside is what keeps the lines
+/// below this one visible to every census.
+#[cfg(test)]
+pub(crate) mod source_census;
 
 pub use self::history::*;
 pub use self::postproc::*;

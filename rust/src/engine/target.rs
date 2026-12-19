@@ -1467,21 +1467,18 @@ mod prior_fold_guards {
     /// The source files whose production halves are scanned.  ⚠ Each is truncated at its own
     /// `#[cfg(test)]` cut so a scraper cannot match its OWN prose or a synthetic fixture — the rule the
     /// resident-shape censuses learned the hard way (three self-matches in one increment).
-    fn production_sources() -> Vec<(&'static str, &'static str)> {
-        fn cut(s: &'static str) -> &'static str {
-            match s.find("\n#[cfg(test)]") {
-                Some(i) => &s[..i],
-                None => s,
-            }
-        }
-        vec![
-            ("engine/target.rs", cut(include_str!("target.rs"))),
-            ("engine/state.rs", cut(include_str!("state.rs"))),
-            ("engine/align/moves.rs", cut(include_str!("align/moves.rs"))),
-            ("engine/topology/moves.rs", cut(include_str!("topology/moves.rs"))),
-            ("engine/timetree/dispatch.rs", cut(include_str!("timetree/dispatch.rs"))),
-            ("engine/timetree/densities.rs", cut(include_str!("timetree/densities.rs"))),
-        ]
+    /// The production halves of every engine source, from the SHARED walk
+    /// ([`crate::engine::source_census`]) rather than a hand-written list of six.
+    ///
+    /// ⛔ This census is a guard about code that does NOT EXIST YET — *"a NEW site here is a NINTH
+    /// hand-spelled prior fold"* — so a six-file list made it blind to a ninth spelling written in
+    /// any of the other 36 engine files.  ✔ MEASURED non-narrowing: walking all of them finds the
+    /// same two sites the list did.
+    fn production_sources() -> Vec<(String, &'static str)> {
+        crate::engine::source_census::census::engine_sources()
+            .iter()
+            .map(|(f, s)| (format!("engine/{f}"), s.as_str()))
+            .collect()
     }
 
     /// ★★ THE CENSUS: the branch-length prior is reached from exactly TWO production sites, and each is

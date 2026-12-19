@@ -1342,35 +1342,14 @@ mod slot_vocabulary_census {
     ];
 
     /// Every `.rs` file under `src/engine`, walked from the tree.
-    fn engine_sources() -> Vec<(String, String)> {
-        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
-            for e in std::fs::read_dir(dir).expect("read_dir").flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    walk(&p, out);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    let src = std::fs::read_to_string(&p).expect("read");
-                    // ⛔⛔ PRODUCTION ONLY, truncated HERE so every consumer inherits it.  ✔ MEASURED
-                    // 2026-12-18: the same self-match bit THREE scrapers in one increment, because
-                    // each read the file whole and each in turn found a `#[cfg(test)]` fixture that
-                    // exists precisely to be wrong — a synthetic impl declaring a slot it never
-                    // emits, read back as a production defect.  Fixing it per-scraper is three
-                    // copies of one rule, i.e. the drift class this file is about; the shared reader
-                    // is the only place it cannot be forgotten by the next scraper.
-                    // ★ The rule needs no separate test: the synthetic fixtures in this very file
-                    // are a STANDING negative control.  `Bad1` declares `"c.d"` and never emits it,
-                    // and `Ok1`/`Quiet` declare `"a.b"` — none of which is a reference slot name — so
-                    // if this truncation ever stops working, the vocabulary census goes red naming
-                    // `a.b`.  The control is live rather than asserted, which is the stronger form.
-                    let cut = src.find("#[cfg(test)]").unwrap_or(src.len());
-                    out.push((p.display().to_string(), src[..cut].to_string()));
-                }
-            }
-        }
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("engine");
-        let mut out = Vec::new();
-        walk(&root, &mut out);
-        out
+    /// Every production engine source, from the SHARED walk ([`crate::engine::source_census`]).
+    ///
+    /// ⛔ This function used to own BOTH the walk and the truncation, under a comment calling itself
+    /// *"the shared reader … the only place it cannot be forgotten by the next scraper"*.  ✔ Three
+    /// later scrapers then COPIED it instead of calling it — the drift class it names, applied to
+    /// itself — and two of them hand-listed their files as well.  It is shared in fact now.
+    fn engine_sources() -> &'static [(String, String)] {
+        crate::engine::source_census::census::engine_sources()
     }
 
     /// The string literals inside every `fn slot_names` body.  ⛔ Scoped to that method: the SAME
@@ -1438,7 +1417,7 @@ mod slot_vocabulary_census {
     fn every_impl_declares_exactly_the_slots_it_emits() {
         let mut checked = 0usize;
         for (file, src) in engine_sources() {
-            for (ty, names_body, slots_body) in impl_bodies(&src) {
+            for (ty, names_body, slots_body) in impl_bodies(src) {
                 let declared = string_literals(&names_body);
                 let emitted = string_literals(&slots_body);
                 assert!(
@@ -1476,7 +1455,7 @@ mod slot_vocabulary_census {
     fn every_impl_restores_every_slot_it_declares() {
         let mut checked = 0usize;
         for (file, src) in engine_sources() {
-            for (ty, names_body, _) in impl_bodies(&src) {
+            for (ty, names_body, _) in impl_bodies(src) {
                 let declared: Vec<String> = string_literals(&names_body);
                 let at = src.find(&format!("SampledSlots for {ty}")).expect("impl start");
                 let restore = fn_body(&src[at..], "fn restore_slots").unwrap_or_else(|| {

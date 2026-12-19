@@ -5357,19 +5357,17 @@ mod factor_source_guards {
 
     /// A scanned source file, as `(label, text)`.  `state.rs` is truncated at this guard module so the
     /// module's own prose/code is not scanned; `align/moves.rs` has no such module and is scanned whole.
+    /// Every production engine source, from the SHARED walk ([`crate::engine::source_census`]).
+    ///
+    /// ⛔ It was FOUR `include_str!`s, and the hole was measured: `engine/target.rs` carries a
+    /// production `engine_likelihood(` call and was absent from the list, so a factor re-spelled
+    /// there would have been invisible to the guard built to catch exactly that.  ✔ The site complies
+    /// today — the hole was in the POPULATION, not in the code.
     fn scanned_sources() -> Vec<(&'static str, &'static str)> {
-        const STATE: &str = include_str!("state.rs");
-        const MOVES: &str = include_str!("align/moves.rs");
-        const TOPO: &str = include_str!("topology/moves.rs");
-        const DATED: &str = include_str!("timetree/densities.rs");
-        let marker = "mod factor_source_guards {";
-        let state = &STATE[..STATE.find(marker).expect("the guard module marks the end of the scanned region")];
-        vec![
-            ("state.rs", state),
-            ("align/moves.rs", MOVES),
-            ("topology/moves.rs", TOPO),
-            ("timetree/densities.rs", DATED),
-        ]
+        crate::engine::source_census::census::engine_sources()
+            .iter()
+            .map(|(f, s)| (f.as_str(), s.as_str()))
+            .collect()
     }
 
     /// Enclosing functions permitted to pass a literal `None` TRAIT argument.  Both are the DECOUPLED
@@ -5414,6 +5412,15 @@ mod factor_source_guards {
                     in_fn = rest.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("").to_string();
                 }
                 if !line.contains("engine_likelihood(") {
+                    continue;
+                }
+                // ⛔ The DEFINITION is not a call site.  It lives in `target.rs`, which the
+                //    four-file list never reached; widening to the walk exposes it, and its
+                //    `sub: &SubFactor, indel: &IndelFactor` PARAMETERS match none of the permitted
+                //    argument spellings, so it would be reported as a re-spelling of both factors.
+                //    The sibling census in `target.rs` excludes its own `log_bl_prior` definition
+                //    the same way.
+                if t.starts_with("pub(crate) fn engine_likelihood") {
                     continue;
                 }
                 let mut text = line.to_string();
