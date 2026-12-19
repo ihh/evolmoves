@@ -389,6 +389,45 @@ though"***.  ⇒ the §5 register's one open owner-level item is **CLOSED**; pha
   Where it does NOT, those sites are precisely where Rust's grouping already diverges from the
   reference — worth knowing either way.
 
+### ★★ I8b — the reattach WEIGHT fold joins the registry; W6.A-9b / §A5g CLOSED (2026-12-18)
+The fifteen reattach-family weight priors in `topology/moves.rs` now call the SAME
+`full_prior_from_param` every accept path uses, so the engine has ONE prior fold.  `MoveCtx.owner_prior_const`
+is RETIRED (the registry's `sub_owner` slot IS that value) and the hand-summed `weight_prior_const` /
+`trait_prior_const` bindings are gone.
+- **★ IT IS OWED, settled by reading the reference rather than by preference.**  ✔ TS's weight prior is
+  `undatedPriorOf(h) = priorLogProb(h)` (`mcmc-runner.ts:3393`) — the FULL flat `sumPrior`.  The engine's
+  was `engine_prior(…, bl folded IN, …) + (T + O)`: a different grouping (8.5 % of randomised f64 trials
+  move, worst 4.55e-13) **and missing the `mixfragSampling` and `mixdom` slots outright**.
+- **✔ BYTE-NEUTRAL: 12 of 12**, including every config that activates a slot the fold used to omit —
+  base · reattachMtm · pruneGraft · nni · bl-prior×reattachMtm · **F=4 mixfrag × reattachMtm** ·
+  **F=4 mixfrag × pruneGraft** · raser×reattachMtm · mutsel×reattachMtm (codon) ·
+  gtr×bl-prior×reattachMtm · time-tree · sliceBranch — on `-o` AND the full trace, 45-82 distinct logL.
+- **⛔⛔ THE PERTURBATION LESSON, and it nearly made me record the fix as inert: to prove a CANCELLING
+  term reaches a fold, perturb ONE SIDE, never both.**  My first perturbation added `+7.0` to the mixfrag
+  slot at all fifteen weight sites and the chain came back **byte-identical** — which reads exactly like
+  *"the slot never reaches the weight fold"*.  ⛔ It **cannot bite by construction**: the same constant
+  lands on `prior_prime` AND `prior_hist` and cancels analytically in `w − w_home`, so it was measuring
+  only the rounding the term was already known to produce.  ★ The perturbation that DOES bite breaks the
+  cancellation — scale the slot on the **candidate side only** (the nine `h_prime` weight priors):
+  **164 and 195 trace rows move** on the two mixfrag configs while the no-mixfrag control is UNCHANGED
+  (its slot is 0, and 0 × 3 is 0).  ⇒ the slot genuinely reaches the fold, and the 12/12 SAME is a real
+  measurement rather than a silent no-op.
+- ⇒ **What I8b buys, stated precisely:** the weight prior now carries every term TS's does, at TS's
+  positions.  Its measured trajectory impact is **zero on 12 configurations**, because the two missing
+  terms are constant across a topology move and cancel to within rounding — the Class-E residual and
+  nothing more.  A faithfulness fix, NOT the repair of a measured wrong answer; cite it that way.
+- **⚠ `engine_prior` SURVIVES, with two consumers that are deliberate SUBSETS rather than rival
+  `sumPrior` spellings** — `EngineState::current_log_target` (a documented readout omitting the
+  owner/mode2 families) and `slice_branch_move`'s `gtilde` slice density, whose TS counterpart is
+  likewise not the full prior.  The census declares both.
+- **GATES:** cargo **929 / 0** · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy
+  seam-gates 0 · the three prior-fold guards green · typecheck 0 · wasm rebuilt +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` **4 of 4** frozen digests ·
+  the 12-config A/B above · tier-1 **373 suites / 3293 tests** · the full `native-cli` tier
+  **86 suites / 920 tests, 0 failures** (clean on the first pass, unlike I8a's) · and the full
+  `engine-logsub-parity` backstop, owed because a float fold moved — **1025/1025, every one of its 799
+  `maxHRΔ` readings exactly `0.00e+0`**.
+
 ### ★★★ I8a — PHASE 4 (a) SHIPPED: the prior is ONE fold over a term REGISTRY, and the audit found EIGHT spellings of which FIVE disagreed (2026-12-18)
 Executing the owner's decision (*"I want A. Run the measurement first anyway, though"*).  `PriorTerms`
 (`engine/target.rs`) is one f64 slot per registered prior term in the reference's `pushTerm` order;
@@ -426,8 +465,18 @@ written.  `MoveCtx.param_prior_const: f64` → `prior_terms: PriorTerms`; a para
   implied:** `engine_prior` survives for the reattach weight, whose shape is `E(bl folded IN) + (T+O)`
   — already MEASURED to differ from the accept path's grouping (8.5 % of randomised f64 trials, worst
   4.55e-13) and carried as plan row **W6.A-9b / §A5g**.  Its two missing slots are a NEW instance of
-  the same class, found by this audit.  Moving it re-baselines every reattach-family chain with an
-  owner, a trait or a sampled mixfrag mixture ⇒ its own decision, not a rider.
+  the same class, found by this audit.
+  ⛔⛔ **CORRECTION, measured immediately after this landmark was written: "moving it re-baselines
+  every reattach-family chain with an owner, a trait or a sampled mixfrag mixture" was an OVER-CLAIM,
+  and it was the only stated reason I8b was its own decision.**  ✔ MEASURED native-vs-TS on five
+  configs with the weight fold NON-VACUOUSLY exercised beside a non-degenerate `F = 4` mixture —
+  `reattachMtm 24/76` and `pruneGraft 26/80` proposals — and all five are **byte-identical on `-o` AND
+  the full trace**, as are the no-mixfrag and topology-movers-off controls.  ⇒ the omission is real and
+  algebraically non-cancelling (the prior sits MID-fold in `reattach_weight`: 42.3 % of randomised f64
+  trials move, worst 9.1e-13), but it is **UNDEMONSTRATED as a live divergence**, and "it re-baselines
+  X" is not something I measured.  ★ What IS measured: TS's weight prior is `priorLogProb(h)`, the FULL
+  `sumPrior`, so the engine is missing two slots TS carries — a faithfulness fix, cheaper than the
+  deferral implied.
 - **GATES, each PROVEN TO BITE.**  `the_prior_registry_folds_left_in_the_reference_registration_order`
   — the fold compared bit-for-bit to an independently written-out left-fold on a slot vector **found by
   search** so every observable adjacent transposition moves it; ✔ re-introducing the pre-phase-4

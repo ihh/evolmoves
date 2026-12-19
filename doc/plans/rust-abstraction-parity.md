@@ -382,10 +382,10 @@ prerequisite, not its sibling.
 - ✔ **I8a — the PRIOR half: SHIPPED** (owner decision (a), 2026-12-18). The prior-term registry
   `PriorTerms` + ONE fold; the 170 accept-path call sites and five disagreeing spellings collapse
   onto it; `mixfragSampling` and `goldmanYangKaKs` move to their registered positions. See §9.
-- ⬜ **I8b — the reattach WEIGHT fold onto the same registry** (closes plan row **W6.A-9b / §A5g**,
-  plus the `mixfragSampling`/`mixdom` omission this audit found there). A DELIBERATE re-baseline of
-  every reattach-family chain carrying an owner, a trait or a sampled mixfrag mixture — its own
-  increment, declared in `prior_fold_guards` as the surviving second fold.
+- ✔ **I8b — the reattach WEIGHT fold onto the same registry: SHIPPED**, closing plan row
+  **W6.A-9b / §A5g** and the `mixfragSampling`/`mixdom` omission this audit found there. ⛔ It was
+  NOT the "deliberate re-baseline" this row first called it: measured byte-neutral on 12 of 12
+  configurations, because the two missing terms cancel analytically across a topology move. See §10.
 - ⬜ **I8c — the MOVE half**: the 93-arm `run_move` match. Untouched by I8a; the arms now thread
   ONE `PriorTerms` instead of ~16 prior params, which is a prerequisite rather than the work.
 
@@ -1755,9 +1755,23 @@ sites). Its shape is `E(bl folded IN) + (T + O)` with **no `mixfragSampling` and
 all**; the accept path's is `registry + bl + T`. ✔ The grouping difference is already MEASURED (8.5 %
 of randomised f64 trials, worst 4.55e-13) and carried as plan row **W6.A-9b / §A5g**; the two missing
 slots are a NEW instance of the same Class-E omission, found by this audit. Bringing it onto the
-registry re-baselines every reattach-family chain carrying an owner, a trait or a sampled mixfrag
-mixture — a deliberate re-baseline decision, not a rider on this increment. The census above
-**declares** it as the second fold, with that reason, so the "one fold" claim stays honest.
+registry is a faithfulness fix, and the census above **declares** it as the surviving second fold so
+the "one fold" claim stays honest.
+
+⛔⛔ **CORRECTION, measured immediately after I8a was committed.** This section first said moving it
+"re-baselines every reattach-family chain carrying an owner, a trait or a sampled mixfrag mixture" —
+which was the only stated reason it was deferred as a decision of its own. ✔ MEASURED native-vs-TS,
+with the weight fold NON-VACUOUSLY exercised (`reattachMtm 24/76`, `pruneGraft 26/80` proposals)
+beside a non-degenerate `F = 4` mixture: **all five configs are byte-identical on `-o` AND the full
+trace**, as are the two no-mixfrag controls and the topology-movers-off control. ⇒ the omission is
+real and algebraically non-cancelling — the prior sits MID-fold in `reattach_weight`, where 42.3 % of
+randomised f64 trials move (worst 9.1e-13) — but it is **UNDEMONSTRATED as a live divergence**.
+
+★ What IS measured and settles the disposition: TS's weight prior is `undatedPriorOf(h) =
+priorLogProb(h)` (`mcmc-runner.ts:3393`) — the FULL `sumPrior` — while the engine's is
+`engine_prior(…) + (T + O)`, missing the `mixfragSampling` and `mixdom` slots TS carries. That is an
+omission, not a grouping preference, so I8b is owed work rather than an owner-level call. It owes its
+own byte-neutrality A/B rather than inheriting a "known re-baseline" label.
 
 ### ⛔⛔ The full `native-cli` tier found TWO PRE-EXISTING RED SUITES, and the tier figure was stale by 8/115
 
@@ -1797,3 +1811,54 @@ exactly what would have gone red.
 
 ⚠ **1025, not the 1031 CLAUDE.md recorded** — `bf2db9c8` RETIRED the seven §29 gates (replacing them
 with one live-refusal assertion) and that headline was never moved. Re-measure before quoting either.
+
+---
+
+## 10. I8b — the reattach WEIGHT fold joins the registry; W6.A-9b / §A5g CLOSED
+
+The fifteen reattach-family weight priors in `topology/moves.rs` now call the same
+`full_prior_from_param` every accept path uses. `MoveCtx.owner_prior_const` is RETIRED (the registry's
+`sub_owner` slot is that value), and the hand-summed `weight_prior_const` / `trait_prior_const`
+bindings are gone — so no site decides an order any more.
+
+**Why it is owed, settled by reading the reference rather than by preference:** TS's weight prior is
+`undatedPriorOf(h) = priorLogProb(h)` (`mcmc-runner.ts:3393`) — the FULL flat `sumPrior`. The engine's
+was `engine_prior(…, bl folded IN, …) + (T + O)`: a different grouping (✔ 8.5 % of randomised f64
+trials move, worst 4.55e-13) **and missing the `mixfragSampling` and `mixdom` slots outright**.
+
+### ✔ Byte-neutral: 12 of 12, including every config that activates a slot the fold used to omit
+
+base · reattachMtm · pruneGraft · nni · bl-prior×reattachMtm · **F=4 mixfrag × reattachMtm** ·
+**F=4 mixfrag × pruneGraft** · raser×reattachMtm · mutsel×reattachMtm (codon) ·
+gtr×bl-prior×reattachMtm · time-tree · sliceBranch — all byte-identical to the pre-I8b binary on `-o`
+AND the full trace, all non-vacuous (45-82 distinct logL).
+
+### ⛔⛔ The perturbation lesson: to prove a CANCELLING term reaches a fold, perturb ONE side
+
+My first perturbation added `+7.0` to the mixfrag slot at all fifteen weight sites and the chain was
+**byte-identical** — which reads as *"the slot never reaches the weight fold; the change is inert"*.
+It is not: that perturbation **cannot bite by construction**, because the same constant lands on
+`prior_prime` AND `prior_hist` and cancels analytically in `w − w_home`, leaving only rounding. It was
+measuring exactly the thing the term was already measured to do (42.3 % of randomised trials move by
+≤ 9.1e-13), i.e. nothing visible in 200 iterations.
+
+★ The perturbation that DOES bite breaks the cancellation — scale the slot on the **candidate side
+only** (the nine `h_prime` weight priors): **164 and 195 trace rows move** on the two mixfrag configs,
+while the no-mixfrag control is **UNCHANGED** (its mixfrag slot is 0, and 0 × 3 is 0). ⇒ the slot
+genuinely reaches the fold, and the 12/12 SAME above is a real measurement rather than a silent no-op.
+
+⇒ **What I8b actually buys, stated precisely:** the engine's weight prior now carries every term TS's
+does, at TS's positions. Its measured trajectory impact is zero on 12 configurations, because the two
+terms it was missing are constant across a topology move and cancel to within rounding — the Class-E
+residual and nothing more. It is a faithfulness fix, not the repair of a measured wrong answer, and
+the §A5g gate the deferral named is no longer the only thing that could see it: there is now one fold,
+and the cargo order pin + the cross-tier registration census hold it.
+
+### ✔ I8b gates
+
+cargo **929 / 0** · tier-1 **373 suites / 3293 tests** · the full `native-cli` tier **86 suites /
+920 tests, 0 failures** (clean on the first pass) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+**unmoved** · both clippy seam-gates 0 · typecheck 0 · the three prior-fold guards green · wasm
+rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` **4 of 4** frozen
+digests · the 12-config A/B · and the full `engine-logsub-parity` backstop as the certifying
+measurement, **1025 / 1025 with every one of its 799 `maxHRΔ` readings exactly `0.00e+0`**.

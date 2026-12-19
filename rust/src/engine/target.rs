@@ -1488,13 +1488,12 @@ mod prior_fold_guards {
     /// a DECLARED fold.  `log_bl_prior` is the term every hand-spelled prior fold has to name, so
     /// counting its call sites is how a NINTH spelling announces itself.
     ///
-    /// ⛔ **The honest statement of what phase 4 delivered: the ACCEPT path is one fold; the reattach
-    /// WEIGHT path is still a second one.**  `engine_prior` survives for the 16 reattach-family weight
-    /// priors in `topology/moves.rs`, whose shape is `E(bl folded IN) + (T + O)` — a different grouping,
-    /// with no `mixfragSampling` and no `mixdom` slot at all.  ✔ That divergence is MEASURED (8.5 % of
-    /// randomised f64 trials, worst 4.55e-13) and DEFERRED-BY-NAME as plan row **W6.A-9b / §A5g**: moving
-    /// it onto the registry re-baselines every reattach-family chain carrying an owner or a trait, which
-    /// is a decision of its own rather than a rider on this increment.
+    /// ★★ **After I8b the reattach-family WEIGHT prior is THE registry fold too** — TS's weight prior is
+    /// `undatedPriorOf(h) = priorLogProb(h)` (`mcmc-runner.ts:3393`), the FULL flat `sumPrior`, so the
+    /// weight must carry every registered term at its registered position.  The 15 sites in
+    /// `topology/moves.rs` used to spell `E(bl folded IN) + (T + O)`: a different grouping (✔ 8.5 % of
+    /// randomised f64 trials move, worst 4.55e-13) AND missing the `mixfragSampling` and `mixdom` slots
+    /// outright.  ⇒ `engine_prior`'s only remaining consumers are two deliberate SUBSETS, declared below.
     #[test]
     fn the_prior_fold_is_written_in_exactly_two_declared_places() {
         // (file, enclosing fn, why this site is allowed to fold the branch-length prior)
@@ -1508,11 +1507,12 @@ mod prior_fold_guards {
             (
                 "engine/target.rs",
                 "engine_prior",
-                "The reattach-WEIGHT fold's engine-family subtotal — the SECOND fold, DEFERRED-BY-NAME as plan \
-                 row W6.A-9b / §A5g.  Its `bl_prior_rate` is folded INSIDE, before the owner and trait terms, \
-                 which is a different grouping from the accept path's and is known to differ (measured 8.5 % of \
-                 randomised trials, worst 4.55e-13).  Also used by `current_log_target`, a documented SUBSET \
-                 readout that deliberately omits the owner/mode2 families.",
+                "★ I8b took the reattach-WEIGHT fold off this function and onto the registry, so its two \
+                 remaining consumers are both deliberate SUBSETS rather than rival `sumPrior` spellings: \
+                 `EngineState::current_log_target` (a documented readout that omits the owner/mode2 families) \
+                 and `slice_branch_move`'s `gtilde` slice density, whose TS counterpart is likewise NOT the \
+                 full prior — it scores the base model and is disabled for every owner that supplies its own \
+                 factor.  ⚠ Neither is a `sumPrior`, and neither claims to be.",
             ),
         ];
         let mut found: Vec<String> = Vec::new();

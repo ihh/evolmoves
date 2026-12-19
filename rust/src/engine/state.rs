@@ -2455,10 +2455,8 @@ impl EngineState {
             (Some(mf), Some(cfg)) => mixfrag_log_prior(mf, cfg.weight_conc),
             _ => 0.0,
         };
-        // T2.6: the SUB-OWNER prior — the topology movers' `owner_prior_const` (the reattach-weight
-        // Class-E fold) AND the registry's `sub_owner` slot.  ⚠ The reattach WEIGHT fold is still a
-        // SECOND fold shape (`E(bl folded IN) + (T + O)`, no mixfrag, no mixdom) — DEFERRED-BY-NAME as
-        // plan row W6.A-9b / §A5g; see `prior_fold_guards`, which declares it as such.
+        // The registry's `sub_owner` slot.  ★ I8b: the reattach WEIGHT fold now goes through the SAME
+        // `full_prior_from_param`, so this value no longer has a second consumer with its own grouping.
         let sub_owner_prior = owner_prior;
         // The CURRENT GY94 prior args (Copy) — reused by every arm whose ω/κ are unchanged (indel/+I/+Γ/
         // treeScale/branchSlide + the topology weight sites); the ω/κ arms build their own cur/new tuples.
@@ -2626,7 +2624,6 @@ impl EngineState {
             indel_factor: &indel_factor,
             band_width,
             prior_terms,
-            owner_prior_const: sub_owner_prior,
             trait_ref: trait_model.as_ref(),
             // Cluster A: the owner descriptor the move fns dispatch their TARGET factor through.  `cat` /
             // `branch_site_omega` are zeroed because the realign arms below take them as `&mut` and divert

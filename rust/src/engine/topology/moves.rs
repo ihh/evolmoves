@@ -27,7 +27,7 @@ pub(crate) fn prune_graft_move(
     // prior is threaded (`gy94`) for the SAME reason (GY94 × topology gate). GTR-prior is still None here (a
     // GTR+reattach chain's gtr-prior would also need threading — deferred, no regression: GTR × topology
     // is not yet gated, unlike GY94 × topology which is).
-    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, spaces, owner_prior_const, indel_factor, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, caps, attach_likelihood, spaces, prior_terms, indel_factor, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     const MT: u8 = 8; // pruneGraft move-type code
     // 1. attachment — 3 child draws (j, x, candidate) on the reachable path.  Uniform (config default)
@@ -62,32 +62,23 @@ pub(crate) fn prune_graft_move(
     // reattachWeight (shared with reattachMtm): W = (logLHPrime − alignFwd) + prior(H') + destLiftSum
     // − midFwd − logQ; W̃ = (logLHistory − alignRev) + prior(H) + srcLiftSum − midRev − logQTilde.
     // For PG alignFwd/Rev=0 and destLift/srcLift = the raw SamplePaths densities.
-    // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it).
-    // CONSTANT across a topology move but NOT bit-cancelling in `(c+a)−(c+b)`.  0 for a non-owner chain ⇒ byte-neutral.
-    // ★ W6.A-9 (extension, found by this increment's own review): `+ trait_prior` too.  ⛔ The record's
-    // justification for omitting it here was *"K=1 moves cancel it exactly ⇒ only the K=4 MTM needs it"*.
-    // That is FALSE, and it is the very claim this increment refutes for `apply_score_accept`: in
-    // `reattach_weight` the prior sits MID-fold (`(lh − af) + prior + lift − mid − q`), with three further
-    // addends after it, so adding the same constant to BOTH priors does NOT leave `w − w_home` unchanged.
-    // ✔ MEASURED over 200 000 randomised f64 trials in that exact six-term shape: the difference MOVES in
-    // 42.3% of cases, worst |Δ| 9.1e-13.  The comment above already states the principle for `owner_prior`;
-    // `trait_prior` is the same kind of term and was simply left out.
-    //
-    // ⚠ **DEFERRED-BY-NAME, and NOT closed by W6.A-9 — the same note `reattach_mtm_move` already carries,
-    // propagated here because this fold now has a trait term to get wrong.**  The shape below is
-    // `E(bl folded IN) + (T + O)`, matching the two K>1 siblings exactly.  The CANONICAL order W6.A-9
-    // established for the ACCEPT path is `full_prior_from_param`'s `E(no bl) + O + bl + T` — a different
-    // GROUPING, and trait before owner rather than after bl.  ✔ MEASURED: `E+(T+O)` vs `(E+O)+T` differ in
-    // **8.5%** of randomised f64 trials, worst |Δ| **4.55e-13**.  ⛔ It is NOT fixed here, deliberately:
-    // re-ordering would re-baseline all SIX reattach-family weight priors at once (including the two
-    // already-gated K>1 movers), which is a decision of its own, not a side effect of adding a term.
-    // ⇒ the discrepancy is UNMEASURED-AGAINST-TS rather than known-benign, and no gate reaches it: §A5f
-    // runs no owner and no bl-prior, so its weight prior is `0.0 + (T + 0.0)` — ONE non-zero term, with no
-    // grouping to get wrong.  The gate that would see it is the plan's **§A5g** (trait × owner × a K=1
-    // mover × bl-prior).
-    let weight_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const;
+    // ★★ I8b — the reattach WEIGHT prior is THE registry fold.  TS's weight prior is
+    // `undatedPriorOf(h) = priorLogProb(h)` (`mcmc-runner.ts:3393`), i.e. the FULL flat `sumPrior`, so
+    // the weight must carry EVERY registered term at its registered position — which is exactly what
+    // `full_prior_from_param` does.
+    // ⛔ This site used to be `engine_prior(…, bl folded IN, …) + (trait_prior + owner_prior_const)`:
+    // a DIFFERENT grouping from the accept path's (8.5 % of randomised f64 trials move, worst 4.55e-13)
+    // AND missing the `mixfragSampling` and `mixdom` slots entirely.  Those two are constant across a
+    // topology move, so they cancel analytically and NOT in f64 — the prior sits MID-fold in
+    // `reattach_weight` (`(lh − af) + prior + lift − mid − q`), with three addends after it, so adding
+    // the same constant to BOTH priors does NOT leave `w − w_home` unchanged (✔ MEASURED over 200 000
+    // randomised f64 trials in that exact six-term shape: 42.3 % move, worst 9.1e-13).
+    // ⚠ That omission was real but UNDEMONSTRATED as a live divergence: ✔ five native-vs-TS configs with
+    // the weight fold non-vacuously exercised beside a non-degenerate F=4 mixfrag mixture
+    // (`reattachMtm 24/76`, `pruneGraft 26/80`) were byte-identical BEFORE this fix.  It is a
+    // faithfulness fix, not a repair of a measured wrong answer — say which when citing it.
+    let prior_prime = if bd.valid { full_prior_from_param(prior_terms, bl_prior_rate, &bd.h_prime, None) } else { 0.0 };
+    let prior_hist = full_prior_from_param(prior_terms, bl_prior_rate, history, None);
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     // logZF = logSumExp([logW]) (K=1).  Non-finite ⇒ reject with NO select/accept draw.
     let log_zf = log_w; // single-element logSumExp = the element
@@ -200,7 +191,7 @@ pub(crate) fn reattach_mtm_move(
     // BIT-IDENTICAL by construction: the same function on the same unchanged inputs.  `step()` clears it
     // on any ACCEPTED move, which is the only way the history or the sub/indel/trait params can move.
     base_memo: &mut Option<f64>) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, spaces, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, caps, attach_likelihood, spaces, prior_terms, indel_factor, band_width, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     const MT: u8 = 9; // reattachMtm move-type code
     // §A2 INC-4 — mirror TS `reattachMTMProposal`'s K>1 + hook REFUSAL (mcmc-runner.ts:2810: the MTM +
@@ -253,14 +244,15 @@ pub(crate) fn reattach_mtm_move(
     // `trait_prior` is history-independent, so one constant serves all four weight priors.  CO-2: the MutSel
     // owner prior (factorOverride) is ALSO history-independent ⇒ folds in the same way (Class-E).  trait=0 for
     // a MutSel chain ⇒ the trait+mutsel sum order is moot.
-    // ⚠ STILL DEFERRED-BY-NAME and NOT closed by W6.A-9: the owner-const-before-bl #83 ORDERING here.  This
-    // fold is `engine_prior(…, bl, …) + (T + owner)` — owner AFTER bl and trait BEFORE owner — where
-    // `full_prior_from_param` is `E(no bl) + owner + bl + T`.  The two differ under `--bl-prior-rate`, and no
-    // gate runs a bl-prior with a topology move, so the discrepancy is unmeasured rather than known-benign.
-    // T2.6: the sub-OWNER scalar prior (mutsel / RASER / …) rides in `owner_prior_const` (== the old explicit
-    // `mutsel_scalar_prior` term for a MutSel chain, byte-identical; now also carries the RASER ν/α const).
-    let trait_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
+    // ★★ I8b — CLOSED.  The deferral that stood here said: *"the owner-const-before-bl #83 ORDERING is
+    // STILL DEFERRED-BY-NAME and NOT closed by W6.A-9; this fold is `engine_prior(…, bl, …) + (T + owner)`
+    // where `full_prior_from_param` is `E(no bl) + owner + bl + T`, and no gate runs a bl-prior with a
+    // topology move, so the discrepancy is unmeasured rather than known-benign."*  It is now the SAME fold:
+    // the weight prior IS `full_prior_from_param`, so the ordering question cannot be asked twice.
+    // ⚠ The deferral's own caveat was right and is worth keeping: *unmeasured, not known-benign*.  ✔ Five
+    // native-vs-TS configs with the weight fold non-vacuously exercised were byte-identical BEFORE the fix,
+    // so this closes a faithfulness gap rather than repairing a measured wrong answer.
+    let prior_hist = full_prior_from_param(prior_terms, bl_prior_rate, history, None);
 
     // useFastLogSub (ts/mcmc-runner.ts): single-class + realign (always here) + K≥kStar(b), b=branch
     // count.  When on, the reattach WEIGHT logLHPrime is scored via the carried-CLV up-down peel — built
@@ -340,7 +332,7 @@ pub(crate) fn reattach_mtm_move(
         let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
         let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
         let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, lambda, mu, r_frag, caps, fwd_scorer.as_ref(), use_edge_peel, spaces, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref, base_llh_fwd, &mut rfwd_pc0, &mut rfwd_pc1);
-        let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const } else { 0.0 };
+        let prior_prime = if bd.valid { full_prior_from_param(prior_terms, bl_prior_rate, &bd.h_prime, None) } else { 0.0 };
         let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
         fwd.push((log_w, log_w_home, bd));
     }
@@ -393,7 +385,7 @@ pub(crate) fn reattach_mtm_move(
         None => return (MT, NEG_INF, false), // non-orientable reverse (TS throws→reject): no accept draw
     };
     let (ir, kr, lr, nr) = oriented_r;
-    let prior_hist_hp = engine_prior(&h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
+    let prior_hist_hp = full_prior_from_param(prior_terms, bl_prior_rate, &h_prime, None);
     // Reverse scorer: same gate, but the (j,x) prune is on h_prime (j is now the split node m, degree-3).
     // A1: reuse the shared h_prime Rc (built above whenever a scorer needs it).
     let rev_scorer: Option<CarriedClvScorer> = if use_fast_logsub {
@@ -415,7 +407,7 @@ pub(crate) fn reattach_mtm_move(
         let log_q_r = log_normal_multiplier_log_density(l_mx_r, len_pend_r, pendant_sigma) - len_ln_r.dln();
         let log_q_tilde_r = log_normal_multiplier_log_density(len_pend_r, l_mx_r, pendant_sigma) - len_merge_r.dln();
         let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, lambda, mu, r_frag, caps, rev_scorer.as_ref(), use_edge_peel, spaces, None, indel_factor, band_width, minimal_realign_envelope, minimal_env_flank_erode, trait_ref, base_llh_rev, &mut rrev_pc0, &mut rrev_pc1);
-        let prior_prime_r = if bd_r.valid { engine_prior(&bd_r.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const } else { 0.0 };
+        let prior_prime_r = if bd_r.valid { full_prior_from_param(prior_terms, bl_prior_rate, &bd_r.h_prime, None) } else { 0.0 };
         let (log_w_r, _) = reattach_weight(&bd_r, prior_prime_r, prior_hist_hp, log_q_r, log_q_tilde_r);
         ref_ws.push(log_w_r);
     }
@@ -471,7 +463,7 @@ pub(crate) fn batch_reattach_move(
     // hole — the shared `weight_fast_logsub_allowed` then sees the truth with no signature change.
     raser: Option<&RaserModel>,
 ) -> (u8, f64, bool) {
-    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, caps, spaces, indel_factor, band_width, trait_ref, prior_terms, .. } = *ctx;
     let table = spaces.target().table();
     const MT: u8 = 116; // batchReattach move-type code
     // ★ #114: BMTR's realign seqm must use the MAX-rooted whole-tree `forEdge` peel (TS usePeelBatch), not
@@ -547,10 +539,10 @@ pub(crate) fn batch_reattach_move(
     // (verified: a fresh-per-candidate scorer gave byte-identical results ⇒ no RefCell state-leak).
     let fwd_scorer = if use_fast_logsub { CarriedClvScorer::new(Rc::new(history.clone()), j, x, spaces.target().sub()) } else { None };
 
-    // CO-2: + the MutSel owner (factorOverride) Class-E prior const — history-independent, like trait's.
-    let trait_prior_const = trait_ref.map_or(0.0, trait_prior)
-        + mutsel.map_or(0.0, |ms| mutsel_scalar_prior(&ms.sampled.fitness, &ms.cfg.free_indices, ms.prior.fitness_prior_sd, ms.sampled.kappa, ms.prior.kappa_shape, ms.prior.kappa_rate, ms.cfg.sample_kappa));
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
+    // ★ I8b: the trait + MutSel-owner Class-E consts used to be summed by hand HERE and added to
+    // `engine_prior(...)`.  Both are registry SLOTS now (`trait_ctmc`, `sub_owner`), folded at their
+    // registered positions by `full_prior_from_param` — so this site no longer decides an order.
+    let prior_hist = full_prior_from_param(prior_terms, bl_prior_rate, history, None);
 
     // ── Trial index set (TS :3368-3370): exhaustive ⇒ 0..|C| (NO draws, g inert); subsampled ⇒ N i.i.d.
     // ∝g picks (1 pick_proportional_log draw each; a non-scorable set ⇒ bi<0 ⇒ reject before any forward).
@@ -587,7 +579,7 @@ pub(crate) fn batch_reattach_move(
         } else {
             prune_graft_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, spaces.target(), lambda, mu, r_frag, caps, indel_factor, trait_ref)
         };
-        let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const } else { 0.0 };
+        let prior_prime = if bd.valid { full_prior_from_param(prior_terms, bl_prior_rate, &bd.h_prime, None) } else { 0.0 };
         let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_base, log_q, log_q_tilde);
         (log_w, log_w_home, bd)
     };
@@ -629,7 +621,7 @@ pub(crate) fn batch_reattach_move(
     let g_rev = score_g(&h_prime, &rev_cands);
     let log_zg_rev = log_sum_exp(&g_rev);
     let home_g_fold = if exhaustive { 0.0 } else { g_rev[home_idx] - log_zg_rev };
-    let prior_hist_hp = engine_prior(&h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_prior_const;
+    let prior_hist_hp = full_prior_from_param(prior_terms, bl_prior_rate, &h_prime, None);
     let rev_scorer = if use_fast_logsub { CarriedClvScorer::new(Rc::new(h_prime.clone()), j, x, spaces.target().sub()) } else { None };
     let mut ref_ws = vec![star_log_w_home - home_g_fold]; // TS :3453
     if exhaustive {
@@ -1073,7 +1065,7 @@ pub(crate) fn nni_move_impl(
     // caller can diverge); reattach_mtm_move keeps the live global.
     _minimal_env_flank_erode: usize,
 ) -> (u8, f64, bool) {
-    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, caps, spaces, prior_terms, indel_factor, band_width, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     let mt: u8 = if realign { 11 } else { 10 }; // move identity (unchanged by any downgrade)
     // 1. NNI attachment — ONE child draw over the 2(n−3) interchanges (nnAttachmentProposal.sample).
@@ -1101,32 +1093,23 @@ pub(crate) fn nni_move_impl(
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, spaces.target(), lambda, mu, r_frag, caps, indel_factor, trait_ref)
     };
-    // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
-    // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
-    // ★ W6.A-9 (extension, found by this increment's own review): `+ trait_prior` too.  ⛔ The record's
-    // justification for omitting it here was *"K=1 moves cancel it exactly ⇒ only the K=4 MTM needs it"*.
-    // That is FALSE, and it is the very claim this increment refutes for `apply_score_accept`: in
-    // `reattach_weight` the prior sits MID-fold (`(lh − af) + prior + lift − mid − q`), with three further
-    // addends after it, so adding the same constant to BOTH priors does NOT leave `w − w_home` unchanged.
-    // ✔ MEASURED over 200 000 randomised f64 trials in that exact six-term shape: the difference MOVES in
-    // 42.3% of cases, worst |Δ| 9.1e-13.  The comment above already states the principle for `owner_prior`;
-    // `trait_prior` is the same kind of term and was simply left out.
-    //
-    // ⚠ **DEFERRED-BY-NAME, and NOT closed by W6.A-9 — the same note `reattach_mtm_move` already carries,
-    // propagated here because this fold now has a trait term to get wrong.**  The shape below is
-    // `E(bl folded IN) + (T + O)`, matching the two K>1 siblings exactly.  The CANONICAL order W6.A-9
-    // established for the ACCEPT path is `full_prior_from_param`'s `E(no bl) + O + bl + T` — a different
-    // GROUPING, and trait before owner rather than after bl.  ✔ MEASURED: `E+(T+O)` vs `(E+O)+T` differ in
-    // **8.5%** of randomised f64 trials, worst |Δ| **4.55e-13**.  ⛔ It is NOT fixed here, deliberately:
-    // re-ordering would re-baseline all SIX reattach-family weight priors at once (including the two
-    // already-gated K>1 movers), which is a decision of its own, not a side effect of adding a term.
-    // ⇒ the discrepancy is UNMEASURED-AGAINST-TS rather than known-benign, and no gate reaches it: §A5f
-    // runs no owner and no bl-prior, so its weight prior is `0.0 + (T + 0.0)` — ONE non-zero term, with no
-    // grouping to get wrong.  The gate that would see it is the plan's **§A5g** (trait × owner × a K=1
-    // mover × bl-prior).
-    let weight_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const;
+    // ★★ I8b — the reattach WEIGHT prior is THE registry fold.  TS's weight prior is
+    // `undatedPriorOf(h) = priorLogProb(h)` (`mcmc-runner.ts:3393`), i.e. the FULL flat `sumPrior`, so
+    // the weight must carry EVERY registered term at its registered position — which is exactly what
+    // `full_prior_from_param` does.
+    // ⛔ This site used to be `engine_prior(…, bl folded IN, …) + (trait_prior + owner_prior_const)`:
+    // a DIFFERENT grouping from the accept path's (8.5 % of randomised f64 trials move, worst 4.55e-13)
+    // AND missing the `mixfragSampling` and `mixdom` slots entirely.  Those two are constant across a
+    // topology move, so they cancel analytically and NOT in f64 — the prior sits MID-fold in
+    // `reattach_weight` (`(lh − af) + prior + lift − mid − q`), with three addends after it, so adding
+    // the same constant to BOTH priors does NOT leave `w − w_home` unchanged (✔ MEASURED over 200 000
+    // randomised f64 trials in that exact six-term shape: 42.3 % move, worst 9.1e-13).
+    // ⚠ That omission was real but UNDEMONSTRATED as a live divergence: ✔ five native-vs-TS configs with
+    // the weight fold non-vacuously exercised beside a non-degenerate F=4 mixfrag mixture
+    // (`reattachMtm 24/76`, `pruneGraft 26/80`) were byte-identical BEFORE this fix.  It is a
+    // faithfulness fix, not a repair of a measured wrong answer — say which when citing it.
+    let prior_prime = if bd.valid { full_prior_from_param(prior_terms, bl_prior_rate, &bd.h_prime, None) } else { 0.0 };
+    let prior_hist = full_prior_from_param(prior_terms, bl_prior_rate, history, None);
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     let log_zf = log_w;
     if !log_zf.is_finite() {
@@ -1180,7 +1163,7 @@ pub(crate) fn prune_graft_align_move(
     ctx: &MoveCtx,
     realign_only_when_necessary: bool, minimal_realign_envelope: bool,
 ) -> (u8, f64, bool) {
-    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, attach_likelihood, spaces, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, caps, attach_likelihood, spaces, prior_terms, indel_factor, band_width, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     const MT: u8 = 95; // pruneGraftAlign (SPRA) move-type code
     // 1. attachment — cfgAttach (uniform 3 draws, likelihood 2 + reject-if-unscorable).  null ⇒ reject.
@@ -1218,32 +1201,23 @@ pub(crate) fn prune_graft_align_move(
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, spaces.target(), lambda, mu, r_frag, caps, indel_factor, trait_ref)
     };
-    // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
-    // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
-    // ★ W6.A-9 (extension, found by this increment's own review): `+ trait_prior` too.  ⛔ The record's
-    // justification for omitting it here was *"K=1 moves cancel it exactly ⇒ only the K=4 MTM needs it"*.
-    // That is FALSE, and it is the very claim this increment refutes for `apply_score_accept`: in
-    // `reattach_weight` the prior sits MID-fold (`(lh − af) + prior + lift − mid − q`), with three further
-    // addends after it, so adding the same constant to BOTH priors does NOT leave `w − w_home` unchanged.
-    // ✔ MEASURED over 200 000 randomised f64 trials in that exact six-term shape: the difference MOVES in
-    // 42.3% of cases, worst |Δ| 9.1e-13.  The comment above already states the principle for `owner_prior`;
-    // `trait_prior` is the same kind of term and was simply left out.
-    //
-    // ⚠ **DEFERRED-BY-NAME, and NOT closed by W6.A-9 — the same note `reattach_mtm_move` already carries,
-    // propagated here because this fold now has a trait term to get wrong.**  The shape below is
-    // `E(bl folded IN) + (T + O)`, matching the two K>1 siblings exactly.  The CANONICAL order W6.A-9
-    // established for the ACCEPT path is `full_prior_from_param`'s `E(no bl) + O + bl + T` — a different
-    // GROUPING, and trait before owner rather than after bl.  ✔ MEASURED: `E+(T+O)` vs `(E+O)+T` differ in
-    // **8.5%** of randomised f64 trials, worst |Δ| **4.55e-13**.  ⛔ It is NOT fixed here, deliberately:
-    // re-ordering would re-baseline all SIX reattach-family weight priors at once (including the two
-    // already-gated K>1 movers), which is a decision of its own, not a side effect of adding a term.
-    // ⇒ the discrepancy is UNMEASURED-AGAINST-TS rather than known-benign, and no gate reaches it: §A5f
-    // runs no owner and no bl-prior, so its weight prior is `0.0 + (T + 0.0)` — ONE non-zero term, with no
-    // grouping to get wrong.  The gate that would see it is the plan's **§A5g** (trait × owner × a K=1
-    // mover × bl-prior).
-    let weight_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const;
+    // ★★ I8b — the reattach WEIGHT prior is THE registry fold.  TS's weight prior is
+    // `undatedPriorOf(h) = priorLogProb(h)` (`mcmc-runner.ts:3393`), i.e. the FULL flat `sumPrior`, so
+    // the weight must carry EVERY registered term at its registered position — which is exactly what
+    // `full_prior_from_param` does.
+    // ⛔ This site used to be `engine_prior(…, bl folded IN, …) + (trait_prior + owner_prior_const)`:
+    // a DIFFERENT grouping from the accept path's (8.5 % of randomised f64 trials move, worst 4.55e-13)
+    // AND missing the `mixfragSampling` and `mixdom` slots entirely.  Those two are constant across a
+    // topology move, so they cancel analytically and NOT in f64 — the prior sits MID-fold in
+    // `reattach_weight` (`(lh − af) + prior + lift − mid − q`), with three addends after it, so adding
+    // the same constant to BOTH priors does NOT leave `w − w_home` unchanged (✔ MEASURED over 200 000
+    // randomised f64 trials in that exact six-term shape: 42.3 % move, worst 9.1e-13).
+    // ⚠ That omission was real but UNDEMONSTRATED as a live divergence: ✔ five native-vs-TS configs with
+    // the weight fold non-vacuously exercised beside a non-degenerate F=4 mixfrag mixture
+    // (`reattachMtm 24/76`, `pruneGraft 26/80`) were byte-identical BEFORE this fix.  It is a
+    // faithfulness fix, not a repair of a measured wrong answer — say which when citing it.
+    let prior_prime = if bd.valid { full_prior_from_param(prior_terms, bl_prior_rate, &bd.h_prime, None) } else { 0.0 };
+    let prior_hist = full_prior_from_param(prior_terms, bl_prior_rate, history, None);
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     let log_zf = log_w;
     if !log_zf.is_finite() {
@@ -1289,7 +1263,7 @@ pub(crate) fn slide_node_move(
     ctx: &MoveCtx,
     realign: bool, slide_reach: f64, slide_decay: f64,
 ) -> (u8, f64, bool) {
-    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, owner_prior_const, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, caps, spaces, prior_terms, indel_factor, band_width, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     let mt: u8 = if realign { 97 } else { 96 };
     // 1. distance-weighted attachment — j(1)+x(1)+target(1).  null ⇒ reject.
@@ -1313,32 +1287,23 @@ pub(crate) fn slide_node_move(
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, spaces.target(), lambda, mu, r_frag, caps, indel_factor, trait_ref)
     };
-    // T2.6: `+ owner_prior_const` (the sub-owner scalar prior — RASER ν/α etc.; TS `priorLogProb` includes it,
-    // constant across a topology move but not bit-cancelling).  0 for a non-owner chain ⇒ byte-neutral.
-    // ★ W6.A-9 (extension, found by this increment's own review): `+ trait_prior` too.  ⛔ The record's
-    // justification for omitting it here was *"K=1 moves cancel it exactly ⇒ only the K=4 MTM needs it"*.
-    // That is FALSE, and it is the very claim this increment refutes for `apply_score_accept`: in
-    // `reattach_weight` the prior sits MID-fold (`(lh − af) + prior + lift − mid − q`), with three further
-    // addends after it, so adding the same constant to BOTH priors does NOT leave `w − w_home` unchanged.
-    // ✔ MEASURED over 200 000 randomised f64 trials in that exact six-term shape: the difference MOVES in
-    // 42.3% of cases, worst |Δ| 9.1e-13.  The comment above already states the principle for `owner_prior`;
-    // `trait_prior` is the same kind of term and was simply left out.
-    //
-    // ⚠ **DEFERRED-BY-NAME, and NOT closed by W6.A-9 — the same note `reattach_mtm_move` already carries,
-    // propagated here because this fold now has a trait term to get wrong.**  The shape below is
-    // `E(bl folded IN) + (T + O)`, matching the two K>1 siblings exactly.  The CANONICAL order W6.A-9
-    // established for the ACCEPT path is `full_prior_from_param`'s `E(no bl) + O + bl + T` — a different
-    // GROUPING, and trait before owner rather than after bl.  ✔ MEASURED: `E+(T+O)` vs `(E+O)+T` differ in
-    // **8.5%** of randomised f64 trials, worst |Δ| **4.55e-13**.  ⛔ It is NOT fixed here, deliberately:
-    // re-ordering would re-baseline all SIX reattach-family weight priors at once (including the two
-    // already-gated K>1 movers), which is a decision of its own, not a side effect of adding a term.
-    // ⇒ the discrepancy is UNMEASURED-AGAINST-TS rather than known-benign, and no gate reaches it: §A5f
-    // runs no owner and no bl-prior, so its weight prior is `0.0 + (T + 0.0)` — ONE non-zero term, with no
-    // grouping to get wrong.  The gate that would see it is the plan's **§A5g** (trait × owner × a K=1
-    // mover × bl-prior).
-    let weight_prior_const = trait_ref.map_or(0.0, trait_prior) + owner_prior_const;
-    let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const } else { 0.0 };
-    let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + weight_prior_const;
+    // ★★ I8b — the reattach WEIGHT prior is THE registry fold.  TS's weight prior is
+    // `undatedPriorOf(h) = priorLogProb(h)` (`mcmc-runner.ts:3393`), i.e. the FULL flat `sumPrior`, so
+    // the weight must carry EVERY registered term at its registered position — which is exactly what
+    // `full_prior_from_param` does.
+    // ⛔ This site used to be `engine_prior(…, bl folded IN, …) + (trait_prior + owner_prior_const)`:
+    // a DIFFERENT grouping from the accept path's (8.5 % of randomised f64 trials move, worst 4.55e-13)
+    // AND missing the `mixfragSampling` and `mixdom` slots entirely.  Those two are constant across a
+    // topology move, so they cancel analytically and NOT in f64 — the prior sits MID-fold in
+    // `reattach_weight` (`(lh − af) + prior + lift − mid − q`), with three addends after it, so adding
+    // the same constant to BOTH priors does NOT leave `w − w_home` unchanged (✔ MEASURED over 200 000
+    // randomised f64 trials in that exact six-term shape: 42.3 % move, worst 9.1e-13).
+    // ⚠ That omission was real but UNDEMONSTRATED as a live divergence: ✔ five native-vs-TS configs with
+    // the weight fold non-vacuously exercised beside a non-degenerate F=4 mixfrag mixture
+    // (`reattachMtm 24/76`, `pruneGraft 26/80`) were byte-identical BEFORE this fix.  It is a
+    // faithfulness fix, not a repair of a measured wrong answer — say which when citing it.
+    let prior_prime = if bd.valid { full_prior_from_param(prior_terms, bl_prior_rate, &bd.h_prime, None) } else { 0.0 };
+    let prior_hist = full_prior_from_param(prior_terms, bl_prior_rate, history, None);
     let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
     let log_zf = log_w;
     if !log_zf.is_finite() {
