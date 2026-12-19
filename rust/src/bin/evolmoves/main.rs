@@ -28,6 +28,11 @@ mod model;
 mod util;
 mod replica;
 mod commands;
+/// ⛔ TEST-TIER ONLY: the D11 refusal register + its source-derived census (I10).  It has no
+/// production consumer by design — its job is to prove no refusal is undispositioned — so it
+/// carries zero weight in the shipped binary.
+#[cfg(test)]
+mod refusals;
 
 use self::snapshot::*;
 use self::args::*;

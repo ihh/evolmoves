@@ -308,10 +308,10 @@ export const TRUNCATED_PROSE_UNRECOVERABLE: readonly string[] = [
 
 export const STATED_COUNTS = {
   /** Every candidate suite on disk (the test asserts set equality with the filesystem separately). */
-  rows: 339,
+  rows: 338,
   byPopulation: {
     'kernel-plugin-unit': 220,
-    'tooling-or-io': 92,
+    'tooling-or-io': 91,
     'wasm-parity': 15,
     'golden-or-fixture': 8,
     other: 3,
@@ -3237,17 +3237,6 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     size: 'M',
     blockers: 'nothing. ⚠ but SCOPE the drop-in half rather than porting it at face value — see notes: Rust\'s own comment at engine/align/kernels.rs:250-256 records a MEASURED ~5.8e-4 divergence between the two rootings, so the TS suite\'s unconditional \'<1e-9 for every edge\' is fixture-limited.',
     ported: 'rust/src/engine/align/kernels.rs::the_whole_tree_peel_root_is_the_max_id_internal_node_not_a_max_id_leaf,a_degenerate_tree_falls_back_to_the_canonical_root,an_empty_tree_has_no_peel_root_and_says_so',
-  },
-  {
-    suite: 'refusal-register.test.ts',
-    population: 'tooling-or-io',
-    subject: 'ts/refusal-register.ts (the W10-5 three-disposition refusal register, 222 rows) + the die()-site extractor in ts/__tests__/__test_helpers__/native-refusals.ts — a hand-maintained-list drift guard over the NATIVE BINARY\'s refusals, not an assertion about the kernel',
-    assertKinds: ['wiring-or-registration', 'refusal-or-validation', 'other'],
-    rustCounterpart: 'n/a-not-kernel',
-    destination: 'STAYS IN JEST (tier-1) until W6.B completes, then DROPPED-BECAUSE the population it guards no longer narrows anything. ⛔ Must NOT travel to the attic with the kernel: it is the artifact **D11** is CHECKED AGAINST, and it reads the RUST source rather than the TypeScript — so it is one of the few jest suites that gets MORE useful as the port lands, not less. ★ THIRD instance of the register-guard pattern (with `stat-successor-register.test.ts` for D12 and `unit-census.test.ts` for D13): each is in-population as `tooling-or-io`, each stays in jest, and each declares its own retirement condition. ⚠ It is also the one that could plausibly MOVE to Rust rather than retire — a cargo test could scan `commands/*.rs` and compare against a Rust-side register — which is worth deciding deliberately at W6.B rather than letting it die with the tier it happens to live in.',
-    size: 'XS',
-    blockers: 'Nothing to port — it already reads the Rust source. The open question is its HOME after retirement (jest vs a cargo test), which W6.B should settle.',
-    ported: 'no',
   },
   {
     suite: 'registry.test.ts',

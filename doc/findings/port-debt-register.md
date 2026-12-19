@@ -1246,3 +1246,60 @@ tempering cells are GREEN and the remaining 30 are exactly these families — 21
   validator change reaches it with no Rust edit at all. The predicate is **"does the change move
   EITHER leg?"** ⚠ And a deliberate tier divergence must be declared IN THE GATE in the same
   commit: §X2's lived in `rust-endgame.md` for five days, indistinguishable from a regression.
+
+---
+
+## I-5 — the production-only truncation rule mis-reads a `#[cfg(test)] mod foo;` DECLARATION (2026-12-19, found by I10)
+
+**MEASURED, and it was LIVE in the increment that found it.** This estate's scrapers take "production
+code" to be everything above a file's first `#[cfg(test)]`, a rule adopted after a scraper matched its
+own synthetic fixture and reported a NEGATIVE CONTROL as a production defect. ⛔ The rule is wrong for
+one shape: **`#[cfg(test)] mod foo;` is a module DECLARATION, not a test module's body** — it names
+another file, and every line below it is still production.
+
+✔ **How it bit:** I10 added `#[cfg(test)] mod refusals;` near the top of
+`rust/src/bin/evolmoves/main.rs`. That cut the file above its own **three global-flag refusals**
+(`--fast × --reproducible`, the `--gpu` value check, `--gpu × --reproducible`), which then vanished
+from the refusal population — **and the census passed**, because the register had been built from the
+same truncated read. ⇒ caught only by reconciling the extractor's count against a raw
+`grep -c 'exit(1)'`: 95 occurrences, minus `die`'s own definition, against 91 extracted.
+⚠ **Second instance in this estate of the production-only rule hiding exactly what the increment that
+introduced it was adding** — I7a hid its own five `SampledSlots` impls the same way, by appending them
+below the cut.
+
+**FIXED in `refusals.rs`** (cut only at a `#[cfg(test)]` that is NOT followed by `mod <ident>;`), with
+a regression test on that exact shape.
+
+### ⬜ NOT FIXED: the two sibling sites in `engine/residents.rs`, and the reason is scope not oversight
+
+✔ The same naive rule sits at `rust/src/engine/residents.rs:275` and `:853`.
+✔ **MEASURED INERT today:** residents walks `rust/src/engine/**`, and the only file in that walk
+carrying a `#[cfg(test)] mod x;` declaration is `engine/mod.rs` — whose cut is at line 119 of 125, with
+nothing below it but one test-only `pub(crate) use` re-export. No resident declaration, no
+`SampledSlots` impl, no trace entry is hidden.
+
+⛔ **Why it is recorded rather than fixed as a rider:** `engine/residents.rs` is ENGINE SOURCE, so
+editing it turns a test-tier-only increment into one owing a wasm rebuild, a `WASM-PROVENANCE.json`
+regeneration in the same commit, and the `test:wasm-tier` digests — a disproportionate gate cycle for a
+defect measured to hide nothing. ⚠ It stops being inert the moment any engine module gains a
+`#[cfg(test)] mod x;` declaration with production code below it, which is exactly what happened in the
+bin crate within one increment of the idiom appearing there.
+
+**NEXT ACTION:** fold the corrected predicate into a single shared helper when an increment is already
+paying the engine-source gate cycle, rather than copying the fix to a third site.
+
+### F-n — `cargo clippy --all-targets` is RED at HEAD, outside the CI gate's scope (observed 2026-12-19, I10)
+
+✔ MEASURED while linting a new module: `cargo clippy --release --features cli --all-targets` reports
+**3 errors** — all `this operation will always return zero` on `0 * k` in
+`rust/src/kernels/felsenstein_paired.rs` TEST code (`:748`, `:752`, `:869`) — plus ~1159 warnings.
+
+⚠ **Not a regression and not gated.** The CI det-math seam gate is plain
+`cargo clippy --manifest-path rust/Cargo.toml [--features cli] -- -D clippy::disallowed_methods`,
+which does not compile `#[cfg(test)]` code, so these have never been in scope.  Recorded only so the
+next person who runs `--all-targets` on a new module does not spend time attributing them to their own
+change — which is what happened here.
+
+**NEXT ACTION:** none scheduled.  The `0 * k` forms are deliberate index arithmetic written for
+readability (`0 * k + 1`, `1 * k + 0` spell out a 2-leaf joint index); if `--all-targets` is ever
+added to CI they want `#[allow(clippy::erasing_op)]` with that reason, not a rewrite.

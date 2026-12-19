@@ -1993,3 +1993,185 @@ slot), the Gibbs arms, and the genuinely one-of-a-kind slides (28 additive, 53 D
 differing in the generator rebuild and the `with_*` slot swap.  That needs a per-owner `fn` for the
 rebuild AND one for the prior slot, i.e. a table whose rows carry two selectors and a `SubFactor`
 constructor; it is a bigger decision than this one and is NOT taken here.
+
+---
+
+## 13. Phase 5 — I10: the refusal taxonomy gets a Rust home, and the population is WIDER (2026-12-19)
+
+`rust/src/bin/evolmoves/refusals.rs` — a code-aware two-idiom extractor, 301 dispositioned rows, and
+an 8-test census, all `#[cfg(test)]` in the crate they describe.  The reference trio
+(`ts/refusal-register.ts`, its test, and the `die()`-site extractor) is DELETED.
+
+### Why it had to move, and why a parallel copy was not an option
+
+Slice D named the gap: *"the refusal taxonomy is TypeScript describing Rust, and dies with it …
+**Rust has zero refusal classification**"*, so **D-C's only instrument** (*"No capability losses"*)
+would not survive the retirement.  Nothing about the artifact is cross-tier — both the rows and the
+population they are checked against are facts about `src/bin/evolmoves/` — so this is not a port of
+a TypeScript abstraction but a description moving to the thing it describes.  ⇒ authorship MOVES and
+the reference copy goes, the W8-1b shape; keeping 301 rows in two places would be the
+[[hand-maintained-list-drift-class]] inside the register built to close it.
+
+### ★★ THE FINDING: the reference covered 72.6 % and the missing 27.4 % held TWO MEASURED CAPABILITY GAPS
+
+The reference scanned ONE idiom, `util::die()`.  Its own plan row (W10-5b) had already measured that
+**94 further `eprintln!(…); exit(1)` refusals were outside its population**, and named the hazard —
+that set contains a declared capability narrowing.  ✔ It contains **two**, and both are REAL:
+
+```text
+  evolmoves init -i <codon.fa> -m ecm-rest.json
+      reference  exit 0  "Multi-character-token (codon) alphabet detected (61 tokens);
+                          warm-starting on codon-tokenized input" + a tree and MSA
+      native     exit 1  "codon/multi-char-alphabet init is DEFERRED-BY-NAME in the native port"
+
+  evolmoves calibrate-weights -m ecm-rest.json --input codon-x4.stk --iterations 60 --grid 1
+      reference  exit 0  C_topology=1.00  topoESS=9.4
+      native     exit 1  "codon/multi-char-alphabet calibrate-weights is DEFERRED-BY-NAME …"
+```
+
+⇒ two PORT rows, sized **M** and **S**, that D-C's instrument could not see at all.  ★ The blocker is
+the warm-start INGEST, not the DP: `encode_with_gaps_tolerant` walks CHARACTERS while the aligners
+index `a = pi.len()`, already 61 and alphabet-agnostic — and the generic fixed-width tokenizer is
+ALREADY PORTED (`sequence::alphabet_token_width` / `tokenize_fixed_width`, task #36), as is the full
+ECM Q (`model::load_codon_model_file`).  So the port is threading a token width through the decode
+and the FSA/BioNJ stages, not new machinery.  `calibrate-weights` FOLLOWS `init` — the identical
+`alphabet.iter().any(|t| t.chars().count() != 1)` guard, the same BioNJ warm start — which is why it
+is S *on that condition* and the row says so rather than implying independence.
+
+### ⛔⛔ AND THE REFERENCE EXTRACTOR WAS SCRAPING PROSE — four phantom refusals, plus a spliced comment
+
+It read RAW source, with no code-awareness and no test-module cut.  ✔ MEASURED by diffing the two
+populations: **four of its 253 "refusals" were the word `die()` inside an EXPLANATORY COMMENT**
+(`mcmc.rs` ×3, `score_msa.rs` ×1 — e.g. *"a graceful `die()` fires, not a clap error"*), and a fifth
+real message had a comment's text **spliced into its middle** (`v1 supports // FIXED-parameter Mode-1
+runs sampled parameters`) because the comment sat inside a `format!` argument list.  One phantom was
+the SOLE site of its key, so the reference register carried a row for a refusal the binary cannot
+emit.  ⇒ `score_msa.rs ""` is retired as STALE, and the `--samples` row's message is corrected.
+
+⚠ **Latent, not live — until this file existed.**  No `die()` or `exit(1)` sits below a `#[cfg(test)]`
+anywhere in the bin crate today, so the missing cut cost nothing.  It stops being latent the moment a
+register exists, because a row's `message` field is a string literal full of refusal text: ✔ run
+against this tree the reference extractor scrapes **21 phantoms out of `refusals.rs` itself** —
+measured against the finished file, where an early draft gave 7, so the count grows with the register.
+⇒ the Rust scan truncates every file at its first `#[cfg(test)]`, and **this file's first item is a
+`#[cfg(test)]`**, so the uniform rule covers it with no by-name exception.  The census asserts exactly
+that: `refusals_in("refusals.rs", <this file>)` is EMPTY, with a non-vacuity leg proving the file does
+contain refusal text.
+
+### ⛔ The message of an `exit(1)` is its ENCLOSING BLOCK, and "the nearest preceding `eprintln!`" is wrong in BOTH directions
+
+✔ MEASURED on this source, which is why the rule is structural rather than a heuristic:
+`capabilities.rs` prints the error and THEN a `"  Known commands:"` continuation, so the nearest one
+is the continuation; `import.rs` prints a header and then two `for` LOOPS of detail, so the nearest
+preceding STATEMENT is not an `eprintln!` at all; and `init.rs`'s `if !quiet { eprintln!("Parsing
+input FASTA..."); }` sits a few lines above an unrelated exit.  The enclosing BLOCK is the set of
+messages that exit path prints, which is the thing a reader checks a disposition against.
+
+⚠ **The first implementation of that rule was wrong and the dump is what caught it.**  The lexer pops
+its brace stack before recording, so at the brace CLOSING a block the recorded value is already the
+PARENT's — keying on it lands on the first NESTED close, or, in the common `{ eprintln!(…); exit(1); }`
+shape that has no nested block, runs to end of file and swallows the whole function's output into one
+message.  Replaced by an explicit depth walk.  ⇒ *print the extractor's output and read it before
+believing the rule; a scraper that over-collects looks exactly like one that works.*
+
+### ⛔⛔ The module declaration I10 added hid three refusals of its own, and the census passed
+
+The production-only cut is *"everything above the first `#[cfg(test)]`"* — a rule this estate adopted
+after a scraper matched its own synthetic fixture and reported a NEGATIVE CONTROL as a production
+defect.  ⛔ It is wrong for one shape: **`#[cfg(test)] mod foo;` is a module DECLARATION, not a test
+module's body.**  It names another file; everything below it is production.
+
+✔ Adding `#[cfg(test)] mod refusals;` near the top of `main.rs` cut that file above its own three
+global-flag refusals — `--fast × --reproducible`, the `--gpu` value check, `--gpu × --reproducible` —
+which vanished from the population.  **Every census test stayed green**, because the register had been
+built from the same truncated read: the comparison was between two views that shared the defect.
+⇒ caught ONLY by reconciling the extractor against a raw count: `grep -c 'exit(1)'` gives 95, minus
+`die`'s own definition, against 91 extracted.
+
+★ **Second instance here of the production-only rule hiding exactly what the increment introducing it
+was adding** (I7a appended its five `SampledSlots` impls below the cut and the census went blind to
+them).  ⇒ the cut now skips a `#[cfg(test)] mod <ident>;` declaration, with a regression test on that
+exact shape, and the population is **343 sites / 301 rows**.
+
+⚠ **A two-sided set comparison cannot catch a blind spot its two sides SHARE** — the one failure mode
+of this register's shape, and the reason the reconciliation against an independent count is worth
+running once per population change rather than trusting the set equality.
+
+⬜ The two sibling sites in `engine/residents.rs` keep the naive rule.  ✔ MEASURED INERT — the only
+file in its walk with such a declaration is `engine/mod.rs`, cut at line 119 of 125 with nothing below
+but a test-only re-export — and recorded as port-debt **I-5** rather than fixed, because editing engine
+source turns a test-tier increment into one owing a wasm rebuild and provenance regeneration for a
+defect measured to hide nothing.
+
+★ The three recovered rows forced one widening: `native-only-tooling` now means *a subcommand **or a
+top-level global** the reference does not have*.  ✔ The reference's top-level `--help` lists only `-V`
+and `-h`, so it has no globals at all; classing them `argument-validation` would be a quiet lie, since
+that class's disposition asserts *"the reference validates the same argument"*.
+
+### What the rows say
+
+| class | n | owes prose? |
+|---|---|---|
+| `error-propagation` | 75 | no |
+| `argument-validation` | 60 | no |
+| `precondition` | 56 | no |
+| `port` | 41 | **yes** (+ size) |
+| `native-only-tooling` | 33 | no |
+| `mirrored-refusal` | 23 | **yes** |
+| `composition-guard` | 8 | **yes** |
+| `dropped-because` | 3 | **yes** |
+| `internal-invariant` | 2 | no |
+
+**343 sites, 301 distinct keys** — **249 `die()` and 94 `eprintln!; exit(1)`**, which reconciles
+exactly with W10-5b's independently measured 94 and with a raw `grep -c 'exit(1)'` (95, minus `die`'s
+own definition).  The 226 die-idiom rows were transcribed MECHANICALLY from the
+reference's authored prose — nothing retyped, so nothing could be truncated or paraphrased (the W12-0
+lesson, where a per-field character cap severed 662 of 1008 register fields mid-sentence) — and
+certified field-by-field against the reference before it was deleted: **cls, w6b, size and why
+identical on all 226**.
+
+### ★ Two strengthenings over the reference, both from Rust's type system or a derivation
+
+1. **`permanent-narrowing` is unrepresentable, not merely absent.**  The reference left it out of a
+   union type, so adding one was a visible edit.  Here it is an enum variant that does not exist AND
+   every `match` in the module stops compiling until a new one is handled.
+2. **`native-only-tooling` is CHECKED, not asserted per row.**  ✔ The native-only subcommand set was
+   DERIVED by diffing the two `--help` command lists (`build-info`, `capabilities`, `golden`,
+   `registry`, `simulate`, plus the two `hide = true` harnesses).  The census then checks both
+   directions, and the second has teeth: **a `port` or `mirrored-refusal` row inside a subcommand the
+   reference does not have is a contradiction**, because such a subcommand can neither narrow nor
+   mirror a capability the reference offers.
+
+⚠ And one declared DIFFERENCE: the `lines` field is dropped.  The reference carried it documented
+*"for navigation only — the KEY is `file + message`, because line numbers shift"*; a field stale by
+construction and load-bearing for nothing is noise, and the census prints LIVE lines when a check
+fails, which is when a reader wants them.
+
+### ⚠ A threshold of mine was stricter than the reference's and rejected authored content
+
+My first prose bar was 40 characters; the reference's is 24.  It failed two rows whose `w6b` is terse
+because it is precise (`` "W6.B table row — `--adapt-ladder`" ``), and the tempting fix — padding the
+prose — would have been editing authored content to satisfy a number I invented.  ⇒ the reference's
+bar is carried over, with the reason recorded at the check.  **When a transcription trips a threshold,
+check the threshold before editing what it was transcribed from.**
+
+### Proven to BITE (each perturbed, measured, restored)
+
+| perturbation | verdict |
+|---|---|
+| a NEW `eprintln!; exit(1)` refusal | FAILS naming it + its live line — **the idiom the reference was blind to** |
+| REWORD an existing `die()` message | FAILS (stale + missing), which is the designed outcome |
+| reclass a `simulate.rs` row as `port` | FAILS: *"a subcommand the REFERENCE DOES NOT HAVE"* |
+| narrow the extractor to `die()` alone | FAILS: *"the eprintln!/exit(1) population collapsed to 0"* |
+| drop the production-only truncation | FAILS: *"the register scraped ITSELF"* |
+| revert the `#[cfg(test)] mod <ident>;` exemption | FAILS by name AND as three stale rows — the defect that hid `main.rs` |
+
+### ⬜ What I10 does NOT do
+
+The 72 new rows are classified from the refusal's own wording plus the derived native-only set, with
+**two measured against the reference** (the codon pair) and one (`import`'s composition refusal)
+VERIFIED by reading the reference's source — `ts/cli/evolmoves.ts:2294-2298` runs the same
+`validateComposition` gate and writes the identical header, per-violation lines and unsupported list.  The remaining 69 are IO wrappers, existence checks and enum
+validations whose class is determined by their shape; none is a capability claim.  ⚠ A row that
+needed a measurement and did not get one would be a wrongly-dismissed capability, so the classes
+owing prose are exactly the ones where that risk lives, and all three carry it.

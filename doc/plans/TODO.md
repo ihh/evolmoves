@@ -33,7 +33,7 @@ always read innermost-first.
 | 3 | **the channel** — `SLOT_CODECS`, `serialize_extra`, the `Snapshot`/`NativeRunConfig`/`run.rs` flip | ✅ done (I6/I6b/I6c: format 2, 8 bespoke fields retired, the `site-nu` resume refusal LIFTED). ⚠ The **adaptation** half is still owed — it needs the operator-name vocabulary noted below |
 | 4a | I8a/I8b — the PRIOR half: one `PriorTerms` registry, one fold | ✅ done (owner chose option (a); 8 spellings of which 5 disagreed) |
 | 4b | I8c — the MOVE half: `run_move`'s arms | 🟡 partial — 26 of 76 arms onto five Mode-2 slide drivers (3339 → 2994 lines); 50 still spelled out, and the residue is not another family |
-| 5 | I9 guards derive from the tree (1 of 15) · I10 refusal taxonomy gets a Rust home · I11 three tier downgrades | ⬜ open |
+| 5 | I9 guards derive from the tree (1 of 15) · ~~I10 refusal taxonomy gets a Rust home~~ **✅ SHIPPED 2026-12-19** (`rust/src/bin/evolmoves/refusals.rs`, 343 sites / 301 rows over TWO idioms; the TS trio deleted; W10-5b closed, and it found TWO measured capability gaps the `die()`-only population hid) · I11 three tier downgrades | 🟡 partial |
 | 6 | I12 cap guard ✅ · I13 n-ary seating · I14 `clusterFactorDecomposition` | ⬜ mostly open |
 
 ⚠ **Two sizing facts the channel must respect**, both measured and easy to under-scope:

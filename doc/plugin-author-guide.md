@@ -711,6 +711,49 @@ passes its own match code, both selectors must name real `Mode2State` fields wit
 in `_sigma`, and the per-driver counts are stated literals. An arm left inline must be DECLARED with
 a reason AND still have the property it was declared for.
 
+## Refusals — every one needs a disposition, and the census will tell you
+
+If your plugin refuses a configuration — a composition guard, a missing companion flag, a
+deferred-by-name narrowing — you are adding a row to a register, whether or not you write one.
+`rust/src/bin/evolmoves/refusals.rs` enumerates **every refusal the native binary can emit** and
+requires each to carry a disposition, because D-C (*"No capability losses"*) is discharged by proving
+**no refusal is absent**, not by describing the ones somebody remembered.
+
+**The population is derived from your source, in two idioms** — `util::die(msg)` and
+`eprintln!("Error: …"); exit(1)` — so you cannot opt out by picking the other one.  Add a refusal and
+`cargo test --features cli` fails naming your message and its line:
+
+```text
+1 refusal(s) in the native binary have NO disposition — which is how a capability loss enters
+without anybody deciding to accept one (D-C).  Add a row to `register::ROWS`:
+  [commands/score_msa.rs Error: …]  at commands/score_msa.rs:15
+```
+
+**What to write.** Pick the class that is TRUE, not the one that is cheapest:
+
+* **Five classes dispose of themselves** and need no prose — `precondition` (a flag needs its
+  companion data; an input must exist), `argument-validation` (a bad VALUE), `error-propagation` (you
+  are wrapping an IO/parse error), `native-only-tooling` (your subcommand has no reference
+  counterpart — ⚠ CHECKED against `NATIVE_ONLY_SUBCOMMANDS`, so you cannot claim it), and
+  `internal-invariant`.
+* **Four owe a `why` and a `w6b`** — `port`, `mirrored-refusal`, `composition-guard`,
+  `dropped-because` — because the class does not say which way the capability went.
+
+⛔ **If your refusal is a `port` or a `mirrored-refusal`, MEASURE it.**  Run the same command on the
+reference and record the exit code and the message in the `why`.  ✔ Both of the two `port` rows I10 ADDED (the register
+carries 41 in all) were classified that way, and both turned out to be real gaps (the reference RUNS codon `init` and codon
+`calibrate-weights`); a row classified from the refusal's own wording would have got one of them
+wrong, because *a refusal that talks ABOUT the other tier is not one the other tier SHARES*.
+
+⛔ **`dropped-because` is CLOSED without an owner exception**, and `permanent-narrowing` is not a
+class at all — it is a variant that does not exist on the enum, so proposing one is a visible edit to
+a type in a reviewed diff rather than a row slipped into a data file.
+
+⚠ **Rewording an existing refusal turns the census red, on purpose.**  The key is `file + message`,
+so a reworded refusal is one whose disposition somebody should re-read; the fix is a one-line row edit
+recording that they did.  Keying on line numbers instead would be red on every unrelated edit, and a
+register that is red constantly gets regenerated without being read.
+
 ## Putting it all together — a worked example
 
 A minimal coupling-prior term that exercises four extensions:

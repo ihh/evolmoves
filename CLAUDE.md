@@ -389,6 +389,118 @@ though"***.  ⇒ the §5 register's one open owner-level item is **CLOSED**; pha
   Where it does NOT, those sites are precisely where Rust's grouping already diverges from the
   reference — worth knowing either way.
 
+### ★★★ I10 — PHASE 5: THE REFUSAL TAXONOMY GETS A RUST HOME, and the population was 27.4 % too narrow (2026-12-19)
+`ts/refusal-register.ts` was **TypeScript describing Rust**, so **D-C's only instrument** (*"No
+capability losses"*) died with the reference.  It is now `rust/src/bin/evolmoves/refusals.rs` — a
+code-aware TWO-IDIOM extractor, **343 sites / 301 dispositioned rows**, an 8-test census, all
+`#[cfg(test)]` in the crate it describes.  The TypeScript trio is **DELETED**: nothing about the
+artifact is cross-tier, and 301 rows in two places is the drift class inside the register built to
+close it.
+- **★★ THE FINDING: the reference scanned ONE idiom and the missing 27.4 % held TWO MEASURED
+  CAPABILITY GAPS.**  Plan row W10-5b had already measured that **94 `eprintln!(…); exit(1)` refusals
+  sat outside its `die()`-only population** and warned the set contained a declared narrowing.
+  ✔ It contains **two**, and both are REAL — measured against the reference, not inferred from the
+  refusal's own wording:
+```text
+  init -i <codon.fa> -m ecm-rest.json
+    reference  exit 0  "Multi-character-token (codon) alphabet detected (61 tokens); warm-starting
+                        on codon-tokenized input"  + a tree and an MSA
+    native     exit 1  "codon/multi-char-alphabet init is DEFERRED-BY-NAME in the native port"
+  calibrate-weights -m ecm-rest.json --input codon-x4.stk --iterations 60 --grid 1
+    reference  exit 0  C_topology=1.00  topoESS=9.4
+    native     exit 1  "codon/multi-char-alphabet calibrate-weights is DEFERRED-BY-NAME …"
+```
+  ⇒ two PORT rows, sized **M** and **S**.  ★ The blocker is the warm-start INGEST, not the DP:
+  `encode_with_gaps_tolerant` walks CHARACTERS while the aligners index `a = pi.len()`, already 61 and
+  alphabet-agnostic — and the generic fixed-width tokenizer is ALREADY ported
+  (`sequence::alphabet_token_width` / `tokenize_fixed_width`, task #36), as is the full ECM Q
+  (`model::load_codon_model_file`).  `calibrate-weights` FOLLOWS `init` (the identical
+  `alphabet.iter().any(|t| t.chars().count() != 1)` guard, the same BioNJ warm start), which is why it
+  is S *on that condition* and the row says so rather than implying independence.
+- **⛔⛔ AND THE REFERENCE EXTRACTOR WAS SCRAPING PROSE — four phantom refusals, plus a spliced
+  comment.**  It read RAW source with no code-awareness and no test-module cut.  ✔ MEASURED by diffing
+  the two populations: **four of its 253 "refusals" were the word `die()` inside an EXPLANATORY
+  COMMENT** (`mcmc.rs` ×3, `score_msa.rs` ×1 — e.g. *"a graceful `die()` fires, not a clap error"*),
+  and a fifth real message had a comment's text **spliced into its middle** because the comment sat
+  inside a `format!` argument list.  One phantom was the SOLE site of its key ⇒ the register carried a
+  row for a refusal the binary **cannot emit**.  ⚠ LATENT, not live — no `die()`/`exit(1)` sits below a
+  `#[cfg(test)]` anywhere in the bin crate — **until a register exists**, because a row's `message` is a
+  string literal full of refusal text: ✔ the old extractor scrapes **21 phantoms out of
+  `refusals.rs` itself**.  ⇒ the Rust scan truncates every file at its first `#[cfg(test)]`, and **this
+  file's first item IS a `#[cfg(test)]`**, so the uniform rule covers it with NO by-name exception; the
+  census asserts the file contributes zero sites, with a non-vacuity leg proving it does contain
+  refusal text.
+- **⛔ THE MESSAGE OF AN `exit(1)` IS ITS ENCLOSING BLOCK, and "the nearest preceding `eprintln!`" is
+  wrong in BOTH directions.**  ✔ MEASURED on this source: `capabilities.rs` prints the error and THEN a
+  `"  Known commands:"` continuation (so the nearest one is the continuation); `import.rs` prints a
+  header and then two `for` LOOPS of detail (so the nearest preceding STATEMENT is not an `eprintln!`
+  at all); and `init.rs`'s `if !quiet { eprintln!("Parsing input FASTA..."); }` sits a few lines above
+  an unrelated exit.  ⚠ **The first implementation of the block rule was WRONG and the dump is what
+  caught it:** the lexer pops its brace stack before recording, so at the brace CLOSING a block the
+  recorded value is already the PARENT's — keying on it lands on the first NESTED close, or, in the
+  common `{ eprintln!(…); exit(1); }` shape with no nested block, runs to end of file and swallows the
+  whole function's output into one message.  ⇒ *print a scraper's output and read it before believing
+  the rule; one that over-collects looks exactly like one that works.*
+- **⛔⛔ AND THE MODULE DECLARATION THIS INCREMENT ADDED HID THREE REFUSALS OF ITS OWN — the census
+  passed anyway.**  The production-only cut is "everything above the first `#[cfg(test)]`", and
+  `#[cfg(test)] mod refusals;` in `main.rs` is not a test module's BODY — it names another file, and
+  the code below it is production.  ✔ The cut landed above `main.rs`'s three global-flag refusals
+  (`--fast × --reproducible`, the `--gpu` value check, `--gpu × --reproducible`), which vanished from
+  the population — **and every census test stayed green, because the register had been built from the
+  same truncated read**.  ⇒ caught ONLY by reconciling the extractor's count against a raw
+  `grep -c 'exit(1)'`: 95 occurrences, minus `die`'s own definition, against 91 extracted.
+  ★ **SECOND instance in this estate of the production-only rule hiding exactly what the increment
+  that introduced it was adding** — I7a hid its own five `SampledSlots` impls the same way.
+  ⇒ the cut now skips a `#[cfg(test)] mod <ident>;` DECLARATION, with a regression test on that shape,
+  and the population is **343 sites / 301 rows**.  ⚠ The two sibling sites in `engine/residents.rs`
+  carry the naive rule still — ✔ MEASURED INERT (the only engine file with such a declaration is
+  `engine/mod.rs`, whose cut is at line 119 of 125 with nothing below but a test-only re-export) — and
+  are recorded as port-debt **I-5** rather than fixed, because editing engine source would turn a
+  test-tier increment into one owing a wasm rebuild for a defect measured to hide nothing.
+  ★ The three recovered rows also forced a widening: `native-only-tooling` now means *a subcommand
+  **or a top-level global** the reference does not have* (✔ the reference's top-level `--help` lists
+  only `-V` and `-h`), because classing them `argument-validation` would be a quiet lie — that class's
+  disposition asserts the reference validates the same argument, and there is no such argument.
+- **★ TWO STRENGTHENINGS over the reference, each from the type system or a derivation.**  (1)
+  `permanent-narrowing` is **unrepresentable**, not merely absent: the reference left it out of a union
+  type, so adding one was a visible edit; here it is an enum variant that does not exist AND every
+  `match` in the module stops compiling until a new one is handled.  (2) `native-only-tooling` is
+  **CHECKED, not asserted per row** — ✔ the native-only subcommand set was DERIVED by diffing the two
+  `--help` command lists (`build-info`, `capabilities`, `golden`, `registry`, `simulate`, plus the two
+  `hide = true` harnesses), and the census checks both directions.  The second has teeth: **a `port` or
+  `mirrored-refusal` row inside a subcommand the reference does not have is a contradiction**, since
+  such a subcommand can neither narrow nor mirror a capability the reference offers.
+- **✔ THE TRANSCRIPTION IS CERTIFIED, not assumed.**  The 226 die-idiom rows were moved MECHANICALLY
+  from the reference's authored prose — nothing retyped, so nothing could be truncated or paraphrased
+  (the W12-0 lesson, where a per-field character cap severed 662 of 1008 register fields mid-sentence)
+  — and compared field by field BEFORE the reference was deleted: **`cls`, `w6b`, `size` and `why`
+  identical on all 226**.
+- **⚠ A THRESHOLD OF MINE WAS STRICTER THAN THE REFERENCE'S AND REJECTED AUTHORED CONTENT.**  My prose
+  bar was 40 characters; the reference's is 24.  It failed two rows whose `w6b` is terse because it is
+  precise (`` "W6.B table row — `--adapt-ladder`" ``), and the tempting fix — padding the prose — would
+  have been editing authored content to satisfy a number I invented.  ⇒ the reference's bar is carried
+  over with the reason recorded at the check.  **When a transcription trips a threshold, check the
+  threshold before editing what it was transcribed from.**
+- **PROVEN TO BITE — five perturbations, each measured and each restored byte-exact:** a NEW
+  `eprintln!; exit(1)` refusal FAILS naming it and its live line (**the idiom the reference was blind
+  to**); REWORDING an existing `die()` message FAILS as stale + missing (the designed outcome — the key
+  is `file + message`); reclassing a `simulate.rs` row as `port` FAILS *"a subcommand the REFERENCE
+  DOES NOT HAVE"*; narrowing the extractor to `die()` alone FAILS *"the eprintln!/exit(1) population
+  collapsed to 0"*; dropping the production-only truncation FAILS *"the register scraped ITSELF"*; and reverting the
+  `#[cfg(test)] mod <ident>;` exemption FAILS BOTH by name (*"a cfg(test) MODULE DECLARATION
+  truncated the file, hiding production refusals below it"*) AND as three stale rows.
+  ⚠ One perturbation had to be re-written because it broke COMPILATION (`tsv.is_some()` on a `bool`) —
+  the recorded trap where no test runs and cargo reads like a short suite.
+- **GATES:** cargo **941 passed / 0 failed / 69 ignored** across 32 binaries (`--no-fail-fast`; +8 =
+  the census) · tier-1 **372 suites / 3288 tests, 0 failures** (−1 suite / −5 tests = the retired
+  reference register) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy
+  seam-gates 0 · typecheck 0 · W12-0's unit census green after removing the now-deleted suite's row
+  (`rows 339→338`, `tooling-or-io 92→91`) — the guard working.  ⛔ **NO engine source moved** (the diff
+  under `rust/src/` is one new `#[cfg(test)]` file plus a `#[cfg(test)] mod` declaration), so no wasm
+  rebuild and no `engine-logsub-parity` backstop are owed — and that is MEASURED rather than argued:
+  the shipped binary is **BYTE-IDENTICAL** (`e042c7be…` before and after), which is what a test-tier
+  module carrying zero production weight has to mean.
+
 ### ★★★ I8c — PHASE 4's MOVE HALF: 26 of `run_move`'s arms were FIVE algorithms written out 26 times (2026-12-19)
 The 2026-10-29 owner-composition sweep DECLINED a descriptor table for `run_move`, naming **the float
 association of the prior fold** as the binding constraint — three incompatible spellings, so "a table
@@ -5431,6 +5543,11 @@ available.  ✔ **It does: byte-identical, and the refusal is LIFTED.**
 Plan `doc/plans/rust-endgame.md` §3 W10-5 (first draft) + the W12-0 review's dominant finding.
 `ts/refusal-register.ts` (222 rows) + `ts/__tests__/refusal-register.test.ts` (5) +
 `ts/__tests__/__test_helpers__/native-refusals.ts` (the `die()`-site extractor).
+⛔⛔ **ALL THREE FILES ARE DELETED (2026-12-19, I10) — the register now lives in
+`rust/src/bin/evolmoves/refusals.rs`.**  It was TypeScript describing Rust, so D-C's only instrument
+died with the reference.  Read this landmark for the DESIGN (which survives) and the 662-truncation
+finding; ⚠ its FIGURES are superseded — **343 sites / 301 rows over TWO idioms**, not 246/222 over
+one, because the `die()`-only population was 27.4 % short and hid two measured capability gaps.
 - **★ THE POPULATION IS DERIVED FROM THE RUST SOURCE.**  This is the **D11** artifact and D11 is **D-C**
   (*"No capability losses"*), so the load-bearing property is not that each row is well described but
   that **no refusal is ABSENT** — an undispositioned refusal is how a capability loss enters without
