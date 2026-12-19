@@ -379,6 +379,16 @@ largest single item in the plan and the one section 0 clause 5 was written for. 
 before phases 2-3 land: the arms mutate resident state and fold priors, so the state channel is its
 prerequisite, not its sibling.
 
+- ✔ **I8a — the PRIOR half: SHIPPED** (owner decision (a), 2026-12-18). The prior-term registry
+  `PriorTerms` + ONE fold; the 170 accept-path call sites and five disagreeing spellings collapse
+  onto it; `mixfragSampling` and `goldmanYangKaKs` move to their registered positions. See §9.
+- ⬜ **I8b — the reattach WEIGHT fold onto the same registry** (closes plan row **W6.A-9b / §A5g**,
+  plus the `mixfragSampling`/`mixdom` omission this audit found there). A DELIBERATE re-baseline of
+  every reattach-family chain carrying an owner, a trait or a sampled mixfrag mixture — its own
+  increment, declared in `prior_fold_guards` as the surviving second fold.
+- ⬜ **I8c — the MOVE half**: the 93-arm `run_move` match. Untouched by I8a; the arms now thread
+  ONE `PriorTerms` instead of ~16 prior params, which is a prerequisite rather than the work.
+
 ### Phase 5 — enforcement parity
 
 **I9** guards derive their populations from the tree (15 of 18 read a hand-written file list).
@@ -410,6 +420,10 @@ Per CLAUDE.md's artifact tiers, by change surface:
 
 ⛔ Nothing in phases 1-3 or 5-6. The TypeScript specifies the shape, and section 0 removes the
 "too big a refactor" escape.
+
+✔ **CLOSED (2026-12-18): the owner chose option (a)** — *"I want A. Run the measurement first
+anyway, though"* — and I8a has shipped it for the prior half (§9). The paragraph below is the
+question as it stood when it was raised.
 
 ⬜ **ONE decision is owner-level and is reached in phase 4:** the `Term` trait's granularity. TS has
 87 `Operator` implementors behind one interface; Rust has 93 match arms whose float folds differ
@@ -1598,3 +1612,188 @@ carry an `adapt` group, so a sampled-only resume would silently reset their adap
 worse than refusing, because a chain that resumes with adaptation reset continues and looks
 plausible. `summed-out` is pure-sampled but its row names an INDEPENDENT blocker: the ancestral
 overlay is drawn at construction with no skip-on-resume guard, so transport alone is not enough.
+
+---
+
+## 9. Phase 4 — the prior fold (option (a)), shipped as I8a
+
+Owner decision (2026-12-18): ***"I want A. Run the measurement first anyway, though."***
+
+### ★★ The measurement, taken first — and it found THREE orders, not two
+
+The plan said the engine has "three folds" and asked whether a flat registry fold would be
+bit-identical to today's `log_prior_full`. ✔ Instrumenting the two live paths against each other,
+on `--sample-mixfrag <F=4> --sample-raser --sample-indel`:
+
+```text
+  arm path   (param_prior_const)   E + (O + Mfrag) + Mdom
+  readout    (log_prior_full)      ((E + O) + Mdom) + Mfrag
+  DIFFS = 9 of 200 iterations, worst |Δ| 1.776e-15
+  controls: engine_prior = 0 ⇒ 0 diffs;  sub_owner = 0 ⇒ 0 diffs   (the probe has power)
+```
+
+⛔ So `log_prior_full`'s own doc — *"Matches the accept arms' `param_prior_const` +
+`full_prior_from_param` EXACTLY"* — was **false**, and the per-iteration `logPriors[]` a run reports
+were not the priors its accepts were taken against.
+
+⚠ The first probe was **VACUOUS** and said so only because a positive control was added: at the
+default `F = 2` mixture `log Γ(2) = 0` and `weight_conc` is hard-coded 1.0, so `mixfrag_log_prior` is
+structurally ~1.78e-15 and the two orders agree to the bit. The divergence needed an `F = 4` mixture
+AND a co-active substitution owner AND a co-active indel prior — all three, or the probe reports 0
+diffs on a defect that is present.
+
+### ⛔⛔ And the reference's registration order matches NEITHER
+
+`ts/run-analysis.ts` pushes its prior terms in this order (read live, not from memory — my first
+reading with a hand-written `grep` **missed `tipDatePrior` entirely**, which is why the cross-tier
+census below scrapes it instead):
+
+```text
+  650 gtrBlockGibbs      714 mixfrag            802 codonSiteOmega   1036 mixdomTrain   1220 exponentialBranchLength
+  656 gammaIidRate…      739 mixfragSampling    840 mutSel           1039 mixdom        1233 tabulatedLikelihood
+  661 invariableSites    767 cMixtureBlockGibbs 877 mutSelSites      1088 columnCRPCap2 1246 traitCTMC
+  685 indelRates         784 goldmanYangKaKs    902 partitionRate    1174 columnDynfield 1398+ [Mode-2 block]
+  696 electricMonk                              930 raser            1195 catPoisson
+                                                945 raserPerSite
+                                                970 branchOmega
+                                                995 branchSiteOmega
+```
+
+⇒ **`mixfragSampling` (739) is registered BEFORE every substitution owner**, and **GY94 (784) is one
+of those owners** — where the engine folded it inside `engine_prior`, i.e. ahead of mixfrag. Both
+Rust paths put mixfrag after the owner. So the two orders are not "one right, one wrong": **both were
+wrong, in two different ways.**
+
+### ⛔⛔ The real count was EIGHT spellings, and FIVE of them disagreed
+
+Auditing every site that assembles a prior, rather than only the two the plan named:
+
+| # | site | shape | what it omits |
+|---|---|---|---|
+| 1 | `log_prior_full` | `((E+O)+Mdom)+Mfrag` + bl + T | — |
+| 2 | `param_prior_const` + `full_prior_from_param` ×170 | `E+(O+Mfrag)+Mdom` + bl + T | — |
+| 3 | `apply_score_accept` | `E+O` + bl + T | **mixfrag, mixdom** |
+| 4 | `apply_score_accept_mixdom` | `E+Mdom` + bl | **trait** |
+| 5 | `apply_score_accept_summed_out` | `E` + bl | — (owner ≡ 0 there) |
+| 6 | `realign_prior_delta` | `E(bl folded IN)+T` | **owner, mixfrag, mixdom**, and bl in the wrong position |
+| 7 | the reattach WEIGHT, ×16 | `E(bl folded IN)+(T+O)` | **mixfrag, mixdom** |
+| 8 | `current_log_target` | `cur_ll + E(bl IN) + Mdom` | a documented SUBSET, different purpose |
+
+★ Every omission is the **Class-E** pattern this file has now recorded five times: the term is
+constant across the move, so it cancels ANALYTICALLY — and not in f64, because a shared addend
+changes the fold SEED. `apply_score_accept`'s own comment states that argument for `owner_prior`,
+four lines above the line that drops mixfrag.
+
+### What shipped
+
+**`PriorTerms`** (`engine/target.rs`) — one f64 slot per registered prior term, in the reference's
+`pushTerm` order, with the full line table in its doc; plus `with_*` single-slot swaps. **The fold is
+`PriorTerms::fold_to_bl()` continued by `full_prior_from_param`, and those two expressions are the
+only places the order is written.** `param_prior_const: f64` on `MoveCtx` becomes
+`prior_terms: PriorTerms`; a param arm now writes `prior_terms.with_gtr(<proposed>)` instead of
+re-spelling `engine_prior(…proposed…) + owner_prior`.
+
+⇒ spellings 1-6 collapse onto one. **Spelling 7 does not**, and that is stated rather than implied —
+see below.
+
+★ Two slots moved to their registered positions as a result, and both are **deliberate, reachable
+behaviour changes**: `mixfragSampling` now folds BEFORE the substitution owner, and GY94 folds AFTER
+it rather than inside `engine_prior`. MixFrag owns the INDEL factor, so it composes with every
+substitution owner — `--sample-mixfrag --sample-cat`, `--sample-mixfrag --sample-gy-omega` and the
+measured `--sample-mixfrag --sample-raser --sample-indel` are ordinary configurations, not exotica.
+
+### Gates (each proven to BITE)
+
+- **`the_prior_registry_folds_left_in_the_reference_registration_order`** — the fold is compared to
+  an independently written-out left-fold, bit-for-bit, on a slot vector **found by search** so that
+  every observable adjacent transposition moves the result. ✔ Re-introducing the pre-phase-4
+  position (mixfrag after the owner) fails it, reporting `3282.1270281584293 vs …275` — the same
+  1.8e-15 magnitude as the live measurement. ⚠ Slots 0/1 are DECLARED inert with a proof, not with a
+  hedge: `(0+a)+b` vs `(0+b)+a` are equal because IEEE addition is commutative, so no fixture can
+  pin that boundary and the reference's choice there carries no information.
+- **`the_prior_fold_is_written_in_exactly_two_declared_places`** — a production-only source census
+  over every site that reaches `log_bl_prior`, the term a hand-spelled fold cannot avoid naming.
+  ✔ Planting a ninth spelling inside `realign_prior_delta` fails it **by name**.
+- **`ts/__tests__/prior-term-registration-order.test.ts`** — the CROSS-TIER half, and the one that
+  **dies with the reference**: it scrapes the live `pushTerm` sequence and the live `fold_to_bl`
+  expression and compares them, with every TS term explicitly dispositioned (both directions, so a
+  new term and a stale mapping each fail). ✔ It caught a real ordering detail on its first run —
+  `cMixtureBlockGibbs` (767) precedes `goldmanYangKaKs` (784), so the owner slot sits before the GY94
+  slot, not after — and it bites on the mixfrag position.
+
+### ✔ Byte-neutrality, and the honest statement of what was measured
+
+**39 of 39 configurations byte-identical** to the pre-change binary on `-o` AND the full
+`--trace --thinning 1`: base · gtr · +Γ4 · +I · gtr+Γ4+I · sample-indel · bl-prior · bl-prior+indel ·
+cat · raser · raser+indel · mixdom · sample-mixdom · summed-out · electric-monk · time-tree · +yule ·
+cmixture · tkfdp · gy94 · site-omega · mutsel · partition · mixfrag fixed · mixfrag sampled ·
+mixfrag×raser · mixfrag×cat · mixfrag×gy94 · **and five `F = 4` mixfrag configs** (×raser+indel,
+×cat, ×gy94, ×gtr, alone) · and six indel-owner × substitution-owner compositions the accept arms
+used to omit a slot for (summed-out×gtr, summed-out×bl-prior, electric-monk×gtr, electric-monk×Γ4,
+electric-monk×cat, gtr×bl-prior×indel). All non-vacuous (4-197 distinct logL).
+
+⚠ **That is TRAJECTORY neutrality, not prior-value neutrality, and the difference matters here.**
+✔ MEASURED: the native trace has **no prior column** — `log_priors` is computed per iteration in
+`engine/run.rs` and never written by the CLI — so a prior-only ~1.8e-15 shift is invisible to this
+A/B unless it flips an accept, which it does not at these chain lengths. The quantity that actually
+moved is pinned by the cargo order gate instead, which asserts the fold bit-for-bit.
+
+✔ **The A/B harness's POWER is a measured control, not an assumption:** the same comparison run with
+one changed seed reports a difference (6 trace rows), so a SAME verdict is a reading rather than a
+silent failure to compare.
+
+⚠ **And one more invalid probe, caught before it was written up.** Reading `--dump-engine-config`'s
+output I found `mixfrag: null` and nearly recorded a dump defect; the dump nests the engine config
+under a `"config"` key and I had read the TOP level. ✔ Re-read correctly it carries the full `F = 4`
+mixture — and `weight_conc: 1.0`, which is what makes `log Γ(4) ≈ 1.792` the non-trivial slot value
+the divergence needs. *Check the instrument before the code.*
+
+### ⛔ What phase 4 did NOT close, named rather than glossed
+
+**Spelling 7, the reattach WEIGHT fold, is still a second fold** (`engine_prior` survives for its 16
+sites). Its shape is `E(bl folded IN) + (T + O)` with **no `mixfragSampling` and no `mixdom` slot at
+all**; the accept path's is `registry + bl + T`. ✔ The grouping difference is already MEASURED (8.5 %
+of randomised f64 trials, worst 4.55e-13) and carried as plan row **W6.A-9b / §A5g**; the two missing
+slots are a NEW instance of the same Class-E omission, found by this audit. Bringing it onto the
+registry re-baselines every reattach-family chain carrying an owner, a trait or a sampled mixfrag
+mixture — a deliberate re-baseline decision, not a rider on this increment. The census above
+**declares** it as the second fold, with that reason, so the "one fold" claim stays honest.
+
+### ⛔⛔ The full `native-cli` tier found TWO PRE-EXISTING RED SUITES, and the tier figure was stale by 8/115
+
+Running the tier (owed, because the prior fold reaches every accept path) measured **86 suites / 920
+tests**, not the **78 / 805** CLAUDE.md recorded — it was last fully measured 2026-12-07. Two suites
+were RED, **both attributed by measurement against the pre-change binary**, both repaired here.
+
+**(a) `native-cli-mutsel-topology`** — 7 cells. Its non-vacuity baseline was `--iterations 0`, which
+the 2026-12-16 degenerate-parameter guard batch turned into a NAMED REFUSAL (`--iterations must be a
+positive finite integer`). ✔ The HEAD binary refuses it identically ⇒ red since that day. ★ Repaired
+with a **strictly stronger** leg rather than a re-pointing to something weaker: `--move-stats` reports
+the MOVE UNDER TEST's own `accepted / proposed`, where the old baseline only asserted *"the final file
+differs from the warm start"* — which the deliberately co-active `treeScale`/`branchSlide` could
+satisfy on their own.
+
+**(b) `native-cli-latent-state-refusals`** — it pinned `--checkpoint × --sample-raser-persite` as
+REFUSED, and **I6c lifted that refusal one commit earlier** (`c421658e`), which did not re-run this
+tier. ★ That red is the DESIGNED signal — a refusal pin should fail the day its refusal is
+deliberately retired — so the row is **RE-BASELINED to a runs-clean pin, not loosened**: exit 0 AND
+the snapshot's `extra` must carry exactly `site.nuClass` + `siteNu.weights`, so a checkpoint that
+silently wrote nothing for the owner still fails. ⛔ The two carries are now SEPARATE columns:
+`carried_across_replica_blocks` and `captured_in_snapshot` are different bits over different owner
+sets, and site-ν's `--replica` refusal STANDS.
+
+⇒ **The reusable half is this repo's own rule, re-learned: a commit that lifts a refusal owes the
+tier that pins it**, and a tier figure nobody re-measures drifts in BOTH directions — here it
+under-reported the estate by 8 suites while hiding two reds.
+
+### ✔ The certifying measurement
+
+⛔ The ~91-min `engine-logsub-parity` backstop is **OWED** here, not optional: its predicate is *"can
+a float move"*, and this increment re-orders a float fold. ✔ Re-run against the rebuilt wasm:
+**1025 / 1025, every one of its 799 `maxHRΔ` readings exactly `0.00e+0`** (89 min). That is the
+property a shared-form change has to prove — both tiers moved together, because TS reaches the
+engine over the wasm build regenerated in the same commit. Had only Rust moved, those 1025 cases are
+exactly what would have gone red.
+
+⚠ **1025, not the 1031 CLAUDE.md recorded** — `bf2db9c8` RETIRED the seven §29 gates (replacing them
+with one live-refusal assertion) and that headline was never moved. Re-measure before quoting either.

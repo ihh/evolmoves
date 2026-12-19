@@ -215,8 +215,8 @@ lesson).  ★ **USE `npm run test:tier1`** (W10-3, 2026-11-23): `jest.config.tie
 that recipe must re-state all **TWELVE** config patterns (✔ counted at `jest.config.mjs:46-53`; the easily-missed one is
 `ledger-dynamodb-store` — omit it and the 0-skip property breaks) plus `engine-logsub-parity native-cli-`, or it silently pulls in
 the hour-long `_stat_` suite):
-**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **372 suites, 3289 tests,
-ZERO SKIPS, ~4.7 min** (✔ re-measured 2026-12-18 after I7c: 372/372 suites, 3289/3289 tests, **zero
+**(1)** the ordinary fast suite, `engine-logsub-parity` + `native-cli-*` excluded — **373 suites, 3293 tests,
+ZERO SKIPS, ~4.5 min** (✔ re-measured 2026-12-18 after I7c: 372/372 suites, 3289/3289 tests, **zero
 failures** — +3 over I7b's 3286: the per-term slot census, its map-coverage sibling, and the
 `NOT_A_STATE_SLOT` staleness guard.  ⚠ The run BEFORE it,
 taken while the wasm build was still going, showed ONE red: `smide-forward-shim`, the documented
@@ -257,16 +257,16 @@ batch lands in this tier (the 2 skips are both SELF-gated + pre-existing: `ledge
 this tier is TIMING-FLAKY under full parallelism and passes in isolation: `ts/wasm/__test__/smide-forward-shim.test.ts`'s
 `create-without-free grows process memory` compares RSS deltas, so a loaded box can put the no-free growth under its +80 MB
 margin — re-run it alone before treating it as a regression);
-**(2)** `npx jest engine-logsub-parity` **alone** — **1031/1031, ~93 min** ✔ MEASURED 2026-11-27 against
+**(2)** `npx jest engine-logsub-parity` **alone** — ✔ **1025/1025, 89 min** (re-measured 2026-12-18 after I8a, every `maxHRΔ` exactly `0.00e+0`; ⚠ the **1031** this line used to carry is STALE — `bf2db9c8` retired the 7 §29 gates) ✔ MEASURED 2026-11-27 against
 the post-W6.A-9 engine, **every `maxHRΔ` exactly `0.00e+0`** — the certifying run for a shared-form change
 (TS reaches this code over wasm, so had only Rust moved, these cases are what would have gone red).
 +12 on 2026-11-27 = W6.A-9's two new describes: **§A5e** (6, trait × a second prior family — the fold
 POSITION) and **§A5f** (6, trait × the K=1 topology movers — the reattach WEIGHT prior).
 ⛔ Never run it concurrently with other jest.  +7 on 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe,
 see the +I zero-generator landmark below);
-**(3)** `npx jest native-cli- --runInBand` — **78 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
+**(3)** `npx jest native-cli- --runInBand` — **86 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
 seconds; 73 → 75 over the W8 flip batch, 75 → 76 on 2026-12-02 with `native-cli-clock-validation`, 76 → 77 on 2026-12-03 with `native-cli-rate-guards` (the
-`--clock-sd 0` and prior-rate cross-tier refusal pins), and 77 → **78** on 2026-12-07 with `native-cli-front-door-flags` (21 tests, the W6.B S-row batch), and 78 → **79** on 2026-12-16 with `native-cli-marginal-likelihood-cross-tier` (6 tests, the port-debt I-1 cross-tier log p(D) cell) ⇒ **811** tests by ARITHMETIC over the 2026-12-07 full measurement — that suite is MEASURED at 5/5, the TOTAL is not re-measured) **/ 805 tests, 39.7 min** — ✔ **FULLY RE-MEASURED 2026-12-07** (78/78 suites, 805/805 tests, 2383 s) at the
+`--clock-sd 0` and prior-rate cross-tier refusal pins), and 77 → **78** on 2026-12-07 with `native-cli-front-door-flags` (21 tests, the W6.B S-row batch), and 78 → **79** on 2026-12-16 with `native-cli-marginal-likelihood-cross-tier` (6 tests, the port-debt I-1 cross-tier log p(D) cell) ⚠ **FULLY RE-MEASURED 2026-12-18 (I8a): 86 suites / 920 tests**, which RETIRES the arithmetic below — the tier had grown by 8 suites / 115 tests since the 2026-12-07 measurement and this headline was never moved. ⛔ It also found TWO suites RED at HEAD (`native-cli-mutsel-topology`, `native-cli-latent-state-refusals`), both attributed to earlier increments and repaired in I8a — see that landmark. The stale arithmetic: ⇒ **811** tests by ARITHMETIC over the 2026-12-07 full measurement — that suite is MEASURED at 5/5, the TOTAL is not re-measured) **/ 805 tests, 39.7 min** — ✔ **FULLY RE-MEASURED 2026-12-07** (78/78 suites, 805/805 tests, 2383 s) at the
 end of the W6.B S-row batch, which RETIRES the long-standing *"the TEST count is INHERITED-ARITHMETIC … re-measure
 before quoting it"* caveat this line carried: measured, it was **805** against an inherited 784, so every headline SUM
 quoting that figure was **21 low**.  (Previously fully re-measured 2026-11-27 at 73/73 suites, 759/759 tests, 2362 s as
@@ -285,7 +285,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **923 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ re-measured 2026-12-18 after the realign branch-pick increment — 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **929 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ FULLY re-measured 2026-12-18 after I8a: **929 passed / 0 failed** across 32 binaries. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -388,6 +388,111 @@ though"***.  ⇒ the §5 register's one open owner-level item is **CLOSED**; pha
   TS's registration order the fold reproduces today's values exactly and (a) is byte-neutral.
   Where it does NOT, those sites are precisely where Rust's grouping already diverges from the
   reference — worth knowing either way.
+
+### ★★★ I8a — PHASE 4 (a) SHIPPED: the prior is ONE fold over a term REGISTRY, and the audit found EIGHT spellings of which FIVE disagreed (2026-12-18)
+Executing the owner's decision (*"I want A. Run the measurement first anyway, though"*).  `PriorTerms`
+(`engine/target.rs`) is one f64 slot per registered prior term in the reference's `pushTerm` order;
+`PriorTerms::fold_to_bl()` continued by `full_prior_from_param` is the **only** place the order is
+written.  `MoveCtx.param_prior_const: f64` → `prior_terms: PriorTerms`; a param arm now writes
+`prior_terms.with_gtr(<proposed>)` instead of re-spelling `engine_prior(…proposed…) + owner_prior`.
+- **✔ THE MEASUREMENT, TAKEN FIRST, AND IT FOUND THREE ORDERS NOT TWO.**  Instrumenting the two live
+  paths against each other on `--sample-mixfrag <F=4> --sample-raser --sample-indel`: the arm fold is
+  `E + (O + Mfrag) + Mdom`, the readout `((E + O) + Mdom) + Mfrag`, and they differ on **9 of 200
+  iterations, worst 1.776e-15**, with both controls (engine_prior = 0; sub_owner = 0) correctly
+  reading 0 diffs.  ⇒ `log_prior_full`'s doc — *"Matches the accept arms … EXACTLY"* — was **FALSE**,
+  so the per-iteration `logPriors[]` a run reports were not the priors its accepts were taken against.
+- **⚠ THE FIRST PROBE WAS VACUOUS AND ONLY A POSITIVE CONTROL SAID SO.**  At the DEFAULT `F = 2`
+  mixture `log Γ(2) = 0` and `weight_conc` is hard-coded 1.0, so `mixfrag_log_prior` is structurally
+  ~1.78e-15 and the two orders agree to the bit.  The divergence needs an `F = 4` mixture AND a
+  co-active substitution owner AND a co-active indel prior — all three, or the probe reports 0 diffs
+  on a defect that is present.
+- **⛔⛔ AND THE REFERENCE'S REGISTRATION ORDER MATCHES NEITHER.**  ✔ `ts/run-analysis.ts` pushes
+  `mixfragSampling` at **:739**, BEFORE every substitution owner, and `goldmanYangKaKs` at **:784** is
+  ITSELF one of those owners — where the engine folded GY94 inside `engine_prior`, i.e. AHEAD of
+  mixfrag.  Both Rust paths folded mixfrag AFTER the owner.  So the two orders were not one-right-one-
+  wrong: **both were wrong, in two different ways.**  ⚠ My first reading of that order used a
+  hand-written `grep` and **missed `tipDatePrior` entirely** — which is why the cross-tier gate scrapes
+  the sequence instead of quoting it.
+- **⛔⛔ THE REAL COUNT WAS EIGHT SPELLINGS, FIVE OF THEM DISAGREEING** — the plan said "three folds".
+  Beyond the two above: `apply_score_accept` omitted **mixfrag AND mixdom**;
+  `apply_score_accept_mixdom` omitted **trait**; `realign_prior_delta` omitted **owner, mixfrag,
+  mixdom** and folded bl at the wrong position; the 16 reattach-WEIGHT sites omit **mixfrag and
+  mixdom**; `current_log_target` is a documented SUBSET for a different purpose.  ★ Every omission is
+  the **Class-E** pattern this file has now recorded five times — the term is constant across the move
+  so it cancels ANALYTICALLY and not in f64, because a shared addend changes the fold SEED.
+  `apply_score_accept`'s own comment states that argument for `owner_prior`, four lines above the line
+  that drops mixfrag.
+- **★ Spellings 1-6 collapse onto one.  Spelling 7 does NOT, and that is declared rather than
+  implied:** `engine_prior` survives for the reattach weight, whose shape is `E(bl folded IN) + (T+O)`
+  — already MEASURED to differ from the accept path's grouping (8.5 % of randomised f64 trials, worst
+  4.55e-13) and carried as plan row **W6.A-9b / §A5g**.  Its two missing slots are a NEW instance of
+  the same class, found by this audit.  Moving it re-baselines every reattach-family chain with an
+  owner, a trait or a sampled mixfrag mixture ⇒ its own decision, not a rider.
+- **GATES, each PROVEN TO BITE.**  `the_prior_registry_folds_left_in_the_reference_registration_order`
+  — the fold compared bit-for-bit to an independently written-out left-fold on a slot vector **found by
+  search** so every observable adjacent transposition moves it; ✔ re-introducing the pre-phase-4
+  position fails it at `…4293 vs …4275`, the same 1.8e-15 magnitude as the live measurement.
+  ⚠ Slots 0/1 are DECLARED inert with a PROOF not a hedge: `(0+a)+b` vs `(0+b)+a` are equal because
+  IEEE addition is commutative, so no fixture can pin that boundary.
+  `the_prior_fold_is_written_in_exactly_two_declared_places` — a production-only source census over
+  every site reaching `log_bl_prior`, the term a hand-spelled fold cannot avoid naming; ✔ planting a
+  ninth spelling inside `realign_prior_delta` fails it BY NAME.  And
+  `ts/__tests__/prior-term-registration-order.test.ts`, the CROSS-TIER half that **dies with the
+  reference**: it scrapes the live `pushTerm` sequence and the live `fold_to_bl` expression and
+  compares them both directions.  ★ It caught a real ordering detail on its FIRST run — cmixture
+  (:767) precedes gy94 (:784), so the owner slot sits BEFORE the GY94 slot — and bites on the mixfrag
+  position.
+- **✔ BYTE-NEUTRAL, MEASURED: 39 of 39 configurations byte-identical** to the pre-change binary on
+  `-o` AND the full `--trace --thinning 1` (base · gtr · +Γ4 · +I · gtr+Γ4+I · sample-indel · bl-prior ·
+  bl-prior+indel · cat · raser · raser+indel · mixdom · sample-mixdom · summed-out · electric-monk ·
+  time-tree · +yule · cmixture · tkfdp · gy94 · site-omega · mutsel · partition · mixfrag fixed/sampled
+  · mixfrag×raser/cat/gy94 · **five F=4 mixfrag configs** incl. ×raser+indel, ×cat, ×gy94, ×gtr ·
+  **and six indel-owner × substitution-owner compositions** the arms used to omit a slot for —
+  summed-out×gtr, summed-out×bl-prior, electric-monk×gtr/×Γ4/×cat, gtr×bl-prior×indel),
+  all non-vacuous (4-197 distinct logL).  ⚠ **The honest reading: that is TRAJECTORY neutrality, not
+  prior-value neutrality** — the native trace has **no prior column** (`log_priors` is computed per
+  iteration and never written), so a prior-only ~1.8e-15 shift is invisible unless it flips an accept,
+  which it does not at these lengths.  The quantity that moved is pinned by the cargo order gate
+  instead.  ✔ The A/B harness's POWER is a measured control, not an assumption: the same comparison on
+  one changed seed reports a difference.
+- **⚠ AND ONE MORE INVALID PROBE, caught before it was written up.**  Reading
+  `--dump-engine-config`'s output I found `mixfrag: null` and nearly recorded a dump defect; the dump
+  nests the config under a `"config"` key and I had read the TOP level.  ✔ Re-read correctly it carries
+  the full F=4 mixture.  *Check the instrument before the code.*
+- **⛔⛔ AND THE FULL `native-cli` TIER FOUND TWO PRE-EXISTING RED SUITES — both ATTRIBUTED by
+  measurement against the pre-change binary, both repaired here.**  The tier was last fully measured
+  2026-12-07 and is **86 suites / 920 tests**, not the 78 / 805 this file recorded.
+  **(a) `native-cli-mutsel-topology` (7 cells)** took its non-vacuity baseline from `--iterations 0`,
+  which the 2026-12-16 degenerate-parameter batch made a NAMED REFUSAL — ✔ the HEAD binary refuses it
+  identically, so the suite had been red since that day.  ★ Repaired with a STRICTLY STRONGER leg:
+  `--move-stats` reports the MOVE UNDER TEST's own `accepted / proposed`, where the old baseline only
+  said *"the final file differs from the warm start"* — which the deliberately co-active
+  treeScale/branchSlide could satisfy alone.  **(b) `native-cli-latent-state-refusals`** pinned
+  `--checkpoint × --sample-raser-persite` as REFUSED; ✔ **I6c lifted that refusal one commit ago**
+  (`c421658e`) and that commit did not re-run this tier.  ★ That red is the DESIGNED signal — a
+  refusal pin should fail the day its refusal is deliberately retired — so it is RE-BASELINED to a
+  runs-clean pin, not loosened: the cell now requires exit 0 AND that the snapshot's `extra` carries
+  exactly `site.nuClass` + `siteNu.weights`.  ⛔ The two carries are now SEPARATE columns, because
+  `carried_across_replica_blocks` and `captured_in_snapshot` are different bits covering different
+  owner sets — site-ν's `--replica` refusal STANDS.
+  ⇒ **the lesson is this file's own, re-learned: a commit that lifts a refusal owes the tier that
+  pins it.**
+- **GATES:** cargo **929 / 0** (+3, the new fold guards) · tier-1 **373 suites / 3293 tests, zero
+  failures** (+1 suite / +4 tests = the cross-tier census) · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 · wasm rebuilt +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` **4 of 4** reproducing their
+  FROZEN digests · the full `native-cli` tier **86 suites / 920 tests, 0 failures** after the two
+  pre-existing reds above were repaired (84 passed on the first pass + those 2 re-run green) ·
+  ★ **the FULL `engine-logsub-parity` backstop re-run as the CERTIFYING measurement — 1025/1025,
+  every one of its 799 `maxHRΔ` readings exactly `0.00e+0`** (89 min).  ⛔ It is OWED, not optional:
+  the predicate is *"can a float move"*, and this change re-orders a float fold.  ⇒ the two tiers
+  moved TOGETHER (TS reaches the engine over wasm, which was rebuilt in the same commit); had only
+  Rust moved, these 1025 cases are exactly what would have gone red.  ⚠ **1025, not the 1031 this
+  file records** — `bf2db9c8` RETIRED the 7 §29 gates (replacing them with one live-refusal
+  assertion) and the headline was never moved; re-measure before quoting either.
+  ★ **W12-0's unit census fired on its own** — the new jest suite arrived with no row
+  — and its `STATED_COUNTS` literals then moved 338 → 339 rows / `tooling-or-io` 91 → 92 in a
+  deliberate, visible edit, which is the guard working twice in one increment.
 
 ### ★★ I6c — THE FIRST RESUME REFUSAL THE CHANNEL LIFTED: `site-nu` (2026-12-18)
 `--sample-raser-persite` could not be checkpointed; its `SNAPSHOT_REFUSED` row said the resident

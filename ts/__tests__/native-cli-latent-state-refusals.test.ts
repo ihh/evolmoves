@@ -135,10 +135,20 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
     // ── 2 + 3. the derived latent-state-carry refusals ──────────────────────────────────────────────
     // The three owners BOTH hand lists had omitted.  `--sample-tkfdp` needs the profile-mixture model;
     // the other two take plain lg.json.
-    const carryCases: Array<{ flag: string; model: string; input: 'mix' | 'prot'; extra?: string[] }> = [
-      { flag: '--sample-raser-persite', model: LG, input: 'prot' },
-      { flag: '--summed-out-msa', model: LG, input: 'prot' },
-      { flag: '--sample-tkfdp', model: LG_C10, input: 'mix' },
+    //
+    // ★ The two carries are SEPARATE dispositions, and `--sample-raser-persite` is why.  I6c (2026-12-18)
+    // routed site-ν onto the generic `extra` state channel and LIFTED its `--checkpoint` refusal, while its
+    // `--replica` refusal STANDS — `OwnerCaps::carried_across_replica_blocks` is a different bit from
+    // `captured_in_snapshot`, and the two cover different owner sets by design.  ⛔ Collapsing them back
+    // into one column would re-introduce the narrowing I6c removed.
+    //
+    // ⚠ This cell going RED is the DESIGNED signal, not an accident: a refusal pin SHOULD fail the day its
+    // refusal is deliberately retired, and the fix is to move the row to a runs-clean pin — never to loosen
+    // the assertion.  (It had been red since `c421658e` shipped I6c without re-running this tier.)
+    const carryCases: Array<{ flag: string; model: string; input: 'mix' | 'prot'; checkpoint: 'refused' | 'runs'; extra?: string[] }> = [
+      { flag: '--sample-raser-persite', model: LG, input: 'prot', checkpoint: 'runs' },
+      { flag: '--summed-out-msa', model: LG, input: 'prot', checkpoint: 'refused' },
+      { flag: '--sample-tkfdp', model: LG_C10, input: 'mix', checkpoint: 'refused' },
     ];
 
     for (const c of carryCases) {
@@ -153,15 +163,30 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
         expect(r.stderr).toContain('not carried across an inter-swap block boundary');
       });
 
-      test(`--checkpoint × ${c.flag}: refused BY NAME (state not in the snapshot)`, () => {
+      const ckTitle = c.checkpoint === 'refused'
+        ? `--checkpoint × ${c.flag}: refused BY NAME (state not in the snapshot)`
+        : `--checkpoint × ${c.flag}: RUNS and writes a snapshot (the refusal I6c lifted)`;
+      test(ckTitle, () => {
+        const ck = path.join(dir, `ck-${c.flag.replace(/\W+/g, '_')}.json`);
         const r = runNative(['mcmc', '--input', c.input === 'mix' ? mixIn : protIn, '-m', c.model,
-          '--seed', '1', '--iterations', '10', '--checkpoint', path.join(dir, 'ck.json'), c.flag,
+          '--seed', '1', '--iterations', '10', '--checkpoint', ck, c.flag,
           '-o', path.join(dir, 'ck.sto'), ...(c.extra ?? [])]);
-        expect(r.status).toBe(1);
         expect(r.stderr).not.toContain('panicked at');
-        expect(r.stderr).toContain('--checkpoint/--resume: supports base TKF92');
-        expect(r.stderr).toContain(`refused here: ${c.flag}`);
-        expect(r.stderr).toContain('not captured in the checkpoint snapshot');
+        if (c.checkpoint === 'refused') {
+          expect(r.status).toBe(1);
+          expect(r.stderr).toContain('--checkpoint/--resume: supports base TKF92');
+          expect(r.stderr).toContain(`refused here: ${c.flag}`);
+          expect(r.stderr).toContain('not captured in the checkpoint snapshot');
+        } else {
+          // I6c: the generic `extra` channel carries this owner's slots, so the run must COMPLETE and the
+          // snapshot must actually carry them — a bare exit 0 would pass against a checkpoint that silently
+          // wrote nothing for the owner, which is the failure mode the refusal existed to prevent.
+          if (r.status !== 0) { /* eslint-disable-next-line no-console */ console.error(`[ck ${c.flag}]`, r.stderr); }
+          expect(r.status).toBe(0);
+          expect(r.stderr).not.toContain('refused here:');
+          const snap = JSON.parse(fs.readFileSync(ck, 'utf-8'));
+          expect(Object.keys(snap.extra ?? {}).sort()).toEqual(['site.nuClass', 'siteNu.weights']);
+        }
       });
     }
 

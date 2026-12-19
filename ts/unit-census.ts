@@ -308,10 +308,10 @@ export const TRUNCATED_PROSE_UNRECOVERABLE: readonly string[] = [
 
 export const STATED_COUNTS = {
   /** Every candidate suite on disk (the test asserts set equality with the filesystem separately). */
-  rows: 338,
+  rows: 339,
   byPopulation: {
     'kernel-plugin-unit': 220,
-    'tooling-or-io': 91,
+    'tooling-or-io': 92,
     'wasm-parity': 15,
     'golden-or-fixture': 8,
     other: 3,
@@ -3502,6 +3502,17 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'THREE homes, because the suite is three populations wearing one filename. (1) The bulk (~30 of 42 blocks: the three ANALYTIC empty-sequence log-Forward formulas, the hand-computed Forward cells, forwardLikelihoodLinearSpace == full matrix, the budget-varying traceback distribution checks) => rust/src/kernels/smide.rs `mod tests` (12 tests today). (2) The path-algebra describes (ComposeSmideStatePaths, MostProbableStatePath, TransposeSmideStatePath) => rust/src/engine/tests.rs, where they are PARTLY DISCHARGED already — most_probable_state_path has 3 cases at :176/:183/:194 and a transpose round-trip at :415; the Rust peers are compose_smide_state_paths (engine/surgery.rs:240) and transpose_smide_state_path (engine/topology/attach.rs:428). (3) ⛔ The entire `linSpaceSampleOrScore — reverse-cut replay density` describe (5 blocks, incl. the two STRONGEST invariants in the suite: score(pi) === the sampler\'s reported logProb to 12 dp, and Sum_pi exp(score(pi)) === 1 over the enumerated support at every budget) has NO RUST SUBJECT AT ALL — `grep -rn \'linear_space_score|sample_or_score\' rust/src/` returns NOTHING. Its only production consumer is ts/webgpu/dispatchers/smide-linspace.ts:236 (the GPU linear-space proposal), so it routes to W2-8, not W12-3, and it needs the SUBJECT ported before the assertion can be re-expressed.',
     size: 'L',
     blockers: 'For 5 of 42 blocks: port linSpaceSampleOrScore (the sample-OR-score pair) + W2-8\'s WebGPU-oracle decision, since its sole consumer is the WGSL linspace dispatcher. For the other ~37: nothing.',
+    ported: 'no',
+  },
+  {
+    suite: 'prior-term-registration-order.test.ts',
+    population: 'tooling-or-io',
+    subject: "ts/run-analysis.ts's `pushTerm` SEQUENCE (the order the CLI registers prior terms, which IS the order TS `sumPrior` reduces them in) compared BOTH DIRECTIONS against rust/src/engine/target.rs `PriorTerms::fold_to_bl` — the engine's one prior-fold expression. A cross-tier drift guard over a FOLD ORDER, not an assertion about the kernel's maths.",
+    assertKinds: ['wiring-or-registration', 'other'],
+    rustCounterpart: 'n/a-not-kernel',
+    destination: "DIES WITH THE REFERENCE, by design — the cross-tier HALF of a two-part guard whose durable half (`prior_fold_guards` in rust/src/engine/target.rs) is already in cargo: it pins the fold against an independently written-out left-fold, proves every observable adjacent transposition moves the result, and censuses that no NINTH hand-spelled prior fold has appeared. ★ The W2-5 shape again: after retirement the Rust slot order IS the definition and nothing can certify it, so THIS test is what proves the transcription was faithful on the day it was taken. ⇒ when `ts/` goes to the attic this suite goes with it and the durable half survives. ⚠ It caught a real ordering detail on its first run (cMixtureBlockGibbs :767 precedes goldmanYangKaKs :784, so the owner slot sits before the GY94 slot) — and a term my hand-written grep had missed entirely (`tipDatePrior`).",
+    size: 'XS',
+    blockers: 'nothing — the durable half already exists; this is the certification of its transcription.',
     ported: 'no',
   },
   {

@@ -52,16 +52,39 @@ const ALL_MOVES = ['branch', 'node', 'align', 'spra-pendant-mtm', 'spr', 'spra',
 const zeroAllBut = (keep: string): string[] =>
   ALL_MOVES.filter((m) => m !== keep).flatMap((m) => [`--weight-${m}`, '0']);
 const base = ['--weight-scale', '1', '--weight-slide', '1'];
+const nB_eq = (a: string, b: string) => fs.readFileSync(a, 'utf-8') === fs.readFileSync(b, 'utf-8');
 
-const VARIANTS: Array<{ tag: string; keep: string }> = [
-  { tag: 'spr (pruneGraft, K=1 non-realign)', keep: 'spr' },
-  { tag: 'nni (K=1 non-realign)', keep: 'nni' },
-  { tag: 'nnia (K=1 realign, nn-attach)', keep: 'nnia' },
-  { tag: 'spra (K=1 realign, likelihood-attach)', keep: 'spra' },
+const VARIANTS: Array<{ tag: string; keep: string; move: string }> = [
+  { tag: 'spr (pruneGraft, K=1 non-realign)', keep: 'spr', move: 'pruneGraft' },
+  { tag: 'nni (K=1 non-realign)', keep: 'nni', move: 'nni' },
+  { tag: 'nnia (K=1 realign, nn-attach)', keep: 'nnia', move: 'nniAlign' },
+  { tag: 'spra (K=1 realign, likelihood-attach)', keep: 'spra', move: 'pruneGraftAlign' },
   // T2.9-b: both were refused for a defect that does not exist (see the RETRACTION above).
-  { tag: 'slideNode (local prune-graft, non-realign)', keep: 'slide-node' },
-  { tag: 'slideNodeAlign (local prune-graft + realign)', keep: 'slide-node-align' },
+  { tag: 'slideNode (local prune-graft, non-realign)', keep: 'slide-node', move: 'slideNode' },
+  { tag: 'slideNodeAlign (local prune-graft + realign)', keep: 'slide-node-align', move: 'slideNodeAlign' },
 ];
+
+/**
+ * ⛔ **NON-VACUITY: read the mover's OWN acceptance counts, not "the output differs from a
+ * 0-iteration run".**  This suite used to take its baseline from `--iterations 0`; the 2026-12-16
+ * degenerate-parameter guard batch made `-n 0` a named refusal (`--iterations must be a positive
+ * finite integer`), so every cell here had been RED since that day — the native-cli tier was last
+ * fully measured 2026-12-07 and nobody re-ran it.  ✔ ATTRIBUTED by measurement: the PRE-change
+ * binary refuses `-n 0` identically, so this is the guard batch's tail, not the increment that
+ * found it.  (Same class as the FIVE pre-existing red tier-1 suites CLAUDE.md records: a guard
+ * batch repaired the shipped fixtures and not the tests that depended on the old permissive form.)
+ *
+ * ★ The replacement is STRICTLY STRONGER, not a re-pointing to something weaker: `--move-stats`
+ * reports the mover's own `accepted / proposed`, so the cell now asserts THE MOVE UNDER TEST ran
+ * and was accepted — where the old baseline only said "the final file differs from the warm start",
+ * which any co-active mover (treeScale/branchSlide are deliberately left on) could satisfy alone.
+ */
+const moveCounts = (statsPath: string, move: string): { accepted: number; proposed: number } => {
+  const rows = fs.readFileSync(statsPath, 'utf-8').trim().split('\n').slice(1).map((l) => l.split('\t'));
+  const r = rows.find((c) => c[0] === move);
+  if (!r) throw new Error(`move-stats has no row for ${move}; rows: ${rows.map((c) => c[0]).join(',')}`);
+  return { accepted: Number(r[1]), proposed: Number(r[2]) };
+};
 
 const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM);
 (ready ? describe : describe.skip)(`T2.9 MutSel × K=1 topology: native mcmc -o == tsx mcmc -o [bin ${ready ? 'ok' : 'MISSING'}]`, () => {
@@ -78,23 +101,25 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM);
       const tag = v.tag.replace(/\W+/g, '_');
       const nOut = path.join(dir, `n-${tag}.sto`);
       const tOut = path.join(dir, `t-${tag}.sto`);
-      const baseOut = path.join(dir, `b-${tag}.sto`);
-      const flags = (o: string, iters: string) =>
-        ['--input', stoIn, '-m', ECM, '--seed', '42', '--iterations', iters, '-o', o,
-          '--sample-mutsel', ...base, ...zeroAllBut(v.keep), `--weight-${v.keep}`, '1'];
-      const n = runNative(flags(nOut, '60'));
-      const t = runTS(flags(tOut, '60'));
-      const b = runNative(flags(baseOut, '0')); // 0-iter warm-start for non-vacuity
+      const stats = path.join(dir, `s-${tag}.tsv`);
+      const flags = (o: string, extra: string[] = []) =>
+        ['--input', stoIn, '-m', ECM, '--seed', '42', '--iterations', '60', '-o', o,
+          '--sample-mutsel', ...base, ...zeroAllBut(v.keep), `--weight-${v.keep}`, '1', ...extra];
+      const n = runNative(flags(nOut, ['--move-stats', stats]));
+      const t = runTS(flags(tOut));
       if (n.status !== 0) { /* eslint-disable-next-line no-console */ console.error(`[t2.9 native ${tag}]`, n.stderr); }
       if (t.status !== 0) { /* eslint-disable-next-line no-console */ console.error(`[t2.9 TS ${tag}]`, t.stderr); }
       expect(n.status).toBe(0);
       expect(t.status).toBe(0);
-      expect(b.status).toBe(0);
       const nB = fs.readFileSync(nOut, 'utf-8');
       const tB = fs.readFileSync(tOut, 'utf-8');
-      const baseB = fs.readFileSync(baseOut, 'utf-8');
       expect(nB).toBe(tB);                 // primary: native == TS byte-for-byte
-      expect(nB).not.toBe(baseB);          // non-vacuity: the mover changed the state
+      // non-vacuity: THE MOVE UNDER TEST proposed and was accepted (see `moveCounts`' header).
+      // ⚠ `--move-stats` is native-only, so it rides on the native leg alone and cannot perturb the
+      // byte comparison above: the two legs are spawned with the SAME chain-defining argv.
+      const c = moveCounts(stats, v.move);
+      expect(c.proposed).toBeGreaterThan(0);
+      expect(c.accepted).toBeGreaterThan(0);
     });
   }
 
@@ -129,22 +154,22 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM);
   });
 
   test('codon (GY94) × slideNode: native == TS byte-for-byte, non-vacuous', () => {
-    const flags = (o: string, iters: string) =>
-      ['--input', stoIn, '-m', ECM, '--seed', '42', '--iterations', iters, '-o', o,
-        '--sample-gy-omega', ...base, ...zeroAllBut('slide-node'), '--weight-slide-node', '1'];
+    const stats = path.join(dir, 's.tsv');
+    const flags = (o: string, extra: string[] = []) =>
+      ['--input', stoIn, '-m', ECM, '--seed', '42', '--iterations', '60', '-o', o,
+        '--sample-gy-omega', ...base, ...zeroAllBut('slide-node'), '--weight-slide-node', '1', ...extra];
     const nOut = path.join(dir, 'n.sto');
     const tOut = path.join(dir, 't.sto');
-    const baseOut = path.join(dir, 'b.sto');
-    const n = runNative(flags(nOut, '60'));
-    const t = runTS(flags(tOut, '60'));
-    const b = runNative(flags(baseOut, '0'));
+    const n = runNative(flags(nOut, ['--move-stats', stats]));
+    const t = runTS(flags(tOut));
     if (n.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[codon slideNode native]', n.stderr); }
     if (t.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[codon slideNode TS]', t.stderr); }
     expect(n.status).toBe(0);
     expect(t.status).toBe(0);
-    expect(b.status).toBe(0);
-    const nB = fs.readFileSync(nOut, 'utf-8');
-    expect(nB).toBe(fs.readFileSync(tOut, 'utf-8'));
-    expect(nB).not.toBe(fs.readFileSync(baseOut, 'utf-8'));
+    expect(nB_eq(nOut, tOut)).toBe(true);
+    // non-vacuity: slideNode itself proposed AND was accepted at A=61 (the coverage this cell exists for).
+    const c = moveCounts(stats, 'slideNode');
+    expect(c.proposed).toBeGreaterThan(0);
+    expect(c.accepted).toBeGreaterThan(0);
   });
 });

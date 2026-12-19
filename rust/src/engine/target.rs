@@ -376,14 +376,26 @@ pub(crate) fn engine_likelihood(h: &History, sub: &SubFactor, indel: &IndelFacto
 /// and the resident ones for `curPrior` without a clone of the model.
 pub(crate) type GtrPriorArgs<'a> = Option<(&'a [f64], &'a [f64], f64, f64, f64)>;
 
-/// The substitution/indel/branch-length prior subtotal (the runner's `sumPrior` restricted to the
-/// engine_prior families) in the EXACT CLI `priorTerms` REGISTRATION order (`ts/run-analysis.ts`):
+/// ⛔⛔ **NOT THE ACCEPT PATH'S FOLD ANY MORE — see [`PriorTerms`].**  Phase 4 replaced every accept-path
+/// use of this function with the term REGISTRY, because the subtotal it returns forces each caller to
+/// re-spell the rest of the fold (`engine_prior(…) + owner + …`), which is how the order came to be written
+/// in eight places with five of them disagreeing.  Two surviving callers, both DECLARED in
+/// `prior_fold_guards::the_prior_fold_is_written_in_exactly_two_declared_places`:
+///
+/// 1. **The reattach-family WEIGHT prior** (`topology/moves.rs`, 16 sites) — the SECOND fold, whose shape is
+///    `E(bl folded IN) + (T + O)` with no `mixfragSampling` and no `mixdom` slot at all.  ✔ MEASURED to
+///    differ from the accept path's grouping (8.5 % of randomised f64 trials, worst 4.55e-13).
+///    DEFERRED-BY-NAME as plan row **W6.A-9b / §A5g**: moving it onto the registry re-baselines every
+///    reattach-family chain carrying an owner, a trait or a sampled mixfrag mixture.
+/// 2. **`EngineState::current_log_target`** — a documented SUBSET readout that deliberately omits the
+///    owner/Mode-2 families; it is not a `sumPrior` and does not claim to be.
+///
+/// What it computes: the substitution/indel/branch-length subtotal in the CLI `priorTerms` order
 /// gtr → gamma(α) → invariable(β) → indel-rates → gy94 → branch-length.  f64 addition is non-associative,
 /// so a 3+-substitution-family model (notably GTR+I+G) needs THIS grouping — `(gtr+α)+β`, NOT the earlier
-/// `(β+α)+gtr` — to be bit-identical to runMCMC's flat `sumPrior` left-fold (task #83).  Each absent term
-/// is +0 (exact).  Callers add any active substitution-OWNER term + the MixDom param prior AFTER this, and
-/// fold the Mode-2 dated terms on last (CLI order; see `mode2_log_prior_onto` / `param_prior_resident`).
-/// Does NOT depend on the generator q/π (the prior is over the raw params), only on the history (bl) + the params.
+/// `(β+α)+gtr` (task #83).  ⚠ Its `gy94` position is the PRE-phase-4 one: the reference registers
+/// `goldmanYangKaKs` at :784, i.e. AFTER `mixfragSampling` (:739), which this subtotal does not carry.  Each
+/// absent term is +0 (exact).  Does NOT depend on the generator q/π — only on the history (bl) + the params.
 pub(crate) fn engine_prior(
     h: &(impl HistoryRead + ?Sized), lambda: f64, mu: f64, r: f64,
     bl_prior_rate: Option<f64>, indel_prior_h: Option<(f64, f64)>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs,
@@ -415,6 +427,180 @@ pub(crate) fn engine_prior(
         Some((om, ka, osh, ort, ksh, krt, sk)) => gy94_full_prior(om, ka, osh, ort, ksh, krt, sk),
     };
     gtr_prior + alpha_prior + beta_prior + log_indel_rates_prior(lambda, mu, r, indel_prior_h) + gy94_prior + log_bl_prior(h, bl_prior_rate)
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// ★★ PHASE 4 (option (a)) — THE PRIOR-TERM REGISTRY, AND THE ONE FOLD OVER IT
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// One f64 slot per prior term the reference registers, **in `ts/run-analysis.ts`'s `pushTerm`
+/// REGISTRATION ORDER**, folded in exactly ONE place: [`PriorTerms::fold_to_bl`] (and its
+/// history-aware wrapper `full_prior_from_param`, which appends the branch-length, trait and
+/// Mode-2 slots).
+///
+/// ⛔ **THE ORDER IS A TRANSCRIPTION OF THE REFERENCE, NOT A CHOICE.**  TS `sumPrior` is a flat
+/// left-associative reduce over `priorTerms`, and f64 `+` is not associative, so the engine's prior
+/// agrees bit-for-bit only if it accumulates the SAME terms in the SAME order.  The slot order below
+/// is the `pushTerm` call order (line numbers are `ts/run-analysis.ts` at the time of writing — the
+/// ORDER is what matters, not the lines):
+/// ```text
+///   gtrBlockGibbs            650  gtr
+///   gammaIidRateMixture      656  gamma_alpha
+///   invariableSites          661  invariable
+///   indelRates               685  indel_rates
+///   electricMonk             696  (indel factor ≡ 0; registers NO param prior ⇒ no slot)
+///   mixfrag                  714  (FIXED mixture; registers NO param prior ⇒ no slot)
+///   mixfragSampling          739  mixfrag
+///   cMixtureBlockGibbs       767 ├─ sub_owner   The substitution OWNERS.  They are MUTUALLY EXCLUSIVE
+///   goldmanYangKaKs          784 │  gy94        (the substitution-owner census refuses two), so at
+///   codonSiteOmega           802 │              most one of this block is non-zero and their order
+///   mutSel                   840 │              AMONG THEMSELVES is unobservable ⇒ they share one
+///   mutSelSites              877 │              slot, placed at the block's first registration.
+///   partitionRate            902 │              ⚠ GY94 IS ONE OF THEM, registered HERE — AFTER
+///   raser                    930 │              mixfrag.  The engine used to fold it inside
+///   raserPerSite             945 │              `engine_prior`, i.e. BEFORE mixfrag; it keeps its own
+///   branchOmega              970 │              adjacent slot only because its builder takes a
+///   branchSiteOmega          995 ┘              different argument tuple.
+///   mixdom / mixdomTrain    1036  mixdom
+///   columnCRPCap2           1088  (an owner ⇒ `sub_owner`)
+///   columnDynfield          1174  (omitted from the port by standing owner directive)
+///   catPoisson              1195  (an owner ⇒ `sub_owner`)
+///   exponentialBranchLength 1220  ← a function of the HISTORY, so it is NOT a field: the fold takes
+///                                   the history and computes `log_bl_prior` AT THIS SLOT.
+///   tabulatedLikelihood     1233  (registers no param prior)
+///   traitCTMC               1246  trait_ctmc
+///   [tree prior / clock / calibration / tip-date]  1398+  ← `mode2_log_prior_onto`, folded on last
+/// ```
+///
+/// ★ **WHY A STRUCT OF SLOTS RATHER THAN A PRE-FOLDED SCALAR.**  A param move changes exactly ONE
+/// term and needs the whole prior re-folded with that term swapped.  With a scalar subtotal each arm
+/// had to RE-SPELL the fold (`engine_prior(…proposed…) + owner_prior`), which is how the order came
+/// to be written at 184 call sites in **eight different spellings** — five of which disagreed:
+/// `log_prior_full` folded mixfrag AFTER mixdom, the accept arms folded it INTO the owner term,
+/// `apply_score_accept` omitted mixfrag and mixdom entirely, `apply_score_accept_mixdom` omitted
+/// trait, and `realign_prior_delta` omitted owner/mixfrag/mixdom.  ✔ The arm-vs-readout pair was
+/// MEASURED divergent: 9 of 200 iterations, worst 1.776e-15, on
+/// `--sample-mixfrag --sample-raser --sample-indel`.  An arm now writes
+/// `let mut t = prior_terms; t.gtr = <proposed>;` and re-folds — it cannot re-order anything,
+/// because there is nothing to re-order.
+///
+/// ⚠ The slots a term does not occupy are literal `0.0`, so an absent family is an exact `+0.0` at
+/// its own position and the fold is unchanged for every configuration that does not activate it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct PriorTerms {
+    /// `gtrBlockGibbs` — the GTR exchangeability/frequency Dirichlet+Gamma prior.
+    pub(crate) gtr: f64,
+    /// `gammaIidRateMixture` — the +Γ shape α Exp prior.
+    pub(crate) gamma_alpha: f64,
+    /// `invariableSites` — the +I p_inv Beta prior.
+    pub(crate) invariable: f64,
+    /// `indelRates` — the TKF92 (λ,μ,r) prior.
+    pub(crate) indel_rates: f64,
+    /// `mixfragSampling` — the sampled MixFrag mixture's Dirichlet prior.  ⚠ Registered BEFORE every
+    /// substitution owner; the engine folded it after (or into) the owner until phase 4.
+    pub(crate) mixfrag: f64,
+    /// The resident substitution owner's prior (cmixture / codon-site-ω / mutsel / mutsel-sites /
+    /// partition / raser / raser-per-site / branch-ω / branch-site-ω / tkfdp / cat) — mutually
+    /// exclusive by the substitution-owner census, so one slot.  Sits at `cMixtureBlockGibbs`'s
+    /// position (:767), the block's first registration.
+    pub(crate) sub_owner: f64,
+    /// `goldmanYangKaKs` (:784) — the GY94 ω/κ prior.  Also a substitution owner, so it is mutually
+    /// exclusive with `sub_owner` and their relative order is unobservable; it keeps its own slot only
+    /// because its builder takes a different argument tuple.
+    pub(crate) gy94: f64,
+    /// `mixdom` / `mixdomTrain` — the MixDom param prior.
+    pub(crate) mixdom: f64,
+    /// `traitCTMC` — the §A5 phylogeography param prior.  Folded AFTER the branch-length slot.
+    pub(crate) trait_ctmc: f64,
+}
+
+impl PriorTerms {
+    /// The registry fold UP TO (not including) the branch-length slot — one flat left-associative
+    /// accumulation in registration order.  ⛔ This expression, and `full_prior_from_param`'s
+    /// continuation of it, are the ONLY places the prior's fold order is written.
+    #[inline]
+    pub(crate) fn fold_to_bl(&self) -> f64 {
+        self.gtr + self.gamma_alpha + self.invariable + self.indel_rates + self.mixfrag + self.sub_owner + self.gy94 + self.mixdom
+    }
+
+    // ── The one-slot SWAPS a param arm uses ────────────────────────────────────────────────────────
+    // A param move changes exactly ONE term, so its `newPrior` is the resident registry with that
+    // slot replaced.  `PriorTerms` is `Copy`, so each of these is a value update, not a rebuild — and
+    // crucially the arm never touches the fold, so it cannot get the order wrong.
+    #[inline] pub(crate) fn with_gtr(mut self, v: f64) -> Self { self.gtr = v; self }
+    #[inline] pub(crate) fn with_indel_rates(mut self, v: f64) -> Self { self.indel_rates = v; self }
+    #[inline] pub(crate) fn with_mixfrag(mut self, v: f64) -> Self { self.mixfrag = v; self }
+    #[inline] pub(crate) fn with_sub_owner(mut self, v: f64) -> Self { self.sub_owner = v; self }
+    #[inline] pub(crate) fn with_gy94(mut self, v: f64) -> Self { self.gy94 = v; self }
+    #[inline] pub(crate) fn with_mixdom(mut self, v: f64) -> Self { self.mixdom = v; self }
+    #[inline] pub(crate) fn with_trait(mut self, v: f64) -> Self { self.trait_ctmc = v; self }
+    /// Re-derive BOTH rate-mixture slots (`gammaIidRateMixture` α and `invariableSites` p_inv) from a
+    /// proposed [`SubModel`] — the +Γ α-slide and +I p_inv-slide arms' swap.  Both are recomputed because
+    /// the two densities read the same `SubModel`, and recomputing the unchanged one reproduces its
+    /// resident value exactly (the same expression, the same inputs).
+    #[inline]
+    pub(crate) fn with_sub_mix(mut self, sub: SubModel) -> Self {
+        let (a, b) = sub_mix_prior_slots(sub);
+        self.gamma_alpha = a;
+        self.invariable = b;
+        self
+    }
+}
+
+/// The (`gammaIidRateMixture`, `invariableSites`) slot pair for a given [`SubModel`] — `(0.0, 0.0)`
+/// when the chain declares no rate-mixture moves, so an absent family is a literal `+0.0` at its slot.
+#[inline]
+pub(crate) fn sub_mix_prior_slots(sub: SubModel) -> (f64, f64) {
+    match sub.moves {
+        Some(sm) => (
+            if sm.has_gamma { log_alpha_prior_exp(sub.mix.gamma_alpha, sm.alpha_prior_rate) } else { 0.0 },
+            if sm.has_invariable { log_beta_density(sub.mix.p_inv, sm.beta_a, sm.beta_b) } else { 0.0 },
+        ),
+        None => (0.0, 0.0),
+    }
+}
+
+/// Build the registry from the resident (or proposed) parameters: the per-term values, each at its
+/// own slot, with no folding.  The four engine-family slots reuse the same density functions
+/// [`engine_prior`] calls, so a term's VALUE is unchanged by phase 4 — only its POSITION in the fold.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prior_terms_from_params(
+    lambda: f64, mu: f64, r: f64, indel_prior_h: Option<(f64, f64)>, sub: SubModel,
+    gtr: GtrPriorArgs, gy94: Gy94PriorArgs, mixfrag: f64, sub_owner: f64, mixdom: f64, trait_ctmc: f64,
+) -> PriorTerms {
+    let (gamma_alpha, invariable) = sub_mix_prior_slots(sub);
+    PriorTerms {
+        gtr: gtr_prior_slot(gtr),
+        gamma_alpha,
+        invariable,
+        indel_rates: log_indel_rates_prior(lambda, mu, r, indel_prior_h),
+        mixfrag,
+        sub_owner,
+        gy94: gy94_prior_slot(gy94),
+        mixdom,
+        trait_ctmc,
+    }
+}
+
+/// The `gtrBlockGibbs` slot's value for a given set of GTR prior args — `None` ⇒ the term is absent
+/// ⇒ a literal `0.0` at its own position in the fold.  Extracted so a GTR arm can build the PROPOSED
+/// slot value with the same expression the resident registry uses.
+#[inline]
+pub(crate) fn gtr_prior_slot(gtr: GtrPriorArgs) -> f64 {
+    match gtr {
+        None => 0.0,
+        Some((e, f, ar, br, ap)) => gtr_full_prior(e, f, ar, br, ap),
+    }
+}
+
+/// The `goldmanYangKaKs` slot's value — the GY94 sibling of [`gtr_prior_slot`].
+#[inline]
+pub(crate) fn gy94_prior_slot(gy94: Gy94PriorArgs) -> f64 {
+    match gy94 {
+        None => 0.0,
+        Some((om, ka, osh, ort, ksh, krt, sk)) => gy94_full_prior(om, ka, osh, ort, ksh, krt, sk),
+    }
 }
 
 /// Standard-normal variate by Box-Muller, byte-identical to `ts/substmodels/indel-rates.ts
@@ -505,34 +691,30 @@ pub(crate) fn indel_axis_step(axis: u8, lam: f64, mu: f64, r: f64, z: f64, sigma
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
-    rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
-    bl_prior_rate: Option<f64>, indel_prior_h: Option<(f64, f64)>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
-    indel_factor: &IndelFactor, owner: SubOwnerRef, owner_prior: f64,
+    rng: &mut MersenneTwister, q: &[f64], pi: &[f64],
+    bl_prior_rate: Option<f64>, sub: SubModel, caps: CapCfg, table: &ObsTable,
+    indel_factor: &IndelFactor, owner: SubOwnerRef, prior_terms: PriorTerms,
     trait_ref: Option<&TraitModel>) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
-    // `owner_prior` = the active substitution-OWNER term's prior NOT already inside `engine_prior` (site-ω /
-    // branch-ω / mutsel / raser; GY94 & GTR ride in engine_prior via their args; 0 when none active).  A
-    // branch-length move leaves it CONSTANT, but it must still be INCLUDED in both cur/new prior so the runner's
-    // `sumPrior(proposed) − currentPrior = (E_new + O) − (E_cur + O)` cancels it BIT-EXACTLY — dropping it makes
-    // `(E_new+O)−(E_cur+O)` (TS) vs `E_new−E_cur` (engine) diverge by ~1e-15 when a bl/indel prior E is also
-    // active (adversarial-review Finding 1).  Zero ⇒ byte-identical to the pre-fix path.
-    // ★ W6.A-9 (T0.1 / #101): the §A5 trait prior, folded AFTER bl — the reference's registration order
-    // (`exponentialBranchLength` :1220, `traitCTMC` :1240).  ⛔ This function already RECEIVED `trait_ref` and
-    // used it ONLY for `engine_likelihood`, never for the prior.  A branch-length move leaves the trait prior
-    // CONSTANT, so it cancels analytically in `new − cur` — but the same argument applies to `owner_prior`,
-    // which the comment directly below says must be included for exactly this reason: a shared addend changes
-    // the f64 fold seed, so `(a+T)−(b+T) ≠ a−b`.  Omitting it diverged 3.553e-15 from TS whenever trait was
-    // co-active with a bl/indel/gtr prior.  `trait_ref: None` ⇒ `+0.0` ⇒ byte-identical for every non-trait run.
-    let trait_c = trait_ref.map_or(0.0, trait_prior);
-    // curPrior BEFORE applying the change (reads the resident branch lengths).
-    let cur_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate) + trait_c; // bl AFTER owner (CLI order; task #83), trait AFTER bl (W6.A-9)
+    // ★★ PHASE 4 (option (a)): the prior is THE registry fold ([`full_prior_from_param`]), on the resident
+    // terms — a branch-length move changes only the history, so every slot is constant and only the
+    // `exponentialBranchLength` slot (computed from `h` inside the fold) moves.
+    // ⛔ This site used to spell the fold out inline as `engine_prior + owner_prior + bl + trait_c`, which
+    // OMITTED the `mixfragSampling` and `mixdom` slots entirely.  Both are constant across a bl move, so
+    // they cancel ANALYTICALLY — but a shared addend changes the f64 fold SEED, so `(a+M)−(b+M) ≠ a−b`:
+    // the **Class-E** pattern this file's own comment states for `owner_prior` and W6.A-9 fixed for
+    // `trait_prior`, left unfixed for mixfrag.  Reachable: MixFrag owns the INDEL factor and composes with
+    // every substitution owner, so `--sample-mixfrag` + a bl move is an ordinary configuration.
+    // Mode-2: `None` — treeScale/branchSlide are Mode-1 builtins (the dated movers replace them), exactly
+    // as before.
+    let cur_prior = full_prior_from_param(prior_terms, bl_prior_rate, h, None);
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
     // codon-site-ω re-scores the per-column ω-mixture (the branch-length change shifts every grid cell's
     // ColumnLLCache); else the ordinary folded generator.
     let new_ll = engine_likelihood(h, &owner.sub_factor(q, pi, sub.mix), indel_factor, table, trait_ref);
-    let new_prior = engine_prior(h, lambda, mu, r, None, indel_prior_h, sub, gtr, gy94) + owner_prior + log_bl_prior(h, bl_prior_rate) + trait_c; // bl AFTER owner (CLI order; task #83), trait AFTER bl (W6.A-9)
+    let new_prior = full_prior_from_param(prior_terms, bl_prior_rate, h, None);
     // ⛔ β is NOT applied here any more.  It used to scale the TOTAL likelihood at this one site
     //    (and its two siblings), which tempered the INDEL model and reached only treeScale /
     //    branchSlide / the term-op arm — so a rung at β<1 mixed kernels reversible w.r.t. DIFFERENT
@@ -561,7 +743,7 @@ pub(crate) fn apply_score_accept(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_score_accept_mixdom(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
-    rng: &mut MersenneTwister, md: &MixDomResident, sub: SubModel, lambda: f64, mu: f64, r: f64,
+    rng: &mut MersenneTwister, md: &MixDomResident, prior_terms: PriorTerms,
     bl_prior_rate: Option<f64>, caps: CapCfg, table: &ObsTable,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
@@ -570,12 +752,15 @@ pub(crate) fn apply_score_accept_mixdom(
     // (mixdom_param_prior) seeds the fold, then bl is appended LAST — matching TS's flat sumPrior
     // (0 + paramPrior) + bl.  Omitting paramPrior left the bl delta seeded by 0, diverging ~1e-13 from TS's
     // paramPrior-seeded fold on every accepted bl move (#88 — same prior-sum class as #83).
-    let cur_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + mixdom_param_prior(md) + log_bl_prior(h, bl_prior_rate);
+    // ★★ PHASE 4: the one registry fold (`mixdom` slot + bl at its own position).  ⛔ It used to spell
+    // `engine_prior + mixdom_param_prior + bl` inline and OMIT the trait slot, which `full_prior_from_param`
+    // folds after bl — the same Class-E omission as its sibling above.
+    let cur_prior = full_prior_from_param(prior_terms, bl_prior_rate, h, None);
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
     let new_ll = mixdom_forward_logz_ordered(h, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, table);
-    let new_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + mixdom_param_prior(md) + log_bl_prior(h, bl_prior_rate);
+    let new_prior = full_prior_from_param(prior_terms, bl_prior_rate, h, None);
     // ⛔ β is NOT applied here any more.  It used to scale the TOTAL likelihood at this one site
     //    (and its two siblings), which tempered the INDEL model and reached only treeScale /
     //    branchSlide / the term-op arm — so a rung at β<1 mixed kernels reversible w.r.t. DIFFERENT
@@ -601,16 +786,17 @@ pub(crate) fn apply_score_accept_mixdom(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_score_accept_summed_out(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
-    rng: &mut MersenneTwister, so: &SummedOutResident, sub: SubModel, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
+    rng: &mut MersenneTwister, so: &SummedOutResident, prior_terms: PriorTerms, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     bl_prior_rate: Option<f64>, caps: CapCfg,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
-    let cur_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + log_bl_prior(h, bl_prior_rate);
+    // ★★ PHASE 4: the one registry fold.  (The summed-out term's own `logProb ≡ 0`, so its owner slot is 0.)
+    let cur_prior = full_prior_from_param(prior_terms, bl_prior_rate, h, None);
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
     let new_ll = summed_out_ell(h, so, &so.sampled.anc, q, pi, lambda, mu, r);
-    let new_prior = engine_prior(h, lambda, mu, r, None, None, sub, None, None) + log_bl_prior(h, bl_prior_rate);
+    let new_prior = full_prior_from_param(prior_terms, bl_prior_rate, h, None);
     // ⛔ β is NOT applied here any more.  It used to scale the TOTAL likelihood at this one site
     //    (and its two siblings), which tempered the INDEL model and reached only treeScale /
     //    branchSlide / the term-op arm — so a rung at β<1 mixed kernels reversible w.r.t. DIFFERENT
@@ -1181,5 +1367,187 @@ mod engine_likelihood_additivity_tests {
         // ...and changing the generator by EXACTLY the substitution difference.
         let d_sub = engine_likelihood(&h, &sub2, &a, &table, None) - engine_likelihood(&h, &sub, &a, &table, None);
         assert!((d_sub - (s2 - s1)).abs() < 1e-12, "changing the generator moved {d_sub}, not {}", s2 - s1);
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+#[cfg(test)]
+mod prior_fold_guards {
+    //! ★★ PHASE 4 (option (a)) — the guards that make "ONE fold, in the reference's registration
+    //! order" a CHECKED property rather than a claim in a doc comment.
+    //!
+    //! ⛔ Before phase 4 the order was written in EIGHT places and FIVE of them disagreed, and the
+    //! only thing that would have caught it is the measurement that eventually did: instrumenting
+    //! two of the spellings against each other on a config where both were non-zero.  The two gates
+    //! below are what a reader can run instead.
+    use super::*;
+
+    /// A vector of slot values chosen so that EVERY observable adjacent transposition of the fold
+    /// changes the result — found by search, so the order pin has power at each boundary rather
+    /// than only on average.  (Printed deltas at the time of selection: 1.5e-11 … 1.8e-12.)
+    const DISCRIMINATING: [f64; 8] = [
+        19786.912024004745,
+        -0.07818641934801512,
+        103440.78470177908,
+        -0.00021714728079871853,
+        -174381.0759924936,
+        145.01978463690716,
+        54290.59049793728,
+        -0.025584139339060046,
+    ];
+
+    fn terms_from(v: [f64; 8]) -> PriorTerms {
+        PriorTerms {
+            gtr: v[0],
+            gamma_alpha: v[1],
+            invariable: v[2],
+            indel_rates: v[3],
+            mixfrag: v[4],
+            sub_owner: v[5],
+            gy94: v[6],
+            mixdom: v[7],
+            trait_ctmc: 0.0,
+        }
+    }
+
+    /// The fold is a FLAT LEFT-ASSOCIATIVE accumulation over the slots in the reference's `pushTerm`
+    /// registration order — asserted against an independent spelling written out here, bit-for-bit,
+    /// and proven to have power at every observable boundary.
+    #[test]
+    fn the_prior_registry_folds_left_in_the_reference_registration_order() {
+        let v = DISCRIMINATING;
+        // The transcription anchor: the order as `ts/run-analysis.ts` pushes the terms, spelled out
+        // independently of the production expression (see `PriorTerms`' doc for the line table).
+        let expected = v[0] /* gtrBlockGibbs */
+            + v[1] /* gammaIidRateMixture */
+            + v[2] /* invariableSites */
+            + v[3] /* indelRates */
+            + v[4] /* mixfragSampling */
+            + v[5] /* the resident substitution owner (cMixtureBlockGibbs's position) */
+            + v[6] /* goldmanYangKaKs */
+            + v[7] /* mixdom */;
+        let got = terms_from(v).fold_to_bl();
+        assert_eq!(got.to_bits(), expected.to_bits(), "the registry fold is not the left-fold in registration order: {got:?} vs {expected:?}");
+
+        // POWER: every adjacent transposition from (1,2) onward must MOVE the result, so a re-ordering
+        // anywhere in the tail fails this test rather than passing by luck on a flat fixture.
+        for i in 1..7 {
+            let mut w = v;
+            w.swap(i, i + 1);
+            let moved = terms_from(w).fold_to_bl();
+            assert_ne!(moved.to_bits(), got.to_bits(), "swapping slots {i} and {} does not move the fold — this fixture cannot pin that boundary", i + 1);
+        }
+        // ⚠ DECLARED INERT, and it is a theorem not a gap: the first two slots are `(0 + a) + b` vs
+        // `(0 + b) + a`, and IEEE-754 addition IS commutative, so `gtr` and `gamma_alpha` cannot be
+        // distinguished by any fixture.  Their relative order is therefore unobservable and the
+        // reference's choice of it carries no information.
+        let mut w = v;
+        w.swap(0, 1);
+        assert_eq!(terms_from(w).fold_to_bl().to_bits(), got.to_bits(), "slots 0 and 1 are commutative — if this fails the fold is no longer seeded at the first slot");
+    }
+
+    /// An absent family's slot is a literal `0.0` at its OWN position, so adding a term the chain does
+    /// not activate is the identity — which is what makes phase 4 byte-neutral for every configuration
+    /// that activates neither `mixfragSampling` nor GY94-beside-mixfrag.
+    #[test]
+    fn an_absent_term_contributes_an_exact_zero_at_its_own_slot() {
+        let mut v = DISCRIMINATING;
+        let full = terms_from(v).fold_to_bl();
+        v[4] = 0.0; // mixfrag absent
+        let without = terms_from(v).fold_to_bl();
+        let mut u = DISCRIMINATING;
+        u[4] = 0.0;
+        // Removing the slot entirely (folding the other seven in the same order) must agree bit-for-bit
+        // with leaving a `0.0` in its place.
+        let collapsed = u[0] + u[1] + u[2] + u[3] + u[5] + u[6] + u[7];
+        assert_eq!(without.to_bits(), collapsed.to_bits(), "a 0.0 slot is not the identity here: {without:?} vs {collapsed:?}");
+        assert_ne!(full.to_bits(), without.to_bits(), "the fixture's mixfrag slot is inert — this test asserts nothing");
+    }
+
+    /// The source files whose production halves are scanned.  ⚠ Each is truncated at its own
+    /// `#[cfg(test)]` cut so a scraper cannot match its OWN prose or a synthetic fixture — the rule the
+    /// resident-shape censuses learned the hard way (three self-matches in one increment).
+    fn production_sources() -> Vec<(&'static str, &'static str)> {
+        fn cut(s: &'static str) -> &'static str {
+            match s.find("\n#[cfg(test)]") {
+                Some(i) => &s[..i],
+                None => s,
+            }
+        }
+        vec![
+            ("engine/target.rs", cut(include_str!("target.rs"))),
+            ("engine/state.rs", cut(include_str!("state.rs"))),
+            ("engine/align/moves.rs", cut(include_str!("align/moves.rs"))),
+            ("engine/topology/moves.rs", cut(include_str!("topology/moves.rs"))),
+            ("engine/timetree/dispatch.rs", cut(include_str!("timetree/dispatch.rs"))),
+            ("engine/timetree/densities.rs", cut(include_str!("timetree/densities.rs"))),
+        ]
+    }
+
+    /// ★★ THE CENSUS: the branch-length prior is reached from exactly TWO production sites, and each is
+    /// a DECLARED fold.  `log_bl_prior` is the term every hand-spelled prior fold has to name, so
+    /// counting its call sites is how a NINTH spelling announces itself.
+    ///
+    /// ⛔ **The honest statement of what phase 4 delivered: the ACCEPT path is one fold; the reattach
+    /// WEIGHT path is still a second one.**  `engine_prior` survives for the 16 reattach-family weight
+    /// priors in `topology/moves.rs`, whose shape is `E(bl folded IN) + (T + O)` — a different grouping,
+    /// with no `mixfragSampling` and no `mixdom` slot at all.  ✔ That divergence is MEASURED (8.5 % of
+    /// randomised f64 trials, worst 4.55e-13) and DEFERRED-BY-NAME as plan row **W6.A-9b / §A5g**: moving
+    /// it onto the registry re-baselines every reattach-family chain carrying an owner or a trait, which
+    /// is a decision of its own rather than a rider on this increment.
+    #[test]
+    fn the_prior_fold_is_written_in_exactly_two_declared_places() {
+        // (file, enclosing fn, why this site is allowed to fold the branch-length prior)
+        const DECLARED: &[(&str, &str, &str)] = &[
+            (
+                "engine/timetree/dispatch.rs",
+                "full_prior_from_param",
+                "THE accept-path fold: the registry's branch-length slot, computed from the history at its own \
+                 position in the reference's registration order.  Every accept arm goes through here.",
+            ),
+            (
+                "engine/target.rs",
+                "engine_prior",
+                "The reattach-WEIGHT fold's engine-family subtotal — the SECOND fold, DEFERRED-BY-NAME as plan \
+                 row W6.A-9b / §A5g.  Its `bl_prior_rate` is folded INSIDE, before the owner and trait terms, \
+                 which is a different grouping from the accept path's and is known to differ (measured 8.5 % of \
+                 randomised trials, worst 4.55e-13).  Also used by `current_log_target`, a documented SUBSET \
+                 readout that deliberately omits the owner/mode2 families.",
+            ),
+        ];
+        let mut found: Vec<String> = Vec::new();
+        for (file, src) in production_sources() {
+            let mut in_fn = String::from("<top level>");
+            for line in src.lines() {
+                let t = line.trim_start();
+                if let Some(rest) = t.strip_prefix("pub(crate) fn ").or_else(|| t.strip_prefix("pub fn ")).or_else(|| t.strip_prefix("fn ")) {
+                    in_fn = rest.split(['(', '<', ' ']).next().unwrap_or("?").to_string();
+                }
+                // Skip comment lines: prose that DISCUSSES the fold must not satisfy or break the census
+                // (the self-match that bit the audit-order census and the webgpu runner census).
+                if t.starts_with("//") {
+                    continue;
+                }
+                if line.contains("log_bl_prior(") && !t.starts_with("pub(crate) fn log_bl_prior") {
+                    found.push(format!("{file}::{in_fn}"));
+                }
+            }
+        }
+        found.sort();
+        found.dedup();
+        let declared: Vec<String> = DECLARED.iter().map(|(f, n, _)| format!("{f}::{n}")).collect();
+        let mut declared_sorted = declared.clone();
+        declared_sorted.sort();
+        assert_eq!(
+            found, declared_sorted,
+            "the set of production sites folding the branch-length prior has changed.\n  found:    {found:?}\n  declared: {declared_sorted:?}\n\
+             A NEW site here is a NINTH hand-spelled prior fold — the exact class phase 4 removed.  Route it through \
+             `full_prior_from_param` (the registry fold) instead, or add it to DECLARED with a written reason."
+        );
+        // Non-vacuity: the scanner must actually be reading code (a truncation bug would empty it silently).
+        assert_eq!(found.len(), 2, "the branch-length-prior census found {} sites, not 2 — is the production truncation eating the file?", found.len());
+        for (_, _, why) in DECLARED {
+            assert!(why.len() > 80, "a declared fold site needs a real reason, not a placeholder: {why}");
+        }
     }
 }

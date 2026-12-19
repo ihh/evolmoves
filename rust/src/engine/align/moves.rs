@@ -301,25 +301,28 @@ pub(crate) fn respects_length_cap_inner(h: &History, caps: &CapCfg) -> bool {
 /// logHR (AlignSubtree single-DEG case): `(log_h2 − log_h1)` [reverse − forward AlignNodes] +
 /// `log_rev − log_fwd` [reverse − forward SamplePaths] + `Δ full-target` (the bl/indel priors
 /// cancel — branch lengths + indel params are unchanged).  Mutates `history`/`cur_ll` on accept.
-#[allow(clippy::too_many_arguments)]
 /// The realign prior delta TS's `buildAlignProposal` (mcmc-runner.ts:2124-2127) folds into a realign move's
 /// accept: `logAccept = kernelLogHR + (priorLogProb(h') − priorLogProb(h))`.  A realign CAN perturb a branch
 /// length by ~1 ULP in the rebuilt history (observed on alignNode/alignSubtree), so the bl-prior delta is NOT
 /// exactly 0; and even for unchanged params the full-prior FOLD is non-associative (`(C+bl')−(C+bl) ≠ bl'−bl`
-/// in float — the SAME reattach-move #83/§A5 reason the K-trial weights carry the full `c`), so the engine must
-/// fold the SAME full `engine_prior` (+ history-independent trait const) TS's `priorLogProb` computes, NOT bl
-/// alone.  Returns EXACTLY `0.0` when no prior is active AND the branch lengths are unchanged (engine_prior(h')
-/// bit-identical to engine_prior(h) ⇒ `x−x=0`; the `+trait_c` with `c=0.0` is an IEEE no-op) ⇒ every existing
-/// 0.00e+0 realign gate (mix-align, §X1/§X2/§X3, GY94 codon) is preserved bit-for-bit.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn realign_prior_delta(
-    h_prime: &History, history: &History, lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<(f64, f64)>, sub: SubModel,
-    gtr: GtrPriorArgs, gy94: Gy94PriorArgs, trait_ref: Option<&TraitModel>,
-) -> f64 {
-    let trait_c = trait_ref.map_or(0.0, trait_prior);
-    (engine_prior(h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_c)
-        - (engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94) + trait_c)
+/// in float — the SAME reattach-move #83/§A5 reason the K-trial weights carry the full `c`), so the engine
+/// must fold the SAME full prior TS's `priorLogProb` computes, NOT bl alone.
+///
+/// ★★ **PHASE 4 (option (a)): both sides are THE registry fold** ([`full_prior_from_param`]) on the resident
+/// terms, so the realign delta is scored against exactly the prior every other accept path uses.
+/// ⛔ It used to spell `engine_prior(bl folded IN) + trait_c` inline, which omitted the `sub_owner`,
+/// `mixfragSampling` and `mixdom` slots AND folded bl at the wrong position (inside `engine_prior`, i.e.
+/// BEFORE the owner, where the reference registers `exponentialBranchLength` after it).  All three omitted
+/// terms are constant across a realign, so they cancel analytically — and not in f64: a shared addend changes
+/// the fold SEED (the Class-E pattern).
+/// ⚠ Mode-2 is `None` here, as before: a realign does not move node times or clock rates, so the dated block
+/// cancels; folding it would only add cost.
+///
+/// ✔ Returns EXACTLY `0.0` when no prior term is active AND the branch lengths are unchanged (both folds are
+/// the same expression on the same inputs ⇒ `x−x=0`) ⇒ every existing 0.00e+0 realign gate (mix-align,
+/// §X1/§X2/§X3, GY94 codon) is preserved bit-for-bit.
+pub(crate) fn realign_prior_delta(h_prime: &History, history: &History, bl_prior_rate: Option<f64>, prior_terms: PriorTerms) -> f64 {
+    full_prior_from_param(prior_terms, bl_prior_rate, h_prime, None) - full_prior_from_param(prior_terms, bl_prior_rate, history, None)
 }
 
 /// INC-O1 item 8 (the align reconcile seam, step 1): the VERBATIM-shared forward prefix of all five
@@ -434,7 +437,12 @@ pub(crate) struct MoveCtx<'a, 'b> {
     /// How a realign move chooses its branch — see [`BranchPick`].  ⚠ `Uniform` (the default)
     /// reproduces the historical single-draw arithmetic BIT-IDENTICALLY.
     pub(crate) branch_pick: BranchPick,
-    pub(crate) param_prior_const: f64,
+    /// ★★ PHASE 4 (option (a)) — the prior-term REGISTRY for this move: one f64 per prior term at its
+    /// own slot, in the reference's `pushTerm` registration order ([`PriorTerms`]).  A move folds it
+    /// through the single [`full_prior_from_param`]; a param arm swaps ONE field and re-folds.  ⛔ It
+    /// used to be a pre-folded `param_prior_const: f64` scalar, which is what forced every arm to
+    /// re-spell the fold — and five of those spellings disagreed.
+    pub(crate) prior_terms: PriorTerms,
     /// T2.6 (RASER × topology): the SUB-OWNER scalar prior ALONE (the `owner_prior` if/else — site-ω /
     /// branch-ω / mutsel / raser / … — BEFORE the mixfrag fold and WITHOUT `engine_prior`/mixdom, unlike
     /// `param_prior_const`).  CONSTANT across a topology move (the owner params are fixed) but NON-cancelling
@@ -561,7 +569,7 @@ pub(crate) fn align_branch_move(
     // made now goes through `ctx.target_likelihood(..)`, which supplies all four factor arguments from the
     // ctx so none of them can be re-spelled at this site (Item 4, 2026-10-29).  `trait_ref` stays — it is
     // also read by `realign_prior_delta` (the PRIOR, not the likelihood).
-    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, bl_prior_rate, sub, caps, spaces, band_width, prior_terms, .. } = *ctx;
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: the shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     // `None` ⇒ reject (empty tree / over-length) with no further draws — the per-move fork makes it
@@ -593,7 +601,7 @@ pub(crate) fn align_branch_move(
     }
     // TS buildAlignProposal fold (see realign_prior_delta): logAccept = kernelLogHR + priorDelta.  A no-op
     // (exact 0.0) for alignBranch (no branch-length change); kept for faithful uniformity.
-    log_hr += realign_prior_delta(&h_prime, history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, trait_ref);
+    log_hr += realign_prior_delta(&h_prime, history, bl_prior_rate, prior_terms);
     let accept_draw = child.random().dln();
     // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
     let accepted = kernel_accept(accept_draw, log_hr, &h_prime, &caps);
@@ -814,9 +822,9 @@ pub(crate) fn align_branch_move_summed_out(
 pub(crate) fn cat_realign_fold(
     history: &mut History, cur_ll: &mut f64, rs: &mut CatResident, child: &mut MersenneTwister,
     h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<(f64, f64)>, sub_snap: SubModel, mode2: Option<&Mode2State>,
-    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, trait_ref: Option<&TraitModel>,
+    q: &[f64], pi: &[f64],
+    bl_prior_rate: Option<f64>, sub_snap: SubModel, mode2: Option<&Mode2State>,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, trait_ref: Option<&TraitModel>, prior_terms: PriorTerms,
 ) -> (f64, bool) {
     // Decoupled base target (realign scored on the base generator; mix trivial for CAT).  ONLY the
     // SUBSTITUTION factor is decoupled (TS `realignDecoupledFactors:['substitution-felsenstein']`), so the
@@ -841,15 +849,11 @@ pub(crate) fn cat_realign_fold(
     let hook_log_hr = (rep.l_cat_new - l_base_new) - (rep.l_cat_old - l_base_old) + rep.repair_ratio + (rep.rev_draws - rep.fwd_draws);
     // priorDelta = sumPrior(h', z'patched) − sumPrior(h, z) — the SAME full_prior_from_param fold the CAT
     // reassign/alpha arms use (e_prior[indel, NO bl] + cat_log_prior, then bl via CLI order; task #83).
-    let e_prior = engine_prior(history, lambda, mu, r_frag, None, indel_h, sub_snap, None, None);
-    // ★ W6.A-9: the §A5 trait prior rides at the CLI position (after bl) on BOTH sides, so it cancels
-    // EXACTLY in `new − cur` — the same both-sites discipline the decoupled-base likelihood above uses.
-    let trait_c = trait_ref.map_or(0.0, trait_prior);
-    let cur_prior = full_prior_from_param(e_prior + cat_log_prior(rs, history), bl_prior_rate, trait_c, history, mode2);
+    let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(cat_log_prior(rs, history)), bl_prior_rate, history, mode2);
     let mut patched = rs.clone();
     patched.sampled.z_map = rep.new_z_map.clone();
     patched.sampled.profiles = rep.new_profiles.clone();
-    let new_prior = full_prior_from_param(e_prior + cat_log_prior(&patched, &h_prime), bl_prior_rate, trait_c, &h_prime, mode2);
+    let new_prior = full_prior_from_param(prior_terms.with_sub_owner(cat_log_prior(&patched, &h_prime)), bl_prior_rate, &h_prime, mode2);
     let prior_delta = new_prior - cur_prior;
     // TS buildAlignProposal fold: logAccept = (logHR + priorDelta) + hookLogHR; accept draw LAST.
     let log_accept = (kernel_log_hr + prior_delta) + hook_log_hr;
@@ -874,7 +878,7 @@ pub(crate) fn align_branch_move_cat(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &mut CatResident,
     ctx: &MoveCtx, mode2: Option<&Mode2State>,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, spaces, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, sub: sub_snap, caps, spaces, indel_factor, band_width, trait_ref, prior_terms, .. } = *ctx;
     let table = spaces.target().table();
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
@@ -891,7 +895,7 @@ pub(crate) fn align_branch_move_cat(
             ProposalSpace::decoupled_base(spaces.target()), lambda, mu, r_frag, band_width, child);
     let (log_hr, accepted) = cat_realign_fold(
         history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-        q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor, trait_ref,
+        q, pi, bl_prior_rate, sub_snap, mode2, caps, table, indel_factor, trait_ref, prior_terms,
     );
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
@@ -979,9 +983,9 @@ pub(crate) fn branch_site_column_changing_repair(
 pub(crate) fn branch_site_realign_fold(
     history: &mut History, cur_ll: &mut f64, rs: &mut BranchSiteOmegaResident, child: &mut MersenneTwister,
     h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<(f64, f64)>, sub_snap: SubModel, mode2: Option<&Mode2State>,
-    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, trait_ref: Option<&TraitModel>,
+    q: &[f64], pi: &[f64],
+    bl_prior_rate: Option<f64>, sub_snap: SubModel, mode2: Option<&Mode2State>,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, trait_ref: Option<&TraitModel>, prior_terms: PriorTerms,
 ) -> (f64, bool) {
     // Decoupled base target (realign scored on the BASE generator q/pi = GY94(ω=1); mix trivial for
     // branch-site).  Only the SUBSTITUTION factor is decoupled ⇒ the §A5 trait factor rides in both base
@@ -1001,14 +1005,10 @@ pub(crate) fn branch_site_realign_fold(
     let hook_log_hr = (rep.l_bs_new - l_base_new) - (rep.l_bs_old - l_base_old) + (rep.rev_seat - rep.fwd_seat);
     // priorDelta = sumPrior(h', z'patched) − sumPrior(h, z) — the full_prior_from_param fold the branch-site
     // reassign/weight/ω arms use (e_prior[indel, NO bl] + branch_site prior, then bl via CLI order; task #83).
-    let e_prior = engine_prior(history, lambda, mu, r_frag, None, indel_h, sub_snap, None, None);
-    // ★ W6.A-9: the §A5 trait prior rides at the CLI position (after bl) on BOTH sides, so it cancels
-    // EXACTLY in `new − cur` — the same both-sites discipline the decoupled-base likelihood above uses.
-    let trait_c = trait_ref.map_or(0.0, trait_prior);
-    let cur_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(rs, history), bl_prior_rate, trait_c, history, mode2);
+    let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(branch_site_omega_log_prior(rs, history)), bl_prior_rate, history, mode2);
     let mut patched = rs.clone();
     patched.sampled.z_map = rep.new_z_map.clone();
-    let new_prior = full_prior_from_param(e_prior + branch_site_omega_log_prior(&patched, &h_prime), bl_prior_rate, trait_c, &h_prime, mode2);
+    let new_prior = full_prior_from_param(prior_terms.with_sub_owner(branch_site_omega_log_prior(&patched, &h_prime)), bl_prior_rate, &h_prime, mode2);
     let prior_delta = new_prior - cur_prior;
     let log_accept = (kernel_log_hr + prior_delta) + hook_log_hr;
     let accept_draw = child.random().dln();
@@ -1031,7 +1031,7 @@ pub(crate) fn align_branch_move_branchsite(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &mut BranchSiteOmegaResident,
     ctx: &MoveCtx, mode2: Option<&Mode2State>,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub: sub_snap, caps, spaces, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, sub: sub_snap, caps, spaces, indel_factor, band_width, trait_ref, prior_terms, .. } = *ctx;
     let table = spaces.target().table();
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
@@ -1048,7 +1048,7 @@ pub(crate) fn align_branch_move_branchsite(
             ProposalSpace::decoupled_base(spaces.target()), lambda, mu, r_frag, band_width, child);
     let (log_hr, accepted) = branch_site_realign_fold(
         history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-        q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub_snap, mode2, caps, table, indel_factor, trait_ref,
+        q, pi, bl_prior_rate, sub_snap, mode2, caps, table, indel_factor, trait_ref, prior_terms,
     );
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
@@ -1075,7 +1075,7 @@ pub(crate) fn align_node_move(
     // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold` (ψ reconcile +
     // telescoped ordered target).  None ⇒ the ordinary base fold ⇒ byte-identical.
     md_arm: Option<&mut MixDomResident>, so_arm: Option<&mut SummedOutResident>) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, sub, caps, spaces, indel_factor, band_width, trait_ref, prior_terms, .. } = *ctx;
     let table = spaces.target().table();
     let prop_space = spaces.proposal();
     const MT_ALIGN_NODE: u8 = 6;
@@ -1163,7 +1163,7 @@ pub(crate) fn align_node_move(
         let (hr, acc) = cat_realign_fold(
             history, cur_ll, rs, child, h_mx, log_proposal_ratio,
             log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor, trait_ref,
+            q, pi, bl_prior_rate, sub, cat_mode2, caps, table, indel_factor, trait_ref, prior_terms,
         );
         return (MT_ALIGN_NODE, hr, acc);
     }
@@ -1172,7 +1172,7 @@ pub(crate) fn align_node_move(
         let (hr, acc) = branch_site_realign_fold(
             history, cur_ll, rs, child, h_mx, log_proposal_ratio,
             log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor, trait_ref,
+            q, pi, bl_prior_rate, sub, cat_mode2, caps, table, indel_factor, trait_ref, prior_terms,
         );
         return (MT_ALIGN_NODE, hr, acc);
     }
@@ -1204,7 +1204,7 @@ pub(crate) fn align_node_move(
     }
     // TS buildAlignProposal fold (see realign_prior_delta): logAccept = kernelLogHR + priorDelta.  Non-zero
     // when a bl-prior sees alignNode's ~1-ULP branch-length perturbation; no-op otherwise.
-    log_hr += realign_prior_delta(&h_mx, history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, trait_ref);
+    log_hr += realign_prior_delta(&h_mx, history, bl_prior_rate, prior_terms);
     let accept_draw = child.random().dln();
     // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
     let accepted = kernel_accept(accept_draw, log_hr, &h_mx, &caps);
@@ -1412,7 +1412,7 @@ pub(crate) fn align_subtree_move(
     cat_arm: Option<&mut CatResident>, cat_mode2: Option<&Mode2State>,
     // §A2 INC-2: Some ⇒ a MixDom (withIndelOrdering) chain — divert to `mixdom_realign_fold`.  None ⇒ base.
     md_arm: Option<&mut MixDomResident>, so_arm: Option<&mut SummedOutResident>) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, caps, spaces, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, sub, caps, spaces, indel_factor, band_width, trait_ref, prior_terms, .. } = *ctx;
     let table = spaces.target().table();
     let prop_space = spaces.proposal();
     const MT_ALIGN_SUBTREE: u8 = 7;
@@ -1496,7 +1496,7 @@ pub(crate) fn align_subtree_move(
         let (hr, acc) = cat_realign_fold(
             history, cur_ll, rs, child, history_prime, log_proposal_ratio,
             sum_log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-            q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, cat_mode2, caps, table, indel_factor, trait_ref,
+            q, pi, bl_prior_rate, sub, cat_mode2, caps, table, indel_factor, trait_ref, prior_terms,
         );
         return (MT_ALIGN_SUBTREE, hr, acc);
     }
@@ -1570,7 +1570,7 @@ pub(crate) fn align_subtree_move(
     }
     // TS buildAlignProposal fold (see realign_prior_delta): logAccept = kernelLogHR + priorDelta.  Non-zero
     // when a bl-prior sees alignSubtree's ~1-ULP branch-length perturbation; no-op otherwise.
-    log_hr += realign_prior_delta(&history_prime, history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, gtr, gy94, trait_ref);
+    log_hr += realign_prior_delta(&history_prime, history, bl_prior_rate, prior_terms);
     let accept_draw = child.random().dln();
     // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
     let accepted = kernel_accept(accept_draw, log_hr, &history_prime, &caps);

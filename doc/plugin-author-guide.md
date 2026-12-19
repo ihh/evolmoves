@@ -630,6 +630,48 @@ a chain that resumes with its adaptation silently reset continues and looks plau
 ⚠ Put your impl **above** any `#[cfg(test)]` module in the file: the scrapers read production
 source only, and an impl below that cut is invisible to every census above.
 
+## The prior fold — where your term's prior goes, and why the POSITION matters
+
+A term's `logProb` is one addend in the runner's `sumPrior`, which is a **flat left-associative
+reduce over `priorTerms` in the order the CLI registered them** (`pushTerm` in
+`ts/run-analysis.ts`). f64 addition is not associative, so **the registration ORDER is part of the
+specification**, not a detail: the same terms summed in a different order give a different number,
+and in a chain that number is an accept threshold.
+
+The Rust engine mirrors this with a **term registry**, `PriorTerms` (`rust/src/engine/target.rs`):
+one `f64` slot per registered term, in the reference's `pushTerm` order, folded in exactly one
+place — `PriorTerms::fold_to_bl()` continued by `full_prior_from_param`, which appends the
+branch-length slot (a function of the history) and then the trait slot, and folds the Mode-2 block
+on last.
+
+**What you owe when you add a prior term**
+
+1. Give it a slot in `PriorTerms`, **at the position the CLI registers it** (the struct's doc
+   carries the full `pushTerm` table). If your term is a substitution OWNER it shares the
+   `sub_owner` slot — the owners are mutually exclusive, so at most one is ever non-zero.
+2. Fill the slot in `prior_terms_from_params`, and add a `with_<slot>` swap if a move of yours
+   changes it.
+3. Add a row to `ts/__tests__/prior-term-registration-order.test.ts`'s `TERM_TO_SLOT`. That test
+   compares the live `pushTerm` sequence to the live Rust fold expression, **both directions**, so
+   a new term with no disposition fails it by name.
+
+⛔ **Never spell the fold yourself.** An accept arm that needs the prior at a proposed parameter
+writes `prior_terms.with_gtr(<proposed>)` and re-folds; it does not re-assemble
+`engine_prior(...) + owner_prior`. That is not style: before the registry existed the order was
+written at 184 call sites in **eight** spellings, **five** of which disagreed — one of them omitting
+two whole terms — and the disagreement was found only by instrumenting two of them against each
+other (9 of 200 iterations, worst 1.776e-15).
+
+⚠ **A term that is CONSTANT across your move still has to be in both sides of the delta.** It
+cancels analytically and not in f64: a shared addend changes the fold SEED, so `(a+C) − (b+C)` is
+not `a − b`. This repo calls that the **Class-E** pattern and has now been bitten by it five times.
+
+| census | what it refuses |
+|---|---|
+| `the_prior_registry_folds_left_in_the_reference_registration_order` | a re-ordered fold (every observable adjacent transposition is proven to move the result) |
+| `the_prior_fold_is_written_in_exactly_two_declared_places` | a NEW hand-spelled fold anywhere in the engine |
+| `prior-term-registration-order` (jest) | a slot order that is not the reference's registration order; an undispositioned or stale term |
+
 ## Putting it all together — a worked example
 
 A minimal coupling-prior term that exercises four extensions:

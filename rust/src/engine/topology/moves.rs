@@ -714,7 +714,7 @@ pub(crate) fn dated_wrapper(times: &FxHashMap<Node, f64>, rates: &FxHashMap<Bran
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, mode2: &mut Mode2State, ctx: &MoveCtx, k_tries: usize, reach: f64, mt: u8) -> (u8, f64, bool) {
-    let MoveCtx { lambda, mu, r_frag, caps, attach_likelihood, spaces, indel_factor, param_prior_const, bl_prior_rate: bl_rate, band_width, trait_ref, .. } = *ctx;
+    let MoveCtx { lambda, mu, r_frag, caps, attach_likelihood, spaces, indel_factor, prior_terms, bl_prior_rate: bl_rate, band_width, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     let base = mode2.clone(); // snapshot for reads (times/rates/root/clock hyper); mutate `mode2` on accept only
     let root = base.root;
@@ -775,10 +775,10 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
     // ⚠ NOT "because a K-trial logSumExp does not cancel a shared addend the way a 2-state ratio does" —
     // ✔ MEASURED, a 2-state ratio does not cancel it either: the prior sits MID-fold in `reattach_weight`,
     // so `w − w_home` moves in 42.3% of randomised f64 trials (worst |Δ| 9.1e-13).  The K-count is not the
-    // mechanism; the fold POSITION is.  (Class-E.)
-    let trait_c = trait_ref.map_or(0.0, trait_prior);
+    // mechanism; the fold POSITION is.  (Class-E.)  ★ Phase 4: it now rides in the registry's
+    // `trait_ctmc` slot, so this arm cannot fold it anywhere but its registered position.
     // (4) K forward trials via the dated wrapper.
-    let prior_hist = full_prior_from_param(param_prior_const, bl_rate, trait_c, history, Some(&base));
+    let prior_hist = full_prior_from_param(prior_terms, bl_rate, history, Some(&base));
     // INC-O2b: hoist the dated-forward base weight target (invariant across the K dated tries).  INC-O2d: + edge-peel sweeps.
     let base_llh_fwd = history_weight_target(history, spaces.target(), indel_factor, trait_ref);
     let (mut dfwd_pc0, mut dfwd_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
@@ -791,7 +791,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
             let mut cm = base.clone();
             cm.node_times = nt.clone();
             cm.clock_rates = nr.clone();
-            full_prior_from_param(param_prior_const, bl_rate, trait_c, &bd.h_prime, Some(&cm))
+            full_prior_from_param(prior_terms, bl_rate, &bd.h_prime, Some(&cm))
         } else {
             0.0
         };
@@ -854,7 +854,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
     let mut prior_hp = base.clone();
     prior_hp.node_times = new_times.clone();
     prior_hp.clock_rates = new_rates.clone();
-    let prior_hist_hp = full_prior_from_param(param_prior_const, bl_rate, trait_c, &h_prime, Some(&prior_hp));
+    let prior_hist_hp = full_prior_from_param(prior_terms, bl_rate, &h_prime, Some(&prior_hp));
     // INC-O2b: hoist the dated-reverse base weight target (invariant across the K−1 reverse tries).  INC-O2d: + sweeps.
     let base_llh_rev = history_weight_target(&h_prime, spaces.target(), indel_factor, trait_ref);
     let (mut drev_pc0, mut drev_pc1): (Option<EdgePeelByContent>, Option<EdgePeelByContent>) = (None, None);
@@ -866,7 +866,7 @@ pub(crate) fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, chi
             let mut cm = base.clone();
             cm.node_times = ntr;
             cm.clock_rates = nrr;
-            full_prior_from_param(param_prior_const, bl_rate, trait_c, &bd_r.h_prime, Some(&cm))
+            full_prior_from_param(prior_terms, bl_rate, &bd_r.h_prime, Some(&cm))
         } else {
             0.0
         };

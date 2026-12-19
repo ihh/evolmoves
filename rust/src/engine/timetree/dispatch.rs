@@ -987,58 +987,49 @@ pub(crate) fn mode2_log_prior_onto(acc: f64, m2: &Mode2State, tree: &Tree) -> f6
     lp
 }
 
-/// The FULL per-state prior for an accept arm.  TS evaluates EVERY move's accept as `sumPrior(new) −
-/// sumPrior(cur)` where `sumPrior` is a SINGLE flat left-associative accumulation over the priorTerms in CLI
-/// registration order: `gtr → α → β → indel → [one substitution-OWNER] → bl → [dated terms]`.  So a move in
-/// ONE family carries the OTHER families' (unchanged) priors as a constant accumulation SEED whose f64
-/// rounding propagates into the running sum — a per-family delta is analytically identical but diverges
-/// ~1e-14 in a combined chain.  `pp_no_bl` is the substitution+indel+OWNER subtotal WITHOUT the
-/// branch-length prior (`engine_prior(bl=None) + owner` at that state); this helper appends `bl` AFTER the
-/// owner (CLI order — the CLI registers `exponentialBranchLength` AFTER every substitution owner), then the
-/// §A5 trait prior, and then folds the Mode-2 dated terms on last.  bl-after-owner is required for an
-/// owner-plugin + `--bl-prior-rate` chain (task #83); for the common no-owner / no-bl case it is
-/// bit-identical (`engine_prior(bl=None)+bl == engine_prior(bl)`; `log_bl_prior(None)=0`).  Mode-1 (no
-/// mode2) ⇒ the dated fold is inert.
+/// ★★ **PHASE 4 (option (a)) — THE FOLD.**  The FULL per-state prior for an accept arm, and the ONE
+/// place the reference's prior-term order is written (together with [`PriorTerms::fold_to_bl`], which
+/// it continues).
 ///
-/// ★ **W6.A-9 (T0.1 / #101) — `trait_c` enters HERE, after `bl` and before the dated terms, and this is the
-/// ONLY place the position is written.**  ⛔ The position is MEASURED off the reference, not inferred:
-/// `ts/run-analysis.ts` pushes `exponentialBranchLength` at **:1220** and `traitCTMC` at **:1240**, so TS's
-/// flat left-fold `sumPrior` is `(E + owner + bl) + T` — and the dated terms (`constantCoalescentFixedNe` et
-/// al., :1388+) come after both.  The engine used to fold trait BEFORE bl in `log_prior_full` and to omit it
-/// entirely from all 88 non-trait accept arms; `trait_prior` is history-INDEPENDENT so it cancels
-/// ANALYTICALLY in `new − cur`, but not in f64 — `(a+T)−(b+T) ≠ a−b` — which is the **Class-E** pattern this
-/// repo has now hit four times (reattach weight prior, realign prior delta, trait weight prior, here).
-/// Measured consequence before the fix: `maxHRΔ = 3.553e-15` on a trait × `--bl-prior-rate` chain, with `-o`
-/// and all 1200 trace rows byte-identical at the CLI — CLI-INVISIBLE, chased under the canary rule.
+/// TS evaluates EVERY move's accept as `sumPrior(new) − sumPrior(cur)` where `sumPrior` is a SINGLE
+/// flat left-associative accumulation over `priorTerms` in `pushTerm` REGISTRATION order.  f64 `+` is
+/// not associative, so a move in ONE family carries the OTHER families' (unchanged) priors as a
+/// constant accumulation SEED whose rounding propagates into the running sum: a per-family delta is
+/// analytically identical and diverges ~1e-14 in a combined chain.  `t` is the term REGISTRY
+/// ([`PriorTerms`], whose doc carries the full registration table); this helper continues its fold
+/// with the two slots that are not plain scalars — `exponentialBranchLength` (a function of the
+/// history `h`) and then the Mode-2 dated block (folded ONTO the running total, never added as a
+/// fresh subtotal) — with `traitCTMC` between them, exactly where the reference registers it.
 ///
-/// ⚠ **`trait_c` is the PRIOR scalar, never the trait likelihood.**  The data likelihood is a third additive
-/// factor inside `engine_likelihood`; passing it here would double-count it against `cur_ll`.
+/// ⛔ **BEFORE PHASE 4 THIS ORDER WAS WRITTEN IN EIGHT PLACES AND FIVE OF THEM DISAGREED.**  The
+/// callers passed a pre-folded `pp_no_bl: f64` scalar, so each arm re-spelled the fold; `log_prior_full`
+/// put mixfrag after mixdom, the arms folded it INTO the owner term, `apply_score_accept` omitted
+/// mixfrag AND mixdom, `apply_score_accept_mixdom` omitted trait, `realign_prior_delta` omitted
+/// owner/mixfrag/mixdom, and `engine_prior` folded GY94 BEFORE mixfrag where the reference registers
+/// it after.  ✔ The arm-vs-readout pair was MEASURED divergent (9 of 200 iterations, worst 1.776e-15,
+/// on `--sample-mixfrag --sample-raser --sample-indel`) with both controls correctly reading 0 diffs.
+/// Taking a `PriorTerms` makes every one of those unrepresentable: an arm swaps a FIELD, never the order.
 ///
-/// ✔ **Byte-neutral for every non-trait chain** — no trait model ⇒ `trait_c == +0.0`.
-/// ⛔ **BUT NOT because "`p + 0.0 == p` for every finite `p`" — that is FALSE.** `-0.0` is finite and is the
-/// one finite counterexample: `(-0.0) + (+0.0) == +0.0`, a DIFFERENT bit pattern. (The only other
-/// counterexample is a signalling NaN, which Rust arithmetic and libm never mint.) An earlier version of
+/// ⚠ `t.trait_ctmc` is the PRIOR scalar, never the trait likelihood — the data likelihood is a third
+/// additive factor inside `engine_likelihood`, and passing it here would double-count it against `cur_ll`.
+///
+/// ✔ **Byte-neutral for every chain that activates neither mixfrag nor GY94-with-mixfrag** — an absent
+/// family's slot is a literal `+0.0` at its own position.
+/// ⛔ **NOT because "`p + 0.0 == p` for every finite `p`" — that is FALSE.** `-0.0` is finite and is the
+/// one finite counterexample: `(-0.0) + (+0.0) == +0.0`, a DIFFERENT bit pattern.  (The only other
+/// counterexample is a signalling NaN, which Rust arithmetic and libm never mint.)  An earlier version of
 /// this doc asserted the false form, and it was the entire written justification for the neutrality claim.
-///
-/// ★ **The real invariant: the addend immediately LEFT of `trait_c` is always `log_bl_prior(...)`, and that
-/// function structurally cannot return `-0.0`** — `None` returns the literal `+0.0`, and the accumulator is
-/// seeded `+0.0`, so `s` is `+0.0 + t` and never `-0.0` (`engine/target.rs::log_bl_prior`). Since a sum is
-/// `-0.0` only when BOTH addends are, `pp_no_bl + log_bl_prior(..)` cannot be `-0.0` either ⇒ `+ trait_c` is
-/// bit-neutral. The same argument covers `apply_score_accept`, whose chain also ends in `log_bl_prior`.
-/// ⚠ That invariant lives in a DIFFERENT file and is pinned by `log_bl_prior_never_returns_negative_zero`:
-/// reorder this fold so `trait_c` follows a term that CAN be `-0.0`, or change that accumulator's seed, and
-/// the neutrality silently breaks while this doc still reads as true.
-/// ⛔ **SCOPE — this argument covers the TWO sites where `trait_c` is the RIGHT addend** (here and
-/// `apply_score_accept`). It does NOT cover the four reattach-family weight priors in `topology/moves.rs`,
-/// where `trait_c` is the LEFT addend (`trait_prior(..) + owner_prior_const`) and the mirror hazard applies
-/// to `owner_prior_const` instead. ✔ Traced, and it does not bite there — propagation would additionally
-/// need `engine_prior` to be `-0.0`, and the downstream `reattach_weight` fold kills it — but `owner_prior_const`
-/// CAN be `-0.0` in principle (`block_gibbs::log_dirichlet_density` seeds `-log_b`, which is `-0.0` for a
-/// uniform Dirichlet), so the claim is scoped rather than stated as universal. `log_prior_full` escapes into
-/// `logPriors[]`, and Rust prints `-0.0` as `-0`, so a sign-of-zero flip is an observable byte difference.
+/// ★ The real invariant for the `trait_ctmc` slot: the addend immediately LEFT of it is always
+/// `log_bl_prior(...)`, and that function structurally cannot return `-0.0` — `None` returns the literal
+/// `+0.0`, and the accumulator is seeded `+0.0`, so it is `+0.0 + t` and never `-0.0`
+/// (`engine/target.rs::log_bl_prior`, pinned by `log_bl_prior_never_returns_negative_zero`).  Since a sum
+/// is `-0.0` only when BOTH addends are, the running total entering `+ t.trait_ctmc` cannot be `-0.0`.
+/// ⛔ **SCOPE — that argument covers this site only.** It does NOT cover the four reattach-family weight
+/// priors in `topology/moves.rs`, which are still a SEPARATE fold shape (`E(bl folded IN) + (T + O)`, with
+/// no mixfrag and no mixdom at all) — see the DEFERRED-BY-NAME note there and plan row W6.A-9b / §A5g.
 #[inline]
-pub(crate) fn full_prior_from_param(pp_no_bl: f64, bl_rate: Option<f64>, trait_c: f64, h: &History, mode2: Option<&Mode2State>) -> f64 {
-    let p = pp_no_bl + log_bl_prior(h, bl_rate) + trait_c;
+pub(crate) fn full_prior_from_param(t: PriorTerms, bl_rate: Option<f64>, h: &History, mode2: Option<&Mode2State>) -> f64 {
+    let p = t.fold_to_bl() + log_bl_prior(h, bl_rate) + t.trait_ctmc;
     match mode2 {
         Some(m2) => mode2_log_prior_onto(p, m2, &h.tree),
         None => p,

@@ -670,7 +670,7 @@ pub(crate) fn fbd_tree_stats_sa(tree: &Tree, node_times: &FxHashMap<Node, f64>, 
 pub(crate) fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &mut MersenneTwister, m2: &mut Mode2State,
     q: &[f64], pi: &[f64], _lambda: f64, _mu: f64, _r_frag: f64, sub: SubModel,
     owner: SubOwnerRef, indel_factor: &IndelFactor,
-    caps: CapCfg, table: &ObsTable, param_prior_const: f64, bl_rate: Option<f64>, trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
+    caps: CapCfg, table: &ObsTable, prior_terms: PriorTerms, bl_rate: Option<f64>, trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
     const MT: u8 = 56;
     let root = m2.root;
     // Enumerate fossils = SAs ∪ serial-tips (degree≤1, age>tol), ASCENDING node-id (the pick is rng-indexed).
@@ -786,13 +786,13 @@ pub(crate) fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &
 
     let (mut hp, m2n, op_log_hr) = built.unwrap();
     derive_branch_lengths_into(&m2n.node_times, &m2n.clock_rates, &hp.tree, root, &mut hp.branch_length);
-    // ★ W6.A-9: the §A5 trait prior at the CLI position (after bl).  Constant across the toggle ⇒ cancels
+    // ★ W6.A-9 / phase 4: the §A5 trait prior rides in the registry's `trait_ctmc` slot, which
+    // `full_prior_from_param` folds at the CLI position (after bl).  Constant across the toggle ⇒ cancels
     // analytically, but it changes the f64 fold SEED, so it must be present on BOTH sides (Class-E).
-    let trait_c = trait_ref.map_or(0.0, trait_prior);
     // bl-prior FRESH: cur on the base `history` (pre-toggle bl), new on the proposed `hp` (derived bl) —
     // the SA toggle changes derived lengths, so a baked pre-move bl-prior would be stale (task #83).
-    let cur_prior = full_prior_from_param(param_prior_const, bl_rate, trait_c, history, Some(m2));
-    let new_prior = full_prior_from_param(param_prior_const, bl_rate, trait_c, &hp, Some(&m2n));
+    let cur_prior = full_prior_from_param(prior_terms, bl_rate, history, Some(m2));
+    let new_prior = full_prior_from_param(prior_terms, bl_rate, &hp, Some(&m2n));
     // new_ll of the proposed (toggled) history: the ACTIVE substitution factor (sub_factor_core — an OVERRIDE
     // owner's SubFactor:: variant, NOT Folded{base q}; #86/#89A) + the resident indel_factor (ConstantZero for
     // electric-monk, the mixfrag Override, else Rates — NOT hardcoded Rates; #89A). For a RESIDENT owner
