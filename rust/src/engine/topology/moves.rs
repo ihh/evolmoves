@@ -1776,6 +1776,10 @@ pub struct MoveChainOut {
     /// bit-identity separately proves the adapted σ VALUE matched TS (a wrong σ breaks the slide trajectory).
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub final_guarded_log_sigma: Vec<(usize, f64)>,
+    /// ★ The ADAPTATION channel's payload at the end of the chain — every resident's `adapt` group,
+    /// keyed by `EngineState` field name (`EngineState::capture_adapt_state`).  The sibling of
+    /// `final_extra`, which carries the SAMPLED half under the reference's slot names.
+    pub final_adapt: Option<String>,
 }
 
 // ============================================================================

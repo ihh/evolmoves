@@ -575,6 +575,48 @@ macro_rules! declare_checkpoint_residents {
                 } )*
                 Ok(out)
             }
+            /// ★★ **THE ADAPTATION CHANNEL — capture every resident's `adapt` group**, keyed by
+            /// its `EngineState` field name, as one `{field: <adapt>}` JSON object.
+            ///
+            /// ⛔ The SIBLING of the slot channel below, and deliberately a SEPARATE payload: the
+            /// reference carries sampler state in `serializeExtra` (slot-named) and adaptation in
+            /// `Operator.serializeState()` (operator-named), so collapsing them would invent a
+            /// vocabulary neither tier has.  Residents with no `adapt` group contribute nothing.
+            ///
+            /// ⚠ The key is the FIELD name, not a reference operator name.  For the restore path
+            /// that is sufficient and correct — it is the engine's own identity and the payload
+            /// never crosses tiers — and a reference-named vocabulary is owed only by a cross-tier
+            /// census or a `--families` shared-parameter decision, which are sized separately.
+            pub(crate) fn capture_adapt_state(&self) -> serde_json::Value {
+                use crate::engine::checkpoint::ResidentState;
+                let mut m = serde_json::Map::new();
+                $( if let Some(r) = self.$field.as_ref() {
+                    if let Ok(c) = r.checkpoint_state() {
+                        if let Some(a) = c.adapt {
+                            m.insert(stringify!($field).to_string(), a);
+                        }
+                    }
+                } )*
+                serde_json::Value::Object(m)
+            }
+
+            /// Restore every resident's `adapt` group from [`Self::capture_adapt_state`]'s payload.
+            ///
+            /// ⚠ A key naming a resident this run does not have is IGNORED rather than refused: the
+            /// composition check that would catch a genuine mismatch is the run-identity
+            /// FINGERPRINT, which runs first and compares the whole argv, and the sampled half's
+            /// own restore already refuses an unknown slot.  Refusing here as well would make a
+            /// resume fail twice for one cause, with the second message blaming adaptation.
+            pub(crate) fn restore_adapt_state(&mut self, v: &serde_json::Value) {
+                use crate::engine::checkpoint::ResidentState;
+                let Some(obj) = v.as_object() else { return };
+                $( if let Some(a) = obj.get(stringify!($field)) {
+                    if let Some(r) = self.$field.as_mut() {
+                        let _ = r.restore_adapt_only(a);
+                    }
+                } )*
+            }
+
             /// ★★ **THE GENERIC SLOT CHANNEL — capture every resident's SAMPLED state by its
             /// reference slot NAME**, as one `{slotName: {kind, value}}` payload.
             ///

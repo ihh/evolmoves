@@ -145,10 +145,20 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
     // ⚠ This cell going RED is the DESIGNED signal, not an accident: a refusal pin SHOULD fail the day its
     // refusal is deliberately retired, and the fix is to move the row to a runs-clean pin — never to loosen
     // the assertion.  (It had been red since `c421658e` shipped I6c without re-running this tier.)
-    const carryCases: Array<{ flag: string; model: string; input: 'mix' | 'prot'; checkpoint: 'refused' | 'runs'; extra?: string[] }> = [
-      { flag: '--sample-raser-persite', model: LG, input: 'prot', checkpoint: 'runs' },
+    const carryCases: Array<{ flag: string; model: string; input: 'mix' | 'prot';
+      checkpoint: 'refused' | 'runs'; extra?: string[];
+      /** The reference slot names the snapshot must carry for this owner (the SAMPLED half). */
+      slots?: string[];
+      /** The `Snapshot.adapt` key this owner must contribute (the ADAPTATION half), if it has one. */
+      adaptKey?: string }> = [
+      { flag: '--sample-raser-persite', model: LG, input: 'prot', checkpoint: 'runs',
+        slots: ['site.nuClass', 'siteNu.weights'] },
       { flag: '--summed-out-msa', model: LG, input: 'prot', checkpoint: 'refused' },
-      { flag: '--sample-tkfdp', model: LG_C10, input: 'mix', checkpoint: 'refused' },
+      // ★ RE-BASELINED by the ADAPT CHANNEL: this pin asserted the refusal, and a refusal pin SHOULD
+      //   fail the day its refusal is deliberately retired.  Replaced by a STRICTLY STRONGER cell —
+      //   runs clean AND the snapshot carries this owner's sampled slots AND its `adapt` group.
+      { flag: '--sample-tkfdp', model: LG_C10, input: 'mix', checkpoint: 'runs',
+        slots: ['cluster.alphaZ', 'cluster.pottsMatrix', 'column.partition'], adaptKey: 'tkfdp' },
     ];
 
     for (const c of carryCases) {
@@ -185,7 +195,11 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
           expect(r.status).toBe(0);
           expect(r.stderr).not.toContain('refused here:');
           const snap = JSON.parse(fs.readFileSync(ck, 'utf-8'));
-          expect(Object.keys(snap.extra ?? {}).sort()).toEqual(['site.nuClass', 'siteNu.weights']);
+          expect(Object.keys(snap.extra ?? {}).sort()).toEqual([...(c.slots ?? [])].sort());
+          // ⛔ The ADAPTATION half rides a SEPARATE field, mirroring the reference's two channels.  An
+          //    owner with an `adapt` group must contribute to it: carrying only the sampled half would
+          //    reset the kernel's tuning on resume, which is the exact reason this owner was refused.
+          if (c.adaptKey) expect(Object.keys(snap.adapt ?? {})).toContain(c.adaptKey);
         }
       });
     }

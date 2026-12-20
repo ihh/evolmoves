@@ -2585,3 +2585,65 @@ partition / cmixture / tkfdp rows, and the `--sample-tkfdp × --replica` refusal
 *"adaptation would silently reset"* — and the adaptation they name is the UNGATED kind, so the
 refusals are correct and necessary, not conservatism. ⇒ wiring the adapt transport is what lifts
 them; `guarded_log_sigma` rides along as hardening.
+
+---
+
+## 18. Phase 3's adaptation channel — SHIPPED, and it lifted three refusals (2026-12-19)
+
+`Snapshot.adapt`, the sibling of `Snapshot.extra`. The slot channel carries every resident's SAMPLED
+state under the reference's own slot names; the reference carries ADAPTATION on a separate channel
+(`Operator.serializeState()`), and now so does the port.
+
+### What shipped
+
+`ResidentState::restore_adapt_only` (generated from the SAME field list as the existing capture, so
+the two cannot disagree about which groups travel) · `EngineState::capture_adapt_state` /
+`restore_adapt_state` · `NativeRunConfig::resume_adapt` · `MoveChainOut::final_adapt` ·
+`Snapshot.adapt`. ⇒ `--partition`, `--sample-cmixture` and `--sample-tkfdp` can CHECKPOINT and RESUME,
+where all three were refused outright.
+
+⚠ **No format bump, and that is a property rather than a choice:** `#[serde(default)]` means a
+snapshot written before this field loads and resumes exactly as it did, with adaptation reset — i.e.
+absent means what it has always meant. The gate proves it by STRIPPING the field and requiring exit 0.
+
+### ★★ The carry is LOAD-BEARING, and only ONE instrument can see it
+
+✔ MEASURED on `--sample-cmixture`, straight-800 vs 400+resume-400:
+
+```text
+                               sampled (extra)     adapt
+  straight-800                 87d4f9f096638a63    3bc7fb8c203f3f06
+  400+resume, WITH adapt       87d4f9f096638a63    3bc7fb8c203f3f06   ✔ identical
+  400+resume, adapt STRIPPED   3e9f6094ff834bfb    6438bfc9ead354b3   ✗ diverged
+```
+
+⛔ **And `-o` is BYTE-IDENTICAL in all three.** So a gate comparing only the output file would pass
+against the exact defect this channel exists to fix. The gate therefore reads the CHECKPOINT, and
+PINS `-o` as same-under-the-defect so a later reader cannot "simplify" it into vacuity.
+⚠ That trap caught me THREE times while measuring this increment (once on gy94, twice on cmixture)
+before I stopped reaching for `-o`.
+
+### ⛔ Lifting a refusal exposed a PRE-EXISTING panic it had been masking
+
+`--partition` resumed with `panicked at run.rs: slot 'partition.freqs' is a flattened per-class array,
+but this resident has no class to take the row width from`. ✔ The cause: `restore_slots` reads the row
+width from the CURRENT resident's `freqs`, which is legitimately EMPTY under the DEFAULT
+`--partition-model linked-rate` (rates only), so `chunked` got width 0 and refused outright. **An
+empty payload at width 0 is ZERO ROWS** — the width is unknowable only for a NON-empty one. Fixed
+there, with the measurement at the guard. ⇒ partition's declaration row claiming *"the generic path
+covers the resident"* was MEASURABLY FALSE, and nothing could see it while the refusal stood.
+
+### ⚠ Two scope notes, measured
+
+**`--partition`'s `adapt` group is READ but never WRITTEN** — the sites that look like its adapt
+(`exch_kappa`/`freq_kappa` at `state.rs:2218/2224`) belong to the TRAIT model. So its *"adaptation
+would reset"* rationale guarded something that never fires; the lift stands on the sampled half.
+**`--sample-tkfdp` is too slow here to run past the adaptation boundary** (n=150 exceeded 600 s), so
+its cell proves the refusal is gone and the generic channel round-trips, and the DRIFT is proven on
+cmixture through the same mechanism. The gate says so rather than implying coverage it lacks.
+
+### Still owed in phase 3 (both DESELECTED, with reasons)
+
+**`guarded_log_sigma`** (21 axes) — ✔ measured INERT at the default (`if iter < burn_in`), and
+burn-in-independent on BOTH tiers, so it is hardening, not capability. **The replica-block adapt
+carry** — would lift `--sample-tkfdp × --replica`, one flag. Neither is on `--families`' path.

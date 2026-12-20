@@ -85,13 +85,28 @@ pub(crate) struct Snapshot {
     /// declares a slot is carried here with NO edit to this struct, which is the whole point: the
     /// bespoke fields are one Rust type per model, so adding a plugin meant editing the format.
     ///
-    /// ⚠ **SAMPLED ONLY, and that is a NAMED residue not an oversight.**  ✔ MEASURED: 12 of the 16
+    /// ⚠ **SAMPLED ONLY — the `adapt` half travels in `adapt` below.**  ✔ MEASURED: 12 of the 16
     /// checkpoint residents also carry an `adapt` group, and the reference carries adaptation
-    /// through a SEPARATE channel keyed `${termName}.${op.name}` — an operator-name vocabulary this
-    /// port does not have.  So a resident whose state is purely sampled moves here WHOLE; one with
-    /// adaptation keeps its bespoke field for that half until the operator vocabulary exists.
+    /// through a SEPARATE channel (`Operator.serializeState()`), so the two halves are two fields
+    /// here for the same reason they are two channels there.
     #[serde(default)]
     pub(crate) extra: Option<serde_json::Value>,
+    /// ★★ The ADAPTATION channel — every resident's `adapt` group, keyed by `EngineState` field
+    /// name (`EngineState::capture_adapt_state`).
+    ///
+    /// ⛔ **This is the half whose absence made three owners refuse resume outright**, and the
+    /// reason is measured rather than cautious: the per-resident adapt groups are NOT burn-in
+    /// gated — `potts_sigma`'s adapt site reads *"fired at the hundred-boundary (iter 99 even
+    /// burnIn=0)"* — so they genuinely drift in any run of ≥100 iterations, and a resume that
+    /// dropped them would restart the kernel's tuning while the chain continued and looked
+    /// plausible.  ⚠ Distinct from `EngineState::guarded_log_sigma`, which IS burn-in gated and is
+    /// therefore inert at the default; that one is hardening, this one is a capability.
+    ///
+    /// `#[serde(default)]` ⇒ a snapshot written before this field loads and resumes exactly as it
+    /// did, with adaptation reset — i.e. no format bump is owed, because absent means what it has
+    /// always meant.
+    #[serde(default)]
+    pub(crate) adapt: Option<serde_json::Value>,
     /// §I3b — `--mixdom`/`--sample-mixdom` run-state (per-domain params + ψ + K/S adaptation); absent otherwise.
     #[serde(default)]
     pub(crate) mixdom: Option<evolmoves::engine::MixDomResumeState>,

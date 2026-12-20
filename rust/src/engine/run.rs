@@ -130,6 +130,7 @@ pub fn run_mcmc_minimal(
         resume_sub_mix: None,
         resume_gtr: None,
         resume_extra: None,
+        resume_adapt: None,
         resume_mixdom: None,
         resume_mode2: None,
         // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
@@ -516,6 +517,11 @@ pub struct NativeRunConfig {
     /// resume state genuinely includes K/S block-Gibbs adaptation.
     #[serde(default)]
     pub resume_extra: Option<String>,
+    /// ★ The ADAPTATION channel's resume payload (`EngineState::capture_adapt_state`), the sibling
+    /// of `resume_extra`.  Absent ⇒ every resident keeps its template adaptation ⇒ byte-identical
+    /// to the pre-channel engine, which is what makes this additive.
+    #[serde(default)]
+    pub resume_adapt: Option<String>,
     /// §I3b — `--mixdom` / `--sample-mixdom` resume: the drifted per-domain params + ψ + K/S adaptation.
     /// `None` ⇒ not a MixDom resume.  Applied AFTER construction (which rng-seeds ψ — discarded by the
     /// snapshot rng overwrite): restore into the resident + re-score via the ORDERED forward (`q`/`pi` are the
@@ -928,6 +934,15 @@ pub fn run_mcmc_native_with_stop(
         let slots = crate::engine::slots::deserialize_extra(&v)
             .unwrap_or_else(|e| panic!("resume: {e}"));
         s.restore_sampled_slots(&slots).unwrap_or_else(|e| panic!("{e}"));
+    }
+    // ★ The ADAPTATION channel, restored AFTER the sampled slots and after every bespoke
+    // `resume_*` block, so where a resident has BOTH a bespoke carry and an adapt group the generic
+    // value is the one that lands.  ⛔ That order is deliberate: the two must not disagree, and the
+    // generic payload is the one the capture wrote from this same resident.
+    if let Some(json) = cfg.resume_adapt.as_ref() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(json) {
+            s.restore_adapt_state(&v);
+        }
         // The post-restore.
         //
         // ⛔ **NOT PURE TRANSPORT, and this is where that shows.**  Most residents need only a
@@ -1104,6 +1119,7 @@ pub fn run_mcmc_minimal_mix(
         resume_sub_mix: None,
         resume_gtr: None,
         resume_extra: None,
+        resume_adapt: None,
         resume_mixdom: None,
         resume_mode2: None,
         // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
@@ -1599,7 +1615,7 @@ pub(crate) fn engine_move_chain_inner_with_stop(
         s.sub_owner().sub_factor(&s.q, &s.pi, mix_ut).log_sub(&s.history, &s.obs_table)
     };
     let final_log_indel_untempered = log_indel_history(&s.history, s.lambda, s.mu, s.r, 1.0);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, sampled_psi, state_key_trace, state_key_move_type, proposal_rows, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_extra: crate::engine::slots::serialize_extra(&s.capture_sampled_slots()).ok(), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, sampled_psi, state_key_trace, state_key_move_type, proposal_rows, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_extra: crate::engine::slots::serialize_extra(&s.capture_sampled_slots()).ok(), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma, final_adapt: Some(s.capture_adapt_state().to_string()) }
 }
 
 /// ★★ **W2-1 — the `--dump-engine-config` round-trip contract.**
@@ -1644,7 +1660,7 @@ mod dump_engine_config_contract {
     // ⚠ 110 -> 111: `realign_branch_pick`.  It has no `skip_serializing_if`, so it is ALWAYS in the
     // dump — which is what the wasm oracle wants, since the mode changes which branch each realign
     // move draws and a leg that silently defaulted it would be comparing two different chains.
-    const SERIALISED_FIELD_COUNT: usize = 104;
+    const SERIALISED_FIELD_COUNT: usize = 105;
 
     /// The JSON-in-a-string channels. They are compared BYTE-WISE rather than parsed, because their
     /// contents are what the engine literally receives; a re-serialisation that changed key order inside

@@ -448,9 +448,19 @@ pub fn class_map(slots: &SlotList, name: &str) -> Result<FxHashMap<String, usize
 /// ERROR here rather than a silent skip, because a silently skipped restore is the defect.
 pub fn chunked(flat: &[f64], width: usize, name: &str) -> Result<Vec<Vec<f64>>, String> {
     if width == 0 {
+        // ⛔ An EMPTY payload at width 0 is ZERO ROWS, which is well defined — the width is only
+        //    unknowable for a NON-empty one.  ✔ MEASURED: refusing both made `--partition` PANIC on
+        //    resume the moment its refusal was lifted, because the DEFAULT `--partition-model
+        //    linked-rate` carries rates only, so `freqs`/`exch` are legitimately empty on both
+        //    sides and the width is read off the resident's own (empty) state.  The restore has
+        //    nothing to re-chunk there and nothing to guess.
+        if flat.is_empty() {
+            return Ok(Vec::new());
+        }
         return Err(format!(
-            "slot '{name}' is a flattened per-class array, but this resident has no class to take \
-             the row width from — the restore cannot know how to re-chunk it"
+            "slot '{name}' has {} element(s) but this resident has no class to take the row width \
+             from — the restore cannot know how to re-chunk it",
+            flat.len()
         ));
     }
     if !flat.len().is_multiple_of(width) {

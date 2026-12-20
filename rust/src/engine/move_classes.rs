@@ -586,7 +586,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_mode2: true,
         allows_slice_branch: false,
         carried_across_replica_blocks: false,
-        captured_in_snapshot: false,
+        captured_in_snapshot: true, // ADAPT CHANNEL: the `adapt` half now travels (Snapshot.adapt)
         composes_with_trait: true,
         composes_with_gaps_as_missing: true,
         composes_with_extended_leaf_obs: true,
@@ -627,7 +627,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_mode2: true,
         allows_slice_branch: false,
         carried_across_replica_blocks: false,
-        captured_in_snapshot: false,
+        captured_in_snapshot: true, // ADAPT CHANNEL: the `adapt` half now travels (Snapshot.adapt)
         composes_with_trait: true,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: true,
@@ -734,7 +734,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_mode2: true,
         allows_slice_branch: false,
         carried_across_replica_blocks: false,
-        captured_in_snapshot: false,
+        captured_in_snapshot: true, // ADAPT CHANNEL: the `adapt` half now travels (Snapshot.adapt)
         composes_with_trait: true,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: true,
@@ -1146,11 +1146,11 @@ mod tests {
             ("mutsel", true, true),                      // RungCarry.extra + `extra`
             ("mutsel-sites", false, true),               // via `extra`
             ("cat", false, true),                        // via `extra` (the first retirement)
-            ("partition", false, false),
-            ("cmixture", false, false),
+            ("partition", false, true),                    // ADAPT CHANNEL: `extra` + `Snapshot.adapt`
+            ("cmixture", false, true),                   // ADAPT CHANNEL: `extra` + `Snapshot.adapt`
             ("mixdom", false, true),                     // BESPOKE resume_mixdom — carries K/S adaptation
             ("summed-out", false, false),                // no resume_summed_out (the anc overlay is re-DRAWN)
-            ("tkfdp", false, false),                     // no resume_tkfdp
+            ("tkfdp", false, true),                      // ADAPT CHANNEL: `extra` + `Snapshot.adapt`
             ("gy94", true, true),                        // RungCarry.extra + `extra`
         ];
         assert_eq!(expected.len(), OWNER_CAPS.len(), "every owner row needs a carry expectation");
@@ -1257,7 +1257,11 @@ mod tests {
         let mut cfg = NativeRunConfig::default();
         cfg.tkfdp_json = Some(String::new());
         assert_eq!(replica_uncarried_owner(&cfg), Some("--sample-tkfdp"));
-        assert_eq!(resume_uncarried_owner(&cfg), Some("--sample-tkfdp"));
+        // ★ SNAPSHOT but not REPLICA: the ADAPT CHANNEL (`Snapshot.adapt`) carries tkfdp's `adapt`
+        //   group through a checkpoint, so its resume refusal is lifted — while the replica carry
+        //   still has no adapt transport of its own, so THAT refusal stands.  The two carries are
+        //   different bits over different owner sets, which is why they are asserted separately.
+        assert_eq!(resume_uncarried_owner(&cfg), None);
         let mut cfg = NativeRunConfig::default();
         cfg.summed_out_model = Some(0);
         assert_eq!(replica_uncarried_owner(&cfg), Some("--summed-out-msa"));

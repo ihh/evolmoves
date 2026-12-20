@@ -82,6 +82,23 @@ pub struct ResidentCheckpoint {
 pub trait ResidentState {
     fn checkpoint_state(&self) -> Result<ResidentCheckpoint, serde_json::Error>;
     fn restore_checkpoint_state(&mut self, c: &ResidentCheckpoint) -> Result<(), serde_json::Error>;
+
+    /// ★★ Restore ONLY the `adapt` group — the half the SLOT channel deliberately does not carry.
+    ///
+    /// ⛔ The two halves travel on DIFFERENT channels, mirroring the reference, and this method is
+    /// what keeps them from fighting: the reference carries sampler state in `serializeExtra`
+    /// (slot-named) and adaptation in `Operator.serializeState()` (operator-named), and the port's
+    /// slot channel (`SampledSlots`) owns `sampled` while this owns `adapt`.  Restoring `sampled`
+    /// here as well would make two mechanisms write one fact — the drift class this estate keeps
+    /// paying for — so a resident with no `adapt` group is a NO-OP rather than an error.
+    ///
+    /// ⚠ MEASURED, and it is why this exists at all: the per-resident adapt groups are NOT
+    /// burn-in gated.  `potts_sigma`'s adapt site says so in its own comment — *"fired at the
+    /// hundred-boundary (iter 99 even burnIn=0)"* — so they genuinely drift in any run of ≥100
+    /// iterations, and a resume that drops them silently restarts the kernel's tuning.
+    fn restore_adapt_only(&mut self, _adapt: &serde_json::Value) -> Result<(), serde_json::Error> {
+        Ok(())
+    }
 }
 
 /// Implement [`ResidentState`] for a resident from its two group FIELDS.
@@ -128,6 +145,13 @@ macro_rules! impl_resident_state {
                 if let Some(a) = c.adapt.as_ref() {
                     self.adapt = serde_json::from_value(a.clone())?;
                 }
+                Ok(())
+            }
+            fn restore_adapt_only(
+                &mut self,
+                adapt: &serde_json::Value,
+            ) -> Result<(), serde_json::Error> {
+                self.adapt = serde_json::from_value(adapt.clone())?;
                 Ok(())
             }
         }

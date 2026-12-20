@@ -389,6 +389,62 @@ though"***.  ⇒ the §5 register's one open owner-level item is **CLOSED**; pha
   Where it does NOT, those sites are precisely where Rust's grouping already diverges from the
   reference — worth knowing either way.
 
+### ★★ PHASE 3's ADAPTATION CHANNEL — three refusals lifted, and `-o` is blind to the defect (2026-12-19)
+`Snapshot.adapt`, the sibling of `Snapshot.extra`.  The slot channel carries every resident's SAMPLED
+state under the reference's own slot names; the reference carries ADAPTATION on a SEPARATE channel
+(`Operator.serializeState()`), and now so does the port.  ⇒ **`--partition`, `--sample-cmixture` and
+`--sample-tkfdp` can CHECKPOINT and RESUME**, where all three were refused outright.
+- **★★ THE CARRY IS LOAD-BEARING, AND ONLY ONE INSTRUMENT CAN SEE IT.**  ✔ MEASURED on
+  `--sample-cmixture`, straight-800 vs 400+resume-400: WITH the adapt payload the resumed chain
+  reproduces the straight chain's sampled state (`87d4f9f0…`) and adapt state (`3bc7fb8c…`) EXACTLY;
+  with it STRIPPED both diverge (`3e9f6094…` / `6438bfc9…`).  ⛔ **And `-o` is BYTE-IDENTICAL in all
+  three**, so a gate comparing only the output file would pass against the exact defect the channel
+  exists to fix.  The gate reads the CHECKPOINT and PINS `-o` as same-under-the-defect, so a later
+  reader cannot "simplify" it into vacuity.  ⚠ That trap caught me THREE times while measuring this
+  increment (once on gy94, twice on cmixture) before I stopped reaching for `-o`.
+- **⛔ LIFTING A REFUSAL EXPOSED A PRE-EXISTING PANIC IT HAD BEEN MASKING.**  `--partition` resumed
+  with *"slot 'partition.freqs' is a flattened per-class array, but this resident has no class to take
+  the row width from"*.  ✔ Cause: `restore_slots` reads the row width from the CURRENT resident's
+  `freqs`, legitimately EMPTY under the DEFAULT `--partition-model linked-rate` (rates only), so
+  `chunked` got width 0 and refused outright.  **An empty payload at width 0 is ZERO ROWS** — the
+  width is unknowable only for a NON-empty one.  ⇒ partition's declaration row claiming *"the generic
+  path covers the resident"* was MEASURABLY FALSE, and nothing could see it while the refusal stood.
+- **⚠ NO FORMAT BUMP, as a property not a choice:** `#[serde(default)]` ⇒ a pre-channel snapshot loads
+  and resumes exactly as it did, with adaptation reset — absent means what it has always meant.  The
+  gate proves it by STRIPPING the field and requiring exit 0.
+- **⚠ TWO SCOPE NOTES, MEASURED.**  `--partition`'s `adapt` group is **READ but never WRITTEN** (the
+  `exch_kappa`/`freq_kappa` adapt sites belong to the TRAIT model), so its *"adaptation would reset"*
+  rationale guarded something that never fires and the lift stands on the sampled half.  And
+  `--sample-tkfdp` is too slow here to run past the adaptation boundary (n=150 exceeded 600 s), so its
+  cell proves the refusal is gone and the channel round-trips while the DRIFT is proven on cmixture
+  through the same mechanism — the gate says so rather than implying coverage it lacks.
+- **★ A REFUSAL PIN WENT RED, WHICH IS THE DESIGNED SIGNAL, and it was RE-BASELINED STRICTLY STRONGER**
+  (the I8a precedent): `native-cli-latent-state-refusals` pinned `--checkpoint × --sample-tkfdp` as
+  REFUSED; it now requires the run to complete clean AND the snapshot to carry that owner's sampled
+  slots AND its `adapt` group — a bare exit 0 would pass against a checkpoint that silently wrote
+  nothing.  The slot list, previously site-nu's hardcoded, is now a per-case field.
+- **⚠ AND A FOURTH INSTANCE OF [[never-edit-by-string-index]], BY PATTERN THIS TIME.**  A regex meant
+  for `SNAPSHOT_REFUSED` matched FIRST in `OWNER_RESIDENT_FIELD` — a different const in the same file
+  whose rows share the identical `("a", "b"),` shape — and silently deleted three mapping entries
+  while leaving the intended rows untouched.  ⛔ The tell I MISREAD: the block printed afterwards still
+  showed its rows, which I read as *"no match"*, when the no-match branch never firing meant matches
+  had landed ELSEWHERE.  ✔ Caught by the resident census, BY NAME.  ⇒ assert the match COUNT over the
+  whole file AND that the offset lies inside the intended block; verify with `git diff | grep '^-'`.
+- **⬜ STILL OWED IN PHASE 3, both DESELECTED with reasons:** `guarded_log_sigma` (21 axes) is ✔
+  measured INERT at the default (`if iter < burn_in`) and burn-in-independent on BOTH tiers ⇒
+  hardening, not capability; the replica-block adapt carry would lift ONE flag
+  (`--sample-tkfdp × --replica`).  Neither is on `--families`' path.
+- **GATES:** cargo **950 passed / 0 failed / 69 ignored** across 32 binaries · the new
+  `native-cli-resume-adapt-channel` **4/4** · the 11 pre-existing resume suites **12 suites / 48
+  tests** (no regression from the generic adapt restore) · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 · tier-1 **372 suites /
+  3288 tests**, IDENTICAL ⇒ no TS-side movement.  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit, with `test:wasm-tier` reproducing **4 of 4**
+  FROZEN trajectory digests ⇒ the artifact moved and NO BIT did.  ★ Three cargo guards fired as
+  designed and were updated DELIBERATELY: the per-owner carry table, `resume_uncarried_owner` for
+  tkfdp (now `None` — while `replica_uncarried_owner` still refuses it, since the two carries are
+  different bits over different owner sets), and `SERIALISED_FIELD_COUNT` 104 → 105.
+
 ### ★★ PHASE 6 SIZED AND SET ASIDE: both rows have ZERO reachable consumers, and I14's premise is FALSE (2026-12-19)
 No code shipped — this is a measurement and a plan correction, taken by RUNNING the binary rather than
 reading the catalogue.  Detail: `doc/plans/rust-abstraction-parity.md` §16-§17.

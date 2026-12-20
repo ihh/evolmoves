@@ -3055,6 +3055,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         resume_sub_mix: None,
         resume_gtr: None,
         resume_extra: None,
+        resume_adapt: None,
         resume_mixdom: None,
         resume_mode2: None,
     };
@@ -3222,6 +3223,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // §I3b `--sample-cat` resume: restore the drifted DP state (run_mcmc_native re-scores via SubFactor::Cat).
         // ★ the GENERIC slot channel — carried as the serialised payload and routed back by NAME.
         cfg.resume_extra = snap.extra.as_ref().map(|v| v.to_string());
+        cfg.resume_adapt = snap.adapt.as_ref().map(|v| v.to_string());
         // §I3b `--sample-raser` / `--sample-mutsel` resume: restore the drifted (ν,α) / (fitness,κ).
         // §I3b per-column OWNER resumes (run_mcmc_native re-scores via recompute_cur_ll).
         // §I3b `--mixdom`/`--sample-mixdom` resume (run_mcmc_native re-scores via the ordered forward).
@@ -3556,6 +3558,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             // §I3b — capture the codon (ω, κ) for a --sample-gy-omega chain (None otherwise).
             // ★★ the GENERIC slot channel: every resident's SAMPLED state, by reference slot name.
             extra: out.final_extra.clone(),
+            adapt: out.final_adapt.as_ref().and_then(|t| serde_json::from_str(t).ok()),
             // §I3b — capture the drifted RASER (ν,α) / MutSel (fitness,κ) (None otherwise).
             // §I3b — capture the per-column OWNER drifted state (None otherwise).
             // §I3b — capture the full MixDom run-state (per-domain params + ψ + K/S adaptation).
