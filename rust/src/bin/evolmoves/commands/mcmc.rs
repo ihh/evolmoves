@@ -218,11 +218,16 @@ pub(crate) fn run(cmd: Cmd) {
             die("--families with --sample-cmixture is the COUPLED path: the families share those parameters and a shared-parameter move is accepted over the SUM of the per-family likelihood changes. Not yet ported for the C-mixture owner: its shared state is a per-class profile set, not a single generator, so the pooled conditional is a different object from the GTR one. --sample-indel and --gtr ARE ported. Drop the flag, or use the TypeScript CLI — deferred-by-name.".to_string());
         }
     }
+    // ⛔ BOTH messages used to say `--families` itself "the native binary does not support".  That
+    //    became FALSE the day the families driver landed directly above, and a refusal asserting a
+    //    stale fact is worse than none: it sends a reader to the wrong place — here, to porting a
+    //    feature that is already ported, instead of to the two narrower things that really are
+    //    missing.  Each now names its OWN gap.
     if family_workers.is_some() {
-        die("--family-workers only applies to --families (multi-family mode), which the native binary does not support — deferred-by-name.".to_string());
+        die("--family-workers sizes the reference's multi-family WORKER POOL; the native --families driver runs its families SERIALLY, so there is no pool to size — deferred-by-name. Drop the flag: --families itself IS supported, and a serial run samples the same chains.".to_string());
     }
     if shared_tree {
-        die("--shared-tree only applies to --families (multi-family mode), which the native binary does not support — deferred-by-name.".to_string());
+        die("--shared-tree is the mode-B SHARED-TOPOLOGY sampler (ONE tree across the collection with per-family rate multipliers), which is not ported — deferred-by-name. The ported --families cuts give each family its OWN tree and alignment; --shared-tree is a different sampler, not a flag on top of them.".to_string());
     }
     if auto {
         die("--auto (hands-free mode; its DEFAULT stop is the MULTI-CHAIN ASDSF topology criterion) is not ported — the native binary is single-chain — deferred-by-name. The ported single-chain pieces are --auto-burn-in (post-run burn-in cut) and --target-ess (single-chain ESS auto-stop).".to_string());
@@ -290,7 +295,9 @@ pub(crate) fn run(cmd: Cmd) {
     // `--weight-dynfield-*` family, OMITTED FROM THE PORT BY STANDING DIRECTIVE — see the dynfield refusal
     // below, which names the whole family in one place.)
     if shared_topology_moves.is_some() || shared_topology_beta.is_some() || shared_topology_mtm.is_some() {
-        die("--shared-topology-moves / --shared-topology-beta / --shared-topology-mtm configure the MULTI-FAMILY shared-tree topology sampler, which the native binary does not support (it is single-family, like --families) — deferred-by-name.".to_string());
+        // ⛔ The parenthetical here used to read "(it is single-family, like --families)", which is
+        //    now false twice over: the binary runs multi-family, and `--families` is the proof.
+        die("--shared-topology-moves / --shared-topology-beta / --shared-topology-mtm configure the MULTI-FAMILY SHARED-TREE topology sampler (--shared-tree), which is not ported — deferred-by-name. They have no effect on the ported --families cuts, where each family samples its own tree.".to_string());
     }
     if allow_ts_fallback {
         die("--allow-ts-fallback permits the TypeScript kernel fallback when the WASM kernel fails to load; the native binary HAS no TypeScript tier, so the flag has no meaning here — refused rather than silently ignored. Drop it.".to_string());
@@ -637,6 +644,17 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             .collect();
         evolmoves::io::reject_multifurcating(&tree_set, &parsed.node_names).unwrap_or_else(|e| die(e));
     }
+    // ── `--families`: parse the collection HERE, before anything reads the primary's alphabet
+    //    properties.  The histories are carried to `run_families_cli` below; what cannot wait is
+    //    `families_extended`, which `NativeRunConfig::extended_obs` and the
+    //    `extended_leaf_obs_uncomposed_owner` refusal both have to see (`ingest_families` records
+    //    the measurement that forced this ordering).  Empty for every single-family run, so the
+    //    bit is `false` and the whole path is byte-identical there by construction.
+    let (family_histories, family_names, families_extended) = if families.is_empty() {
+        (Vec::new(), Vec::new(), false)
+    } else {
+        crate::families::ingest_families(&families, &alphabet, tolerance, quiet)
+    };
     // Move weights from the CLI (TS defaults: scale 2 / slide 3 / branch 3 / node 3 / align 5 /
     // spr 0 / reattachMtm 4).  TKF92 indel λ=0.05, μ=0.06, r=0.4 (the exact TS default indel rates
     // for a built-in model are reconciled in the full N7 config port).
@@ -3077,7 +3095,16 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // input now decodes to an EXTENDED-alphabet index (it used to drop the whole row ⇒ a silent
         // zero-homology MSA), so the peel needs the matching CSR expansion table.  False for
         // canonical-residue input ⇒ the legacy empty table ⇒ byte-identical.
-        extended_obs: parsed.uses_extended,
+        // ⛔⛔ The UNION over the collection, not the primary's bit.  ✔ MEASURED: a clean primary
+        // plus a `--families` member carrying one IUPAC `X` installed the LEGACY identity table
+        // while that family's parse emitted an EXTENDED index, so the leaf fill addressed a row the
+        // table has no entry for and the chain hit `NaN logAccept` — exit 101, where the reference
+        // runs the same input at exit 0.  Swapping the two files is clean, because the IUPAC table
+        // is a strict WIDENING of the identity one; that asymmetry is what identified the mechanism.
+        // ★ The families are parsed ABOVE rather than inside the driver precisely so this bit can
+        // reach `extended_leaf_obs_uncomposed_owner` below — widening only the driver's own table
+        // would leave that capability refusal reading the primary alone.
+        extended_obs: parsed.uses_extended || families_extended,
         alphabet: alphabet.clone(),
         // §I3 — set by the resume path below; None/0 ⇒ a fresh run (byte-identical).
         resume_rng_hex: None,
@@ -3421,8 +3448,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // own naming), which is a different shape from the single-family writer below.
     if !families.is_empty() {
         crate::families::run_families_cli(
-            &families, &parsed.history, &parsed.node_names, &q, &pi, &cfg,
-            &alphabet, &out_alphabet, tolerance, Some(output.as_str()), quiet,
+            &family_histories, &family_names, &parsed.history, &parsed.node_names, &q, &pi, &cfg,
+            &out_alphabet, Some(output.as_str()), quiet,
             // COUPLED ⟺ any canonical shared slot is SAMPLED.  ⚠ Not `sample_indel` alone: a `--gtr`
             // run shares `gtr.{exchangeabilities,frequencies,normalize}` and is just as coupled, and
             // dispatching on the indel flag alone silently ran it as N independent families.

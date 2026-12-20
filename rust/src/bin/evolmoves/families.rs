@@ -90,7 +90,7 @@ fn ingest_family(
     alphabet: &[String],
     tolerance: evolmoves::iupac::InputTolerance,
     quiet: bool,
-) -> (HistoryData, Vec<String>) {
+) -> (HistoryData, Vec<String>, bool) {
     let text = std::fs::read_to_string(path)
         .unwrap_or_else(|e| crate::util::die(format!("--families: read {path}: {e}")));
     let (newick_opt, rows) =
@@ -111,7 +111,57 @@ fn ingest_family(
     // ⛔ The family's OWN node names travel with it.  Writing a family's history against the
     //    PRIMARY's name table would mislabel every taxon whose id differs between the two files —
     //    silently, since the output would still be well-formed Stockholm.
-    (h, parsed.node_names)
+    // ⛔⛔ And its `uses_extended` travels with it too.  Dropping that bit is what made a clean
+    //    primary plus an IUPAC-bearing family PANIC: see `ingest_families`.
+    (h, parsed.node_names, parsed.uses_extended)
+}
+
+/// Parse every `--families` file ONCE, returning the collection's histories, its per-family name
+/// tables, and — the bit this function exists for — whether ANY family decoded an EXTENDED-alphabet
+/// residue.
+///
+/// ⛔⛔ **`extended_obs` is a property of the COLLECTION, not of the primary `-i` input, and reading
+/// it off the primary alone was a reachable capability loss.**  ✔ MEASURED on a clean 4-taxon
+/// protein primary plus a `--families` member whose only unusual character is one IUPAC `X`: the
+/// primary's `uses_extended = false` installed `ObsTable::legacy()` (the identity broadcast) while
+/// the family's own parse emitted an EXTENDED index, so the Felsenstein leaf fill addressed a row
+/// that table has no entry for and the chain reached `NaN logAccept` — **exit 101, where the
+/// reference runs the same input at exit 0 and writes both families.**
+///
+/// ★ The asymmetry is what identified the mechanism rather than merely reporting it: with the
+/// files SWAPPED (X primary, clean family) the run is clean, because `ObsTable::iupac` is a strict
+/// WIDENING of the identity table — a canonical residue resolves correctly inside it, so the union
+/// is not just safe but exactly right.  Measured both ways, plus the two same-kind controls:
+///
+/// ```text
+///   clean(-i) + clean(--families)   exit 0
+///   X(-i)     + X(--families)       exit 0
+///   clean(-i) + X(--families)       exit 101  NaN logAccept   ← the defect
+///   X(-i)     + clean(--families)   exit 0
+/// ```
+///
+/// ⛔ It is NOT enough to widen the obs table inside this driver, and that is the reason this parse
+/// had to move AHEAD of the `NativeRunConfig`: `cfg.extended_obs` also drives the
+/// `extended_leaf_obs_uncomposed_owner` CAPABILITY REFUSAL, whose owners' peels run over an m·A
+/// compound alphabet that the base-alphabet table cannot index.  A family that introduces a
+/// degenerate residue must make that gate fire for the whole collection — otherwise the run would
+/// exit 0 against an owner that cannot compose, which is strictly worse than the panic it replaced.
+pub(crate) fn ingest_families(
+    paths: &[String],
+    alphabet: &[String],
+    tolerance: evolmoves::iupac::InputTolerance,
+    quiet: bool,
+) -> (Vec<HistoryData>, Vec<Vec<String>>, bool) {
+    let mut histories = Vec::with_capacity(paths.len());
+    let mut names = Vec::with_capacity(paths.len());
+    let mut any_extended = false;
+    for p in paths {
+        let (h, n, ext) = ingest_family(p, alphabet, tolerance, quiet);
+        histories.push(h);
+        names.push(n);
+        any_extended |= ext;
+    }
+    (histories, names, any_extended)
 }
 
 /// The `--families` CLI driver (F-1: the UNCOUPLED cut).
@@ -120,26 +170,25 @@ fn ingest_family(
 /// no shared sampling terms and the families are genuinely independent.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_families_cli(
-    paths: &[String],
+    family_histories: &[HistoryData],
+    family_names: &[Vec<String>],
     primary: &HistoryData,
     primary_names: &[String],
     q_row_major: &[f64],
     pi: &[f64],
     cfg: &NativeRunConfig,
-    alphabet: &[String],
     out_alphabet: &[String],
-    tolerance: evolmoves::iupac::InputTolerance,
     output: Option<&str>,
     quiet: bool,
     coupled: bool,
 ) {
+    // ⛔ The families are ingested by `ingest_families` BEFORE the `NativeRunConfig` is built, not
+    //    here — their `uses_extended` has to reach `cfg.extended_obs` and the capability refusal
+    //    that reads it.  See `ingest_families` for the measurement that forced the move.
     let mut histories: Vec<HistoryData> = vec![primary.clone()];
     let mut names: Vec<Vec<String>> = vec![primary_names.to_vec()];
-    for p in paths {
-        let (h, n) = ingest_family(p, alphabet, tolerance, quiet);
-        histories.push(h);
-        names.push(n);
-    }
+    histories.extend_from_slice(family_histories);
+    names.extend_from_slice(family_names);
     if !quiet {
         // Both notes are the reference's own wording (`runFamiliesMode`), including the one that
         // DISCRIMINATES this cut: reaching it at all means no canonical parameter slot is sampled.
@@ -303,7 +352,10 @@ pub(crate) fn run_families_coupled(
     // family's block runs at it, and every per-family likelihood scores under it.
     let mut cur_q: Vec<f64> = q_row_major.to_vec();
     let mut cur_pi: Vec<f64> = pi_in.to_vec();
-    let mut cur_exch: Vec<f64> = cfg.gtr.as_ref().map(|g| g.exch.clone()).unwrap_or_default();
+    // ⚠ NOT `mut`: both GTR movers resample FREQUENCIES only (`gtrPooledFreqCollectionOperator`
+    //   and the single-family `freqBlockGibbs`), so the exchangeabilities are constant for the whole
+    //   coupled run.  The compiler says so; leaving the `mut` would imply a mover that does not exist.
+    let cur_exch: Vec<f64> = cfg.gtr.as_ref().map(|g| g.exch.clone()).unwrap_or_default();
     let h_prior = cfg.indel_prior_h;
     // ⛔⛔ The prior's second argument is `kappa_max`, NOT a spare.  Passing 0.0 makes its guard
     //    `kappa < kappa_max` ALWAYS fail, so both priors return −∞, `d_prior` is `(−∞)−(−∞)` = NaN,
@@ -391,7 +443,6 @@ pub(crate) fn run_families_coupled(
     };
 
     let mut sub_mix: Vec<[f64; 2]> = vec![[0.0, 1.0]; n];
-    let mut cur_ll = family_ll(histories, &sub_mix, &cur_q, &cur_pi, lam, mu, r);
     let mut last: Vec<Option<MoveChainOut>> = (0..n).map(|_| None).collect();
     // The sweep's own acceptance, reported like the reference's — and the ONLY user-visible signal
     // that the shared-parameter moves ran at all, so a 0/0 here is a silently inert coupling.
@@ -421,8 +472,13 @@ pub(crate) fn run_families_coupled(
             sub_mix[f] = out.final_sub_mix;
             last[f] = Some(out);
         }
-        // ⛔ REFRESH: the blocks moved every history, so the stored likelihoods are stale.
-        cur_ll = family_ll(histories, &sub_mix, &cur_q, &cur_pi, lam, mu, r);
+        // ⛔ The per-family likelihoods are computed HERE, after the blocks and before the sweep that
+        //    reads them — never carried across rounds.  ⚠ There used to be a seeding call before the
+        //    loop as well; the compiler flagged its value as never read, and it was right: the block
+        //    above always runs first and moves every history, so the seed was recomputed before any
+        //    reader saw it.  Dropping it removes one whole N-family likelihood evaluation per run and
+        //    is byte-neutral by construction — `family_ll` is pure and draws no rng.
+        let mut cur_ll = family_ll(histories, &sub_mix, &cur_q, &cur_pi, lam, mu, r);
 
         // (b) the global sweep, families FIXED.
         for _ in 0..moves_per_round {

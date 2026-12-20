@@ -33,6 +33,16 @@ const F0 = ['# STOCKHOLM 1.0', '#=GF NH ((A:0.3,B:0.4)P:0.2,(C:0.5,D:0.6)Q:0.2)R
 const F1 = ['# STOCKHOLM 1.0', '#=GF NH ((W:0.25,X:0.35)P:0.15,(Y:0.45,Z:0.55)Q:0.25)R;',
   'W GQCDNRAE', 'X GQCDNRAE', 'Y GQCENRAE', 'Z GQCDNRAH', '//'].join('\n') + '\n';
 
+/**
+ * The SAME shape as `F1`, differing in exactly ONE character: `Z`'s last residue is an IUPAC `X`
+ * (the fully-degenerate wildcard).  ⛔ That one character is the whole fixture — it makes the family
+ * decode to an EXTENDED-alphabet index, which is the property the primary input does NOT have.
+ * ⚠ Note `F1` already uses `X` as a TAXON NAME; the pre-existing fixtures carry no degenerate
+ * RESIDUE anywhere, which is why none of them could express this.
+ */
+const F1_DEGENERATE = ['# STOCKHOLM 1.0', '#=GF NH ((W:0.25,X:0.35)P:0.15,(Y:0.45,Z:0.55)Q:0.25)R;',
+  'W GQCDNRAE', 'X GQCDNRAE', 'Y GQCENRAE', 'Z GQCDNRAX', '//'].join('\n') + '\n';
+
 const runNative = (a: string[]) =>
   spawnSync(NATIVE, ['--reproducible', 'mcmc', ...a], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
 
@@ -218,6 +228,80 @@ const runReference = (a: string[]) =>
       // C-mixture's shared state is a different object entirely.
       expect(r.stderr).toContain('per-class profile set');
     });
+
+  // ──────────────────────────────────────────────────────────────────────────────────────────────
+  // F-6 — `extended_obs` IS A PROPERTY OF THE COLLECTION, and reading it off the PRIMARY was a
+  // reachable CAPABILITY LOSS.
+  //
+  // ✔ MEASURED on the shipped binary BEFORE the fix: a clean primary plus one `--families` member
+  // whose only unusual character is an IUPAC `X` PANICKED — `NaN logAccept`, exit **101** — where
+  // the reference runs the same input at exit 0 and writes both families.  The primary's
+  // `uses_extended = false` installed `ObsTable::legacy()` (the identity broadcast) while the
+  // family's own parse emitted an EXTENDED index, so the Felsenstein leaf fill addressed a row that
+  // table has no entry for.
+  //
+  // ★ The ASYMMETRY is what identified the mechanism, and it is why all FOUR combinations are cells
+  // rather than only the failing one: with the files SWAPPED the run was already clean, because
+  // `ObsTable::iupac` is a strict WIDENING of the identity table.  A "fix" that simply installed the
+  // IUPAC table unconditionally would pass the failing cell too; these four pin that neither
+  // same-kind control moved.
+  // ──────────────────────────────────────────────────────────────────────────────────────────────
+  describe('F-6: the obs table is the COLLECTION\'s, not the primary\'s', () => {
+    let fDeg!: string;
+    beforeAll(() => { fDeg = path.join(dir, 'f1deg.stk'); fs.writeFileSync(fDeg, F1_DEGENERATE); });
+
+    test.each([
+      ['clean(-i) + clean(--families)', () => [f0, f1], 'cc'],
+      ['clean(-i) + X(--families)     ', () => [f0, fDeg], 'cx'],  // ← the defect
+      ['X(-i)     + clean(--families) ', () => [fDeg, f1], 'xc'],
+      ['X(-i)     + X(--families)     ', () => [fDeg, fDeg], 'xx'],
+    ])('%s runs clean', (_label, files, tag) => {
+      const [a, b] = files();
+      const r = runNative(['-i', a, '--families', b, ...base(p(`${tag}.sto`))]);
+      // ⛔ Pinned on the PANIC's own message as well as the exit code: an exit code cannot say which
+      //    guard fired, and this one has a very specific tell.
+      expect(r.stderr).not.toContain('NaN logAccept');
+      expect(r.stderr).not.toContain('panicked at');
+      expect(r.status).toBe(0);
+      expect(fs.existsSync(p(`${tag}.fam0.sto`))).toBe(true);
+      expect(fs.existsSync(p(`${tag}.fam1.sto`))).toBe(true);
+    });
+
+    test('NON-VACUITY: the degenerate residue survives to the output as an `X`', () => {
+      // Without this the four cells above are satisfied by a run that silently DROPPED the
+      // degenerate row — which is exactly what the pre-2026-10-28 ingest did (a zero-homology MSA
+      // at exit 0).  The native renders against the EXTENDED observed alphabet, so a decoded `X`
+      // prints as `X` rather than the generic `*` placeholder.
+      expect(runNative(['-i', f0, '--families', fDeg, ...base(p('nv.sto'))]).status).toBe(0);
+      const fam1 = fs.readFileSync(p('nv.fam1.sto'), 'utf-8');
+      const residueRows = fam1.split('\n').filter((l) => /^Z\s/.test(l));
+      expect(residueRows.length).toBeGreaterThan(0);
+      expect(residueRows.join('')).toContain('X');
+    });
+
+    test('⛔ CAPABILITY: a degenerate family makes the extended-obs owner refusal fire for the COLLECTION', () => {
+      // ★★ THE LOAD-BEARING CELL, and the reason the fix is UPSTREAM of `NativeRunConfig` rather
+      //    than inside the families driver.  `cfg.extended_obs` also drives
+      //    `extended_leaf_obs_uncomposed_owner`; `--sample-raser`'s peel runs over the m*A COMPOUND
+      //    alphabet while the observation table is built over the BASE one, so it cannot index it.
+      //    Widening only the driver's own table would have turned the panic into an exit-0 run
+      //    against that owner — a plausible wrong answer, strictly worse than the crash it replaced.
+      const r = runNative(['-i', f0, '--families', fDeg, ...base(p('cap.sto')), '--sample-raser']);
+      expect(r.stderr).not.toContain('panicked at');
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('EXTENDED observed residue');
+      expect(r.stderr).toContain('--sample-raser');
+    });
+
+    test('NON-VACUITY: the same owner on an ALL-CANONICAL collection still RUNS', () => {
+      // Without this, the refusal above is satisfied by a binary that refuses `--sample-raser` with
+      // `--families` for any reason at all — so it would not be evidence about the degenerate
+      // family.  ⇒ the refusal is caused by the COLLECTION's alphabet, nothing else.
+      const r = runNative(['-i', f0, '--families', f1, ...base(p('capok.sto')), '--sample-raser']);
+      expect(r.stderr).not.toContain('panicked at');
+      expect(r.status).toBe(0);
+    });
+  });
 
   test('a family file with no `#=GF NH` tree is refused by name (the reference loads one too)', () => {
     const bad = path.join(dir, 'notree.stk');

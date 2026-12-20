@@ -1238,25 +1238,37 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--family-workers only applies to --families (multi-family mode), which the native binary does not \
-                support — deferred-by-name.",
+            message: "--family-workers sizes the reference's multi-family WORKER POOL; the native --families driver \
+                runs its families SERIALLY, so there is no pool to size — deferred-by-name. Drop the flag: --families \
+                itself IS supported, and a serial run samples the same chains.",
             cls: C::Port,
-            w6b: Some("W6.B table row — `--families`/`--family-workers`/`--shared-tree`/`--shared-topology-*` (F2.8)"),
-            size: Some(PortSize::Xl),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            w6b: Some("W6.B table row — `--family-workers` (the PARALLELISM half of F2.8)"),
+            size: Some(PortSize::S),
+            why: Some("⛔ RE-SIZED XL → S, 2026-12-20, because the message it replaces had gone STALE: it said \
+                `--families` itself was unsupported, which stopped being true the day the families driver landed. \
+                The remaining gap is PARALLELISM ALONE — `run_families_uncoupled` maps the families serially, so \
+                there is no worker pool for this flag to size. ★ It is not chain-defining: a serial run samples \
+                the SAME per-family chains (`family_seed` fixes each family's stream from the base seed, \
+                independent of scheduling), so this is a throughput knob, not a capability. Refused rather than \
+                silently ignored, because accepting a flag and not honouring it is this port's own no-silent-\
+                fallback rule."),
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--shared-tree only applies to --families (multi-family mode), which the native binary does not \
-                support — deferred-by-name.",
+            message: "--shared-tree is the mode-B SHARED-TOPOLOGY sampler (ONE tree across the collection with \
+                per-family rate multipliers), which is not ported — deferred-by-name. The ported --families cuts \
+                give each family its OWN tree and alignment; --shared-tree is a different sampler, not a flag on \
+                top of them.",
             cls: C::Port,
-            w6b: Some("W6.B table row — `--families`/`--family-workers`/`--shared-tree`/`--shared-topology-*` (F2.8)"),
-            size: Some(PortSize::Xl),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            w6b: Some("W6.B table row — `--shared-tree` / mode-B (`ts/multifamily-sharedtree.ts`)"),
+            size: Some(PortSize::L),
+            why: Some("⛔ RE-WORDED 2026-12-20: the old message said `--families` was unsupported, which the shipped \
+                families driver makes false, and a refusal asserting a stale fact sends a reader to port something \
+                already ported. ★ The REAL gap is narrower and is a different SAMPLER, not a mode of the ported \
+                one: `materializeEffectiveLengths` / `runSharedTreeMultiFamilyMCMC` / `proposeSharedTopologyMTM` / \
+                `makeSharedTreeGlobalTarget` — ONE tree with per-family rate multipliers r_f (r_0 ≡ 1) — where \
+                every ported cut gives each family its own tree. ⇒ sized L on its own, not XL as part of a \
+                `--families` family that no longer blocks it."),
         },
         Row {
             file: "commands/mcmc.rs",
@@ -1370,15 +1382,16 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--shared-topology-moves / --shared-topology-beta / --shared-topology-mtm configure the MULTI-FAMILY \
-                shared-tree topology sampler, which the native binary does not support (it is single-family, like \
-                --families) — deferred-by-name.",
+            message: "--shared-topology-moves / --shared-topology-beta / --shared-topology-mtm configure the \
+                MULTI-FAMILY SHARED-TREE topology sampler (--shared-tree), which is not ported — deferred-by-name. \
+                They have no effect on the ported --families cuts, where each family samples its own tree.",
             cls: C::Port,
-            w6b: Some("W6.B table row — `--families`/`--family-workers`/`--shared-tree`/`--shared-topology-*` (F2.8)"),
-            size: Some(PortSize::Xl),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            w6b: Some("W6.B table row — `--shared-tree` / mode-B (these three are its tuning knobs)"),
+            size: Some(PortSize::L),
+            why: Some("⛔ RE-WORDED 2026-12-20. The old parenthetical read \"(it is single-family, like --families)\", \
+                which is now false TWICE OVER: the binary runs multi-family, and `--families` is the proof. These \
+                three are tuning knobs ON `--shared-tree`, so they carry that row's disposition and size — they do \
+                not add a gap of their own."),
         },
         Row {
             file: "commands/mcmc.rs",
