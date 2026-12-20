@@ -4,6 +4,6 @@
     "rust/pkg/evolmoves_bg.wasm": "45cd3ac0760df463a4841c7fc070ac6bf3f97323f78d3bb4665505c5f6a1cc6b",
     "rust/pkg-web/evolmoves_bg.wasm": "45cd3ac0760df463a4841c7fc070ac6bf3f97323f78d3bb4665505c5f6a1cc6b"
   },
-  "git_commit": "37c77f1fd6c6a6dec71fd088a66c9814f30fd497",
+  "git_commit": "2e21e0f8a6138abab484bb0be646ec748e047318",
   "git_dirty_at_write": true
 }

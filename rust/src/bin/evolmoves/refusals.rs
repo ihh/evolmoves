@@ -980,15 +980,18 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--families with shared sampling terms (--sample-indel / --gtr / --sample-cmixture) is the COUPLED path: the families share those parameters and a shared-parameter move is accepted over the SUM of the per-family likelihood changes. Not yet ported (the uncoupled, fixed-parameter cut is). Drop the sampling flag to run the families on the FIXED -m parameters, or use the TypeScript CLI — deferred-by-name.",
+            message: "--families with --gtr / --sample-cmixture is the COUPLED path: the families share those parameters and a shared-parameter move is accepted over the SUM of the per-family likelihood changes. Not yet ported: the reference samples the shared GTR frequencies through a POOLED collection operator whose Holmes-Rubin statistics are summed over EVERY family, so reproducing it needs that operator, not the per-family move. --sample-indel IS ported. Drop the flag, or use the TypeScript CLI — deferred-by-name.",
             cls: C::Port,
-            w6b: Some("W6.B — `--families` COUPLED path (F-4 in `doc/plans/rust-families.md`)"),
+            w6b: Some("W6.B — `--families` pooled collection operator (F-5 in `doc/plans/rust-families.md`)"),
             size: Some(PortSize::L),
-            why: Some("The reference RUNS this: `buildMultiFamilyDefault` marks the canonical TKF92 \
-                parameter slots 'global' and `runCoupledMultiFamilyMCMC` accepts a shared-parameter move \
-                over Σ_f ΔLL.  ⛔ Refused rather than approximated: running coupled families as \
-                independent would silently sample a DIFFERENT model than the one asked for.  The \
-                UNCOUPLED cut (no shared sampling terms) IS ported and byte-identical to the reference."),
+            why: Some("★ NARROWED by F-4: the shared-INDEL coupled path is PORTED and byte-identical \
+                to the reference on both families AND on the sweep's acceptance counts (18/24 each).  \
+                What remains is SUBSTITUTION-specific and is not effort: `buildMultiFamilyDefault` \
+                installs `gtrPooledFreqCollectionOperator` whenever `gtr.frequencies` is present, so the \
+                reference's DEFAULT `--gtr --families` run samples the shared frequencies through a \
+                POOLED collection operator whose Holmes-Rubin sufficient statistics are summed over \
+                EVERY family (`pooledHolmesRubinStats`).  ⛔ Refused rather than approximated: the \
+                per-family move is a DIFFERENT sampler, not an approximation of that one.  F-5."),
         },
         Row {
             file: "families.rs",

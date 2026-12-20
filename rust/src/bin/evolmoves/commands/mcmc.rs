@@ -202,9 +202,15 @@ pub(crate) fn run(cmd: Cmd) {
         //   samples any of them is COUPLED: its families share parameters and the accept is over
         //   Σ_f ΔLL.  ⛔ Running those families as if they were independent would silently sample a
         //   DIFFERENT model from the one asked for, so this refuses rather than approximating.
-        let coupled = sample_indel || gtr || sample_cmixture;
+        // F-4 ports the shared-INDEL coupled path.  ⛔ `--gtr` stays refused and the reason is NOT
+        // effort: ✔ `buildMultiFamilyDefault` installs `gtrPooledFreqCollectionOperator` whenever
+        // `gtr.frequencies` is present, so the reference's DEFAULT `--gtr --families` run samples the
+        // shared frequencies through a POOLED collection operator — one whose sufficient statistics
+        // are summed over every family (`pooledHolmesRubinStats`).  Reproducing the reference without
+        // that operator would be a different sampler, so it is F-5.
+        let coupled = gtr || sample_cmixture;
         if coupled {
-            die("--families with shared sampling terms (--sample-indel / --gtr / --sample-cmixture) is the COUPLED path: the families share those parameters and a shared-parameter move is accepted over the SUM of the per-family likelihood changes. Not yet ported (the uncoupled, fixed-parameter cut is). Drop the sampling flag to run the families on the FIXED -m parameters, or use the TypeScript CLI — deferred-by-name.".to_string());
+            die("--families with --gtr / --sample-cmixture is the COUPLED path: the families share those parameters and a shared-parameter move is accepted over the SUM of the per-family likelihood changes. Not yet ported: the reference samples the shared GTR frequencies through a POOLED collection operator whose Holmes-Rubin statistics are summed over EVERY family, so reproducing it needs that operator, not the per-family move. --sample-indel IS ported. Drop the flag, or use the TypeScript CLI — deferred-by-name.".to_string());
         }
     }
     if family_workers.is_some() {
@@ -3412,6 +3418,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         crate::families::run_families_cli(
             &families, &parsed.history, &parsed.node_names, &q, &pi, &cfg,
             &alphabet, &out_alphabet, tolerance, Some(output.as_str()), quiet,
+            sample_indel,
         );
         return;
     }

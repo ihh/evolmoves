@@ -51,8 +51,9 @@ with `N = families` and the coupling step a shared-parameter MH instead of a swa
 - **F-4 — the coupled loop + the `Σ_f ΔLL` global sweep.** Gate: native == TS byte-identical on a
   2-family fixture. ⛔ MIRROR the reference's refusal of a GLOBAL GIBBS operator — *"its single-family
   conditional is not the pooled conditional"* — rather than inventing a pooled one.
-- **F-5 — collection operators** (pooled data-informed moves for GTR/MixDom), or refuse by name if
-  the first cut does not need them.
+- **F-5 — collection operators** (the pooled data-informed moves for GTR/MixDom).  ⛔ The
+  *"or refuse by name"* hedge this row carried is WITHDRAWN — see §8: the reference installs
+  `gtrPooledFreqCollectionOperator` by DEFAULT, so refusing it would be a D-C capability loss.
 
 ## 6. What it buys
 
@@ -119,12 +120,78 @@ positional seed `seed + (round·N + f + 1)·FAMILY_SEED_STRIDE`; **(b)** `global
 moves, each: a weighted pick `gRng()·Σw`, the op's proposal draws, `Σ_f ΔLL`, then an accept draw —
 all from `gRng`, in that order.
 
-### ⛔ Scope: `--sample-indel` only, and `--gtr` is a SEPARATE increment, because the reference says so
+### ⛔⛔ CORRECTION (same day): the GTR block ops are **MH**, not Gibbs — I read a NAME, not a kind
 
-✔ MEASURED: `runCoupledMultiFamilyMCMC` REFUSES a global **Gibbs** operator by name — *"its
-single-family conditional is not the pooled conditional; use an MH operator, or a collectionOperator
-for pooled data-informed sharing."* The GTR block-Gibbs arms ARE Gibbs, so the reference does not run
-them per-family either: `buildMultiFamilyDefault` installs `gtrPooledFreqCollectionOperator` for
-`gtr.frequencies`. ⇒ **`--gtr --families` needs the POOLED collection operator (F-5), not the block
-loop**, and the three indel slides — which are genuine MH — are F-4's whole target. Mirror the Gibbs
-refusal rather than inventing a pooled conditional.
+⚠ An earlier version of this section said `--gtr --families` is deferred because the GTR block-Gibbs
+arms are Gibbs and a per-family conditional would be a silent wrong answer. ✔ MEASURED, that is
+FALSE: `ts/substmodels/gtr-blockgibbs.ts` declares BOTH block operators `kind: 'mh'`. They are named
+"block-Gibbs" but are Metropolis-Hastings, by this estate's **reverse-E-step firewall** — they
+propose from a data-informed conditional and the Hastings ratio recomputes the same statistic at the
+PROPOSED point, so *"DB holds for ANY occupancy statistic; its quality only affects mixing, never the
+stationary law."* ⇒ a per-family GTR proposal corrected by a `Σ_f ΔLL` accept would be CORRECT, just
+worse-mixing. **The lesson: read an operator's declared `kind`, never its name.**
+
+✔ The operators that ARE `kind: 'gibbs'` are the per-column LATENT samplers (site-ω, per-site RASER,
+MutSel-sites, branch-site ω, ancestral) and the Yule λ conjugate draw — per-family latent state, which
+the linkage makes LOCAL terms. So the global-Gibbs refusal guards a case the canonical shared-param
+slots do not produce; mirror it anyway, but do not size anything around it.
+
+### Scope: F-4 is `--sample-indel`; `--gtr` is F-5, for BYTE-IDENTITY not correctness
+
+⇒ **F-5 is REQUIRED, and its row's "or refuse by name" hedge is WITHDRAWN**: ✔
+`buildMultiFamilyDefault` installs `gtrPooledFreqCollectionOperator` UNCONDITIONALLY whenever
+`gtr.frequencies` is present, so the reference's DEFAULT `--gtr --families` run uses it, and D-C
+forbids narrowing a capability the reference ships. ✔ `pooledHolmesRubinStats` sums `N_ij`, `T_i` and
+root occupancy across families — *"the corpus statistic is the elementwise sum"* — so the pooled
+proposal is informed by ALL the data. The reference runs BOTH channels (`allMovers = globalOps ∪
+collectionOps`), so byte-identity needs both.
+
+
+---
+
+## §9 — F-4 SHIPPED: the coupled path, byte-identical AND acceptance-identical (2026-12-19)
+
+`--families --sample-indel` runs the reference's coupled sampler: 8 rounds of (per-family block,
+global sweep), the shared indel rates accepted over `Σ_f ΔLL`.
+
+- **✔ MEASURED on BOTH instruments.** `-o` byte-identical on both families, AND the sweep's own
+  acceptance **18/24 on each tier**.  Both are asserted, and the second is the load-bearing one.
+- **★ `indel_axis_step` was already the seam**, so the sweep reuses the chain's own proposal rather
+  than a re-spelling — which is why the rng matched draw-for-draw on the first run.
+- **σ is the INITIAL width, MEASURED not assumed:** ✔ the reference's coupled loop never calls
+  `op.adapt` (grep: zero hits in `multifamily-mcmc.ts`), so the global operator's slide width stays
+  where it started.  A chain's own σ adapts at iter 99; borrowing that would be a different proposal.
+- **Two float details, identified BEFORE coding:** `cur_ll` is the FULL per-family likelihood (the
+  reference's `dData` differences full values; `Σ_f Δ logIndel` is the same number in exact arithmetic
+  and a different f64 — the Class-E shared-addend fold), and the shared prior is counted ONCE.
+
+### ⛔⛔ THE FINDING: it was byte-identical AND completely broken, and only the acceptance readout saw it
+
+The first working build accepted **0 of 24** shared-parameter moves against the reference's 18 — and
+its `-o` output was **BYTE-IDENTICAL on every family**, because the histories do not depend on the
+shared rates at this length.
+
+✔ Cause: `log_indel_rates_prior`'s second argument is `kappa_max`, and I passed `0.0`.  Its guard
+`kappa < kappa_max` then always fails, both priors return `−∞`, `d_prior` is `(−∞)−(−∞) = NaN`, and
+**`log(u) < NaN` is FALSE in IEEE** ⇒ every move silently rejected.  That is the exact class
+`kernel_accept` exists to make loud at 94 engine sites, reintroduced in new code that sat outside all
+of them.
+
+⇒ three fixes: the real `kappa_max` (with the engine's own `<= 0 ⇒ 1.0` normalisation), the obs table
+built by the engine's own rule rather than a `default()` guess, and a **NaN assertion inline** (a
+shared-parameter move touches no sequence, so there is no `History`/`CapCfg` to hand `kernel_accept`).
+
+★ **The reusable half is the GATE SHAPE, not the bug.**  A byte-only gate — the obvious choice, and
+what F-1 legitimately uses — is GREEN against a completely inert sampler.  The gate therefore asserts
+the acceptance counts as the discriminating cell and records the measured 0/24-vs-18/24 beside the
+byte cell, so a later reader cannot simplify it back into vacuity.
+
+### What is left: F-5
+
+`--gtr` stays refused, and the refusal now gives the REAL reason rather than "not ported": the
+reference installs `gtrPooledFreqCollectionOperator` by default, so a `--gtr --families` run samples
+the shared frequencies through a POOLED collection operator whose Holmes-Rubin statistics are summed
+over EVERY family.  The per-family move is a different sampler, not an approximation.
+⚠ Sizing caveat to settle before building: the native E-step is `pub(crate)` inside the engine, so if
+pooling needs real engine surgery rather than a visibility widening this is larger than the plan's
+"collection operators" row implies.

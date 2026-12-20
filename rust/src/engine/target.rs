@@ -39,7 +39,7 @@ pub(crate) fn log_bl_prior(h: &(impl HistoryRead + ?Sized), rate: Option<f64>) -
 /// `kappaRange=[0,kappaMax]`, `kLo=0` always); `logKNorm = ln(kappaMax)` (= TS `Util.log(kHi−kLo)`).
 /// At the DEFAULT `kappaMax = 1.0`: support `κ<1`, `logKNorm = ln(1) = 0` ⇒ BYTE-IDENTICAL to the
 /// pre-flag path.  `indel = None` ⇒ the term is absent (contributes 0).
-pub(crate) fn log_indel_rates_prior(lam: f64, mu: f64, r: f64, indel: Option<(f64, f64)>) -> f64 {
+pub fn log_indel_rates_prior(lam: f64, mu: f64, r: f64, indel: Option<(f64, f64)>) -> f64 {
     let (h, kappa_max) = match indel {
         Some(x) => x,
         None => return 0.0,
@@ -606,7 +606,7 @@ pub(crate) fn gy94_prior_slot(gy94: Gy94PriorArgs) -> f64 {
 /// Standard-normal variate by Box-Muller, byte-identical to `ts/substmodels/indel-rates.ts
 /// sampleNormal`: `u1 = max(1e-300, rng())`, `u2 = rng()`, `√(−2 ln u1)·cos(2π u2)` (the
 /// `ln`/`cos` are the same wasm `libm` `detmath` binds to ⇒ bit-identical under WASM).
-pub(crate) fn sample_normal(rng: &mut MersenneTwister) -> f64 {
+pub fn sample_normal(rng: &mut MersenneTwister) -> f64 {
     let u1 = rng.random().max(1e-300);
     let u2 = rng.random();
     (-2.0 * u1.dln()).sqrt() * (2.0 * std::f64::consts::PI * u2).dcos()
@@ -655,12 +655,12 @@ pub fn engine_log_normal_multiplier(source: f64, sigma: f64, target: f64, seed: 
 /// `kappaSigma`/`rateSigma`/`rSigma` default 0.3).  σ is ADAPTED per axis by [`EngineState::step`]
 /// (the iter-99 finalise, even at burnIn=0 — see that method); `EngineState.indel_sigma` holds the
 /// live per-axis widths.  `burnIn>0`'s multiple adaptations are DEFERRED (no burnIn param).
-pub(crate) const SIGMA_INDEL: f64 = 0.3;
+pub const SIGMA_INDEL: f64 = 0.3;
 
 /// One decorrelated indel-parameter slide (axis 2 = κ=λ/μ holding μ; 3 = scale λ,μ by
 /// `s=e^{σz}`; 4 = r), a port of the three `IndelSlideOperator` `step` strategies.  Returns
 /// the proposed `[λ,μ,r]` and the proposal Hastings ratio (the transform Jacobian).
-pub(crate) fn indel_axis_step(axis: u8, lam: f64, mu: f64, r: f64, z: f64, sigma: f64) -> ([f64; 3], f64) {
+pub fn indel_axis_step(axis: u8, lam: f64, mu: f64, r: f64, z: f64, sigma: f64) -> ([f64; 3], f64) {
     let lg = |x: f64| (x / (1.0 - x)).dln();
     let expit = |y: f64| 1.0 / (1.0 + (-y).dexp());
     match axis {

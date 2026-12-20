@@ -92,6 +92,45 @@ const runNative = (a: string[]) =>
     expect(r.stderr).toContain('No shared sampling terms — families share the FIXED -m parameters');
   });
 
+  // ───────────────────────── F-4: the COUPLED path (shared indel rates) ─────────────────────────
+  //
+  // ⛔⛔ THE ACCEPTANCE COUNTS ARE THE DISCRIMINATING ASSERTION, NOT THE BYTES.  ✔ MEASURED: a build
+  //    whose shared-parameter sweep accepted NOTHING (0/24 against the reference's 18/24, because a
+  //    NaN `logAccept` does not reject reliably — `x < NaN` is false) produced `-o` output
+  //    BYTE-IDENTICAL to the reference on every family.  The histories simply do not depend on the
+  //    shared rates at this length, so a byte-only gate is GREEN against a completely inert sweep.
+  //    The byte cell is kept — it is the faithfulness claim — but it is the WEAKER of the two.
+  describe('coupled (--sample-indel): the shared-parameter sweep', () => {
+    const coupledArgs = (o: string) =>
+      ['-i', f0, '--families', f1, '-m', LG, '--seed', '42', '--iterations', '40', '--sample-indel', '-o', o];
+
+    test('the sweep RUNS and accepts — the counts, not the bytes, are what proves it', () => {
+      const r = runNative(coupledArgs(p('coupled.sto')));
+      expect(r.status).toBe(0);
+      const m = /Shared-parameter moves: (\d+)\/(\d+) accepted/.exec(r.stderr);
+      expect(m).not.toBeNull();
+      const [, acc, prop] = m!.map(Number);
+      // 8 rounds x 3 movers (the reference's `rounds ?? 8` and its three indel axes).
+      expect(prop).toBe(24);
+      // ⛔ NON-VACUITY, and it is the cell that catches a silently-inert sweep: a coupling that
+      //    accepts nothing is exactly what the NaN defect produced, and it looked like a pass.
+      expect(acc).toBeGreaterThan(0);
+    });
+
+    test('the coupled run DIFFERS from the uncoupled one (the shared rates actually move)', () => {
+      expect(runNative(coupledArgs(p('c-diff.sto'))).status).toBe(0);
+      expect(runNative(['-i', f0, '--families', f1, ...base(p('u-diff.sto'))]).status).toBe(0);
+      expect(fs.readFileSync(p('c-diff.fam0.sto'), 'utf-8'))
+        .not.toBe(fs.readFileSync(p('u-diff.fam0.sto'), 'utf-8'));
+    });
+
+    test('the discriminating stderr note names the SHARED slot', () => {
+      const r = runNative(coupledArgs(p('c-note.sto')));
+      expect(r.stderr).toContain('Shared (global) parameters: indel.rates');
+      expect(r.stderr).not.toContain('No shared sampling terms');
+    });
+  });
+
   test.each([
     ['--replica', ['--replica', '--rungs', '2'], '--families is single-chain only (not --replica).'],
     ['--time-tree', ['--time-tree'], '--families does not support --time-tree'],
@@ -103,8 +142,13 @@ const runNative = (a: string[]) =>
     expect(r.stderr).toContain(needle);
   });
 
-  test.each([['--sample-indel'], ['--gtr']])(
-    '%s makes it the COUPLED path, refused BY NAME (not approximated)', (flag) => {
+  // ★ RE-BASELINED by F-4: `--sample-indel` is no longer refused — its coupled path is PORTED and
+  //   is covered by the `coupled` describe above.  The pin narrows to what IS still unported, and
+  //   the reason is NOT effort: the reference samples shared GTR frequencies through a POOLED
+  //   collection operator whose Holmes-Rubin statistics are summed over EVERY family, so reproducing
+  //   it needs that operator rather than the per-family move.  This cell retires when F-5 lands.
+  test.each([['--gtr']])(
+    '%s is still the COUPLED path, refused BY NAME (not approximated)', (flag) => {
       // ⛔ The shared ('global') slots are exactly the canonical TKF92 parameter slots present in the
       //    prior terms, so sampling any of them couples the families.  Running them as independent
       //    would silently sample a DIFFERENT model than the one asked for — hence a refusal, not an
@@ -113,7 +157,9 @@ const runNative = (a: string[]) =>
       expect(r.stderr).not.toContain('panicked at');
       expect(r.status).toBe(1);
       expect(r.stderr).toContain('is the COUPLED path');
-      expect(r.stderr).toContain('SUM of the per-family likelihood changes');
+      // The refusal must give the REAL reason — a reader told only "not ported" would try the
+      // per-family move, which is the thing that does not reproduce the reference.
+      expect(r.stderr).toContain('POOLED collection operator');
     });
 
   test('a family file with no `#=GF NH` tree is refused by name (the reference loads one too)', () => {
