@@ -2545,3 +2545,43 @@ MEASURED: superseded for the SAMPLED half, and left in place UNWIRED for the ADA
 **Consumers, all measured real:** the ~21-25 guarded slide axes that silently reset today; the
 surviving `SNAPSHOT_REFUSED` rows (partition / cmixture / tkfdp, all refused because *adaptation would
 reset*); and `--sample-tkfdp × --replica`, which the reference RUNS.
+
+### ⛔ The two adaptation storages are gated DIFFERENTLY — one latent, one LIVE
+
+A probe aimed at demonstrating a live resume defect through `guarded_log_sigma` came back NULL, and
+chasing the null is what separated the two cases.
+
+✔ MEASURED on `--sample-gy-omega --sample-gy-kappa` (codes 16/17, both in `GUARDED_SLIDE_CODES`),
+400 iterations, checkpoint at 200:
+
+```text
+                       final log_likelihood      straight vs 200+resume-200
+  native  -b 0         -112.58360525979363       IDENTICAL (every trace column, and -o)
+  native  -b 150       -112.58360525979363       IDENTICAL
+  ts-cli  -b 0         -112.58360525979363       —
+  ts-cli  -b 150       -112.58360525979363       —
+```
+
+★ **All four agree to the last digit.** So (a) the port is bit-faithful to the reference on this
+chain at both burn-ins, and (b) **BOTH tiers are burn-in-INDEPENDENT here** — the guarded adaptation
+does not fire on either, so no probe through this family could have detected a carry defect, and
+there is no cross-tier faithfulness divergence to chase.
+
+⚠ **Two of my own probe errors, both caught by a control rather than by reading.** (1) The first
+comparison used `-o`, the layer this estate has twice measured BLIND — ω/κ are substitution
+parameters, not history. (2) Switching to the trace was confounded twice over: the native does not
+APPEND to the trace on resume, and the resumed leg renumbers its iteration column, so a naive `cmp`
+differs at byte 1 for reasons that have nothing to do with the chain.
+
+⇒ **the two storages must be scoped separately:**
+
+| storage | gate | status |
+|---|---|---|
+| `EngineState::guarded_log_sigma` (21 axes) | `if iter < burn_in` — ✔ measured INERT at the default `-b 0`, and inert on BOTH tiers above | un-restored hole is **LATENT** ⇒ hardening, like I9/I11 |
+| per-resident `adapt` (`potts_sigma`, trait `rate_sigma`, gtr K/S, mixdom `train_window`, …) | ⛔ NONE — the site's own comment reads *"fired at the hundred-boundary (iter 99 even burnIn=0)"* | genuinely drifts in any run ≥100 iterations ⇒ un-restored hole is **LIVE** |
+
+★ And that VINDICATES the existing refusals rather than overturning them: `SNAPSHOT_REFUSED`'s
+partition / cmixture / tkfdp rows, and the `--sample-tkfdp × --replica` refusal, all rest on
+*"adaptation would silently reset"* — and the adaptation they name is the UNGATED kind, so the
+refusals are correct and necessary, not conservatism. ⇒ wiring the adapt transport is what lifts
+them; `guarded_log_sigma` rides along as hardening.
