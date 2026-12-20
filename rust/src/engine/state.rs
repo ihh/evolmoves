@@ -3397,23 +3397,16 @@ impl EngineState {
                 // frequencies on their SUB-SIMPLEX from the uniformization-Dirichlet conditional
                 // `Dirichlet(S·α̂_B)`; Hastings = the reverse-E-step firewall (α̂ from the proposed stats).
                 let gm = gtr.as_mut().unwrap();
-                let a = pi.len();
                 let a_pi = gm.prior.a_pi;
                 let s_conc = gm.adapt.freq_s;
-                let st = hr_estep_gated(history, q, pi, &sub_snap.mix);
-                let blk = crate::kernels::block_gibbs::pick_block(a, gm.adapt.freq_k, rng);
-                let alpha_fwd =
-                    crate::kernels::block_gibbs::uniformization_alpha(a, a_pi, &st.ti, &st.root_occ, &st.nij, q, pi);
-                let (pi_new, q_cur_prop, q_new_prop) =
-                    crate::kernels::block_gibbs::propose_freq_sub_simplex(pi, &blk, s_conc, &alpha_fwd, rng);
-                let q_prime = crate::kernels::block_gibbs::build_gtr_q(&gm.sampled.exch, &pi_new, gm.cfg.normalize);
-                let st_new = hr_estep_gated(history, &q_prime, &pi_new, &sub_snap.mix);
-                let alpha_rev = crate::kernels::block_gibbs::uniformization_alpha(
-                    a, a_pi, &st_new.ti, &st_new.root_occ, &st_new.nij, &q_prime, &pi_new,
+                // ★ The propose is the SHARED `freq_block_gibbs_step` seam (`engine/target.rs`), so the
+                //   chain's own move and the `--families` pooled sweep cannot drift apart.  A ONE-element
+                //   slice is this arm's single-family statistic, and summing one term is BITWISE identity
+                //   (`0.0 + x == x` for the non-negative counts and the finite logL).
+                let (pi_new, q_prime, op_log_hr) = freq_block_gibbs_step(
+                    &[history], q, pi, &gm.sampled.exch, gm.cfg.normalize,
+                    a_pi, gm.adapt.freq_k, s_conc, &sub_snap.mix, rng,
                 );
-                let raw_hr = crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_cur_prop, &blk, s_conc, &alpha_rev)
-                    - crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_new_prop, &blk, s_conc, &alpha_fwd);
-                let op_log_hr = if raw_hr.is_finite() { raw_hr } else { f64::NEG_INFINITY };
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior).  newLL uses Q'/π' (new freq); the GTR
                 // Gamma+Dirichlet prior rides in engine_prior (exch unchanged ⇒ its Gamma part cancels, the
                 // freq Dirichlet part is the delta) — grouped exactly like the runner's sumPrior differencing.

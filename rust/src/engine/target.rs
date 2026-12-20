@@ -51,6 +51,75 @@ pub fn log_indel_rates_prior(lam: f64, mu: f64, r: f64, indel: Option<(f64, f64)
     h.dln() - h * lam + lam.dln() - 2.0 * mu.dln() - kappa_max.dln()
 }
 
+/// The `freqBlockGibbs` PROPOSE seam (port of `gtr-blockgibbs.ts FreqBlockOperator.propose`), lifted
+/// out of the `run_move` arm so a caller OUTSIDE the chain can drive it — the "operator-level propose
+/// seam" the `--families` coupled sweep needs and that five W5 rows cite as their blocker.
+///
+/// Resamples a K-block of equilibrium frequencies on their SUB-SIMPLEX from the
+/// uniformization-Dirichlet conditional `Dirichlet(S·α̂_B)`.
+///
+/// ## ⛔ The REVERSE-E-STEP FIREWALL is what makes this DB-exact
+///
+/// The forward statistics come from the CURRENT `(q, pi)`; the reverse are RECOMPUTED at the proposed
+/// `(q', pi')`.  Because `α̂(·)` is DETERMINISTIC, the Hastings ratio recomputes the SAME E-step at the
+/// proposed point, so detailed balance holds for ANY occupancy statistic — its quality affects mixing
+/// only, never the stationary law.  That is also why POOLING the statistic over families is legitimate
+/// rather than an approximation.
+///
+/// ## ★ One function serves BOTH movers, and the single case is BITWISE unchanged
+///
+/// `histories` is the family set the statistic is summed over: a ONE-element slice is the ordinary
+/// single-family move, and summing one term is bit-exact (`0.0 + x == x` for every finite `x` here —
+/// dwell times, root occupancies and transition counts are non-negative, and `logL` is finite).
+/// Several elements give the POOLED corpus conditional (`gtr-pooled.ts pooledHolmesRubinStats`), whose
+/// statistics are additive over independent data.
+///
+/// Returns `(pi_new, q_prime, op_log_hr)`; a non-finite ratio is reported as `−∞` (a clean reject),
+/// exactly as the arm did.
+#[allow(clippy::too_many_arguments)]
+pub fn freq_block_gibbs_step(
+    histories: &[&History],
+    q: &[f64],
+    pi: &[f64],
+    exch: &[f64],
+    normalize: bool,
+    a_pi: f64,
+    freq_k: usize,
+    freq_s: f64,
+    mix: &MixtureCfg,
+    rng: &mut crate::numerics::rng::MersenneTwister,
+) -> (Vec<f64>, Vec<f64>, f64) {
+    use crate::kernels::block_gibbs as bg;
+    let a = pi.len();
+    let pooled = |qq: &[f64], pp: &[f64]| -> crate::kernels::holmes_rubin::HrResult {
+        let mut it = histories.iter();
+        let first = it.next().expect("freq_block_gibbs_step: no histories");
+        let mut acc = crate::engine::hr_estep_gated(first, qq, pp, mix);
+        for h in it {
+            let s = crate::engine::hr_estep_gated(h, qq, pp, mix);
+            acc.log_l += s.log_l;
+            for i in 0..a {
+                acc.ti[i] += s.ti[i];
+                acc.root_occ[i] += s.root_occ[i];
+                for j in 0..a {
+                    acc.nij[i * a + j] += s.nij[i * a + j];
+                }
+            }
+        }
+        acc
+    };
+    let st = pooled(q, pi);
+    let blk = bg::pick_block(a, freq_k, rng);
+    let alpha_fwd = bg::uniformization_alpha(a, a_pi, &st.ti, &st.root_occ, &st.nij, q, pi);
+    let (pi_new, q_cur_prop, q_new_prop) = bg::propose_freq_sub_simplex(pi, &blk, freq_s, &alpha_fwd, rng);
+    let q_prime = bg::build_gtr_q(exch, &pi_new, normalize);
+    let st_new = pooled(&q_prime, &pi_new);
+    let alpha_rev = bg::uniformization_alpha(a, a_pi, &st_new.ti, &st_new.root_occ, &st_new.nij, &q_prime, &pi_new);
+    let raw = bg::freq_sub_simplex_log_q(&q_cur_prop, &blk, freq_s, &alpha_rev)
+        - bg::freq_sub_simplex_log_q(&q_new_prop, &blk, freq_s, &alpha_fwd);
+    (pi_new, q_prime, if raw.is_finite() { raw } else { f64::NEG_INFINITY })
+}
+
 /// §A0 Seam 1 — the SUBSTITUTION half of the likelihood target.  `Folded` is the ordinary mixture
 /// generator (`q/π/mix`), scored by `log_sub_history_mix` (bit-identical to the pre-seam call).  A
 /// substitution-override plugin (CAT, RASER, codon-site-ω, branch-ω, MutSel — the TS

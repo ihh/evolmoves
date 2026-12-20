@@ -195,3 +195,41 @@ over EVERY family.  The per-family move is a different sampler, not an approxima
 ⚠ Sizing caveat to settle before building: the native E-step is `pub(crate)` inside the engine, so if
 pooling needs real engine surgery rather than a visibility widening this is larger than the plan's
 "collection operators" row implies.
+
+## §10 — F-5 sized FROM MEASUREMENT (2026-12-19)
+
+✔ **The mover count is read off the reference, not inferred:** `--gtr` reports `9/16` and
+`--gtr --sample-indel` reports `29/40` ⇒ `16/8 = 2` and `40/8 = 5` movers.  With the three indel axes
+already measured at 3, `--gtr` contributes exactly **2**.
+
+⛔ **My first inference was wrong and the code settled it.**  `gtr-blockgibbs.ts` registers BOTH
+operators, so I expected 3.  ✔ The sweep FILTERS them: `globalMovers = allMovers.filter(m => m.weight
+> 0)`, and `ExchBlockOperator` is constructed with `opts.exchWeight ?? 0` — protein exchangeabilities
+are weakly identified, so the documented default samples the well-identified frequencies only.
+⇒ 2 = `freqBlockGibbs` (single) + `gtrPooledFreq` (collection).  F-4 already applies the same filter,
+which is why its 24 matched.
+
+### ★ The sizing caveat RESOLVES FAVOURABLY, with one real addition
+
+All five block-Gibbs pieces are ALREADY `pub` (`pick_block`, `uniformization_alpha`,
+`propose_freq_sub_simplex`, `freq_sub_simplex_log_q`, `holmes_rubin_estep`) ⇒ **no engine surgery and
+no visibility widening** for the pooled half.  The header is explicit that pooling is the only new
+maths: the E-step statistics are ADDITIVE over independent data, so the corpus conditional is the
+elementwise sum, and the Dirichlet draw + logHR are reused verbatim from the DB-validated single
+operator.
+
+⬜ **What F-5 DOES need: a standalone `freq_block_gibbs_step` seam.**  The reference's second mover is
+the ORDINARY single-family `freqBlockGibbs`, proposing from `families[0].history` ALONE, and the Rust
+counterpart exists only INLINE in the `run_move` arm (op 15).  Extracting it is the same move
+`indel_axis_step` already made for F-4 — the "operator-level propose seam" five W5 rows cite as their
+blocker — and it owes a byte-neutrality gate.  ⇒ F-5 is **M-L**, not S.
+
+### ⛔ Two details that will decide byte-identity
+
+1. **The FORK.**  A single operator draws from `gRng` DIRECTLY; a collection operator draws from
+   `forkRng(gRng)` — one parent draw, then the child stream.  The engine already single-sources that
+   idiom (`MersenneTwister::fork()`).
+2. **The REVERSE-E-STEP FIREWALL.**  Forward statistics come from the current π; the reverse are
+   RECOMPUTED at the proposed π.  That is what makes the pooled move DB-exact for ANY occupancy
+   statistic — its quality affects mixing only, never the stationary law — and it is why pooling is
+   legitimate at all rather than an approximation.
