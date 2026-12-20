@@ -1295,3 +1295,42 @@ in the lib.  Two crates, two spellings — stated in both files rather than impl
 mean exporting a test-only helper from the lib's public surface, which is a worse trade than one
 duplicated eight-line predicate.  **NEXT ACTION:** none scheduled; if a third crate ever needs it, that
 is the point to reconsider.
+
+## I-6 — a `--families` collection decodes EVERY family against the PRIMARY's auto-detected alphabet (2026-12-20)
+
+⚠ **MEASURED SHARED BEHAVIOUR, not a port gap — and the controls are what establish that**, which is
+why this is a register row rather than a fix.  Found while re-deriving the `--families` blockers,
+immediately after the sibling defect in the same class turned out to be a REAL divergence (the
+obs-table one, commit `36143032`).  The two look alike and are not.
+
+**What happens.**  With no `-m`, the run's alphabet comes from `detect_alphabet_spec(&text)` where
+`text` is the PRIMARY `-i` input only; every `--families` member is then decoded against it.  A
+DNA-looking primary plus a protein family therefore runs the protein family as IUPAC-ambiguous
+**DNA**, at exit 0, with no note:
+
+```text
+  input   Z MKWVTFISLW
+  output  Z MKWVTNNSNW
+```
+
+★ The surviving letters are not a coincidence and are worth reading: `M`,`K`,`W`,`V`,`S` are all
+valid IUPAC *nucleotide* ambiguity codes, while `F`,`I`,`L` are not and decode leniently to the
+wildcard `N`.  So the sequence is not corrupted — it is silently REINTERPRETED under a different
+model, which is the harder failure to notice.
+
+**Why it is not fixed here.**  ✔ The REFERENCE does exactly the same thing: `npx tsx
+ts/cli/evolmoves.ts mcmc` on the identical input exits 0 and its `fam0.sto` AND `fam1.sto` are
+**BYTE-IDENTICAL** to the native's.  Under "TypeScript is the executable spec until retirement" a
+faithful port must reproduce it, so refusing a mixed-alphabet collection would be a native-only
+NARROWING of a configuration the reference runs — the shape D-C forbids.
+
+⛔ **Do NOT fold this into the obs-table fix it was found beside.**  That one was a genuine
+divergence (native exit 101 `NaN logAccept` vs reference exit 0) and had to be repaired; this one is
+agreement.  The distinguishing measurement in both cases was the same and took one command: run the
+reference on the identical input and compare bytes.
+
+**What would close it**, if an owner decides the shared behaviour is wrong: detect the alphabet over
+the UNION of the collection's residues (the same shape the obs-table fix took — `ingest_families`
+already parses every family before the config is built, so the text is in hand), or refuse a
+collection whose families disagree.  Either is a **two-tier behaviour change** needing the reference
+moved in the same commit, not a port item.

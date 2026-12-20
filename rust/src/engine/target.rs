@@ -51,6 +51,59 @@ pub fn log_indel_rates_prior(lam: f64, mu: f64, r: f64, indel: Option<(f64, f64)
     h.dln() - h * lam + lam.dln() - 2.0 * mu.dln() - kappa_max.dln()
 }
 
+
+/// ★★ The POOLED Holmes-Rubin expected-count statistics over a COLLECTION of families — the
+/// elementwise sum of each family's own E-step.
+///
+/// Port of the reference's `pooledHolmesRubinStats` (`ts/substmodels/gtr-pooled.ts:31`).
+///
+/// ⛔ **Why a SUM is the right pooling, and not an approximation.**  `nij` (expected transition
+/// counts), `ti` (expected dwell times), `root_occ` (root occupancy) and `log_l` are all
+/// ADDITIVE over INDEPENDENT data: the families share the generator but have their own trees and
+/// alignments, so the corpus conditional's sufficient statistics are the corpus-wide totals.  The
+/// shared-frequency conditional the block-Gibbs then builds from them is therefore the EXACT
+/// conditional for the collection, not a per-family average.
+///
+/// ★ **A one-element collection is BITWISE the single-family answer**, which is what makes the
+/// coupled path a strict generalisation rather than a re-baseline.  Pinned by
+/// `pooled_stats_tests::one_family_is_bitwise_the_single_family_estep`.
+///
+/// ⚠ **A MEASURED NON-ASSERTION, because the obvious reason for seeding with the FIRST family is
+/// not the real one.**  Seeding instead with a ZERO accumulator and folding every family in is
+/// BITWISE IDENTICAL here — ✔ measured by doing it: both tests stay green.  The tempting argument
+/// (that `0.0 + x` is not the identity for `x = -0.0`) does not reach this function, because every
+/// statistic it sums is non-negative by construction (`ti` dwell times, `root_occ` occupancies and
+/// `nij` expected counts are all ≥ 0) and `log_l` is the first addend either way.  ⇒ the
+/// first-family seeding is written for CLARITY, not for bit-exactness, and a future reader who
+/// rewrites it as a zero-seeded fold has not broken anything.
+///
+/// ⚠ The accumulation ORDER is the collection order, and it is load-bearing for cross-tier
+/// byte-identity: f64 `+` is not associative, so summing the families in a different order is a
+/// different number.  The reference folds in its own family order and so does this.
+pub(crate) fn pooled_holmes_rubin_stats(
+    histories: &[&History],
+    q: &[f64],
+    pi: &[f64],
+    mix: &MixtureCfg,
+) -> crate::kernels::holmes_rubin::HrResult {
+    let a = pi.len();
+    let mut it = histories.iter();
+    let first = it.next().expect("pooled_holmes_rubin_stats: no histories");
+    let mut acc = crate::engine::hr_estep_gated(first, q, pi, mix);
+    for h in it {
+        let s = crate::engine::hr_estep_gated(h, q, pi, mix);
+        acc.log_l += s.log_l;
+        for i in 0..a {
+            acc.ti[i] += s.ti[i];
+            acc.root_occ[i] += s.root_occ[i];
+            for j in 0..a {
+                acc.nij[i * a + j] += s.nij[i * a + j];
+            }
+        }
+    }
+    acc
+}
+
 /// The `freqBlockGibbs` PROPOSE seam (port of `gtr-blockgibbs.ts FreqBlockOperator.propose`), lifted
 /// out of the `run_move` arm so a caller OUTSIDE the chain can drive it — the "operator-level propose
 /// seam" the `--families` coupled sweep needs and that five W5 rows cite as their blocker.
@@ -91,23 +144,7 @@ pub fn freq_block_gibbs_step(
 ) -> (Vec<f64>, Vec<f64>, f64) {
     use crate::kernels::block_gibbs as bg;
     let a = pi.len();
-    let pooled = |qq: &[f64], pp: &[f64]| -> crate::kernels::holmes_rubin::HrResult {
-        let mut it = histories.iter();
-        let first = it.next().expect("freq_block_gibbs_step: no histories");
-        let mut acc = crate::engine::hr_estep_gated(first, qq, pp, mix);
-        for h in it {
-            let s = crate::engine::hr_estep_gated(h, qq, pp, mix);
-            acc.log_l += s.log_l;
-            for i in 0..a {
-                acc.ti[i] += s.ti[i];
-                acc.root_occ[i] += s.root_occ[i];
-                for j in 0..a {
-                    acc.nij[i * a + j] += s.nij[i * a + j];
-                }
-            }
-        }
-        acc
-    };
+    let pooled = |qq: &[f64], pp: &[f64]| pooled_holmes_rubin_stats(histories, qq, pp, mix);
     let st = pooled(q, pi);
     let blk = bg::pick_block(a, freq_k, rng);
     let alpha_fwd = bg::uniformization_alpha(a, a_pi, &st.ti, &st.root_occ, &st.nij, q, pi);
@@ -1635,6 +1672,134 @@ mod prior_fold_guards {
         assert_eq!(found.len(), 2, "the branch-length-prior census found {} sites, not 2 — is the production truncation eating the file?", found.len());
         for (_, _, why) in DECLARED {
             assert!(why.len() > 80, "a declared fold site needs a real reason, not a placeholder: {why}");
+        }
+    }
+}
+
+// ============================================================================================
+// ★★ W12 `gtr-pooled.test.ts` BLOCK 1 — the pooled Holmes-Rubin statistics.
+//
+// The reference suite's block 1 is "kernel maths": `pooledHolmesRubinStats`
+// (`ts/substmodels/gtr-pooled.ts:31`) is the elementwise sum of each family's E-step, and the
+// one-family case reduces to the single-family answer.  ⛔ Nothing anywhere asserted either
+// property, although the whole coupled `--gtr` path rests on them: if the pooling were not the
+// corpus total, the shared-frequency block-Gibbs would be sampling from a conditional that is not
+// the collection's.
+//
+// ⚠ PLAN CORRECTION (2026-12-20).  The census row routes these "next to
+// `rust/src/kernels/holmes_rubin.rs:69`".  They live HERE instead, because the pooling is over
+// `hr_estep_gated` — the MIXTURE-aware engine gate, not the bare kernel — so the function cannot
+// sit in `kernels/` without inverting the dependency.  Blocks 2-3 of that suite (the collection
+// operator and the F2.8 runner orchestration) remain blocked; this closes block 1 only, and the
+// row says so rather than claiming the suite.
+// ============================================================================================
+#[cfg(test)]
+mod pooled_stats_tests {
+    use super::*;
+
+    /// Family A: three leaves, one internal node, a GAP on leaf 1.
+    fn family_a() -> History {
+        History::from_data(&HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.55), (2, 3, 0.8)],
+            seq_len: vec![(0, 4), (1, 3), (2, 4), (3, 4)],
+            seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![0, 2, 3]), (2, vec![1, 1, 2, 0])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 3, pairs: vec![[0, 0], [1, 1], [2, 2], [3, 3]] },
+                PairwiseData { lo: 1, hi: 3, pairs: vec![[0, 0], [1, 1], [2, 3]] },
+                PairwiseData { lo: 2, hi: 3, pairs: vec![[0, 0], [1, 1], [2, 2], [3, 3]] },
+            ],
+        })
+    }
+
+    /// Family B — DELIBERATELY a different shape AND different residues from A: two leaves, a
+    /// longer alignment, different branch lengths.  ⛔ Load-bearing: if the two families had the
+    /// same statistics, "the pooled result is the sum" would be satisfied by a pooling that
+    /// returned `2 ×` either one, and by several other wrong rules besides.
+    fn family_b() -> History {
+        let cols: Vec<[usize; 2]> = (0..12).map(|i| [i, i]).collect();
+        History::from_data(&HistoryData {
+            edges: vec![[0, 2], [1, 2]],
+            branch_length: vec![(0, 2, 0.12), (1, 2, 1.4)],
+            seq_len: vec![(0, 12), (1, 12), (2, 12)],
+            seqs: vec![
+                (0, vec![3, 3, 1, 0, 2, 2, 0, 1, 3, 0, 2, 1]),
+                (1, vec![3, 0, 1, 2, 2, 1, 0, 3, 3, 2, 0, 1]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: cols.clone() },
+                PairwiseData { lo: 1, hi: 2, pairs: cols },
+            ],
+        })
+    }
+
+    fn dna() -> (Vec<f64>, Vec<f64>) {
+        let pi = vec![0.4, 0.3, 0.2, 0.1];
+        let exch = vec![1.0, 2.6, 0.8, 1.3, 0.9, 1.7];
+        (crate::kernels::block_gibbs::build_gtr_q(&exch, &pi, true), pi)
+    }
+
+    /// **The pooled statistics are the ELEMENTWISE SUM of the per-family E-steps, BITWISE.**
+    ///
+    /// ⛔ Bitwise, not within a tolerance: the shared-frequency conditional is built from these
+    /// numbers and the native tier is required to reproduce the reference's chain byte for byte,
+    /// so a re-association here is a different chain, not a rounding difference.
+    #[test]
+    fn pooling_is_the_elementwise_sum_of_the_per_family_estep() {
+        let (a, b) = (family_a(), family_b());
+        let (q, pi) = dna();
+        let mix = MixtureCfg::trivial();
+
+        let sa = crate::engine::hr_estep_gated(&a, &q, &pi, &mix);
+        let sb = crate::engine::hr_estep_gated(&b, &q, &pi, &mix);
+
+        // ⛔ NON-VACUITY, and it is what makes the sum a real claim: the two families must carry
+        //    SUBSTANTIALLY different statistics.  Were they equal, a pooling that doubled either
+        //    one — or that returned the mean, or the max — would satisfy the equality below.
+        assert!((sa.log_l - sb.log_l).abs() > 0.5, "the two families' logL are too close: {} vs {}", sa.log_l, sb.log_l);
+        let ti_gap = sa.ti.iter().zip(sb.ti.iter()).map(|(x, y)| (x - y).abs()).fold(0.0f64, f64::max);
+        assert!(ti_gap > 1e-3, "the two families' dwell times are too close (max gap {ti_gap})");
+
+        let pooled = pooled_holmes_rubin_stats(&[&a, &b], &q, &pi, &mix);
+        assert_eq!(pooled.log_l.to_bits(), (sa.log_l + sb.log_l).to_bits(), "logL is not the sum");
+        for i in 0..pi.len() {
+            assert_eq!(pooled.ti[i].to_bits(), (sa.ti[i] + sb.ti[i]).to_bits(), "ti[{i}] is not the sum");
+            assert_eq!(
+                pooled.root_occ[i].to_bits(), (sa.root_occ[i] + sb.root_occ[i]).to_bits(),
+                "root_occ[{i}] is not the sum"
+            );
+            for j in 0..pi.len() {
+                let k = i * pi.len() + j;
+                assert_eq!(pooled.nij[k].to_bits(), (sa.nij[k] + sb.nij[k]).to_bits(), "nij[{i}][{j}] is not the sum");
+            }
+        }
+    }
+
+    /// **A ONE-family collection is BITWISE the single-family E-step** — so the coupled path is a
+    /// strict generalisation of the single-family one, and an `N = 1` coupled run cannot
+    /// re-baseline a chain that the uncoupled path already samples.
+    ///
+    /// ★ The mechanism is stronger than "`0.0 + x == x`": the accumulation loop never executes at
+    /// all, so there is no addition to round.  That distinction matters because `0.0 + x` is NOT
+    /// the identity for `x = -0.0`, and a pooling seeded with a zero accumulator rather than with
+    /// the first family would be relying on exactly that.
+    #[test]
+    fn one_family_is_bitwise_the_single_family_estep() {
+        let a = family_a();
+        let (q, pi) = dna();
+        let mix = MixtureCfg::trivial();
+
+        let single = crate::engine::hr_estep_gated(&a, &q, &pi, &mix);
+        let pooled = pooled_holmes_rubin_stats(&[&a], &q, &pi, &mix);
+
+        assert_eq!(pooled.log_l.to_bits(), single.log_l.to_bits());
+        assert_eq!(pooled.ti.len(), single.ti.len());
+        for i in 0..single.ti.len() {
+            assert_eq!(pooled.ti[i].to_bits(), single.ti[i].to_bits(), "ti[{i}]");
+            assert_eq!(pooled.root_occ[i].to_bits(), single.root_occ[i].to_bits(), "root_occ[{i}]");
+        }
+        for k in 0..single.nij.len() {
+            assert_eq!(pooled.nij[k].to_bits(), single.nij[k].to_bits(), "nij[{k}]");
         }
     }
 }

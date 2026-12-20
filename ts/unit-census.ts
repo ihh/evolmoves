@@ -245,7 +245,6 @@ export const TRUNCATED_PROSE_UNRECOVERABLE: readonly string[] = [
   'ledger-transition.test.ts',
   'ledger.test.ts',
   'lg-matrix-integrity.test.ts',
-  'linkage.test.ts',
   'mcmc.test.ts',
   'mcp-run-host.test.ts',
   'mcp-server.test.ts',
@@ -318,7 +317,7 @@ export const STATED_COUNTS = {
     'web-or-app': 1,
   },
   /** Within the D13 population only — the field that separates re-express from port-the-subject. */
-  d13ByRustCounterpart: { exists: 109, partial: 70, absent: 41 },
+  d13ByRustCounterpart: { exists: 110, partial: 70, absent: 40 },
   /**
    * Within the D13 population: EVERY row whose `blockers` is `nothing` — including rows ALREADY
    * PORTED.  A census statistic about the estate, not about the work left.
@@ -341,11 +340,11 @@ export const STATED_COUNTS = {
   /** The declared drops; `D13_DROPS` is the list, this is its length, asserted against it. */
   d13Drops: 9,
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
-  truncatedProseRows: 117,
+  truncatedProseRows: 116,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 140,
+  ported: 141,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 139,
+  d13Ported: 140,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1841,7 +1840,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     rustCounterpart: 'absent',
     destination: 'W12-2, as a `pooled_holmes_rubin_stats` additivity + N=1-reduction cargo test next to rust/src/kernels/holmes_rubin.rs:69 — BLOCKED on W6.B\'s XL `--families` port. MEASURED: `grep -rln "multifamily|multi_family|pooled_holmes|collection_operator|linkage" rust/src/` returns only unrelated string hits (fsa/pipeline.rs, options_spec_table.rs); F2.8 is 0% ported and `--families`/`--family-workers`/`--shared-tree` are refused by name at commands/mcmc.rs:111/114/117. ★ PLAN CORRECTION: rust-endgame.md:454 files `gtr-pooled` as "**R7 class** (nothing to freeze)" — right about FREEZING, wrong as a DISPOSITION. D-C (it gets ported regardless) and D13 (every kernel/plugin unit assertion gets a Rust home) both post-date that row\'s R-class framing, and "pooled == Sigma per-family for Nij/Ti/rootOcc/logL, exactly" is precisely a spec-faithfulness assertion — it is also the ONLY block in the suite that is tier-independent (blocks 2-3 assert the TS collection-operator/linkage architecture: `globalAcceptance.proposed === rounds x movesPerRound`, slot scoping, which term carries the op). The assertion itself is XS; the L is the subject.',
     size: 'L',
-    blockers: 'W6.B `--families` / `--family-workers` / `--shared-tree` (XL, 0% ported) — it hard-blocks W10 under D-C',
+    blockers: '⛔ NARROWED 2026-12-20 from "W6.B --families / --family-workers / --shared-tree (XL, 0% ported)", which is stale on both counts: `--families` IS ported (uncoupled + shared-indel + shared-GTR) and its own grep above now hits `rust/src/engine/linkage.rs` and `rust/src/bin/evolmoves/families.rs`. ✔ BLOCK 1 IS CLOSED — `pooled_holmes_rubin_stats` (rust/src/engine/target.rs) is the named pooling the row asked for, with the additivity and N=1 cargo tests beside it. ⬜ BLOCKS 2-3 REMAIN BLOCKED, on a NARROWER thing than `--families`: the TS collection-operator / LinkageSpec ORCHESTRATION (`globalAcceptance.proposed === rounds x movesPerRound`, slot scoping, which term carries the op). The coupled driver `run_families_coupled` exists but has no term-owned operator to assert about, and `prepare_override_sharing` / `split_override_term` are still ABSENT (measured). ⚠ PLAN CORRECTION: the destination routes block 1 "next to rust/src/kernels/holmes_rubin.rs:69"; it lives in `engine/target.rs` instead, because the pooling is over the MIXTURE-aware `hr_estep_gated`, not the bare kernel, and putting it in `kernels/` would invert the dependency.',
     ported: 'no',
   },
   {
@@ -2237,11 +2236,11 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     population: 'kernel-plugin-unit',
     subject: 'ts/linkage.ts resolveScope / linkShared / linkUnlinked / splitTermsByLinkage (F2.8 LinkageSpec) — consumed only by ts/multifamily-mcmc.ts:24 and ts/multifamily-sharedtree.ts:42, both on the D2 quarantine list',
     assertKinds: ['wiring-or-registration', 'refusal-or-validation', 'reduction-identity'],
-    rustCounterpart: 'absent',
-    destination: 'blocked on W6.B\'s `--families` port — the cross-family parameter-SHARING config layer must land WITH the multi-family runner, as pure data + tag dispatch (scope_by_slot map + default_scope), never as a port of `splitTermsByLinkage` over LogTargetTerm.stateSchema, which is the closure-term architecture Rust deliberately lacks. Then a car…',
+    rustCounterpart: 'exists',
+    destination: 'SHIPPED to `rust/src/engine/linkage.rs` as pure data + tag dispatch (`scope_by_slot` map + `default_scope`), exactly as this row specified, and deliberately NOT as a port of `splitTermsByLinkage` over `LogTargetTerm.stateSchema` — the closure-term architecture Rust lacks. FIVE of the reference\'s seven cases are transcribed; the two that drive `splitTermsByLinkage` key on a TERM owning its slots, and the module header declares them deferred with that reason rather than dropping them silently.',
     size: 'M',
-    blockers: 'W6.B `--families` (XL, 0% ported; natively refused by name at rust/src/bin/evolmoves/commands/mcmc.rs:111). ⚠ W6.B\'s row does not mention linkage or parameter…',
-    ported: 'no',
+    blockers: '⛔ STALE-BLOCKER CORRECTION 2026-12-20. This row read `W6.B --families (XL, 0% ported; natively refused at commands/mcmc.rs:111)` — wrong on every clause: `--families` is ported (uncoupled, shared-indel and shared-GTR cuts), that line no longer refuses it, and the SUBJECT was ported too. ✔ MEASURED: `rust/src/engine/linkage.rs` is 157 lines carrying `resolve_scope` / `link_shared` / `link_unlinked` plus a `mod linkage_tests` whose own header reads "port of `ts/__tests__/linkage.test.ts`". ★ The row was understating COMPLETED work, not just scheduling — which is the direction of staleness nobody looks for, and it is why the standing rule is to re-derive after any workstream completes rather than to inherit.',
+    ported: 'rust/src/engine/linkage.rs::precedence_is_spec_slot_then_declared_then_default,link_shared_marks_exactly_its_slots_and_link_unlinked_shares_nothing,a_different_sharing_choice_is_a_different_spec_not_different_code,a_declared_scope_is_honoured_without_a_spec_and_overridden_with_one,the_default_spec_shares_nothing',
   },
   {
     suite: 'local-envelope-pins.test.ts',
