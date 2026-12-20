@@ -202,15 +202,20 @@ pub(crate) fn run(cmd: Cmd) {
         //   samples any of them is COUPLED: its families share parameters and the accept is over
         //   Σ_f ΔLL.  ⛔ Running those families as if they were independent would silently sample a
         //   DIFFERENT model from the one asked for, so this refuses rather than approximating.
-        // F-4 ports the shared-INDEL coupled path.  ⛔ `--gtr` stays refused and the reason is NOT
-        // effort: ✔ `buildMultiFamilyDefault` installs `gtrPooledFreqCollectionOperator` whenever
-        // `gtr.frequencies` is present, so the reference's DEFAULT `--gtr --families` run samples the
-        // shared frequencies through a POOLED collection operator — one whose sufficient statistics
-        // are summed over every family (`pooledHolmesRubinStats`).  Reproducing the reference without
-        // that operator would be a different sampler, so it is F-5.
-        let coupled = gtr || sample_cmixture;
+        // F-4 ported the shared-INDEL path; F-5 the shared-GTR one — BOTH of its movers, since
+        // `buildMultiFamilyDefault` installs `gtrPooledFreqCollectionOperator` alongside the ordinary
+        // single-family `freqBlockGibbs`, so a coupled --gtr run resamples the shared frequencies by
+        // two different routes per round.  What remains is the C-mixture owner.
+        let coupled = sample_cmixture;
+        // ⚠ A rate MIXTURE on top of a coupled --gtr run is refused rather than approximated: the
+        //    pooled E-step needs ONE shared substitution model, while `rates.gammaAlpha` / `p_inv` are
+        //    PER-FAMILY state here, so pooling under a mixture would silently score every family's
+        //    statistic at another family's mixture.  Settling that is the mixture's LINKAGE question.
+        if gtr && (gamma.is_some() || invariable) {
+            die("--families with --gtr and a rate mixture (--gamma / --invariable) is not ported: the POOLED Holmes-Rubin E-step needs ONE shared substitution model, but the mixture values are per-family state here, so pooling under a mixture would score each family's statistic at another family's mixture. Run --gtr --families without the mixture, or use the TypeScript CLI — deferred-by-name.".to_string());
+        }
         if coupled {
-            die("--families with --gtr / --sample-cmixture is the COUPLED path: the families share those parameters and a shared-parameter move is accepted over the SUM of the per-family likelihood changes. Not yet ported: the reference samples the shared GTR frequencies through a POOLED collection operator whose Holmes-Rubin statistics are summed over EVERY family, so reproducing it needs that operator, not the per-family move. --sample-indel IS ported. Drop the flag, or use the TypeScript CLI — deferred-by-name.".to_string());
+            die("--families with --sample-cmixture is the COUPLED path: the families share those parameters and a shared-parameter move is accepted over the SUM of the per-family likelihood changes. Not yet ported for the C-mixture owner: its shared state is a per-class profile set, not a single generator, so the pooled conditional is a different object from the GTR one. --sample-indel and --gtr ARE ported. Drop the flag, or use the TypeScript CLI — deferred-by-name.".to_string());
         }
     }
     if family_workers.is_some() {
@@ -3418,7 +3423,10 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         crate::families::run_families_cli(
             &families, &parsed.history, &parsed.node_names, &q, &pi, &cfg,
             &alphabet, &out_alphabet, tolerance, Some(output.as_str()), quiet,
-            sample_indel,
+            // COUPLED ⟺ any canonical shared slot is SAMPLED.  ⚠ Not `sample_indel` alone: a `--gtr`
+            // run shares `gtr.{exchangeabilities,frequencies,normalize}` and is just as coupled, and
+            // dispatching on the indel flag alone silently ran it as N independent families.
+            sample_indel || gtr,
         );
         return;
     }

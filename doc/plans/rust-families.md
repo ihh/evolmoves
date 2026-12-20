@@ -233,3 +233,56 @@ blocker — and it owes a byte-neutrality gate.  ⇒ F-5 is **M-L**, not S.
    RECOMPUTED at the proposed π.  That is what makes the pooled move DB-exact for ANY occupancy
    statistic — its quality affects mixing only, never the stationary law — and it is why pooling is
    legitimate at all rather than an approximation.
+
+## §11 — F-5 SHIPPED, and the measurement standard it forced (2026-12-20)
+
+`--families --gtr` runs the reference's coupled sampler with BOTH of its GTR movers.  ✔ MEASURED at
+**n=400**, byte-identical on both families AND on the sweep's acceptance, for all three configs:
+`--gtr` **11/16**, `--sample-indel` **24/24**, together **29/40**.  The stderr line matches verbatim,
+tie convention included.
+
+### ⛔⛔ THE STANDARD: a byte gate on a coupled sampler is only as strong as its CHAIN LENGTH
+
+✔ At **n=40** the combined config was **BYTE-IDENTICAL to the reference with the mover ORDER WRONG** —
+the per-family blocks are too short for a divergence in the shared parameters to reach the written
+histories.  The same build **DIFFERS at n=120 and n=400**.  I reported F-5 as working on that false
+pass.  ⇒ every coupled cell runs at n=400, with the reason written INTO the test so lowering it reads
+as the silent removal of a hole rather than a speed-up.
+
+⚠ And it is a DIFFERENT property from the non-vacuity floor the seam A/B uses: distinct `logL` says
+the chain moved, NOT that the quantity under test influenced the output.  Both are needed.
+
+### ★ The bug, and what identified it
+
+The reference's mover order is its TERM order, and that is **GTR BEFORE INDEL** (`run-analysis.ts`
+pushes `gtrBlockGibbs` at :650 and `indelRates` at :685); collection operators come after every single
+one.  The weighted pick INDEXES that list.
+
+What found it was the SHAPE of the evidence, not reading code: each owner ALONE was byte-identical at
+n=400, and only the COMBINATION diverged.  With one owner there is only one ordering, so order cannot
+matter — which eliminates the fork accounting, the prior and the seam in one step, since `--gtr` alone
+exercises all three.
+
+### ⚠ Two corrections to my own reasoning, recorded because both cost a cycle
+
+1. **The acceptance count is a strong FALSIFIER and a weak CONFIRMER.**  It caught a sweep that
+   accepted nothing (0/24 vs 18/24) and a run that silently took the UNCOUPLED path — neither visible
+   to the bytes.  But 30/40 against 29/40 read as near-agreement across genuinely different chains.
+2. **The Class-E prior fix was right and was NOT the cause.**  The reference differences
+   `globalLogPrior` WHOLE, so an indel move in a `--gtr` run carries the unchanged GTR prior through
+   the fold; matching that shape is not optional because one number failed to move.
+
+### ⛔ Three bugs were caught by instruments added for OTHER reasons
+
+The NaN assertion written for F-4 caught an unrelated F-5 defect (a `--gtr`-only run picking up indel
+movers whose prior `h` is 0 ⇒ `ln(0)` = −∞ both sides ⇒ NaN).  The acceptance readout, ported purely
+for faithfulness, caught both the dead sweep and the wrong dispatch.  ⇒ port the reference's own
+diagnostics EARLY; they are not cosmetic.
+
+### What is left
+
+Only the **C-mixture** coupled path, plus **a rate mixture on a coupled `--gtr` run**.  Neither is
+effort: the C-mixture's shared state is a per-class PROFILE SET, so the pooled conditional is a
+different object from the GTR frequency one; and pooling under a mixture needs the mixture's own
+LINKAGE settled, since `pooledHolmesRubinStats` sums every family's E-step under ONE `sub` while the
+mixture values are per-family state here.  Both are refused BY NAME with those reasons.

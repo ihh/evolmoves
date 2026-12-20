@@ -120,6 +120,27 @@ pub fn freq_block_gibbs_step(
     (pi_new, q_prime, if raw.is_finite() { raw } else { f64::NEG_INFINITY })
 }
 
+/// [`freq_block_gibbs_step`] for a caller OUTSIDE the crate, which cannot name `History` (it is
+/// `pub(crate)`, and widening a core type for one caller's convenience is the wrong trade).  Converts
+/// and delegates, so there is still ONE implementation of the propose.
+#[allow(clippy::too_many_arguments)]
+pub fn freq_block_gibbs_step_data(
+    histories: &[&crate::engine::HistoryData],
+    q: &[f64],
+    pi: &[f64],
+    exch: &[f64],
+    normalize: bool,
+    a_pi: f64,
+    freq_k: usize,
+    freq_s: f64,
+    mix: &MixtureCfg,
+    rng: &mut crate::numerics::rng::MersenneTwister,
+) -> (Vec<f64>, Vec<f64>, f64) {
+    let owned: Vec<History> = histories.iter().map(|d| History::from_data(d)).collect();
+    let refs: Vec<&History> = owned.iter().collect();
+    freq_block_gibbs_step(&refs, q, pi, exch, normalize, a_pi, freq_k, freq_s, mix, rng)
+}
+
 /// §A0 Seam 1 — the SUBSTITUTION half of the likelihood target.  `Folded` is the ordinary mixture
 /// generator (`q/π/mix`), scored by `log_sub_history_mix` (bit-identical to the pre-seam call).  A
 /// substitution-override plugin (CAT, RASER, codon-site-ω, branch-ω, MutSel — the TS
@@ -656,7 +677,7 @@ pub(crate) fn prior_terms_from_params(
 /// ⇒ a literal `0.0` at its own position in the fold.  Extracted so a GTR arm can build the PROPOSED
 /// slot value with the same expression the resident registry uses.
 #[inline]
-pub(crate) fn gtr_prior_slot(gtr: GtrPriorArgs) -> f64 {
+pub fn gtr_prior_slot(gtr: GtrPriorArgs) -> f64 {
     match gtr {
         None => 0.0,
         Some((e, f, ar, br, ap)) => gtr_full_prior(e, f, ar, br, ap),

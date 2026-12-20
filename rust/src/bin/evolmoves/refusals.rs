@@ -780,10 +780,10 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-    pub(crate) const STATED_SITES: usize = 351;
-    pub(crate) const STATED_ROWS: usize = 308;
+    pub(crate) const STATED_SITES: usize = 352;
+    pub(crate) const STATED_ROWS: usize = 309;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 41),
+        (C::Port, 42),
         (C::MirroredRefusal, 27),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
@@ -980,18 +980,30 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--families with --gtr / --sample-cmixture is the COUPLED path: the families share those parameters and a shared-parameter move is accepted over the SUM of the per-family likelihood changes. Not yet ported: the reference samples the shared GTR frequencies through a POOLED collection operator whose Holmes-Rubin statistics are summed over EVERY family, so reproducing it needs that operator, not the per-family move. --sample-indel IS ported. Drop the flag, or use the TypeScript CLI — deferred-by-name.",
+            message: "--families with --sample-cmixture is the COUPLED path: the families share those parameters and a shared-parameter move is accepted over the SUM of the per-family likelihood changes. Not yet ported for the C-mixture owner: its shared state is a per-class profile set, not a single generator, so the pooled conditional is a different object from the GTR one. --sample-indel and --gtr ARE ported. Drop the flag, or use the TypeScript CLI — deferred-by-name.",
             cls: C::Port,
-            w6b: Some("W6.B — `--families` pooled collection operator (F-5 in `doc/plans/rust-families.md`)"),
+            w6b: Some("W6.B — `--families` C-mixture coupled path (`doc/plans/rust-families.md`)"),
             size: Some(PortSize::L),
-            why: Some("★ NARROWED by F-4: the shared-INDEL coupled path is PORTED and byte-identical \
-                to the reference on both families AND on the sweep's acceptance counts (18/24 each).  \
-                What remains is SUBSTITUTION-specific and is not effort: `buildMultiFamilyDefault` \
-                installs `gtrPooledFreqCollectionOperator` whenever `gtr.frequencies` is present, so the \
-                reference's DEFAULT `--gtr --families` run samples the shared frequencies through a \
-                POOLED collection operator whose Holmes-Rubin sufficient statistics are summed over \
-                EVERY family (`pooledHolmesRubinStats`).  ⛔ Refused rather than approximated: the \
-                per-family move is a DIFFERENT sampler, not an approximation of that one.  F-5."),
+            why: Some("★ NARROWED TWICE, by F-4 then F-5: the shared-INDEL and shared-GTR coupled \
+                paths are BOTH ported and byte-identical to the reference at n=400 on both families AND \
+                on the sweep's acceptance counts (--gtr 11/16, --sample-indel 24/24, together 29/40).  \
+                What remains is the C-MIXTURE owner, and it is not effort: its shared state is a \
+                per-class PROFILE SET, so the pooled conditional is a different object from the GTR \
+                frequency one — `pooledHolmesRubinStats` sums (Nij, Ti, rootOcc) under ONE generator, \
+                which a profile mixture does not have.  ⛔ Refused rather than approximated."),
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--families with --gtr and a rate mixture (--gamma / --invariable) is not ported: the POOLED Holmes-Rubin E-step needs ONE shared substitution model, but the mixture values are per-family state here, so pooling under a mixture would score each family's statistic at another family's mixture. Run --gtr --families without the mixture, or use the TypeScript CLI — deferred-by-name.",
+            cls: C::Port,
+            w6b: Some("W6.B — `--families` coupled --gtr under a rate mixture (`doc/plans/rust-families.md`)"),
+            size: Some(PortSize::M),
+            why: Some("The reference RUNS this.  ⛔ Refused rather than approximated because the pooled \
+                conditional needs ONE shared substitution model: `pooledHolmesRubinStats` sums each \
+                family's E-step under the SAME `sub`, while `rates.gammaAlpha` / `p_inv` are per-family \
+                state on this path, so pooling under a mixture would score one family's sufficient \
+                statistic at another family's mixture.  Lifting it is the mixture's LINKAGE question — \
+                whether the mixture parameters are themselves shared — not a transcription gap."),
         },
         Row {
             file: "families.rs",

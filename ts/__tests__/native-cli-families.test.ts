@@ -36,6 +36,11 @@ const F1 = ['# STOCKHOLM 1.0', '#=GF NH ((W:0.25,X:0.35)P:0.15,(Y:0.45,Z:0.55)Q:
 const runNative = (a: string[]) =>
   spawnSync(NATIVE, ['--reproducible', 'mcmc', ...a], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
 
+/** The REFERENCE tier, spawned the same way — the only oracle for a coupled run's chain. */
+const runReference = (a: string[]) =>
+  spawnSync('npx', ['tsx', 'ts/cli/evolmoves.ts', 'mcmc', ...a],
+    { encoding: 'utf-8', timeout: 600000, cwd: REPO });
+
 (ready ? describe : describe.skip)(`--families, uncoupled cut [bin ${ready ? 'ok' : 'MISSING'}]`, () => {
   let dir!: string;
   let f0!: string;
@@ -142,12 +147,62 @@ const runNative = (a: string[]) =>
     expect(r.stderr).toContain(needle);
   });
 
-  // ★ RE-BASELINED by F-4: `--sample-indel` is no longer refused — its coupled path is PORTED and
-  //   is covered by the `coupled` describe above.  The pin narrows to what IS still unported, and
-  //   the reason is NOT effort: the reference samples shared GTR frequencies through a POOLED
-  //   collection operator whose Holmes-Rubin statistics are summed over EVERY family, so reproducing
-  //   it needs that operator rather than the per-family move.  This cell retires when F-5 lands.
-  test.each([['--gtr']])(
+  // ───────────────── F-5: the coupled GTR path (both movers) ─────────────────
+  //
+  // ⛔⛔ EVERY CELL HERE RUNS AT n=400, AND THE LENGTH IS LOAD-BEARING.  ✔ MEASURED: at n=40 the
+  //    combined `--gtr --sample-indel` run was BYTE-IDENTICAL to the reference with the mover order
+  //    WRONG — the per-family blocks are too short for a divergence in the shared parameters to
+  //    reach the written histories.  At n=400 the same build DIFFERS.  A short-chain byte gate on a
+  //    coupled sampler is a FALSE PASS; do not "speed this up" by lowering n.
+  //
+  // ⚠ And the acceptance counts are asserted BESIDE the bytes because the two fail differently: the
+  //   counts caught a sweep that accepted nothing and a run that silently took the UNCOUPLED path,
+  //   neither of which the bytes could see; the bytes caught a wrong mover ORDER that the counts
+  //   could not (30/40 against 29/40 reads as near-agreement across genuinely different chains).
+  describe('coupled --gtr (F-5)', () => {
+    const LONG = '400';
+    const cases: Array<{ name: string; extra: string[]; moves: string }> = [
+      { name: '--gtr alone',            extra: ['--gtr'],                   moves: '11/16' },
+      { name: '--sample-indel alone',   extra: ['--sample-indel'],          moves: '24/24' },
+      { name: '--gtr + --sample-indel', extra: ['--gtr', '--sample-indel'], moves: '29/40' },
+    ];
+    test.each(cases)('$name: native == reference on BOTH instruments', ({ extra, moves }) => {
+      const out = p(`f5-${extra.join('')}.sto`);
+      const r = runNative(['-i', f0, '--families', f1, '-m', LG, '--seed', '42',
+                           '--iterations', LONG, ...extra, '-o', out]);
+      expect(r.status).toBe(0);
+      // (a) the sweep's own acceptance, verbatim — this is the reference's line, tie convention included.
+      expect(r.stderr).toContain(`Shared-parameter moves: ${moves} accepted`);
+      // (b) and the chains themselves.
+      const ref = runReference(['-i', f0, '--families', f1, '-m', LG, '--seed', '42',
+                                '--iterations', LONG, ...extra, '-o', p('f5-ref.sto')]);
+      expect(ref.status).toBe(0);
+      for (const fam of [0, 1]) {
+        expect(fs.readFileSync(out.replace(/\.sto$/, `.fam${fam}.sto`))).toEqual(
+          fs.readFileSync(p('f5-ref.sto').replace(/\.sto$/, `.fam${fam}.sto`)));
+      }
+    }, 600_000);
+
+    test('a rate mixture on a coupled --gtr run is refused BY NAME, not approximated', () => {
+      const r = runNative(['-i', f0, '--families', f1, '-m', LG, '--seed', '42',
+                           '--iterations', '10', '--gtr', '--gamma', '4', '-o', p('f5-mix.sto')]);
+      expect(r.status).not.toBe(0);
+      // The refusal must give the REAL reason: the pooled E-step needs ONE shared substitution model
+      // while the mixture values are per-family state, so pooling would score each family's statistic
+      // at another family's mixture.  A reader told only "not ported" would try to approximate it.
+      expect(r.stderr).toContain('POOLED Holmes-Rubin E-step');
+      expect(r.stderr).toContain('per-family state');
+      expect(r.stderr).toContain('deferred-by-name');
+    });
+  });
+
+  // ★ RE-BASELINED TWICE, by F-4 then F-5: `--sample-indel` and `--gtr` are both PORTED now (see the
+  //   coupled describes above).  The pin narrows each time to what is STILL unported rather than
+  //   being loosened — a refusal pin SHOULD go red the day its refusal is deliberately retired.
+  //   ⚠ The probe is valid on this fixture: ✔ checked that `--sample-cmixture` with a plain `-m` hits
+  //   the COUPLED refusal FIRST, not a "requires a mixture model" error, so the cell fails for the
+  //   reason it claims.  Retires when the C-mixture coupled path lands.
+  test.each([['--sample-cmixture']])(
     '%s is still the COUPLED path, refused BY NAME (not approximated)', (flag) => {
       // ⛔ The shared ('global') slots are exactly the canonical TKF92 parameter slots present in the
       //    prior terms, so sampling any of them couples the families.  Running them as independent
@@ -159,7 +214,9 @@ const runNative = (a: string[]) =>
       expect(r.stderr).toContain('is the COUPLED path');
       // The refusal must give the REAL reason — a reader told only "not ported" would try the
       // per-family move, which is the thing that does not reproduce the reference.
-      expect(r.stderr).toContain('POOLED collection operator');
+      // The real reason — a reader told only "not ported" would reach for the GTR shape, and the
+      // C-mixture's shared state is a different object entirely.
+      expect(r.stderr).toContain('per-class profile set');
     });
 
   test('a family file with no `#=GF NH` tree is refused by name (the reference loads one too)', () => {

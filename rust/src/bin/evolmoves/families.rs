@@ -152,7 +152,21 @@ pub(crate) fn run_families_cli(
         // taken — which is the only user-visible signal that the families did (or did not) share
         // parameters.
         if coupled {
-            eprintln!("Shared (global) parameters: indel.rates; each family samples its own tree + alignment.");
+            // ⚠ DERIVED from what is actually shared, not hardcoded: the note is the only user-visible
+            //   statement of which slots the families hold in common, and a stale one is worse than none.
+            let mut slots: Vec<&str> = Vec::new();
+            if cfg.indel_prior_h > 0.0
+                && (cfg.w_indel_kappa > 0.0 || cfg.w_indel_rate > 0.0 || cfg.w_indel_r > 0.0)
+            {
+                slots.push("indel.rates");
+            }
+            if cfg.gtr.is_some() {
+                slots.extend(["gtr.exchangeabilities", "gtr.frequencies", "gtr.normalize"]);
+            }
+            eprintln!(
+                "Shared (global) parameters: {}; each family samples its own tree + alignment.",
+                slots.join(", ")
+            );
         } else {
             eprintln!("No shared sampling terms — families share the FIXED -m parameters; each samples its own tree + alignment.");
         }
@@ -180,7 +194,12 @@ pub(crate) fn run_families_cli(
     });
     if let (Some((a, pr)), false) = (global_acc, quiet) {
         // The reference's own wording and rounding (`toFixed(1)`).
+        // ⚠ `{:.1}` rounds half-to-EVEN and JS `toFixed(1)` half-AWAY-from-zero, so 9/16 = 56.25 %
+        //   renders 56.2 natively and 56.3 in the reference — the documented ~30-site tie-convention
+        //   class.  This line exists to mirror the reference, so it rounds the reference's way rather
+        //   than exporting the divergence to a user-visible string.
         let pct = if pr > 0 { 100.0 * a as f64 / pr as f64 } else { 0.0 };
+        let pct = (pct * 10.0 + 0.5).floor() / 10.0;
         eprintln!("Shared-parameter moves: {a}/{pr} accepted ({pct:.1}%).");
     }
     for (f, out) in outs.iter().enumerate() {
@@ -228,46 +247,108 @@ pub(crate) fn run_families_cli(
 /// A SEPARATE stream, `seed ^ 0x9e3779b9`, and the draw ORDER per global move is exactly: the
 /// weighted pick, then the proposal's `sample_normal`, then the accept draw.
 #[allow(clippy::too_many_arguments)]
+/// Which shared-parameter move the global sweep is making.  PURE DATA keyed by a tag — the
+/// no-closures rule — so the sweep's dispatch is a `match` and every mover is inspectable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mover {
+    /// A TKF92 indel axis (2 = κ, 3 = rate, 4 = r), drawn from the global stream DIRECTLY.
+    IndelAxis(u8),
+    /// The ordinary single-family `freqBlockGibbs`, informed by family 0 ALONE, drawn DIRECTLY.
+    GtrFreqSingle,
+    /// The POOLED `gtrPooledFreq` collection operator, informed by EVERY family — and drawn from a
+    /// FORK of the global stream, because the reference hands a collection operator `forkRng(gRng)`.
+    GtrFreqPooled,
+}
+
+/// The COUPLED path (F-4/F-5): N families SHARING parameters, each sampling its own tree +
+/// alignment, with a shared-parameter move accepted over `Σ_f ΔLL`.
+///
+/// Port of `ts/multifamily-mcmc.ts runCoupledMultiFamilyMCMC`.
+///
+/// ## The loop, and every constant in it is the reference's
+///
+/// `rounds` (default 8) × { a per-family BLOCK, then one global move per mover }.  A block is a
+/// FRESH `run_mcmc_native` on the family's carried history at the CURRENT shared parameters with
+/// their SAMPLING DISABLED, at the positional seed `seed + (round·N + f + 1)·FAMILY_SEED_STRIDE`.
+/// After the blocks, `cur_ll` is REFRESHED — the histories moved, so the stored likelihoods are stale.
+///
+/// ## ⛔ Three details that decide byte-identity
+///
+/// 1. **`cur_ll` is the FULL per-family likelihood**, not the part the move changes.  The reference's
+///    `familyDataLogLik` calls the whole target and `dData` is `Σ_f (prop_f − cur_f)`; differencing
+///    only the moved factor is the same number in exact arithmetic and a different f64, because a
+///    shared addend changes the fold — the Class-E pattern recorded five times in this estate.
+/// 2. **The shared prior is counted ONCE**, not summed over families: it is one prior on one
+///    parameter, and summing would weight it by N and tighten it as families are added.
+/// 3. **A collection operator draws from a FORK** of the global stream (one parent draw, then the
+///    child), where a single operator draws from it directly.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_families_coupled(
     histories: &mut [HistoryData],
     q_row_major: &[f64],
-    pi: &[f64],
+    pi_in: &[f64],
     cfg: &NativeRunConfig,
     rounds: usize,
 ) -> (Vec<MoveChainOut>, (usize, usize)) {
-    use evolmoves::engine::{indel_axis_step, log_indel_rates_prior, sample_normal};
+    use evolmoves::engine::{
+        freq_block_gibbs_step_data, gtr_prior_slot, indel_axis_step, log_indel_rates_prior, sample_normal,
+    };
     use evolmoves::numerics::detm::DetMath;
     use evolmoves::numerics::rng::MersenneTwister;
 
     let n = histories.len();
     let mut g_rng = MersenneTwister::new(cfg.seed ^ FAMILY_SEED_STRIDE);
     let (mut lam, mut mu, mut r) = (cfg.lambda, cfg.mu, cfg.r);
+    // The shared SUBSTITUTION generator, carried like the rates: a GTR move rebuilds it, every
+    // family's block runs at it, and every per-family likelihood scores under it.
+    let mut cur_q: Vec<f64> = q_row_major.to_vec();
+    let mut cur_pi: Vec<f64> = pi_in.to_vec();
+    let mut cur_exch: Vec<f64> = cfg.gtr.as_ref().map(|g| g.exch.clone()).unwrap_or_default();
     let h_prior = cfg.indel_prior_h;
     // ⛔⛔ The prior's second argument is `kappa_max`, NOT a spare.  Passing 0.0 makes its guard
     //    `kappa < kappa_max` ALWAYS fail, so both priors return −∞, `d_prior` is `(−∞)−(−∞)` = NaN,
-    //    and `log(u) < NaN` is FALSE in IEEE ⇒ every shared-parameter move is SILENTLY rejected.
-    //    ✔ MEASURED exactly that: 0/24 accepted against the reference's 18/24, while `-o` stayed
-    //    BYTE-IDENTICAL — the output does not depend on the shared rates at this length, so the byte
-    //    comparison was vacuous and only the acceptance readout could see it.
-    //    The `<= 0 ⇒ 1.0` normalisation is the engine's own (`run.rs`: an unset value is the full
-    //    natural support U(0,1)).
+    //    and `log(u) < NaN` is FALSE in IEEE ⇒ every move SILENTLY rejected.  ✔ MEASURED exactly
+    //    that: 0/24 accepted against the reference's 18/24, with `-o` BYTE-IDENTICAL throughout.
+    //    The `<= 0 ⇒ 1.0` normalisation is the engine's own (an unset value is the full support).
     let kappa_max = if cfg.indel_kappa_max > 0.0 { cfg.indel_kappa_max } else { 1.0 };
 
-    // The three indel axes and their weights, in the engine's own order (2 = κ, 3 = rate, 4 = r).
-    let movers: Vec<(u8, f64)> = vec![
-        (2, cfg.w_indel_kappa), (3, cfg.w_indel_rate), (4, cfg.w_indel_r),
-    ].into_iter().filter(|&(_, w)| w > 0.0).collect();
+    // ⛔ The mover list and its ORDER are the reference's: `globalOps` (single operators, in global
+    //    TERM order) THEN `collectionOps`, filtered to weight > 0.  The filter is not a detail —
+    //    `ExchBlockOperator` is constructed with `exchWeight ?? 0` (protein exchangeabilities are
+    //    weakly identified), so a DEFAULT `--gtr` run has TWO movers, not three.  ✔ MEASURED against
+    //    the reference: `--gtr` reports 16 moves over 8 rounds (= 2), `--gtr --sample-indel` 40 (= 5).
+    let mut movers: Vec<(Mover, f64)> = Vec::new();
+    // ⛔⛔ THE ORDER IS THE REFERENCE'S TERM ORDER, and it is GTR BEFORE INDEL.  ✔ MEASURED in
+    //    `ts/run-analysis.ts`: `pushTerm({type:'gtrBlockGibbs'})` is at :650 and
+    //    `pushTerm({type:'indelRates'})` at :685.  The weighted pick INDEXES this list, so a
+    //    permutation sends the same draw to a different mover.  ✔ With indel first, each owner ALONE
+    //    was byte-identical at n=400 (order cannot matter with one) and only the COMBINATION
+    //    diverged — which is the signature of a wrong order and nothing else.
+    if let Some(g) = cfg.gtr.as_ref() {
+        // The gtr term registers [ExchBlockOperator, FreqBlockOperator]; exch defaults to weight 0
+        // and is filtered out, so the term contributes the single-family freq move.
+        if g.w_freq > 0.0 { movers.push((Mover::GtrFreqSingle, g.w_freq)); }
+    }
+    // ⛔ The indel axes ride on the indel PRIOR being active, mirroring how the engine builds its own
+    //    `IndelMoveCfg` (`if cfg.indel_prior_h > 0.0`).  Without that gate a `--gtr`-only run picked up
+    //    indel movers whose prior `h` is 0 ⇒ `ln(0)` = −∞ on BOTH sides ⇒ `d_prior` = NaN.
+    //    ✔ The NaN assertion below CAUGHT exactly that, which is what it is for.
+    if cfg.indel_prior_h > 0.0 {
+        for (axis, w) in [(2u8, cfg.w_indel_kappa), (3, cfg.w_indel_rate), (4, cfg.w_indel_r)] {
+            if w > 0.0 { movers.push((Mover::IndelAxis(axis), w)); }
+        }
+    }
+    // ★ COLLECTION operators come LAST, after every single-ChainState one — the reference assembles
+    //   `[...globalOps, ...collectionOps]`.
+    if cfg.gtr.is_some() {
+        movers.push((Mover::GtrFreqPooled, 1.0)); // the TS default weight
+    }
     assert!(!movers.is_empty(), "run_families_coupled: no global movers to sample the shared parameters");
     let total_w: f64 = movers.iter().map(|&(_, w)| w).sum();
     let moves_per_round = movers.len();
     let block_iters = (cfg.n / rounds).max(1);
 
-    // The FULL per-family likelihood under the current shared rates (see float detail 1).
-    // ⚠ The per-family mixture values are PER-FAMILY state (`bindExtra(targetConfig, merged)` in the
-    //    reference merges the global slots over the family's own), so they are carried alongside the
-    //    histories and fed to that family's own likelihood — not read once from the config.
-    // The engine's own rule (`run.rs`), not a guess: gaps-as-missing or an extended leaf index ⇒ the
-    // IUPAC table, else the legacy one.
+    // The engine's own obs-table rule, not a guess.
     let table = if cfg.gaps_as_missing || cfg.extended_obs {
         evolmoves::engine::ObsTable::iupac(&cfg.alphabet)
     } else {
@@ -275,34 +356,53 @@ pub(crate) fn run_families_coupled(
     };
     let mix = cfg.has_gamma || cfg.has_invariable;
     let gk = if cfg.has_gamma { cfg.gamma_k.max(1) } else { 1 };
-    let family_ll = |hs: &[HistoryData], sm: &[[f64; 2]], lam: f64, mu: f64, r: f64| -> Vec<f64> {
+    // ⚠ The per-family mixture values are PER-FAMILY state (the reference merges the global slots
+    //    over each family's own extra), so they travel with the histories.
+    let family_ll = |hs: &[HistoryData], sm: &[[f64; 2]], q: &[f64], p: &[f64], lam: f64, mu: f64, r: f64| -> Vec<f64> {
         hs.iter()
             .zip(sm.iter())
             .map(|(h, m)| {
                 let ls = if mix {
-                    evolmoves::engine::engine_log_sub_gamma(h, q_row_major, pi, m[1], gk, m[0], &table)
+                    evolmoves::engine::engine_log_sub_gamma(h, q, p, m[1], gk, m[0], &table)
                 } else {
-                    evolmoves::engine::engine_log_sub(h, q_row_major, pi, &table)
+                    evolmoves::engine::engine_log_sub(h, q, p, &table)
                 };
                 ls + evolmoves::engine::engine_log_indel(h, lam, mu, r)
             })
             .collect()
     };
+    // ⛔⛔ The SHARED prior is differenced WHOLE, not per-moved-parameter.  The reference is
+    //    `globalLogPrior(proposed) − globalLogPrior(current)`, a sum over EVERY global term, so an
+    //    indel move in a `--gtr` run carries the UNCHANGED GTR prior on both sides.  That cancels
+    //    analytically and NOT in f64 — a shared addend changes the fold, the Class-E pattern this
+    //    estate has recorded five times.  ✔ MEASURED: differencing only the moved parameter gave
+    //    30/40 accepted against the reference's 29/40 — one move, and exactly this.
+    let indel_shared = cfg.indel_prior_h > 0.0
+        && (cfg.w_indel_kappa > 0.0 || cfg.w_indel_rate > 0.0 || cfg.w_indel_r > 0.0);
+    let global_log_prior = |lam: f64, mu: f64, r: f64, exch: &[f64], p: &[f64]| -> f64 {
+        let mut lp = 0.0;
+        if indel_shared {
+            lp += log_indel_rates_prior(lam, mu, r, Some((h_prior, kappa_max)));
+        }
+        if let Some(g) = cfg.gtr.as_ref() {
+            lp += gtr_prior_slot(Some((exch, p, g.a_rho, g.b_rho, g.a_pi)));
+        }
+        lp
+    };
+
     let mut sub_mix: Vec<[f64; 2]> = vec![[0.0, 1.0]; n];
-    let mut cur_ll = family_ll(histories, &sub_mix, lam, mu, r);
+    let mut cur_ll = family_ll(histories, &sub_mix, &cur_q, &cur_pi, lam, mu, r);
     let mut last: Vec<Option<MoveChainOut>> = (0..n).map(|_| None).collect();
-    // The sweep's own acceptance, reported like the reference's — and it is the only user-visible
-    // signal that the shared-parameter moves ran at all, so a 0/0 here is a silently inert coupling.
+    // The sweep's own acceptance, reported like the reference's — and the ONLY user-visible signal
+    // that the shared-parameter moves ran at all, so a 0/0 here is a silently inert coupling.
     let (mut accepted, mut proposed) = (0usize, 0usize);
 
     for round in 0..rounds {
-        // (a) the per-family block: the shared rates are FIXED here (sampling weights zeroed), so the
-        //     block samples tree + alignment only.
+        // (a) the per-family block: the shared parameters are FIXED here (their sampling weights
+        //     zeroed), so the block samples tree + alignment only.
         for f in 0..n {
             let mut c = cfg.clone();
-            c.seed = cfg.seed.wrapping_add(
-                ((round * n + f + 1) as u32).wrapping_mul(FAMILY_SEED_STRIDE),
-            );
+            c.seed = cfg.seed.wrapping_add(((round * n + f + 1) as u32).wrapping_mul(FAMILY_SEED_STRIDE));
             c.n = block_iters;
             c.lambda = lam;
             c.mu = mu;
@@ -310,15 +410,21 @@ pub(crate) fn run_families_coupled(
             c.w_indel_kappa = 0.0;
             c.w_indel_rate = 0.0;
             c.w_indel_r = 0.0;
-            let out = evolmoves::engine::run_mcmc_native(&histories[f], q_row_major, pi, c);
+            if let Some(g) = c.gtr.as_mut() {
+                g.exch = cur_exch.clone();
+                g.freq = cur_pi.clone();
+                g.w_freq = 0.0;
+                g.w_exch = 0.0;
+            }
+            let out = evolmoves::engine::run_mcmc_native(&histories[f], &cur_q, &cur_pi, c);
             histories[f] = out.final_history.to_history_data();
             sub_mix[f] = out.final_sub_mix;
             last[f] = Some(out);
         }
         // ⛔ REFRESH: the blocks moved every history, so the stored likelihoods are stale.
-        cur_ll = family_ll(histories, &sub_mix, lam, mu, r);
+        cur_ll = family_ll(histories, &sub_mix, &cur_q, &cur_pi, lam, mu, r);
 
-        // (b) the global sweep.
+        // (b) the global sweep, families FIXED.
         for _ in 0..moves_per_round {
             let mut pick = g_rng.random() * total_w;
             let mut mi = 0usize;
@@ -327,39 +433,73 @@ pub(crate) fn run_families_coupled(
                 if pick < 0.0 { break; }
                 mi += 1;
             }
-            let axis = movers[mi].0;
-            let z = sample_normal(&mut g_rng);
-            // ★ The SAME proposal the chain's own arm uses — not a re-spelling of the slide.
-            // ⛔ The INITIAL σ, not an adapted one — and that is MEASURED, not assumed: ✔ the
-            //    reference's coupled loop never calls `op.adapt` (grep: zero hits in
-            //    `multifamily-mcmc.ts`), so the global operator's slide width stays where it started
-            //    for the whole run.  A chain's own σ DOES adapt at iter 99; borrowing that here would
-            //    be a different proposal from the reference's.
-            let sigma = cfg.resume_indel_sigma.map(|s| s[(axis - 2) as usize])
-                .unwrap_or(evolmoves::engine::SIGMA_INDEL);
-            let ([nlam, nmu, nr], op_log_hr) = indel_axis_step(axis, lam, mu, r, z, sigma);
-            let prop_ll = family_ll(histories, &sub_mix, nlam, nmu, nr);
+            // Each arm yields the proposed shared state, the operator's own logHR, and the prior
+            // delta for the parameter it moved.  Everything else is shared below.
+            let (prop_lam, prop_mu, prop_r, prop_q, prop_pi, op_log_hr) = match movers[mi].0 {
+                Mover::IndelAxis(axis) => {
+                    let z = sample_normal(&mut g_rng);
+                    // ⛔ The INITIAL σ, not an adapted one — ✔ MEASURED: the reference's coupled loop
+                    //    never calls `op.adapt`, so the global operator's width stays where it started.
+                    let sigma = cfg.resume_indel_sigma.map(|s| s[(axis - 2) as usize])
+                        .unwrap_or(evolmoves::engine::SIGMA_INDEL);
+                    let ([nl, nm, nr], hr) = indel_axis_step(axis, lam, mu, r, z, sigma);
+                    (nl, nm, nr, cur_q.clone(), cur_pi.clone(), hr)
+                }
+                Mover::GtrFreqSingle | Mover::GtrFreqPooled => {
+                    let g = cfg.gtr.as_ref().expect("a GTR mover without a GTR model");
+                    let pooled = movers[mi].0 == Mover::GtrFreqPooled;
+                    // ⛔ A COLLECTION operator draws from a FORK of the global stream; a single one
+                    //    draws from it directly.  The fork consumes one parent draw and then serves
+                    //    the child — the engine's own `fork()` idiom.
+                    let mut forked;
+                    let rng: &mut MersenneTwister = if pooled {
+                        forked = g_rng.fork();
+                        &mut forked
+                    } else {
+                        &mut g_rng
+                    };
+                    // Single ⇒ family 0 ALONE (the reference's `families[0].history`); pooled ⇒ every
+                    // family, whose E-step statistics are additive over independent data.
+                    let hs: Vec<&evolmoves::engine::HistoryData> = if pooled {
+                        histories.iter().collect()
+                    } else {
+                        vec![&histories[0]]
+                    };
+                    // ⚠ `MixtureCfg::trivial()` is CORRECT here and not a shortcut: a rate mixture is
+                    //    refused in combination with a coupled `--gtr` run (the pooled E-step would need
+                    //    the mixture's own linkage settled, and its values are PER-FAMILY state), so a
+                    //    non-trivial mixture cannot reach this point.
+                    let (pi_new, q_new, hr) = freq_block_gibbs_step_data(
+                        &hs, &cur_q, &cur_pi, &cur_exch, g.normalize,
+                        g.a_pi, g.freq_k, g.freq_s, &evolmoves::engine::MixtureCfg::trivial(), rng,
+                    );
+                    (lam, mu, r, q_new, pi_new, hr)
+                }
+            };
+            let prop_ll = family_ll(histories, &sub_mix, &prop_q, &prop_pi, prop_lam, prop_mu, prop_r);
+            let d_prior = global_log_prior(prop_lam, prop_mu, prop_r, &cur_exch, &prop_pi)
+                - global_log_prior(lam, mu, r, &cur_exch, &cur_pi);
             let mut d_data = 0.0f64;
             for f in 0..n {
                 d_data += prop_ll[f] - cur_ll[f];
             }
-            // ⛔ ONCE, not summed (float detail 2).
-            let d_prior = log_indel_rates_prior(nlam, nmu, nr, Some((h_prior, kappa_max)))
-                - log_indel_rates_prior(lam, mu, r, Some((h_prior, kappa_max)));
             let log_accept = d_data + d_prior + op_log_hr;
-            // ⛔ The `kernel_accept` discipline, inline (a shared-parameter move touches no sequence,
-            //    so there is no History/CapCfg to pass): a NaN here must be LOUD.  `x < NaN` is false,
+            // ⛔ The REFERENCE'S OWN behaviour, not an invention: `globalMetropolisStep` THROWS on a
+            //    NaN logAccept.  Inline rather than via `kernel_accept` because a shared-parameter move
+            //    touches no sequence, so there is no History/CapCfg to pass.  A NaN must be LOUD:  `x < NaN` is false,
             //    so without this a failed target evaluation is absorbed as an ordinary rejection and
             //    the sweep reports a plausible 0 % acceptance instead of a bug.
             assert!(
                 !log_accept.is_nan(),
-                "NaN logAccept in the shared-parameter sweep (axis {axis}): a NaN acceptance ratio \
-                 does not reject reliably, so it would be absorbed as an ordinary rejection."
+                "NaN logAccept in the shared-parameter sweep ({:?}): a NaN acceptance ratio does not \
+                 reject reliably, so it would be absorbed as an ordinary rejection.",
+                movers[mi].0
             );
             proposed += 1;
             if g_rng.random().dln() < log_accept {
                 accepted += 1;
-                lam = nlam; mu = nmu; r = nr;
+                lam = prop_lam; mu = prop_mu; r = prop_r;
+                cur_q = prop_q; cur_pi = prop_pi;
                 cur_ll = prop_ll;
             }
         }
