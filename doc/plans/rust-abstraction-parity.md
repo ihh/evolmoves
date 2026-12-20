@@ -405,8 +405,13 @@ witness, the cache registry (7 `thread_local!` + 3 `OnceLock`), the `BranchKey` 
 ### Phase 6 — kernel numerics
 
 **I12** the 4 cap-boundary throws — ⛔ this closes a LIVE prior/likelihood disagreement, not a
-missing assertion. **I13** the n-ary seating kernel. **I14** `clusterFactorDecomposition`, which is
-what actually blocks `--s-coup`/`--ladder-coup`.
+missing assertion.  ~~**I13** the n-ary seating kernel.~~  ~~**I14** `clusterFactorDecomposition`,
+which is what actually blocks `--s-coup`/`--ladder-coup`.~~
+⛔ **I13 and I14 are BOTH MEASURED to have ZERO reachable consumers, and I14's premise is FALSE — see
+§16.**  I14 is the THIRD of three stacked refusals (and the decomposition already exists, fused only
+at the return); I13's generality is exercised only by the cap>2 dynfield family, omitted by standing
+directive.  The one REAL gap §16 found — `--sample-tkfdp × --replica`, which the reference RUNS — is
+downstream of **phase 3's adaptation channel (§17)**, so that comes first.
 
 ## 4. Gates
 
@@ -2392,3 +2397,151 @@ hash over build INPUTS, and `#[cfg(test)]` items feed crate metadata even when s
 their instrument — their matches stand, but a future mismatch must not be read as a regression
 without the section diff. Sound instruments in order: frozen trajectory digests (behaviour) > ELF
 section + symbol comparison (codegen) > whole-file sha (inputs).
+
+---
+
+## 16. Phase 6 — I13 / I14 SIZED, and both have ZERO reachable consumers (2026-12-19)
+
+⛔ **A PLAN CORRECTION to both rows, measured by running the binary rather than by reading the
+catalogue.** Phase 6 reads **I13** *"the n-ary seating kernel"* and **I14**
+*"`clusterFactorDecomposition`, which is what actually blocks `--s-coup`/`--ladder-coup`"*.
+
+### ⛔ I14's premise is FALSE: the decomposition is the THIRD constraint, not the first
+
+✔ MEASURED by running each flag against the shipped binary:
+
+```text
+  --sample-tkfdp --replica --rungs 2            REFUSED: "--sample-tkfdp — its latent state is not
+                                                carried across an inter-swap block boundary, so it
+                                                would silently reset at every swap interval"
+  --sample-tkfdp --replica --rungs 2 --s-coup   REFUSED: "--s-coup / --ladder-coup configure the
+                                                replica COUPLING tempering axis (T_coup), which the
+                                                native --replica driver does not temper"
+```
+
+The FIRST refusal fires with no `--s-coup` present at all. So the chain is: **(1)** tkfdp is not
+replica-carried (`OwnerCaps::carried_across_replica_blocks: false`) · **(2)** the native replica driver
+has only TWO axes (`temperature_sub`, `temperature_indel`) and no `final_log_coup_untempered` for a
+third swap term · **(3)** the decomposition. ⇒ **shipping I14 alone would unblock nothing.**
+
+### ⛔ And the decomposition ALREADY EXISTS — only the return fuses it
+
+`engine/submodels/tkfdp.rs::tkfdp_sub_logl` accumulates `f_sub` and `f_coup` as SEPARATE variables,
+in the reference's own shape, and returns `f_sub + f_coup`. Exposing the pair is a one-line change —
+and would be **a declaration nothing reads**, the `slot_names()` shape this estate has now criticised
+three times.
+
+✔ MEASURED, all FOUR of the reference's consumers of the split are unreachable in the port:
+
+| TS consumer | reachable natively? |
+|---|---|
+| `column-crp.ts:176` `logProbDecomposed` → `.fCoupExcess` (the T_coup axis) | ⛔ refused — constraints (1) + (2) above |
+| `reassign.ts:601/602` `repairBookkeeping` | ⛔ `--tkfdp-realign` is refused by name; TKF-DP is FIXED-alignment in the engine |
+| `reassign.ts:768/769` `annealedRepairBookkeeping` | ⛔ same |
+| `dynfield-repair.ts:138/139` | ⛔ cap>2 dynfield is OMITTED by standing owner directive |
+
+### ⛔ I13's generality has no reachable INPUT either
+
+✔ MEASURED: the Rust sweep is **already n-ary almost everywhere** — it calls
+`tkfdp_block_cluster_id(&remaining)` (commented *"n-ary (cap-2 never reaches this)"*) and weighs
+`log(members.len())` (*"log 1 = 0 at cap-2"*). What is cap-2-hardcoded is exactly two things: the
+`members.len() >= 2` cap test, and the BLOCK SCORER `tkfdp_ppmarg`, which takes two columns.
+
+⇒ the deliverable would be an n-ary block marginal. ✔ But its one generality-exercising consumer is
+the reference's latent-field model at `MAX_BLK=3` — the census row says so in those words — i.e.
+**dynfield, omitted by directive**; and the cap-2 sampler only ever builds two-key cluster ids. So an
+n-ary marginal would have **no reachable input**, and **I12 already shipped the correct guard for
+exactly that**: a loud assert whose own message reads *"Use the n-ary decomposition, do not widen
+this."* Replacing a correct refusal with unreachable generality is a regression in honesty.
+
+### ★ The REAL gap is constraint (1), and it is a capability the reference has
+
+`--sample-tkfdp × --replica` is the only one of the three that is a **capability loss** under D-C
+rather than an absent abstraction. ✔ MEASURED on the resident: `TkfDpSampled` is
+`{partition, potts_slot, alpha_z}` — which the **generic `RungCarry.extra` slot channel already
+transports** (I6b) — while `TkfDpAdapt` is `{potts_sigma, potts_win}`, a genuinely DRIFTING Metropolis
+slide width, not an argv-derived seed. ⇒ it needs the treatment `RungCarry.gtr` already has for the
+one other genuinely-drifting adapt group, which is why the carry is not free and the refusal is honest.
+
+### ★★ The reference RUNS it — and the gap is blocked on PHASE 3, not phase 6
+
+✔ MEASURED with a control, because the first probe was the recorded invalid-probe shape: at `-n 6` the
+reference hit a **300 s timeout (124) without printing a refusal**, which reads like a hang caused by
+the composition. Re-run at `-n 2` beside a no-`--replica` control:
+
+```text
+  CONTROL  ts-cli --sample-tkfdp                        exit 0, output written
+  PROBE    ts-cli --sample-tkfdp --replica --rungs 2    exit 0, output written
+```
+
+⇒ the timeout was the FIXTURE'S COST (tkfdp chains are expensive), not a refusal. **The reference runs
+the composition the native refuses**, so this is a capability loss under D-C rather than a mirrored
+narrowing.
+
+**⛔ And it is blocked on the ADAPTATION channel, i.e. phase 3's remaining half.** ✔ MEASURED on the
+resident: `TkfDpResident`'s `SampledSlots` impl is COMPLETE for the sampled half — `slot_names()` =
+`["column.partition", "cluster.pottsMatrix", "cluster.alphaZ"]`, with a matching `restore_slots` and a
+round-trip test — and `replica.rs:98` already threads `cfg.resume_extra = cc.extra`, capturing
+`out.final_extra` back at `:108`. So the sampled half would carry today.
+
+What does NOT carry is `TkfDpAdapt { potts_sigma, potts_win }`, and its exclusion is DELIBERATE, with
+the reason written at the impl: *"`potts_win` is operator ADAPTATION state and is deliberately NOT a
+slot: TypeScript carries adaptation in `Operator.serializeState()`, a separate channel, and conflating
+the two is what would make a shared-parameter decision under `--families` silently wrong."*
+
+⇒ carrying tkfdp sampled-only would reset `potts_sigma` to its template at EVERY swap block — precisely
+the trade I6c refused (*"a refusal is safe, whereas a chain that resumes with its adaptation reset
+continues and looks plausible"*). **The phase-6 capability is downstream of the phase-3 adaptation
+channel**, which also owes the 12-of-16 residents whose `adapt` groups the slot channel does not reach
+(I7c) and the surviving `SNAPSHOT_REFUSED` rows. ⇒ **do phase 3's adaptation half before phase 6.**
+
+---
+
+## 17. Phase 3's remaining half — the ADAPTATION channel, SIZED (2026-12-19)
+
+The phase-6 measurement above lands here: the one real capability gap it found
+(`--sample-tkfdp × --replica`) is downstream of this. ⇒ sized now, from the reference's PRODUCER.
+
+### The reference's channel
+
+✔ `ts/mcmc-runner.ts:4591` / `:5163` — a `Record<string, unknown>` keyed `${termName}.${op.name}`,
+built DUCK-TYPED (`if (typeof m.serializeState === 'function')`), so *"stateless moves contribute
+nothing"*. Each blob is that operator's own `serializeState()` (step sizes, round-robin cursors,
+running counts), restored as `resumeMoveState`.
+
+### ⛔ The Rust side has TWO adaptation storages, and they are in OPPOSITE states
+
+**(1) `EngineState::guarded_log_sigma`** — an `FxHashMap<usize, f64>` keyed by OP CODE, read by
+**21 call sites** through `guarded_slide_sigma`. ✔ It IS emitted (`MoveChainOut.final_guarded_log_sigma`,
+`run.rs:1576`, sorted) and restored **NOWHERE**: `grep` in `snapshot.rs` finds ONE hit and it is a
+COMMENT saying no field captures it; `replica.rs` finds **ZERO**. ⇒ a resume AND every replica swap
+block reset the live step sizes. (Already a census row: *"EMITTED but NOT RESTORED … UNGUARDED on the
+Rust side for all ~25 guarded slide axes"*.)
+
+**(2) Per-resident `adapt` groups** (e.g. `TkfDpAdapt { potts_sigma, potts_win }`, adapted in place at
+`state.rs:2198`). ★★ **A COMPLETE, CORRECT TRANSPORT FOR THESE ALREADY EXISTS AND NOTHING CALLS IT.**
+✔ MEASURED: `impl_resident_state!($ty, sampled, adapt)` gives `ResidentCheckpoint { sampled, adapt }`
+with BOTH `checkpoint_state()` and `restore_checkpoint_state()`, instantiated for **16 residents**;
+`EngineState::checkpoint_residents()` / `restore_checkpoint_residents()` walk them all and carry a
+composition-mismatch guard (*"the checkpoint carries 'X' state but this run has no such resident"*).
+Their production caller count is **ZERO** — every `grep` hit is a test-assertion message or the macro
+definition. The shipped slot channel (`capture_sampled_slots`/`restore_sampled_slots`) has 2.
+
+⇒ this is I7b's *"the same shape as `8058f4ee`'s `ResidentCheckpoint`, superseded not extended"*,
+MEASURED: superseded for the SAMPLED half, and left in place UNWIRED for the ADAPT half — the
+`slot_names()` shape at the scale of a whole channel.
+
+### ⇒ The increment is mostly WIRING, not building
+
+1. Decide the adapt transport: wire `checkpoint_residents`/`restore_checkpoint_residents`, or retire
+   them and give the slot channel an adapt sibling. ⛔ Do NOT leave both — two mechanisms for one
+   fact is the drift class this estate keeps paying for.
+2. Carry `guarded_log_sigma` — the op-code-keyed map nothing captures — in BOTH the snapshot and the
+   replica block carry.
+3. ⚠ The NAME vocabulary (`termName.opName`) is needed only for a cross-tier comparison or a
+   `--families` shared-parameter decision; for the restore path the op CODE is the engine's own
+   identity and is sufficient. Size those separately rather than as one row.
+
+**Consumers, all measured real:** the ~21-25 guarded slide axes that silently reset today; the
+surviving `SNAPSHOT_REFUSED` rows (partition / cmixture / tkfdp, all refused because *adaptation would
+reset*); and `--sample-tkfdp × --replica`, which the reference RUNS.

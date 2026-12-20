@@ -389,6 +389,55 @@ though"***.  ⇒ the §5 register's one open owner-level item is **CLOSED**; pha
   Where it does NOT, those sites are precisely where Rust's grouping already diverges from the
   reference — worth knowing either way.
 
+### ★★ PHASE 6 SIZED AND SET ASIDE: both rows have ZERO reachable consumers, and I14's premise is FALSE (2026-12-19)
+No code shipped — this is a measurement and a plan correction, taken by RUNNING the binary rather than
+reading the catalogue.  Detail: `doc/plans/rust-abstraction-parity.md` §16-§17.
+- **⛔ I14's premise is FALSE: the decomposition is the THIRD constraint, not the first.**  The row
+  reads *"`clusterFactorDecomposition`, which is what actually blocks `--s-coup`/`--ladder-coup`"*.
+  ✔ MEASURED — `--sample-tkfdp --replica` is refused FIRST (*"its latent state is not carried across an
+  inter-swap block boundary"*), and that refusal fires with **no `--s-coup` present at all**; `--s-coup`
+  is refused SECOND (the native driver has only `temperature_sub`/`temperature_indel`, no third axis and
+  no `final_log_coup_untempered` for the swap term).  ⇒ **shipping I14 alone would unblock nothing.**
+- **⛔ AND THE DECOMPOSITION ALREADY EXISTS.**  `tkfdp_sub_logl` accumulates `f_sub` and `f_coup` as
+  SEPARATE variables in the reference's own shape and returns their sum; exposing the pair is one line.
+  ✔ All FOUR of the reference's consumers of the split are unreachable here: the T_coup axis (refused
+  twice over), `repairBookkeeping` + `annealedRepairBookkeeping` (`--tkfdp-realign` refused by name;
+  TKF-DP is FIXED-alignment in the engine), and `dynfield-repair` (cap>2, omitted by standing
+  directive).  ⇒ exposing it would be a declaration nothing reads — the `slot_names()` shape.
+- **⛔ I13's generality has no reachable INPUT either.**  ✔ The Rust sweep is ALREADY n-ary almost
+  everywhere (`tkfdp_block_cluster_id(&remaining)`, `log(members.len())`, both commented as
+  cap-2-collapsing); what is hardcoded is the `>= 2` cap test and the block scorer `tkfdp_ppmarg`,
+  which takes two columns.  But the generality's one exercising consumer is the reference's latent-field
+  model at **`MAX_BLK=3`** — the census row says so in those words — i.e. dynfield, omitted by
+  directive; and the cap-2 sampler only ever builds two-key ids.  ★ **I12 already shipped the right
+  answer**: a loud assert reading *"Use the n-ary decomposition, do not widen this."*  Replacing a
+  correct refusal with unreachable generality is a regression in honesty.
+- **★★ THE ONE REAL GAP, and the CONTROL is what established it.**  `--sample-tkfdp × --replica` is a
+  capability the reference HAS.  ⚠ The first probe was the recorded invalid-probe shape — at `-n 6` the
+  reference hit a **300 s timeout (124) with no refusal printed**, which reads like a hang caused by the
+  composition.  ✔ Re-run at `-n 2` beside a no-`--replica` CONTROL: **both exit 0 and write output**, so
+  the timeout was the FIXTURE'S COST.  ⇒ the native refuses what the reference runs = a capability loss
+  under D-C, not a mirrored narrowing.
+- **⛔⛔ AND IT IS BLOCKED ON PHASE 3, SO THE DEPENDENCY RUNS BACKWARDS FROM THE PLAN.**  ✔ MEASURED:
+  `TkfDpResident`'s `SampledSlots` impl is COMPLETE for the sampled half (`column.partition`,
+  `cluster.pottsMatrix`, `cluster.alphaZ`, with `restore_slots` + a round-trip test) and `replica.rs:98`
+  already threads `cfg.resume_extra = cc.extra`, so the sampled half would carry TODAY.  What does not
+  carry is `TkfDpAdapt { potts_sigma, potts_win }` — excluded DELIBERATELY, with the reason written at
+  the impl: *"TypeScript carries adaptation in `Operator.serializeState()`, a separate channel, and
+  conflating the two is what would make a shared-parameter decision under `--families` silently
+  wrong."*  Carrying sampled-only would reset `potts_sigma` every swap block — the trade I6c refused.
+- **★★ AND THE ADAPT TRANSPORT ALREADY EXISTS, FULLY IMPLEMENTED, WITH ZERO CALLERS.**  ✔ MEASURED:
+  `impl_resident_state!($ty, sampled, adapt)` yields `ResidentCheckpoint { sampled, adapt }` with BOTH
+  `checkpoint_state()` and `restore_checkpoint_state()`, instantiated for **16 residents**, and
+  `EngineState::checkpoint_residents()` / `restore_checkpoint_residents()` walk them all WITH a
+  composition-mismatch guard.  Their production caller count is **ZERO** — every grep hit is a
+  test-assertion string or the macro definition — against 2 for the shipped slot channel.  ⇒ I7b's
+  *"superseded, not extended"* note, MEASURED: superseded for the SAMPLED half and left UNWIRED for the
+  ADAPT half.  ⚠ Separately, `EngineState::guarded_log_sigma` (op-code-keyed, **21** call sites) is
+  EMITTED as `MoveChainOut.final_guarded_log_sigma` and restored NOWHERE — `snapshot.rs`'s only hit is a
+  COMMENT saying so, `replica.rs` has none.  ⇒ **phase 3's adaptation half is mostly WIRING what
+  exists**, and it is what phase 6 is waiting on.
+
 ### ★★ I11 — PHASE 5: ONE of the crate's SIXTEEN mutable globals had the guard the incident bought (2026-12-19)
 `rust/src/global_state.rs` — a declared census of every module-level mutable global, plus the two RAII
 guards the measurement showed were owed.  ⛔ No production Rust moved: every edit is inside a
