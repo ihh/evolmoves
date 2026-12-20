@@ -62,6 +62,20 @@ const runNative = (a: string[]) =>
     expect(fam1).not.toBe(fam0);
   });
 
+  test('N=3: every family runs, all three are DISTINCT chains, and family 0 still reduces', () => {
+    const f2 = path.join(dir, 'f2.stk');
+    fs.writeFileSync(f2, ['# STOCKHOLM 1.0', '#=GF NH ((K:0.2,L:0.3)P:0.2,(M:0.4,N:0.5)Q:0.3)R;',
+      'K NRQEGCAD', 'L NRQEGCAD', 'M NRQDGCAD', 'N NRQEGCAH', '//'].join('\n') + '\n');
+    expect(runNative(['-i', f0, '--families', f1, f2, ...base(p('n3.sto'))]).status).toBe(0);
+    const out = [0, 1, 2].map((f) => fs.readFileSync(p(`n3.fam${f}.sto`), 'utf-8'));
+    // The reduction holds at every N — `familySeed(0)` is the base seed regardless of how many
+    // families follow it, so family 0's chain never depends on the collection's size.
+    expect(out[0]).toBe(fs.readFileSync(p('solo.sto'), 'utf-8'));
+    // ⛔ NON-VACUITY at N=3: all three must be DISTINCT, not merely "not equal to family 0" — a
+    //    stride that aliased families 1 and 2 would pass a pairwise check against family 0 alone.
+    expect(new Set(out).size).toBe(3);
+  });
+
   test('the per-family outputs use the reference\'s `<base>.fam<f>.sto` naming', () => {
     expect(fs.existsSync(p('multi.fam0.sto'))).toBe(true);
     expect(fs.existsSync(p('multi.fam1.sto'))).toBe(true);

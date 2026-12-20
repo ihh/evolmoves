@@ -59,3 +59,24 @@ with `N = families` and the coupling step a shared-parameter MH instead of a swa
 ✔ MEASURED against the two registers: **23 of the 81 owed W12 unit suites** and **2 of the 30 owed W5
 stat suites** cite families/linkage. ⚠ It is the single biggest named unblocker and NOT the majority —
 **35 of those 81 cite W6.B capability ports** generally, so the suite is rounded out by several ports.
+
+---
+
+## 7. F-1 SHIPPED, and F-2 collapsed — measured (2026-12-19)
+
+**F-1 shipped** (`03dcc7f9`): the uncoupled cut, byte-identical to the reference on both families of
+a 2-family run, with the master reduction (family 0 ≡ a solo run) and its non-vacuity pair gated.
+
+⛔ **F-2 as sized does not exist as CLI work.** The row reads *"the UNCOUPLED path: N independent
+chains"* plus the per-family `resumeExtra` the reference threads through `effResumeExtra`.
+✔ MEASURED, both halves:
+
+- **N > 2 was already covered** — the uncoupled driver is a loop over `family_seed(f)`, so N=3 worked
+  with no change and is **byte-identical to the reference on all three families**, all three distinct.
+- **The per-family `resumeExtra` is CLI-UNREACHABLE**: ✔ `runFamiliesMode` never threads `--resume`,
+  so `effResumeExtra`'s family branch is reachable only from a LIBRARY caller the native CLI does not
+  have. Porting it would be generality with no reachable input — the `slot_names()` shape.
+
+⇒ F-2 is DISCHARGED by an N=3 gate cell. **The remaining `--families` work is the COUPLED half**
+(F-3 linkage + F-4 the `Σ_f ΔLL` block loop), which is what the refusal blocks and what the 23 W12
+suites citing families/linkage need.
