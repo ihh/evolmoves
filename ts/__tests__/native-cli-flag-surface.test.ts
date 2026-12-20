@@ -34,7 +34,12 @@ const ROWS = ['A TTTGGGAAACCCGAT', 'B TTCGGAAAGCCCGAC', 'C TTAGGGAATCCGGAT', 'D 
 
 // Each refused flag: its argv form and a distinctive fragment of the message it must produce.
 const REFUSED: Array<{ argv: string[]; needle: string }> = [
-  { argv: ['--families', 'other.sto'], needle: '--families (multi-family mode' },
+  // ★ RE-BASELINED (F-1): `--families` is no longer refused outright — its UNCOUPLED cut (no shared
+  //   sampling terms) is PORTED and byte-identical to the reference.  The pin therefore moves to the
+  //   COUPLED composition, which IS still unported.  ⛔ Keeping a bare `--families` probe here would
+  //   have been a pin on a refusal that no longer exists; narrowing it is the re-baseline, and this
+  //   cell retires when F-4 lands.
+  { argv: ['--families', 'other.sto', '--sample-indel'], needle: 'is the COUPLED path' },
   { argv: ['--family-workers', '2'], needle: '--family-workers only applies to --families' },
   { argv: ['--shared-tree'], needle: '--shared-tree only applies to --families' },
   { argv: ['--auto'], needle: '--auto (hands-free mode' },

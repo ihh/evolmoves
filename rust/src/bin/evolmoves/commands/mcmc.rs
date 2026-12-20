@@ -183,7 +183,29 @@ pub(crate) fn run(cmd: Cmd) {
     // (`--json` is NOT in this set: TS `mcmc` has no `--json` option either — `evolmoves mcmc --json`
     // is "unknown option" on BOTH tiers, so the native surface is already faithful there.)
     if !families.is_empty() {
-        die("--families (multi-family mode: a collection of alignments sharing substitution/indel parameters) is not ported — the native binary is single-family — deferred-by-name. Run each family as its own `evolmoves mcmc` invocation, or use the TypeScript CLI.".to_string());
+        // F-1: the UNCOUPLED cut of `--families`.  ⛔ The four refusals below are the REFERENCE's own
+        // (`ts/cli/evolmoves.ts runFamiliesMode`), word for word — this port targets the first cut the
+        // reference itself ships, not the general case, which is scope the reference does not have.
+        if replica {
+            die("--families is single-chain only (not --replica).".to_string());
+        }
+        if time_tree {
+            die("--families does not support --time-tree (time-tree × multi-family coupling is a later increment).".to_string());
+        }
+        if auto || target_ess.is_some() {
+            die("--families does not support --auto / --target-ess hands-free convergence yet.".to_string());
+        }
+        // ★ THE COUPLED PATH, refused BY NAME until F-4.  ✔ MEASURED in `buildMultiFamilyDefault`:
+        //   the shared ('global') slots are exactly the canonical TKF92 parameter slots PRESENT in the
+        //   prior terms (`TKF92_SLOT_SPECS` ∩ present) — `indel.{rates,multiplier}`,
+        //   `gtr.{exchangeabilities,frequencies,normalize}`, `rates.gamma{Alpha,K}`.  So a run that
+        //   samples any of them is COUPLED: its families share parameters and the accept is over
+        //   Σ_f ΔLL.  ⛔ Running those families as if they were independent would silently sample a
+        //   DIFFERENT model from the one asked for, so this refuses rather than approximating.
+        let coupled = sample_indel || gtr || sample_cmixture;
+        if coupled {
+            die("--families with shared sampling terms (--sample-indel / --gtr / --sample-cmixture) is the COUPLED path: the families share those parameters and a shared-parameter move is accepted over the SUM of the per-family likelihood changes. Not yet ported (the uncoupled, fixed-parameter cut is). Drop the sampling flag to run the families on the FIXED -m parameters, or use the TypeScript CLI — deferred-by-name.".to_string());
+        }
     }
     if family_workers.is_some() {
         die("--family-workers only applies to --families (multi-family mode), which the native binary does not support — deferred-by-name.".to_string());
@@ -3382,6 +3404,17 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // the flag, identical on both tiers, not of this port.
     let deadline = max_seconds.map(|secs| (std::time::Instant::now(), secs));
     let stop_fn = deadline.map(|(t0, secs)| move || t0.elapsed().as_secs_f64() >= secs);
+    // F-1 `--families`: N families on the FIXED `-m` parameters, each sampling its own tree +
+    // alignment.  The coupled case was refused far above, so reaching here means they are genuinely
+    // independent.  ⛔ Returns EARLY: the per-family outputs are `<base>.fam<f>.sto` (the reference's
+    // own naming), which is a different shape from the single-family writer below.
+    if !families.is_empty() {
+        crate::families::run_families_cli(
+            &families, &parsed.history, &parsed.node_names, &q, &pi, &cfg,
+            &alphabet, &out_alphabet, tolerance, Some(output.as_str()), quiet,
+        );
+        return;
+    }
     let out = match &stop_fn {
         Some(f) => evolmoves::engine::run_mcmc_native_with_stop(&parsed.history, &q, &pi, cfg, Some(f)),
         None => run_mcmc_native(&parsed.history, &q, &pi, cfg),

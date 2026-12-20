@@ -780,16 +780,16 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-    pub(crate) const STATED_SITES: usize = 343;
-    pub(crate) const STATED_ROWS: usize = 301;
+    pub(crate) const STATED_SITES: usize = 351;
+    pub(crate) const STATED_ROWS: usize = 308;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
         (C::Port, 41),
-        (C::MirroredRefusal, 23),
+        (C::MirroredRefusal, 27),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
         (C::Precondition, 56),
         (C::ArgumentValidation, 60),
-        (C::ErrorPropagation, 75),
+        (C::ErrorPropagation, 78),
         (C::NativeOnlyTooling, 33),
         (C::InternalInvariant, 2),
     ];
@@ -943,6 +943,83 @@ pub(crate) mod register {
             file: "commands/import.rs",
             message: "BEAST XML not found: {xml}",
             cls: C::Precondition,
+            w6b: None,
+            size: None,
+            why: None,
+        },
+        // ── `--families` (F-1, the UNCOUPLED cut) ──────────────────────────────────────────────
+        // ⚠ FOUR of these five are the REFERENCE's own wording (`ts/cli/evolmoves.ts
+        //   runFamiliesMode`), so they are MIRRORED, not narrowings: the reference refuses the same
+        //   four compositions in its own first cut.
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--families is single-chain only (not --replica).",
+            cls: C::MirroredRefusal,
+            w6b: Some("W6.B — mirrored from `runFamiliesMode`; lifting it needs `--families` x `--replica` on BOTH tiers"),
+            size: None,
+            why: Some("MIRRORED verbatim: `runFamiliesMode` refuses this composition in the reference's \
+                own first cut, so the native is not narrower."),
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--families does not support --time-tree (time-tree × multi-family coupling is a later increment).",
+            cls: C::MirroredRefusal,
+            w6b: Some("W6.B — mirrored; the reference calls dated x multi-family coupling a later increment of its own"),
+            size: None,
+            why: Some("MIRRORED verbatim from `runFamiliesMode`; the reference calls dated × multi-family \
+                coupling a later increment of its OWN, so neither tier supports it."),
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--families does not support --auto / --target-ess hands-free convergence yet.",
+            cls: C::MirroredRefusal,
+            w6b: Some("W6.B — mirrored; hands-free stop across N coupled families is unported on BOTH tiers"),
+            size: None,
+            why: Some("MIRRORED verbatim from `runFamiliesMode` — a non-deterministic run length across \
+                N coupled families is unported on BOTH tiers."),
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--families with shared sampling terms (--sample-indel / --gtr / --sample-cmixture) is the COUPLED path: the families share those parameters and a shared-parameter move is accepted over the SUM of the per-family likelihood changes. Not yet ported (the uncoupled, fixed-parameter cut is). Drop the sampling flag to run the families on the FIXED -m parameters, or use the TypeScript CLI — deferred-by-name.",
+            cls: C::Port,
+            w6b: Some("W6.B — `--families` COUPLED path (F-4 in `doc/plans/rust-families.md`)"),
+            size: Some(PortSize::L),
+            why: Some("The reference RUNS this: `buildMultiFamilyDefault` marks the canonical TKF92 \
+                parameter slots 'global' and `runCoupledMultiFamilyMCMC` accepts a shared-parameter move \
+                over Σ_f ΔLL.  ⛔ Refused rather than approximated: running coupled families as \
+                independent would silently sample a DIFFERENT model than the one asked for.  The \
+                UNCOUPLED cut (no shared sampling terms) IS ported and byte-identical to the reference."),
+        },
+        Row {
+            file: "families.rs",
+            message: "--families: '{path}' has no `#=GF NH` tree. A family file must carry its own tree — the reference loads a family with `parseStockholm`, not the tree-less warm-start path the primary `-i` input gets. Run `evolmoves init` on it first.",
+            cls: C::MirroredRefusal,
+            w6b: Some("W6.B — mirrored: the reference per-family loader is `parseStockholm`, which requires the tree"),
+            size: None,
+            why: Some("NOT a narrowing: ✔ MEASURED, the reference's per-family loader is `parseStockholm`, \
+                which requires the tree — only the PRIMARY `-i` input gets the tree-less BioNJ warm start. \
+                A tree-less family file is an error on both tiers."),
+        },
+        Row {
+            file: "families.rs",
+            message: "--families: read {path}: {e}",
+            cls: C::ErrorPropagation,
+            w6b: None,
+            size: None,
+            why: None,
+        },
+        Row {
+            file: "families.rs",
+            message: "--families: write {p}: {e}",
+            cls: C::ErrorPropagation,
+            w6b: None,
+            size: None,
+            why: None,
+        },
+        Row {
+            file: "families.rs",
+            message: "",
+            cls: C::ErrorPropagation,
             w6b: None,
             size: None,
             why: None,
@@ -1143,24 +1220,6 @@ pub(crate) mod register {
                 {wag,jc69,jtt}` runs on the reference and the obvious native implementation (shadow `-m` with the \
                 name) produces a DIFFERENT chain on all three. Refused rather than routed through a path measured to \
                 disagree. The eight structure families are ported and are byte-identical to their explicit flags."),
-        },
-        Row {
-            file: "commands/mcmc.rs",
-            message: "--families (multi-family mode: a collection of alignments sharing substitution/indel parameters) is \
-                not ported — the native binary is single-family — deferred-by-name. Run each family as its own \
-                `evolmoves mcmc` invocation, or use the TypeScript CLI.",
-            cls: C::Port,
-            w6b: Some("W6.B table row — `--families`/`--family-workers`/`--shared-tree`/`--shared-topology-*` (F2.8)"),
-            size: Some(PortSize::Xl),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered. ★ XL RE-CONFIRMED 2026-12-16 FROM THE REFERENCE'S PRODUCER, not from this label: \
-                the `--families` arm pulls in `prepareOverrideSharing` (splits a mixed-scope plugin term into a \
-                global-param term + a per-family-latent term), `buildSharedTreeCollection` + `SharedTreeOptions`, \
-                `buildMultiFamilyDefault` (param-sharing linkage) and `splitTermsByLinkage` — 1678 lines across \
-                three modules, two run MODES (shared params / separate trees vs one shared tree) and two composition \
-                refusals of its own. ⚠ Four sizings re-measured the same day named a native component the reference \
-                does not use; this one does not, so the XL stands."),
         },
         Row {
             file: "commands/mcmc.rs",

@@ -26,6 +26,7 @@ mod snapshot;
 mod args;
 mod model;
 mod util;
+mod families;
 mod replica;
 mod commands;
 /// ⛔ TEST-TIER ONLY: the D11 refusal register + its source-derived census (I10).  It has no
