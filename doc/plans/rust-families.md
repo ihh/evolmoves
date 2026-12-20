@@ -80,3 +80,51 @@ chains"* plus the per-family `resumeExtra` the reference threads through `effRes
 ⇒ F-2 is DISCHARGED by an N=3 gate cell. **The remaining `--families` work is the COUPLED half**
 (F-3 linkage + F-4 the `Σ_f ΔLL` block loop), which is what the refusal blocks and what the 23 W12
 suites citing families/linkage need.
+
+---
+
+## 8. F-3 + F-4 — the COUPLED path, DESIGNED from the producer (2026-12-19)
+
+⛔ F-3 and F-4 land TOGETHER: a linkage split with no coupled loop to consume it would be a
+declaration nothing reads.
+
+### ★★ The seam ALREADY EXISTS — the arm is propose/score/accept, already separated
+
+✔ MEASURED in `engine/state.rs`'s indel arm (axes 2|3|4): it is
+
+```rust
+let z = sample_normal(rng);
+let ([nlam, nmu, nr], op_log_hr) = indel_axis_step(axis, *lambda, *mu, *r, z, sigma_axis);
+let new_ll = engine_likelihood(history, …, &new_indel, …);   // then kernel_accept
+```
+
+⇒ `indel_axis_step` IS the operator-level propose seam, already extracted and history-independent
+(a scalar random walk). The coupled sweep reuses it verbatim rather than re-spelling the slide —
+which is what the no-duplication rule requires, and why this increment is tractable at all.
+
+★ And the SCORING needs no new surface: an indel slide does not touch `logSub` (the arm's own comment
+says the sub factor cancels in ΔLL), so **`ΔLL_f = Δ engine_log_indel(h_f, λ, μ, r)`** — and
+`engine_log_indel` is already `pub`. ⇒ the only lib change is widening three items to `pub`
+(`indel_axis_step`, `sample_normal`, `log_indel_rates_prior`), which is behaviour-neutral BY
+CONSTRUCTION: no code moves, only visibility.
+
+### The loop, ported exactly
+
+`gRng = MersenneTwister(seed ^ 0x9e3779b9)` — a SEPARATE stream from every family's.
+`rounds = 8`, `blockIters = numIterations / rounds`, `globalMovesPerRound = |globalMovers|`.
+
+Per round: **(a)** each family `f` runs a FRESH `run_mcmc_native` of `blockIters` with the CURRENT
+global params baked in and their SAMPLING DISABLED (the block samples tree+alignment only), at the
+positional seed `seed + (round·N + f + 1)·FAMILY_SEED_STRIDE`; **(b)** `globalMovesPerRound` global
+moves, each: a weighted pick `gRng()·Σw`, the op's proposal draws, `Σ_f ΔLL`, then an accept draw —
+all from `gRng`, in that order.
+
+### ⛔ Scope: `--sample-indel` only, and `--gtr` is a SEPARATE increment, because the reference says so
+
+✔ MEASURED: `runCoupledMultiFamilyMCMC` REFUSES a global **Gibbs** operator by name — *"its
+single-family conditional is not the pooled conditional; use an MH operator, or a collectionOperator
+for pooled data-informed sharing."* The GTR block-Gibbs arms ARE Gibbs, so the reference does not run
+them per-family either: `buildMultiFamilyDefault` installs `gtrPooledFreqCollectionOperator` for
+`gtr.frequencies`. ⇒ **`--gtr --families` needs the POOLED collection operator (F-5), not the block
+loop**, and the three indel slides — which are genuine MH — are F-4's whole target. Mirror the Gibbs
+refusal rather than inventing a pooled conditional.
