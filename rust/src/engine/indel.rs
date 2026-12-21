@@ -552,20 +552,28 @@ mod sampled_ancestor_likelihood_tests {
         assert!(one_node.abs() > 1e-6, "the marginal-length correction is {one_node} — too small to see");
     }
 
-    /// **⛔⛔ A DUPLICATED DERIVATION, found by perturbing: `log_sub_history` carries its OWN INLINE
-    /// COPY of `column_peel_inputs`.**
+    /// **✔ PORT-DEBT A-1 — THE DUPLICATION IS NOW MERGED (2026-12-21); this test survives as the
+    /// INDEPENDENT spelling the shared helper is checked against.**
     ///
-    /// ✔ MEASURED.  Perturbing the shared `column_peel_inputs` (`likelihood.rs`) to drop observed
-    /// INTERNAL nodes from `leaf_residues` — the exact defect the factorisation test above exists to
-    /// catch — left that test **GREEN**, because the production `log_sub_history` loop re-spells the
-    /// same five lines inline and never calls the helper.  Perturbing the INLINE copy fails it.
+    /// ⛔ WHAT IT FOUND, and why it existed: `log_sub_history` used to carry its OWN INLINE COPY of
+    /// `column_peel_inputs`.  ✔ MEASURED — perturbing the shared helper to drop observed INTERNAL nodes
+    /// from `leaf_residues`, the exact defect the factorisation test above exists to catch, left that
+    /// test **GREEN**, because the production loop re-spelled the same five lines and never called the
+    /// helper.  ⚠ Same shape as the `tkfdp_log_prior` / `tkfdp_block_sizes` duplication found earlier
+    /// in this burn-down, and the same lesson: **when a perturbation does not bite, suspect a second
+    /// copy before you weaken the test.**
     ///
-    /// ⇒ the duplication is pinned here as a CHECKED FACT (the two must agree column by column) rather
-    /// than merged: collapsing them touches the hot per-column path of every peel in the engine, which
-    /// is a behaviour-risk refactor and not this increment's business.  ⚠ Same shape as the
-    /// `tkfdp_log_prior` / `tkfdp_block_sizes` duplication found earlier in this burn-down — and the
-    /// same lesson: **when a perturbation does not bite, suspect a second copy before you weaken the
-    /// test.**
+    /// ★ The merge was gated on the two things that made it a *behaviour-risk* refactor rather than a
+    /// tidy-up, and BOTH came back clean: **14 configurations byte-identical** against the pre-change
+    /// binary on `-o` AND the full `--trace --thinning 1`, and the instruction counter
+    /// (`npm run test:perf`) reporting an IMPROVEMENT, not a regression — **−2.833 % Ir on protein8,
+    /// −14.342 % on dna4**.  ⇒ the hot-path objection the row recorded was real to raise and did not
+    /// survive measurement.
+    ///
+    /// ⚠ WHAT THIS TEST IS NOW: the loop below is a TRANSCRIPTION of the retired inline spelling, so it
+    /// is an independent second derivation of the same quantity rather than a copy of live code.  That
+    /// is the shape worth keeping — a census comparing a function to ITSELF would pass whatever it
+    /// computed.
     #[test]
     fn the_inline_column_peel_inputs_copy_agrees_with_the_shared_helper() {
         let d = sa_history();

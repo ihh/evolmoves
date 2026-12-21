@@ -1438,18 +1438,13 @@ pub(crate) fn log_sub_history(h: &(impl HistoryRead + ?Sized), q_row_major: &[f6
     let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
     let mut total = 0.0f64;
     for col in &msa {
-        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
-        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
-        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
-        for &(n, pos) in col {
-            if let Some(seq) = h.seq(n) {
-                if pos < seq.len() {
-                    // matches ts ColumnResidues' `col.get(n) < s.length` guard
-                    leaf_residues.push((n, seq[pos] as u8));
-                }
-            }
-        }
-        let sroot = subtree_root(&present, root, &dir);
+        // ★ PORT-DEBT **A-1 CLOSED (2026-12-21)**: this was a verbatim inline copy of
+        // `column_peel_inputs`, and the duplication was MEASURED to bite — W12-86 perturbed the shared
+        // helper to drop observed INTERNAL nodes and the sampled-ancestor factorisation test stayed
+        // GREEN, because the production loop re-spelled the same five lines and never called it.
+        // ⚠ It is the hot per-column path of every peel, so the merge is gated on BOTH byte-neutrality
+        // (14 configs, `-o` and the full trace) and the instruction counter (`npm run test:perf`).
+        let (column_nodes, leaf_residues, sroot) = column_peel_inputs(h, col, root, &dir);
         total += column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
     }
     total

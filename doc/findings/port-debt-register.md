@@ -33,15 +33,25 @@ exists.
 
 ## A. Duplicated derivations (a value computed in two places)
 
-**A-1 · `log_sub_history` carries an inline copy of `column_peel_inputs`.**
-✔ MEASURED (W12-86, 2026-12-02): perturbing the shared helper `column_peel_inputs`
-(`engine/likelihood.rs`) to drop observed INTERNAL nodes from `leaf_residues` left the
-sampled-ancestor factorisation test GREEN — the production `log_sub_history` loop re-spells the same
-five lines inline and never calls the helper.
-⛔ NOT MERGED: the inline copy is the hot per-column path of every peel in the engine, so collapsing
-them is a behaviour-risk refactor.
-→ PINNED by `engine/indel.rs::the_inline_column_peel_inputs_copy_agrees_with_the_shared_helper`.
-→ UNBLOCKED BY: a byte-neutrality A/B over the standard config sweep (the W6.A-9 shape).
+**A-1 · `log_sub_history`'s inline copy of `column_peel_inputs`** — ✔ **MERGED 2026-12-21.**
+✔ MEASURED (W12-86, 2026-12-02): perturbing the shared helper to drop observed INTERNAL nodes from
+`leaf_residues` left the sampled-ancestor factorisation test GREEN — the production loop re-spelled
+the same five lines and never called the helper.
+★ The row recorded the merge as a *behaviour-risk* refactor on the hot per-column path, and named its
+unblocker: **a byte-neutrality A/B over the standard config sweep**.  Both halves were measured and
+BOTH came back clean: **14 configurations byte-identical** against the pre-change binary on `-o` AND
+the full `--trace --thinning 1` (base, `--gtr`, `--gamma 4`, `--invariable`, `--gtr --gamma 4`,
+`--sample-indel`, `--sample-cat`, `--sample-raser`, four move-weight cuts, `--summed-out-msa`,
+`--electric-monk`), and the instruction counter reporting an **IMPROVEMENT**, not a regression:
+**−2.833 % Ir on protein8, −14.342 % on dna4** (`scripts/perf/instr-baseline.json` re-baselined with
+that reason, so the gain is now what a future regression is measured against).
+⇒ the hot-path objection was right to raise and did not survive measurement.
+★ The pin test SURVIVES, with its prose corrected: its loop is now a TRANSCRIPTION of the retired
+inline spelling, i.e. an independent second derivation rather than a copy of live code — a census
+comparing a function to ITSELF would pass whatever it computed.
+⚠ The three OTHER `let present: FxHashSet<Node>` sites are NOT this duplication and stay inline, each
+measured: `summed_out.rs:295` builds TWO residue vectors (pinned + free), `likelihood.rs:1401` fills a
+one-hot f32 tensor for the GPU offload, and `indel.rs:583` is the pin test itself.
 
 **A-2 · `tkfdp_log_prior` does not call `tkfdp_block_sizes`.**
 ✔ MEASURED (W12-45): it carries its own verbatim copy of the same loop, so the prior scores sizes
