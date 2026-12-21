@@ -1408,6 +1408,28 @@ mod slot_vocabulary_census {
             invented.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n  "));
     }
 
+    /// **The `--families` GLOBAL-slot names are the REFERENCE's, not local inventions.**
+    ///
+    /// ★ `bin/evolmoves/families.rs::GLOBAL_SLOTS_*` names the slots a coupled collection SHARES; the
+    /// name is what the user-visible note prints and what a `LinkageSpec` is keyed by, because
+    /// `\secref{linkage}` makes scope a runtime configuration over slot NAMES rather than over term
+    /// identity.  ⛔ A Rust-local name there would make the shared state unaddressable from the other
+    /// tier — and the `[[bin]]` crate cannot see this frozen list, so the tie has to be asserted from
+    /// THIS side.  ⚠ If a slot is added there, add it here; the duplication is four strings and the
+    /// alternative is a cross-crate export of a test-only constant.
+    #[test]
+    fn the_families_global_slot_names_are_reference_names() {
+        let reference: BTreeSet<&str> = REFERENCE_SLOT_NAMES.iter().copied().collect();
+        for name in ["indel.rates", "gtr.exchangeabilities", "gtr.frequencies", "gtr.normalize"] {
+            assert!(
+                reference.contains(name),
+                "`{name}` is declared GLOBAL by the --families coupled path but is NOT a reference \
+                 slot name; a coupled run would print, and link on, a name the other tier cannot \
+                 resolve"
+            );
+        }
+    }
+
     /// The reverse direction, COUNTED rather than failed: the reference declares slots this engine
     /// has no resident for (plugins the port has not reached, plus a handful of test-only slots).
     /// ⚠ A hard failure here would be wrong — the port is incomplete BY PLAN — but an uncounted gap

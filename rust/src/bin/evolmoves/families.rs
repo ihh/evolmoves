@@ -22,11 +22,144 @@
 //! it exists, rather than silently running families that were asked to share parameters as if they
 //! did not.
 
+use evolmoves::engine::linkage::{link_shared, LinkageSpec};
 use evolmoves::engine::{HistoryData, MoveChainOut, NativeRunConfig};
 
 /// TS `FAMILY_SEED_STRIDE` (`multifamily-mcmc.ts:133`) — the golden-ratio stride that decorrelates
 /// the per-family seeds.
 pub(crate) const FAMILY_SEED_STRIDE: u32 = 0x9e37_79b9;
+
+// ============================================================================
+// The GLOBAL-slot registry — increment 2 of `doc/proposals/rust-slot-scope-for-families.md`.
+//
+// ⛔⛔ THIS IS THE CONDITION THE OWNER ATTACHED TO APPROVING THE SHIPPED DESIGN.  The coupled path
+// runs N `EngineState`s with DUPLICATED global residents, which is equivalent to one shared resident
+// *only while the global move is the sole writer of global slots*.  The approval (Ian, 2026-12-15)
+// was explicit that duplication is acceptable "on the explicit understanding that its invariant is
+// only safe BECAUSE the `writes` declaration makes it checkable".
+//
+// ⛔ WHAT IT REPLACES, and why that shape was unsafe: the per-family block config zeroed FIVE
+// weights by hand (`w_indel_kappa`, `w_indel_rate`, `w_indel_r`, `gtr.w_freq`, `gtr.w_exch`) with
+// nothing relating that list to the set of slots actually shared.  Add a sixth shared parameter and
+// NOTHING fails — each family would walk its own copy of a shared parameter, which is not a slower
+// chain but a DIFFERENT stationary law (`globalPrior^F` instead of `globalPrior`).  This estate has
+// measured that drift class 7 for 7.
+//
+// ★ WHAT IS CHECKED, and what is not.  CHECKED: every weight field named here exists on the config
+// it is applied to (the compiler, since the suppression ASSIGNS through the field); the suppression
+// zeroes exactly the union of the declared fields, and the runtime assertion re-reads the config
+// AFTER it is built, so a later edit that re-enables one PANICS rather than sampling; and the
+// user-visible note, the suppression and the `LinkageSpec` all read ONE function.  ⚠ NOT CHECKED: a
+// slot that SHOULD be global and is simply absent from this table — no mechanism can know the
+// modeller's intent.  That is why `coupled` is itself derived from the same table rather than from a
+// parallel flag ladder: a new shared parameter is added in one place or it is not shared at all.
+//
+// ⛔ A `writes` declaration on all 89 move arms was DESIGNED AND REJECTED here, on a measurement:
+// ✔ only 13 of the 50 term-op arms assign a resident field inside their own accept block — the rest
+// delegate to a helper taking `&mut` (`cat_repair_accept_fold` and friends), so an
+// "an arm declares what it assigns" census would be VACUOUS for them and would have to be trusted
+// by hand exactly where it matters most.  The weight-suppression invariant is narrower AND fully
+// checkable, and it is the property the approval actually named.
+// ============================================================================
+
+/// One shared ("global") slot, and the move-weight fields that WRITE it.
+///
+/// The slot name is the REFERENCE's (`ts/factor-registry.ts` `stateSchema`), because it is what the
+/// user-visible note prints and what a `LinkageSpec` is keyed by — `\secref{linkage}` makes scope a
+/// runtime configuration over slot NAMES, never over term identity.
+pub(crate) struct GlobalSlot {
+    pub(crate) slot: &'static str,
+    /// Human-readable `NativeRunConfig` (or `GtrCfg`) field names, for the census and the panic
+    /// message.  ⚠ Prose, not a handle: the SUPPRESSION assigns through the real fields, so the
+    /// compiler owns that half and this list exists to make the panic legible and the census able to
+    /// state WHICH mover was left live.
+    pub(crate) weight_fields: &'static [&'static str],
+}
+
+/// ⛔ The two families the shipped coupled path supports.  A third entry here is the whole of
+/// "add a shared parameter" — `global_slots`, the note, the suppression and the refusal all read it.
+pub(crate) const GLOBAL_SLOTS_INDEL: &[GlobalSlot] = &[GlobalSlot {
+    slot: "indel.rates",
+    weight_fields: &["w_indel_kappa", "w_indel_rate", "w_indel_r"],
+}];
+pub(crate) const GLOBAL_SLOTS_GTR: &[GlobalSlot] = &[
+    GlobalSlot { slot: "gtr.exchangeabilities", weight_fields: &["gtr.w_exch"] },
+    GlobalSlot { slot: "gtr.frequencies", weight_fields: &["gtr.w_freq"] },
+    // ⚠ CONFIGURATION, not sampler state — it rides the same slot channel because the reference puts
+    // it in `stateSchema` "so the term reads it as a field rather than capturing it in a closure"
+    // (its own words).  It therefore has NO mover, and an empty `weight_fields` is the correct
+    // declaration rather than an omission: the census requires the empty case to be DELIBERATE.
+    GlobalSlot { slot: "gtr.normalize", weight_fields: &[] },
+];
+
+/// The slots a coupled run actually shares, in the reference's own order.
+///
+/// ★ ONE function, three consumers: the user-visible note, the `LinkageSpec` handed to
+/// `resolve_scope`, and the suppression's own assertion.  Before this they were three hand ladders
+/// over the same flags, and only the note was ever read.
+pub(crate) fn global_slots(cfg: &NativeRunConfig) -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = Vec::new();
+    if shares_indel(cfg) {
+        v.extend(GLOBAL_SLOTS_INDEL.iter().map(|g| g.slot));
+    }
+    if cfg.gtr.is_some() {
+        v.extend(GLOBAL_SLOTS_GTR.iter().map(|g| g.slot));
+    }
+    v
+}
+
+/// The indel rates are shared only when they are SAMPLED — with no indel mover the families share
+/// the FIXED `-m` rates, which is the uncoupled case and prints a different note.
+pub(crate) fn shares_indel(cfg: &NativeRunConfig) -> bool {
+    cfg.indel_prior_h > 0.0
+        && (cfg.w_indel_kappa > 0.0 || cfg.w_indel_rate > 0.0 || cfg.w_indel_r > 0.0)
+}
+
+/// The `LinkageSpec` for this run — `resolve_scope`'s first PRODUCTION consumer.
+///
+/// ⛔ Until this existed, `engine::linkage` was a declaration nothing read (the `slot_names()`
+/// shape this estate keeps recording): `resolve_scope` had ZERO non-test callers while the coupled
+/// path decided sharing from a hand ladder over flags.
+pub(crate) fn linkage_for(cfg: &NativeRunConfig) -> LinkageSpec {
+    link_shared(global_slots(cfg).into_iter().map(|s| s.to_string()))
+}
+
+/// Zero every per-family mover that writes a global slot, and say so through the type system where
+/// possible: `gtr` is `Option`, so its half only applies when a GTR resident exists.
+pub(crate) fn suppress_global_movers(c: &mut NativeRunConfig) {
+    c.w_indel_kappa = 0.0;
+    c.w_indel_rate = 0.0;
+    c.w_indel_r = 0.0;
+    if let Some(g) = c.gtr.as_mut() {
+        g.w_freq = 0.0;
+        g.w_exch = 0.0;
+    }
+}
+
+/// ★ THE INVARIANT, re-read from the BUILT config rather than assumed from the call above it.
+///
+/// ⛔ It PANICS rather than refusing, deliberately: reaching here with a live global mover means the
+/// per-family blocks are about to walk F independent copies of a shared parameter, which produces a
+/// plausible output file at exit 0 under the WRONG stationary law.  A loud abort is the only outcome
+/// that cannot be mistaken for a working run.
+pub(crate) fn assert_global_movers_suppressed(c: &NativeRunConfig) {
+    let mut live: Vec<&'static str> = Vec::new();
+    if c.w_indel_kappa != 0.0 { live.push("w_indel_kappa"); }
+    if c.w_indel_rate != 0.0 { live.push("w_indel_rate"); }
+    if c.w_indel_r != 0.0 { live.push("w_indel_r"); }
+    if let Some(g) = c.gtr.as_ref() {
+        if g.w_freq != 0.0 { live.push("gtr.w_freq"); }
+        if g.w_exch != 0.0 { live.push("gtr.w_exch"); }
+    }
+    assert!(
+        live.is_empty(),
+        "coupled --families: the per-family block still has LIVE movers on shared slots ({}). \
+         Each family would walk its OWN copy of a shared parameter — that is not a slower chain, it \
+         targets globalPrior^F instead of globalPrior. Add the mover to suppress_global_movers (and \
+         its slot to GLOBAL_SLOTS_*), do not remove this assertion.",
+        live.join(", ")
+    );
+}
 
 /// TS `options.rounds ?? 8` — the number of (per-family block, global sweep) alternations.
 pub(crate) const DEFAULT_ROUNDS: usize = 8;
@@ -201,17 +334,10 @@ pub(crate) fn run_families_cli(
         // taken — which is the only user-visible signal that the families did (or did not) share
         // parameters.
         if coupled {
-            // ⚠ DERIVED from what is actually shared, not hardcoded: the note is the only user-visible
-            //   statement of which slots the families hold in common, and a stale one is worse than none.
-            let mut slots: Vec<&str> = Vec::new();
-            if cfg.indel_prior_h > 0.0
-                && (cfg.w_indel_kappa > 0.0 || cfg.w_indel_rate > 0.0 || cfg.w_indel_r > 0.0)
-            {
-                slots.push("indel.rates");
-            }
-            if cfg.gtr.is_some() {
-                slots.extend(["gtr.exchangeabilities", "gtr.frequencies", "gtr.normalize"]);
-            }
+            // ★ DERIVED from the ONE registry the suppression and the `LinkageSpec` also read — it
+            //   used to be a hand ladder over the same flags, so the note could agree with the user's
+            //   intent while the suppression disagreed with both.
+            let slots = global_slots(cfg);
             eprintln!(
                 "Shared (global) parameters: {}; each family samples its own tree + alignment.",
                 slots.join(", ")
@@ -458,15 +584,14 @@ pub(crate) fn run_families_coupled(
             c.lambda = lam;
             c.mu = mu;
             c.r = r;
-            c.w_indel_kappa = 0.0;
-            c.w_indel_rate = 0.0;
-            c.w_indel_r = 0.0;
             if let Some(g) = c.gtr.as_mut() {
                 g.exch = cur_exch.clone();
                 g.freq = cur_pi.clone();
-                g.w_freq = 0.0;
-                g.w_exch = 0.0;
             }
+            // ★ DERIVED, then RE-READ: the suppression and the check are separate so a later edit
+            //   that re-enables a shared mover AFTER this line still aborts.
+            suppress_global_movers(&mut c);
+            assert_global_movers_suppressed(&c);
             let out = evolmoves::engine::run_mcmc_native(&histories[f], &cur_q, &cur_pi, c);
             histories[f] = out.final_history.to_history_data();
             sub_mix[f] = out.final_sub_mix;
@@ -594,5 +719,122 @@ mod tests {
         //    and which every assertion above would still pass.
         let seeds: std::collections::BTreeSet<u32> = (0..6).map(|f| family_seed(base, f)).collect();
         assert_eq!(seeds.len(), 6, "the per-family seeds must be distinct");
+    }
+}
+
+// ============================================================================
+// The global-slot registry's census (increment 2 of `doc/proposals/rust-slot-scope-for-families.md`).
+//
+// ⚠ These live in the `[[bin]]` crate, so `cargo test --lib` does NOT run them — the recorded trap.
+// ============================================================================
+#[cfg(test)]
+mod global_slot_census {
+    use super::*;
+
+    fn cfg_with_everything_live() -> NativeRunConfig {
+        let mut c = NativeRunConfig::default();
+        c.indel_prior_h = 100.0;
+        c.w_indel_kappa = 1.0;
+        c.w_indel_rate = 2.0;
+        c.w_indel_r = 3.0;
+        // Every OTHER sampling weight set non-zero, so an over-broad suppression is visible.
+        c.w_align_subtree = 5.0;
+        c.w_branch_slide = 7.0;
+        c.w_tree_scale = 11.0;
+        c.w_reattach_mtm = 13.0;
+        c
+    }
+
+    /// **The suppression zeroes exactly the declared movers — no more, and no fewer.**
+    ///
+    /// ⛔ The "no more" half is as load-bearing as the "no fewer" half: an over-broad suppression
+    /// would silently freeze the per-family TREE and ALIGNMENT, which is what the coupled path exists
+    /// to sample, and the output would still be a plausible file at exit 0.
+    #[test]
+    fn the_suppression_zeroes_the_declared_movers_and_nothing_else() {
+        let mut c = cfg_with_everything_live();
+        suppress_global_movers(&mut c);
+        assert_global_movers_suppressed(&c);
+        assert_eq!(c.w_indel_kappa, 0.0);
+        assert_eq!(c.w_indel_rate, 0.0);
+        assert_eq!(c.w_indel_r, 0.0);
+        // NOT touched — the per-family chain must still sample its own tree and alignment.
+        assert_eq!(c.w_align_subtree, 5.0, "the suppression reached a PER-FAMILY mover");
+        assert_eq!(c.w_branch_slide, 7.0, "the suppression reached a PER-FAMILY mover");
+        assert_eq!(c.w_tree_scale, 11.0, "the suppression reached a PER-FAMILY mover");
+        assert_eq!(c.w_reattach_mtm, 13.0, "the suppression reached a PER-FAMILY mover");
+    }
+
+    /// **PROVEN TO BITE: a live shared mover aborts, naming the field.**
+    ///
+    /// ⛔ This is the whole point of the increment. Before it, the five zeroings were a hand list with
+    /// nothing relating them to the shared-slot set, so a sixth shared parameter would have sampled
+    /// per-family in silence — targeting `globalPrior^F`.
+    #[test]
+    #[should_panic(expected = "w_indel_rate")]
+    fn a_live_shared_mover_aborts_rather_than_sampling_per_family() {
+        let mut c = cfg_with_everything_live();
+        suppress_global_movers(&mut c);
+        c.w_indel_rate = 0.5; // a later edit re-enables one
+        assert_global_movers_suppressed(&c);
+    }
+
+    /// **`global_slots` and the `LinkageSpec` are the SAME answer** — `resolve_scope`'s first
+    /// production tie.  A slot this run shares must resolve `Global`; one it does not must not.
+    #[test]
+    fn the_linkage_spec_resolves_exactly_the_slots_the_run_shares() {
+        use evolmoves::engine::linkage::{resolve_scope, SlotScope};
+        let c = cfg_with_everything_live();
+        let spec = linkage_for(&c);
+        let shared = global_slots(&c);
+        assert!(shared.contains(&"indel.rates"), "a sampled-indel coupled run shares indel.rates");
+        for s in &shared {
+            assert_eq!(resolve_scope(s, None, &spec), SlotScope::Global, "{s} should resolve Global");
+        }
+        // A per-family slot, and one that is not shared on THIS config (no `--gtr` resident).
+        for s in ["tree.branchLengths", "cat.profiles", "gtr.frequencies"] {
+            assert_eq!(
+                resolve_scope(s, None, &spec),
+                SlotScope::PerFamily,
+                "{s} is not shared by this run and must resolve PerFamily"
+            );
+        }
+    }
+
+    /// **The indel rates are shared only when they are SAMPLED.**
+    ///
+    /// ⚠ With no indel mover the families share the FIXED `-m` rates, which is the UNCOUPLED case and
+    /// prints a different note.  Pinned because `shares_indel` is the predicate `coupled` is derived
+    /// from, so getting it wrong silently changes which driver runs.
+    #[test]
+    fn fixed_indel_rates_are_not_a_shared_sampled_slot() {
+        let mut c = cfg_with_everything_live();
+        c.w_indel_kappa = 0.0;
+        c.w_indel_rate = 0.0;
+        c.w_indel_r = 0.0;
+        assert!(!shares_indel(&c), "with no indel mover the rates are FIXED, not shared");
+        assert!(global_slots(&c).is_empty(), "nothing is shared on this config");
+    }
+
+    /// **An empty `weight_fields` must be DELIBERATE, not an omission.**
+    ///
+    /// ★ Exactly one declared global slot legitimately has no mover: `gtr.normalize` is CONFIGURATION
+    /// that rides the slot channel because the reference puts it in `stateSchema` "so the term reads
+    /// it as a field rather than capturing it in a closure".  Any OTHER empty entry is a forgotten
+    /// suppression, which is precisely the failure this registry exists to make impossible.
+    #[test]
+    fn the_only_moverless_global_slot_is_the_configuration_one() {
+        let empties: Vec<&str> = GLOBAL_SLOTS_INDEL
+            .iter()
+            .chain(GLOBAL_SLOTS_GTR.iter())
+            .filter(|g| g.weight_fields.is_empty())
+            .map(|g| g.slot)
+            .collect();
+        assert_eq!(
+            empties,
+            vec!["gtr.normalize"],
+            "a global slot with NO mover is either configuration (gtr.normalize) or a forgotten \
+             suppression; declare the mover, or say here why the slot has none"
+        );
     }
 }

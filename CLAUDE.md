@@ -312,6 +312,59 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ THE COUPLED `--families` INVARIANT WAS FIVE HAND-WRITTEN ZEROINGS, and `resolve_scope` had NO production consumer (2026-12-20)
+Increment 2 of `doc/proposals/rust-slot-scope-for-families.md` — ⛔ **the condition the owner
+attached to approving the design that SHIPPED YESTERDAY.**  Ian approved duplicated global residents
+(Option A) *"on the explicit understanding that its invariant is only safe BECAUSE the `writes`
+declaration makes it checkable"*.  ✔ MEASURED: nothing checked it.
+- **⛔ WHAT WAS THERE.**  The per-family block config zeroed FIVE weights by hand
+  (`w_indel_kappa`, `w_indel_rate`, `w_indel_r`, `gtr.w_freq`, `gtr.w_exch`) with NOTHING relating
+  that list to the set of slots actually shared — and the user-visible *"Shared (global)
+  parameters"* note was a SECOND hand ladder over the same flags.  Add a sixth shared parameter and
+  neither fails: each family walks its own copy of a shared parameter, which is not a slower chain
+  but a **DIFFERENT STATIONARY LAW** (`globalPrior^F` instead of `globalPrior`), at exit 0 with a
+  plausible output file.  [[hand-maintained-list-drift-class]], measured 7 for 7 in this estate.
+- **⛔⛔ AND `resolve_scope` HAD ZERO PRODUCTION CONSUMERS.**  ✔ `engine/linkage.rs` shipped
+  `SlotScope`/`LinkageSpec`/`resolve_scope`/`link_shared`/`link_unlinked` with a 5-case test module
+  — and `grep` outside that file returns NOTHING.  So the linkage layer was a declaration nothing
+  read (the `slot_names()` shape this estate keeps recording) while the coupled path decided sharing
+  from flags.  It now has one: `linkage_for(cfg) = link_shared(global_slots(cfg))`.
+- **★ ONE REGISTRY, THREE CONSUMERS.**  `GLOBAL_SLOTS_INDEL` / `GLOBAL_SLOTS_GTR` declare each
+  shared slot BY THE REFERENCE'S NAME plus the weight fields that write it; `global_slots(cfg)` is
+  read by the note, by the `LinkageSpec`, and by `suppress_global_movers`.  The suppression and the
+  check are SEPARATE calls, so a later edit that re-enables a shared mover AFTER the suppression
+  still aborts.
+- **⛔ IT PANICS RATHER THAN REFUSING, deliberately.**  Reaching the per-family block with a live
+  global mover means the run is about to be silently wrong; a loud abort is the only outcome that
+  cannot be mistaken for a working chain.  ✔ PROVEN TO BITE by name.
+- **⛔⛔ AND A `writes` DECLARATION ON ALL 89 MOVE ARMS — WHICH IS WHAT THE PROPOSAL SPECIFIES — WAS
+  DESIGNED AND THEN REJECTED ON A MEASUREMENT.**  ✔ Only **13 of the 50** term-op arms assign a
+  resident field inside their own accept block; the rest write through a helper taking `&mut`
+  (`cat_repair_accept_fold` and friends), and the 26 driver arms are not in that match at all.  So an
+  *"every arm declares what it assigns"* census would be **VACUOUS for ~17 arms** and would have to
+  be trusted by hand exactly where it matters.  ⇒ the weight-suppression invariant is NARROWER and
+  **fully checkable**, and it is the property the approval actually named.  The proposal's §3(b) is
+  corrected in place rather than quietly skipped.
+- **⚠ A SECOND PLAN CORRECTION: the proposal's census population is STALE.**  §3(b) says to compare
+  declared slot names against *"the names `run.rs` actually emits"*.  ✔ Those are the **TRACE COLUMN**
+  names (`indel.lambda`/`indel.mu`/`indel.r`), a different and separately user-visible vocabulary —
+  I5's own landmark records the two being distinct.  The canonical slot vocabulary is
+  `slot_names()` + the frozen `REFERENCE_SLOT_NAMES`, which postdates the proposal by three days.
+  ✔ All four declared global names are IN that frozen list, pinned from the lib side because the
+  `[[bin]]` crate cannot see a test-only constant.
+- **★ AND ONE EMPTY DECLARATION IS DELIBERATE, which the census forces someone to say out loud.**
+  `gtr.normalize` has NO mover: it is CONFIGURATION that rides the slot channel because the reference
+  puts it in `stateSchema` *"so the term reads it as a field rather than capturing it in a closure"*.
+  Any OTHER moverless global slot is a forgotten suppression, so the census pins that it is the only
+  one.
+- **GATES:** the bin-crate census **5/5** (⚠ `cargo test --lib` does NOT run it — the recorded
+  `[[bin]]`-crate trap) · the lib-side vocabulary tie **1/1** · `native-cli-families` **23/23**, which
+  is the byte-neutrality proof: it compares native to the reference byte-for-byte on `-o` AND the
+  full trace AND the shared-parameter ACCEPTANCE COUNTS, on both coupled cuts.  ⛔ **NO engine
+  production source moved** — the diff is `[[bin]]`-only plus one `#[cfg(test)]` test — so no wasm
+  rebuild and no backstop are owed, which is a property of the change surface rather than a skipped
+  step.
+
 ### ★★★ `\secref{cat-topology}` tkfdpTopology — a D-C capability gap CLOSED, and the defect was in the SELECTION WEIGHT (2026-12-20)
 The reference accepts `--sample-cat --weight-cat-topology`, registers the move and co-samples the TREE
 jointly with the alignment and the DP site-class partition; the native refused it BY NAME, so a

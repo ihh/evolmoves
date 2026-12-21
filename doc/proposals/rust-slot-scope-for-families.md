@@ -120,7 +120,7 @@ granularity error that broke MixFrag.
 | # | work | gate |
 |---|---|---|
 | 1 | `SlotScope`/`LinkageSpec`/`resolve_scope` | transcribed unit tests; `linkUnlinked` ⇒ every slot PerFamily |
-| 2 | `writes` declarations + the census | ⛔ proven to bite: a new/renamed slot, and an undeclared arm, must each fail |
+| 2 | ~~`writes` declarations~~ → **SHIPPED 2026-12-20 as a GLOBAL-SLOT REGISTRY + derived suppression** (see the correction below) | ✔ proven to bite: a live shared mover aborts by name; the suppression is pinned to touch no per-family mover |
 | 3 | the collection + UNCOUPLED families | ★ **N=1 byte-identical to a plain `mcmc` run** — the TS invariant `multifamily-n1-bit-identical` already pins this shape, and it is what makes the scaffolding provably neutral |
 | 4 | the global move | the `globalMetropolisStep` acceptance, **plus a gate that fails when the shared prior is summed F times** |
 
@@ -132,3 +132,29 @@ granularity error that broke MixFrag.
 2. **Should `writes` land on the move arms, or wait for the `claims` registry** so one mechanism
    carries both declarations? Landing (b) first means a second declarative field appears before
    the registry that would house it.
+
+---
+
+## 8. ⛔ CORRECTION applied when increment 2 shipped (2026-12-20)
+
+**§3(b)'s `writes` on all 89 arms was designed and REJECTED on a measurement.** ✔ Only **13 of the
+50** term-op arms assign a resident field inside their own accept block; the rest write through a
+helper taking `&mut`, and the 26 driver arms are not in that `match` at all. An *"every arm declares
+what it assigns"* census is therefore VACUOUS for ~17 arms — it would have to be trusted by hand
+exactly where the stakes are highest.
+
+**What shipped instead** is narrower and FULLY checkable: a `GLOBAL_SLOTS_*` registry naming each
+shared slot and the weight fields that write it, with `global_slots(cfg)` read by the user-visible
+note, by the `LinkageSpec` (`resolve_scope`'s first production consumer), and by a derived
+`suppress_global_movers` whose effect is RE-READ from the built config by
+`assert_global_movers_suppressed`. That is the property §7's approval actually named — "the global
+move is the only writer of global slots" — and it fails loudly instead of silently targeting
+`globalPrior^F`.
+
+**⚠ §3(b)'s stated census population is also stale.** It says to compare against "the names `run.rs`
+actually emits"; those are the **TRACE COLUMN** names, a different vocabulary. The canonical slot
+names are `slot_names()` + the frozen `REFERENCE_SLOT_NAMES`, which postdates this proposal.
+
+**⚠ What is still NOT checked, stated rather than implied:** a slot that SHOULD be global and is
+simply absent from the registry. No mechanism can know the modeller's intent; what the registry buys
+is that adding a shared parameter is a ONE-PLACE edit, and forgetting the suppression aborts.
