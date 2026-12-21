@@ -4360,25 +4360,23 @@ impl EngineState {
                 // (uniformization-Dirichlet, data-informed MH with the reverse-E-step firewall).  RNG order
                 // = TS: eStep(cur) [rng-free] → domain pick (1) → pickBlock(A,K) (K) → proposeFreqSubSimplex
                 // (sample_dirichlet) → eStep(new) [rng-free] → accept.
+                // ★ The PROPOSAL is the shared seam `mixdom_freq_step` (engine/target.rs), so this arm
+                //   and the COUPLED --families sweep cannot drift.  ⚠ Byte-neutral BY CONSTRUCTION, not
+                //   by luck: the seam pools over the slice it is given, and a ONE-family pool is BITWISE
+                //   the single-family E-step (asserted in `pooled_stats_tests`).  The prior bookkeeping
+                //   stays here because `full_prior_from_param` is not reachable from a seam — and it is
+                //   rng-free, so lifting the proposal out moves no draw.
                 let md = mixdom_term.as_mut().unwrap();
-                let a = md.sampled.params.a;
-                let ndom = md.sampled.params.domains.len();
-                let (per_cur, _m, _ed, _en) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
-                let d = ((rng.random() * ndom as f64).floor() as usize).min(ndom - 1);
+                let psi_ref = &md.sampled.psi;
+                let names_ref = &md.cfg.leaf_names;
+                let (d, pi_new, op) = crate::engine::mixdom_freq_step(
+                    &[history], &md.sampled.params, &[psi_ref], &[names_ref], obs_table,
+                    md.prior.a_pi, md.adapt.freq_k, md.adapt.freq_s, rng,
+                );
                 let pi_cur = md.sampled.params.domains[d].freq.clone();
-                let q_cur = crate::kernels::block_gibbs::build_gtr_q(&md.sampled.params.domains[d].exch, &pi_cur, false);
-                let b = crate::kernels::block_gibbs::pick_block(a, md.adapt.freq_k, rng);
-                let alpha_fwd = crate::kernels::block_gibbs::uniformization_alpha(a, md.prior.a_pi, &per_cur[d].ti, &per_cur[d].root_occ, &per_cur[d].nij, &q_cur, &pi_cur);
-                let (pi_new, q_cur_p, q_new_p) = crate::kernels::block_gibbs::propose_freq_sub_simplex(&pi_cur, &b, md.adapt.freq_s, &alpha_fwd, rng);
                 let cur_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
                 md.sampled.params.domains[d].freq = pi_new;
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let (per_new, _m2, _ed2, _en2) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
-                let pi_new2 = md.sampled.params.domains[d].freq.clone();
-                let q_new = crate::kernels::block_gibbs::build_gtr_q(&md.sampled.params.domains[d].exch, &pi_new2, false);
-                let alpha_rev = crate::kernels::block_gibbs::uniformization_alpha(a, md.prior.a_pi, &per_new[d].ti, &per_new[d].root_occ, &per_new[d].nij, &q_new, &pi_new2);
-                let op_raw = crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_cur_p, &b, md.adapt.freq_s, &alpha_rev) - crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_new_p, &b, md.adapt.freq_s, &alpha_fwd);
-                let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
                 let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();

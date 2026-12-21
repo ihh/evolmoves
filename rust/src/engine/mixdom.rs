@@ -15,7 +15,7 @@ use crate::engine::*;
 /// One MixDom domain (wire).  The RAW reversible generator `Q_d = buildGtrRateMatrix(exch,freq,
 /// normalize=false)` (Q[a,b]=S·π, NO unit-rate norm) is rebuilt from `exch`+`freq` here; π = `freq`.
 /// `ext` is the F·F row-major fragment-extension matrix, `frag` the length-F initial fragment dist.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct MixDomDomainR {
     pub ins_rate: f64,
     pub del_rate: f64,
@@ -26,7 +26,7 @@ pub struct MixDomDomainR {
 }
 /// A MixDom model (wire): top-level geometric ratio κ_main, domain-class distribution ν, per-domain
 /// models.  `a` = alphabet size, `f` = the (uniform) fragtype count.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct MixDomParamsR {
     pub kappa_main: f64,
     pub dom_dist: Vec<f64>,

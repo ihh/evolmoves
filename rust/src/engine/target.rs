@@ -132,7 +132,39 @@ pub fn pooled_mixdom_estep(
     assert_eq!(histories.len(), psis.len(), "pooled_mixdom_estep: one psi per family");
     assert_eq!(histories.len(), names.len(), "pooled_mixdom_estep: one name map per family");
     assert!(!histories.is_empty(), "pooled_mixdom_estep: no histories");
-    let one = |f: usize| crate::engine::mixdom_estep_all_from_data(histories[f], p, &psis[f], &names[f]);
+    use rustc_hash::FxHashMap;
+    let hs: Vec<crate::engine::History> = histories.iter().map(|d| crate::engine::History::from_data(d)).collect();
+    let pm: Vec<FxHashMap<crate::tree::BranchKey, Vec<u8>>> = psis.iter()
+        .map(|rows| rows.iter().map(|(lo, hi, v)| (crate::tree::make_branch_key(*lo, *hi), v.clone())).collect())
+        .collect();
+    let nm: Vec<FxHashMap<crate::tree::Node, String>> = names.iter()
+        .map(|rows| rows.iter().cloned().collect()).collect();
+    let hr: Vec<&crate::engine::History> = hs.iter().collect();
+    let pr: Vec<&FxHashMap<crate::tree::BranchKey, Vec<u8>>> = pm.iter().collect();
+    let nr: Vec<&FxHashMap<crate::tree::Node, String>> = nm.iter().collect();
+    pooled_mixdom_estep_h(&hr, p, &pr, &nr, &crate::engine::ObsTable::default())
+}
+
+/// The `History`-level pooled MixDom E-step — what the ENGINE ARMS call, so the single-family arm and
+/// the coupled sweep share ONE implementation and cannot drift.
+///
+/// ★ The shape is `freq_block_gibbs_step`'s: the pooling IS the slice length, so a single-family
+/// caller passes one history and gets the single-family answer BITWISE (the accumulator is seeded
+/// with family 0, so there is no addition to round).  That identity is what makes converting the
+/// engine arms to this function byte-neutral by construction rather than by measurement — though it
+/// is measured anyway.
+#[allow(clippy::type_complexity)]
+pub(crate) fn pooled_mixdom_estep_h(
+    histories: &[&crate::engine::History],
+    p: &crate::engine::MixDomParamsR,
+    psis: &[&rustc_hash::FxHashMap<crate::tree::BranchKey, Vec<u8>>],
+    names: &[&rustc_hash::FxHashMap<crate::tree::Node, String>],
+    table: &crate::engine::ObsTable,
+) -> (Vec<crate::kernels::holmes_rubin::HrResult>, Vec<f64>, f64, Vec<f64>) {
+    assert_eq!(histories.len(), psis.len(), "pooled_mixdom_estep_h: one psi per family");
+    assert_eq!(histories.len(), names.len(), "pooled_mixdom_estep_h: one name map per family");
+    assert!(!histories.is_empty(), "pooled_mixdom_estep_h: no histories");
+    let one = |f: usize| crate::engine::mixdom_estep_core(histories[f], p, psis[f], names[f], table);
     let (mut per, mut mass, mut e_d, mut en_dom) = one(0);
     for f in 1..histories.len() {
         let (pf, mf, ef, nf) = one(f);
@@ -151,6 +183,56 @@ pub fn pooled_mixdom_estep(
         for (a, b) in en_dom.iter_mut().zip(nf.iter()) { *a += b; }
     }
     (per, mass, e_d, en_dom)
+}
+
+/// The `mixdomFreqGibbs` PROPOSE seam (engine op 89), lifted out of the arm so the single-family
+/// chain and the COUPLED `--families` sweep share ONE implementation.
+///
+/// ★ The `freq_block_gibbs_step` shape: the POOLING IS THE SLICE LENGTH.  A single-family caller
+/// passes one history and gets the single-family proposal BITWISE; the coupled sweep passes N and
+/// gets one informed by the whole corpus.  ⛔ Transcribing this arm into the driver instead would be
+/// a second implementation of a data-informed MH with a reverse-E-step firewall — the place a silent
+/// wrong answer hides, since a wrong occupancy statistic is invisible to every value-level check.
+///
+/// ⚠ The REVERSE E-step is recomputed at the PROPOSED parameters, which is what makes the move
+/// DB-exact for ANY occupancy statistic: the statistic's quality affects mixing, never the stationary
+/// law.  That firewall is the whole reason the pooled form is admissible at all.
+///
+/// Returns `(domain, pi_new, op_log_hr)`.  ⚠ The caller owns the PRIOR bookkeeping (the arm folds it
+/// through `full_prior_from_param`, which a seam cannot reach) — and that is rng-free, so lifting the
+/// proposal out does not move a draw.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mixdom_freq_step(
+    histories: &[&crate::engine::History],
+    params: &crate::engine::MixDomParamsR,
+    psis: &[&rustc_hash::FxHashMap<crate::tree::BranchKey, Vec<u8>>],
+    names: &[&rustc_hash::FxHashMap<crate::tree::Node, String>],
+    table: &crate::engine::ObsTable,
+    a_pi: f64,
+    freq_k: usize,
+    freq_s: f64,
+    rng: &mut crate::numerics::rng::MersenneTwister,
+) -> (usize, Vec<f64>, f64) {
+    use crate::kernels::block_gibbs as bg;
+    let a = params.a;
+    let ndom = params.domains.len();
+    let (per_cur, _m, _ed, _en) = pooled_mixdom_estep_h(histories, params, psis, names, table);
+    // ⛔ RNG ORDER IS THE REFERENCE'S: eStep (rng-free) → domain pick (1) → pickBlock (K) → propose.
+    let d = ((rng.random() * ndom as f64).floor() as usize).min(ndom - 1);
+    let pi_cur = params.domains[d].freq.clone();
+    let q_cur = bg::build_gtr_q(&params.domains[d].exch, &pi_cur, false);
+    let b = bg::pick_block(a, freq_k, rng);
+    let alpha_fwd = bg::uniformization_alpha(a, a_pi, &per_cur[d].ti, &per_cur[d].root_occ, &per_cur[d].nij, &q_cur, &pi_cur);
+    let (pi_new, q_cur_p, q_new_p) = bg::propose_freq_sub_simplex(&pi_cur, &b, freq_s, &alpha_fwd, rng);
+
+    let mut proposed: crate::engine::MixDomParamsR = (*params).clone();
+    proposed.domains[d].freq = pi_new.clone();
+    let (per_new, _m2, _ed2, _en2) = pooled_mixdom_estep_h(histories, &proposed, psis, names, table);
+    let q_new = bg::build_gtr_q(&proposed.domains[d].exch, &pi_new, false);
+    let alpha_rev = bg::uniformization_alpha(a, a_pi, &per_new[d].ti, &per_new[d].root_occ, &per_new[d].nij, &q_new, &pi_new);
+    let op_raw = bg::freq_sub_simplex_log_q(&q_cur_p, &b, freq_s, &alpha_rev)
+        - bg::freq_sub_simplex_log_q(&q_new_p, &b, freq_s, &alpha_fwd);
+    (d, pi_new, if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY })
 }
 
 /// The `freqBlockGibbs` PROPOSE seam (port of `gtr-blockgibbs.ts FreqBlockOperator.propose`), lifted
@@ -1866,6 +1948,81 @@ mod pooled_stats_tests {
             for (j, v) in row.iter_mut().enumerate() { *v = if i == j { -1.0 } else { 1.0 / (a as f64 - 1.0) }; }
         }
         crate::engine::run_mcmc_native(d, &q, &vec![1.0 / a as f64; a], c)
+    }
+
+    /// **The extracted `mixdom_freq_step` seam reproduces the arm it replaced, VALUE FOR VALUE.**
+    ///
+    /// ⛔⛔ THIS GATE EXISTS BECAUSE THE CHAIN CANNOT SEE THE SEAM.  ✔ MEASURED: forcing the seam's
+    /// `op_log_hr` to `-inf` — "always reject" — leaves a `--sample-mixdom` chain BYTE-IDENTICAL at
+    /// 8 columns AND at 70 columns over 200 iterations, on `-o` and the full trace.  `mixdomFreqGibbs`
+    /// has an acceptance rate of ~0 on every fixture cheap enough to A/B, so an end-to-end comparison
+    /// is blind to the one quantity the extraction could have broken.  ⚠ The reference behaves the
+    /// same way (native and reference are byte-identical for `--sample-mixdom`), so this is a SHARED
+    /// property, not a port defect — but it does mean the byte-identity A/B proves only that no RNG
+    /// DRAW moved, which is a different claim from "the proposal is right".
+    ///
+    /// ⇒ So the arm's computation is transcribed INLINE here from the pre-extraction source and
+    /// compared to the seam's return, driven off the SAME rng seed.  ⚠ Two independent rngs at the
+    /// same seed, not one shared one: the two legs must consume the same draws in the same order, and
+    /// a shared rng would hide a draw-order change instead of exposing it.
+    #[test]
+    fn the_mixdom_freq_seam_reproduces_the_arm_it_replaced() {
+        use crate::kernels::block_gibbs as bg;
+        use rustc_hash::FxHashMap;
+        let (d, names) = mixdom_fixture();
+        let out = mixdom_run(&d, &names, 2);
+        let psi_rows = out.final_psi.expect("psi");
+        let wire = crate::models::mixdom_d3f1::mixdom_d3f1_term_wire(
+            names.iter().map(|(n, s)| (*n as i64, s.clone())).collect(), true);
+        let res = wire.to_resident().expect("resident");
+        let params = &res.sampled.params;
+        let h = crate::engine::History::from_data(&d);
+        let psi: FxHashMap<crate::tree::BranchKey, Vec<u8>> =
+            psi_rows.iter().map(|(lo, hi, v)| (crate::tree::make_branch_key(*lo, *hi), v.clone())).collect();
+        let nm: FxHashMap<crate::tree::Node, String> = names.iter().cloned().collect();
+        let table = crate::engine::ObsTable::default();
+        let (a_pi, freq_k, freq_s) = (res.prior.a_pi, res.adapt.freq_k, res.adapt.freq_s);
+
+        let mut rng_seam = crate::numerics::rng::MersenneTwister::new(4242);
+        let (got_d, got_pi, got_hr) =
+            mixdom_freq_step(&[&h], params, &[&psi], &[&nm], &table, a_pi, freq_k, freq_s, &mut rng_seam);
+
+        // ── the pre-extraction arm, transcribed ──────────────────────────────────────────────
+        let mut rng_arm = crate::numerics::rng::MersenneTwister::new(4242);
+        let a = params.a;
+        let ndom = params.domains.len();
+        let (per_cur, _m, _e, _n) = crate::engine::mixdom_estep_core(&h, params, &psi, &nm, &table);
+        let want_d = ((rng_arm.random() * ndom as f64).floor() as usize).min(ndom - 1);
+        let pi_cur = params.domains[want_d].freq.clone();
+        let q_cur = bg::build_gtr_q(&params.domains[want_d].exch, &pi_cur, false);
+        let b = bg::pick_block(a, freq_k, &mut rng_arm);
+        let alpha_fwd = bg::uniformization_alpha(a, a_pi, &per_cur[want_d].ti, &per_cur[want_d].root_occ, &per_cur[want_d].nij, &q_cur, &pi_cur);
+        let (want_pi, q_cur_p, q_new_p) = bg::propose_freq_sub_simplex(&pi_cur, &b, freq_s, &alpha_fwd, &mut rng_arm);
+        let mut moved: crate::engine::MixDomParamsR = params.clone();
+        moved.domains[want_d].freq = want_pi.clone();
+        let (per_new, _m2, _e2, _n2) = crate::engine::mixdom_estep_core(&h, &moved, &psi, &nm, &table);
+        let q_new = bg::build_gtr_q(&moved.domains[want_d].exch, &want_pi, false);
+        let alpha_rev = bg::uniformization_alpha(a, a_pi, &per_new[want_d].ti, &per_new[want_d].root_occ, &per_new[want_d].nij, &q_new, &want_pi);
+        let raw = bg::freq_sub_simplex_log_q(&q_cur_p, &b, freq_s, &alpha_rev)
+            - bg::freq_sub_simplex_log_q(&q_new_p, &b, freq_s, &alpha_fwd);
+        let want_hr = if raw.is_finite() { raw } else { f64::NEG_INFINITY };
+        // ─────────────────────────────────────────────────────────────────────────────────────
+
+        assert_eq!(got_d, want_d, "the domain pick moved");
+        assert_eq!(got_pi.len(), want_pi.len(), "proposal length");
+        for i in 0..want_pi.len() {
+            assert_eq!(got_pi[i].to_bits(), want_pi[i].to_bits(), "pi_new[{i}] moved");
+        }
+        assert_eq!(got_hr.to_bits(), want_hr.to_bits(), "the operator logHR moved");
+        // ⛔ NON-VACUITY: a proposal equal to the current frequencies, or a zero logHR, would make the
+        //    comparison above hold for a seam that did nothing at all.
+        assert!(want_hr.is_finite() && want_hr != 0.0, "the transcribed logHR is {want_hr}");
+        assert!(
+            (0..want_pi.len()).any(|i| want_pi[i] != pi_cur[i]),
+            "the proposal did not move any frequency, so this compares two copies of pi_cur"
+        );
+        // …and the two legs must have consumed the SAME number of draws, or a later move re-phases.
+        assert_eq!(rng_seam.save_state_hex(), rng_arm.save_state_hex(), "the rng streams diverged");
     }
 
     /// **A ONE-family collection is BITWISE the single-family MixDom E-step.**
