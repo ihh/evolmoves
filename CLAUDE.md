@@ -312,6 +312,51 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ F-7 COUPLED MIXDOM: BUILT, MEASURED, AND STILL REFUSED — and the brief for finishing it (2026-12-21)
+The second silent divergence.  The whole coupled wiring is in — five `GLOBAL_SLOTS_MIXDOM` slots, all
+six training movers, a POOLED E-step and the per-family ψ carry — and it is **NOT byte-identical to
+the reference**, so the refusal STAYS.  ⛔ Lifting it would ship a DIFFERENT CHAIN, which is the one
+thing the refusal exists to prevent; the code is kept because it is most of the port and the residual
+is now localised to one place.
+- **★ WHAT LANDED AND IS GATED** (three increments, each byte-neutral and separately committed):
+  `pooled_mixdom_estep` (the corpus E-step, with a BITWISE one-family reduction) and the four propose
+  SEAMS — `mixdom_freq_step`, `mixdom_exch_step`, `mixdom_nu_step`, `mixdom_kappa_main_step` — lifted
+  out of engine ops 89/90/93/94 in `freq_block_gibbs_step`'s shape: **the pooling IS the slice
+  length**, so the single-family chain passes one history to the same code.  ⚠ Ops 91/92 get no seam:
+  they read no data, so there is nothing to pool.
+- **⛔⛔ THE CHAIN IS BLIND TO THREE OF THE FOUR SEAMS, which is why their gates are DIRECT.**
+  ✔ Forcing each seam's `op_log_hr` to `-inf` — "always reject" — and re-running a 200-iteration
+  `--sample-mixdom` chain on a 70-column fixture: **exch MOVES the chain; freq, ν and κ_main leave it
+  BYTE-IDENTICAL**.  `mixdomFreqGibbs` has an acceptance rate of ~0 on every fixture cheap enough to
+  A/B, and the reference behaves the same (single-family runs are byte-identical), so it is a SHARED
+  property — but it means a byte A/B proves only that no RNG DRAW moved, not that the proposal is
+  right.  ⇒ those three arms are transcribed inline in the tests and compared off the same seed, with
+  TWO independent rngs so a draw-order change is exposed rather than shared.
+- **★ THE REFERENCE DOES NOT POOL ITS PROPOSALS, measured.**  It registers **SIX SINGLE-ChainState
+  operators and NO collection operator** (48 moves / 8 rounds), so its proposals read **family 0
+  ALONE**.  ✔ Pooling instead over-accepts systematically — **41/48 vs 40/48, 41 vs 37, 42 vs 39** —
+  and BOTH are DB-correct, because the reverse-E-step firewall makes any occupancy statistic valid.
+  ⇒ only a byte comparison can separate them, and the driver now passes family 0.
+- **⬜ WHERE THE RESIDUAL IS, so the next attempt does not re-derive it.**  ✔ The slot list, the mover
+  COUNT (6) and the mover SEQUENCE match exactly; by the **third** sweep move `logHR` and `dPrior`
+  agree to the **BIT** and only `dData` differs ⇒ **not** the proposals and **not** the prior.  Both
+  tiers start at ≈(−131.2, −131.8) and after round 0 the SAME family improves — to **−52.592 here
+  against −51.587 there**.  ✔ The block SEED formula is identical, ✔ the shared params reaching the
+  block are bit-identical to the wire, and ✔ single-family `--sample-mixdom` is byte-identical on BOTH
+  fixtures ⇒ the engine agrees and the difference is in how the BLOCK is CONFIGURED.
+  ⬜ **NEXT SUSPECT, named:** the reference hands the block
+  `resumeExtra = mergedExtra(overrideSlots, families[f].extra)` — the shared slots travel as OVERRIDE
+  slots rather than baked params — and `globalOverrideSlots` may include **`indel.ordering` (ψ)**,
+  which would change what `SamplePaths` seeds in the ROUND-0 block and hence every later draw.
+- **⚠ A PROCESS NOTE WORTH MORE THAN THE CODE: `grep -c` EXITS 1 WHEN IT FINDS ZERO MATCHES.**  An
+  earlier A/B read `cargo build | grep -cE "^error" && ./evolmoves …`, which printed `0`, exited 1, and
+  SHORT-CIRCUITED the `&&` so NEITHER run executed — `cmp` then compared stale files and reported a
+  difference.  The tell was in the output: `exit=1` from a build that reported zero errors.
+- **GATES:** cargo **987 passed / 0 failed / 73 ignored** · `native-cli-families` **31/31** · the refusal
+  census green after the reworded row · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both
+  clippy seam-gates 0 · typecheck 0 · wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME
+  commit, `test:wasm-tier` reproducing **4 of 4** FROZEN trajectory digests.
+
 ### ★★ F-6: THE COUPLED MIXFRAG CUT — a refusal lifted the same day it was written, and `-o` measured BLIND (2026-12-21)
 The first of the two silent divergences above, CLOSED.  `mixfrag.mixture` is now the THIRD
 `GLOBAL_SLOTS_*` family, with the reference's two slides (`mixfragExtSlide`, `mixfragWeightSlide`)

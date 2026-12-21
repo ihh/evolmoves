@@ -215,7 +215,7 @@ pub(crate) fn run_shared_tree(
         (0..hs.len())
             .map(|f| {
                 let mh = materialize_effective_lengths(&hs[f], be, rt[f]);
-                fl.of(&mh, sm[f], q_row_major, pi, cfg.lambda, cfg.mu, cfg.r, None)
+                fl.of(&mh, sm[f], q_row_major, pi, cfg.lambda, cfg.mu, cfg.r, None, None)
             })
             .collect()
     };
@@ -260,7 +260,7 @@ pub(crate) fn run_shared_tree(
             let log_alpha = (b_rng.random() * 2.0 - 1.0) * opts.rate_scale_bound;
             let r_new = rate[f] * log_alpha.dexp();
             let mh = materialize_effective_lengths(&hist[f], &b_e, r_new);
-            let ll_new = fl.of(&mh, sub_mix[f], q_row_major, pi, cfg.lambda, cfg.mu, cfg.r, None);
+            let ll_new = fl.of(&mh, sub_mix[f], q_row_major, pi, cfg.lambda, cfg.mu, cfg.r, None, None);
             // * A SINGLE positive real scaled multiplicatively => the Jacobian is exactly `log_alpha`.
             //   Contrast the shared-b_e move below, which scales `|b_e|` of them at once.
             let log_accept = (ll_new - cur_ll[f])

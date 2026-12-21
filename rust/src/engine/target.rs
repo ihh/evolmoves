@@ -347,6 +347,82 @@ pub(crate) fn mixdom_kappa_main_step(
     (kap_new, if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY })
 }
 
+/// `HistoryData` wrappers for the four MixDom seams — the `[[bin]]` crate cannot name `History`
+/// (it is `pub(crate)`), which is the same reason `freq_block_gibbs_step_data` exists.
+///
+/// ⚠ ONE conversion point, so the coupled driver cannot accidentally build its psi/name maps a
+/// second way: the maps are derived HERE from the row form both `MoveChainOut::final_psi` and
+/// `MixDomResumeState::psi` already use.
+mod mixdom_data_seams {
+    use super::*;
+    use rustc_hash::FxHashMap;
+    type PsiRows = [(crate::tree::Node, crate::tree::Node, Vec<u8>)];
+    type NameRows = [(crate::tree::Node, String)];
+
+    #[allow(clippy::type_complexity)]
+    fn prep(
+        hs: &[&crate::engine::HistoryData],
+        psis: &[&PsiRows],
+        names: &[&NameRows],
+    ) -> (Vec<crate::engine::History>,
+          Vec<FxHashMap<crate::tree::BranchKey, Vec<u8>>>,
+          Vec<FxHashMap<crate::tree::Node, String>>) {
+        let h: Vec<crate::engine::History> = hs.iter().map(|d| crate::engine::History::from_data(d)).collect();
+        let p: Vec<FxHashMap<crate::tree::BranchKey, Vec<u8>>> = psis.iter()
+            .map(|rows| rows.iter().map(|(lo, hi, v)| (crate::tree::make_branch_key(*lo, *hi), v.clone())).collect())
+            .collect();
+        let n: Vec<FxHashMap<crate::tree::Node, String>> =
+            names.iter().map(|rows| rows.iter().cloned().collect()).collect();
+        (h, p, n)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn mixdom_freq_step_data(
+        hs: &[&crate::engine::HistoryData], params: &crate::engine::MixDomParamsR,
+        psis: &[&PsiRows], names: &[&NameRows],
+        a_pi: f64, freq_k: usize, freq_s: f64,
+        rng: &mut crate::numerics::rng::MersenneTwister,
+    ) -> (usize, Vec<f64>, f64) {
+        let (h, p, n) = prep(hs, psis, names);
+        let (hr, pr, nr): (Vec<_>, Vec<_>, Vec<_>) = (h.iter().collect(), p.iter().collect(), n.iter().collect());
+        super::mixdom_freq_step(&hr, params, &pr, &nr, &crate::engine::ObsTable::default(), a_pi, freq_k, freq_s, rng)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn mixdom_exch_step_data(
+        hs: &[&crate::engine::HistoryData], params: &crate::engine::MixDomParamsR,
+        psis: &[&PsiRows], names: &[&NameRows],
+        a_s: f64, b_s: f64, exch_k: usize,
+        rng: &mut crate::numerics::rng::MersenneTwister,
+    ) -> (usize, Vec<Vec<f64>>, f64) {
+        let (h, p, n) = prep(hs, psis, names);
+        let (hr, pr, nr): (Vec<_>, Vec<_>, Vec<_>) = (h.iter().collect(), p.iter().collect(), n.iter().collect());
+        super::mixdom_exch_step(&hr, params, &pr, &nr, &crate::engine::ObsTable::default(), a_s, b_s, exch_k, rng)
+    }
+
+    pub fn mixdom_nu_step_data(
+        hs: &[&crate::engine::HistoryData], params: &crate::engine::MixDomParamsR,
+        psis: &[&PsiRows], names: &[&NameRows], alpha_nu: f64,
+        rng: &mut crate::numerics::rng::MersenneTwister,
+    ) -> (Vec<f64>, f64) {
+        let (h, p, n) = prep(hs, psis, names);
+        let (hr, pr, nr): (Vec<_>, Vec<_>, Vec<_>) = (h.iter().collect(), p.iter().collect(), n.iter().collect());
+        super::mixdom_nu_step(&hr, params, &pr, &nr, &crate::engine::ObsTable::default(), alpha_nu, rng)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn mixdom_kappa_main_step_data(
+        hs: &[&crate::engine::HistoryData], params: &crate::engine::MixDomParamsR,
+        psis: &[&PsiRows], names: &[&NameRows], a_kap: f64, b_kap: f64,
+        rng: &mut crate::numerics::rng::MersenneTwister,
+    ) -> (f64, f64) {
+        let (h, p, n) = prep(hs, psis, names);
+        let (hr, pr, nr): (Vec<_>, Vec<_>, Vec<_>) = (h.iter().collect(), p.iter().collect(), n.iter().collect());
+        super::mixdom_kappa_main_step(&hr, params, &pr, &nr, &crate::engine::ObsTable::default(), a_kap, b_kap, rng)
+    }
+}
+pub use mixdom_data_seams::*;
+
 /// The `freqBlockGibbs` PROPOSE seam (port of `gtr-blockgibbs.ts FreqBlockOperator.propose`), lifted
 /// out of the `run_move` arm so a caller OUTSIDE the chain can drive it — the "operator-level propose
 /// seam" the `--families` coupled sweep needs and that five W5 rows cite as their blocker.

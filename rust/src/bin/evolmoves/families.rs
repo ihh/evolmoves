@@ -100,6 +100,16 @@ pub(crate) const GLOBAL_SLOTS_MIXFRAG: &[GlobalSlot] = &[GlobalSlot {
     slot: "mixfrag.mixture",
     weight_fields: &["mixfrag.sample.ext_weight", "mixfrag.sample.weight_weight"],
 }];
+/// ★ The FOURTH family (F-7).  ⚠ FIVE slots, because MixDom’s shared state spans BOTH likelihood
+/// factors: per-domain equilibria and exchangeabilities (substitution), per-domain indel rates, and
+/// the two top-level scalars.  The reference names them exactly this way.
+pub(crate) const GLOBAL_SLOTS_MIXDOM: &[GlobalSlot] = &[
+    GlobalSlot { slot: "mixdom.sub.frequencies", weight_fields: &["mixdom_term.w_freq"] },
+    GlobalSlot { slot: "mixdom.sub.exchangeabilities", weight_fields: &["mixdom_term.w_exch"] },
+    GlobalSlot { slot: "mixdom.indel", weight_fields: &["mixdom_term.w_indel_kappa", "mixdom_term.w_indel_rate"] },
+    GlobalSlot { slot: "mixdom.top.kappa", weight_fields: &["mixdom_term.w_kappa_main"] },
+    GlobalSlot { slot: "mixdom.top.nu", weight_fields: &["mixdom_term.w_nu"] },
+];
 
 /// The slots a coupled run actually shares, in the reference's own order.
 ///
@@ -117,7 +127,21 @@ pub(crate) fn global_slots(cfg: &NativeRunConfig) -> Vec<&'static str> {
     if shares_mixfrag(cfg) {
         v.extend(GLOBAL_SLOTS_MIXFRAG.iter().map(|g| g.slot));
     }
+    if shares_mixdom(cfg) {
+        v.extend(GLOBAL_SLOTS_MIXDOM.iter().map(|g| g.slot));
+    }
     v
+}
+
+/// The MixDom parameters are shared only when they are TRAINED.  ⚠ A FIXED `--mixdom` model is
+/// shared as CONFIGURATION — like the `-m` rates — which is the uncoupled case.  ✔ The predicate is
+/// the TRAIN weights, not the flag: `mixdom_d3f1_term_wire(.., train)` sets all six to 1.0 or all six
+/// to 0.0, so a zero `w_freq` IS "`--mixdom`, not `--sample-mixdom`".
+pub(crate) fn shares_mixdom(cfg: &NativeRunConfig) -> bool {
+    cfg.mixdom_term.as_ref().is_some_and(|w| {
+        w.w_freq > 0.0 || w.w_exch > 0.0 || w.w_indel_kappa > 0.0
+            || w.w_indel_rate > 0.0 || w.w_nu > 0.0 || w.w_kappa_main > 0.0
+    })
 }
 
 /// The fragtype mixture is shared only when it is SAMPLED.  ⚠ A FIXED `--mixfrag` mixture is shared
@@ -157,6 +181,16 @@ pub(crate) fn suppress_global_movers(c: &mut NativeRunConfig) {
         sm.ext_weight = 0.0;
         sm.weight_weight = 0.0;
     }
+    // ⚠ `w_resample` is DELIBERATELY left live: ψ (the within-gap ordering) is PER-FAMILY state the
+    //   block is supposed to sample.  Only the six shared PARAMETER movers are suppressed.
+    if let Some(w) = c.mixdom_term.as_mut() {
+        w.w_freq = 0.0;
+        w.w_exch = 0.0;
+        w.w_indel_kappa = 0.0;
+        w.w_indel_rate = 0.0;
+        w.w_nu = 0.0;
+        w.w_kappa_main = 0.0;
+    }
 }
 
 /// ★ THE INVARIANT, re-read from the BUILT config rather than assumed from the call above it.
@@ -173,6 +207,7 @@ pub(crate) fn assert_global_movers_suppressed(c: &NativeRunConfig) {
         .iter()
         .chain(GLOBAL_SLOTS_GTR.iter())
         .chain(GLOBAL_SLOTS_MIXFRAG.iter())
+        .chain(GLOBAL_SLOTS_MIXDOM.iter())
         .flat_map(|g| g.weight_fields.iter().copied())
         .collect();
     let mut live: Vec<&'static str> = Vec::new();
@@ -194,12 +229,21 @@ pub(crate) fn assert_global_movers_suppressed(c: &NativeRunConfig) {
         check("mixfrag.sample.ext_weight", sm.ext_weight);
         check("mixfrag.sample.weight_weight", sm.weight_weight);
     }
+    if let Some(w) = c.mixdom_term.as_ref() {
+        check("mixdom_term.w_freq", w.w_freq);
+        check("mixdom_term.w_exch", w.w_exch);
+        check("mixdom_term.w_indel_kappa", w.w_indel_kappa);
+        check("mixdom_term.w_indel_rate", w.w_indel_rate);
+        check("mixdom_term.w_kappa_main", w.w_kappa_main);
+        check("mixdom_term.w_nu", w.w_nu);
+    }
     // ⛔ Every DECLARED mover must be one this function actually inspects — otherwise the registry
     //    would name a suppression nobody performs, which is the exact drift it exists to close.
     //    (Skipped when there is no GTR resident: its two fields are then legitimately absent.)
     let present = |d: &str| -> bool {
         if d.starts_with("gtr.") { c.gtr.is_some() }
         else if d.starts_with("mixfrag.") { c.mixfrag.as_ref().and_then(|m| m.sample.as_ref()).is_some() }
+        else if d.starts_with("mixdom_term.") { c.mixdom_term.is_some() }
         else { true }
     };
     {
@@ -253,10 +297,20 @@ impl FamilyLikelihood {
     }
 
     /// `sub_mix` is the family's `[p_inv, gamma_alpha]` pair, in `MoveChainOut::final_sub_mix` order.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn of(
         &self, h: &HistoryData, sub_mix: [f64; 2], q: &[f64], pi: &[f64], lam: f64, mu: f64, r: f64,
         mixfrag: Option<&evolmoves::models::mixfrag::MixFragMixture>,
+        mixdom: Option<(&evolmoves::engine::MixDomParamsR, &[(evolmoves::tree::Node, evolmoves::tree::Node, Vec<u8>)], &[(evolmoves::tree::Node, String)])>,
     ) -> f64 {
+        // ⛔⛔ MIXDOM OWNS **BOTH** LIKELIHOOD FACTORS, so it REPLACES this sum rather than adding to
+        //    it: the target is `exp(mixdom_forward_logz_ordered(H, ψ))` via the `withIndelOrdering`
+        //    seam.  Scoring `logSub + logIndel` here for a MixDom collection would difference a
+        //    quantity the per-family blocks are not sampling under — the #86/#90D wrong-factor class,
+        //    which is why this arm comes FIRST.
+        if let Some((p, psi, names)) = mixdom {
+            return evolmoves::engine::mixdom_forward_logz_ordered_from_data(h, p, psi, names);
+        }
         let ls = if self.mix {
             evolmoves::engine::engine_log_sub_gamma(h, q, pi, sub_mix[1], self.gk, sub_mix[0], &self.table)
         } else {
@@ -473,7 +527,7 @@ pub(crate) fn run_families_cli(
     let outs = if coupled {
         // F-4: the families SHARE the indel parameters, so a shared-parameter move is accepted over
         // Σ_f ΔLL between per-family blocks.  `rounds` is the reference's own default.
-        let (o, acc) = run_families_coupled(&mut histories, q_row_major, pi, cfg, DEFAULT_ROUNDS);
+        let (o, acc) = run_families_coupled(&mut histories, &names, q_row_major, pi, cfg, DEFAULT_ROUNDS);
         global_acc = Some(acc);
         o
     } else {
@@ -560,6 +614,15 @@ pub(crate) enum Mover {
     MixfragExt,
     /// `mixfragWeightSlide` — logit-slide the split of mass between two fragtypes.  Drawn DIRECTLY.
     MixfragWeight,
+    /// The six MixDom training movers (engine ops 89..94) in the engine's own push order, which is
+    /// the reference's `pushTerm` order for that term.  ⚠ Four are DATA-INFORMED and propose from the
+    /// POOLED corpus statistics; the two indel slides read no data and are pure prior-Metropolis.
+    MixdomFreq,
+    MixdomExch,
+    MixdomIndelKappa,
+    MixdomIndelRate,
+    MixdomNu,
+    MixdomKappaMain,
 }
 
 /// The coupled sweep's mover list, in the REFERENCE'S TERM ORDER.
@@ -613,10 +676,39 @@ pub(crate) fn coupled_movers(cfg: &NativeRunConfig) -> Vec<(Mover, f64)> {
         //   ("op absent if F<2"), not a guess.
         if sm.weight_weight > 0.0 && f_count >= 2 { movers.push((Mover::MixfragWeight, sm.weight_weight)); }
     }
+    // ⛔ The MixDom six, in the ENGINE'S OWN push order (`state.rs` `term_axes.push`, 89..94).  MixDom
+    //   owns both factors, so it is mutually exclusive with gtr/mixfrag and only its INTERNAL order
+    //   can be observed — but the weighted pick INDEXES this list, so it is still the order.
+    if shares_mixdom(cfg) {
+        let w = cfg.mixdom_term.as_ref().expect("shares_mixdom");
+        for (m, wt) in [
+            (Mover::MixdomFreq, w.w_freq),
+            (Mover::MixdomExch, w.w_exch),
+            (Mover::MixdomIndelKappa, w.w_indel_kappa),
+            (Mover::MixdomIndelRate, w.w_indel_rate),
+            (Mover::MixdomNu, w.w_nu),
+            (Mover::MixdomKappaMain, w.w_kappa_main),
+        ] {
+            if wt > 0.0 { movers.push((m, wt)); }
+        }
+    }
     if cfg.gtr.is_some() {
         movers.push((Mover::GtrFreqPooled, 1.0)); // the TS default weight
     }
     movers
+}
+
+/// The SHARED MixDom parameter prior.
+///
+/// ⚠ `mixdom_param_prior_pub` wants a RESIDENT, and the coupled sweep carries only the PARAMETERS
+/// (ψ and the adaptation are per-family).  So a resident is rebuilt from the run's own wire with the
+/// shared parameters written in — the priors and hyper-parameters come from the wire, which is where
+/// the reference reads them too.
+fn mixdom_param_prior_of(cfg: &NativeRunConfig, p: &evolmoves::engine::MixDomParamsR) -> f64 {
+    let Some(w) = cfg.mixdom_term.clone() else { return 0.0 };
+    let Some(mut res) = w.to_resident() else { return 0.0 };
+    res.sampled.params = p.clone();
+    evolmoves::engine::mixdom_param_prior_pub(&res)
 }
 
 /// The COUPLED path (F-4/F-5): N families SHARING parameters, each sampling its own tree +
@@ -644,6 +736,7 @@ pub(crate) fn coupled_movers(cfg: &NativeRunConfig) -> Vec<(Mover, f64)> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_families_coupled(
     histories: &mut [HistoryData],
+    names: &[Vec<String>],
     q_row_major: &[f64],
     pi_in: &[f64],
     cfg: &NativeRunConfig,
@@ -679,6 +772,20 @@ pub(crate) fn run_families_coupled(
         .map(|sm| [sm.ext_sigma, sm.weight_sigma]).unwrap_or([0.3, 0.3]);
     let mf_conc: f64 = cfg.mixfrag.as_ref().and_then(|m| m.sample.as_ref())
         .map(|sm| sm.weight_conc).unwrap_or(1.0);
+    // ★ The SHARED MixDom parameters (F-7) and, beside them, each family’s OWN ψ.  ⚠ ψ is NOT shared:
+    //   the reference’s own note is "each family keeps its own within-gap ordering ψ + alignment", and
+    //   pooling it would make one family’s column order score another’s columns.
+    let mut cur_md: Option<evolmoves::engine::MixDomParamsR> = if shares_mixdom(cfg) {
+        cfg.mixdom_term.clone().and_then(|w| w.to_resident()).map(|r| r.sampled.params)
+    } else {
+        None
+    };
+    let mut md_resume: Vec<Option<evolmoves::engine::MixDomResumeState>> = (0..n).map(|_| None).collect();
+    // Per-family leaf names in the shape the ordered forward wants.
+    let leaf_names: Vec<Vec<(evolmoves::tree::Node, String)>> = names.iter()
+        .map(|v| v.iter().enumerate().map(|(i, s)| (i as evolmoves::tree::Node, s.clone())).collect())
+        .collect();
+    let empty_psi: Vec<(evolmoves::tree::Node, evolmoves::tree::Node, Vec<u8>)> = Vec::new();
     let h_prior = cfg.indel_prior_h;
     // ⛔⛔ The prior's second argument is `kappa_max`, NOT a spare.  Passing 0.0 makes its guard
     //    `kappa < kappa_max` ALWAYS fail, so both priors return −∞, `d_prior` is `(−∞)−(−∞)` = NaN,
@@ -703,8 +810,17 @@ pub(crate) fn run_families_coupled(
     //    over each family's own extra), so they travel with the histories.
     let fl = FamilyLikelihood::new(cfg);
     let family_ll = |hs: &[HistoryData], sm: &[[f64; 2]], q: &[f64], p: &[f64], lam: f64, mu: f64, r: f64,
-                     mix: &Option<evolmoves::models::mixfrag::MixFragMixture>| -> Vec<f64> {
-        hs.iter().zip(sm.iter()).map(|(h, m)| fl.of(h, *m, q, p, lam, mu, r, mix.as_ref())).collect()
+                     mix: &Option<evolmoves::models::mixfrag::MixFragMixture>,
+                     md: &Option<evolmoves::engine::MixDomParamsR>,
+                     psis: &[Option<evolmoves::engine::MixDomResumeState>]| -> Vec<f64> {
+        hs.iter().enumerate().zip(sm.iter()).map(|((f, h), m)| {
+            // ⚠ Per-family ψ, from THIS family's last block; the PARAMETERS are the shared ones.
+            let mdc = md.as_ref().map(|p| {
+                let psi = psis[f].as_ref().map(|r| r.psi.as_slice()).unwrap_or(empty_psi.as_slice());
+                (p, psi, leaf_names[f].as_slice())
+            });
+            fl.of(h, *m, q, p, lam, mu, r, mix.as_ref(), mdc)
+        }).collect()
     };
     // ⛔⛔ The SHARED prior is differenced WHOLE, not per-moved-parameter.  The reference is
     //    `globalLogPrior(proposed) − globalLogPrior(current)`, a sum over EVERY global term, so an
@@ -715,7 +831,8 @@ pub(crate) fn run_families_coupled(
     let indel_shared = cfg.indel_prior_h > 0.0
         && (cfg.w_indel_kappa > 0.0 || cfg.w_indel_rate > 0.0 || cfg.w_indel_r > 0.0);
     let global_log_prior = |lam: f64, mu: f64, r: f64, exch: &[f64], p: &[f64],
-                            mix: &Option<evolmoves::models::mixfrag::MixFragMixture>| -> f64 {
+                            mix: &Option<evolmoves::models::mixfrag::MixFragMixture>,
+                            md: &Option<evolmoves::engine::MixDomParamsR>| -> f64 {
         let mut lp = 0.0;
         if indel_shared {
             lp += log_indel_rates_prior(lam, mu, r, Some((h_prior, kappa_max)));
@@ -727,6 +844,12 @@ pub(crate) fn run_families_coupled(
         //   the reference registers no term for it.
         if let Some(m) = mix.as_ref() {
             lp += evolmoves::engine::mixfrag_log_prior(m, mf_conc);
+        }
+        if let Some(p) = md.as_ref() {
+            // ⚠ The SHARED MixDom parameter prior, counted ONCE — it is one object, so it enters as a
+            //   single difference while the DATA term sums over families.  Counting it F times targets
+            //   `mixdomPrior^F`, a different law.
+            lp += mixdom_param_prior_of(cfg, p);
         }
         lp
     };
@@ -759,6 +882,25 @@ pub(crate) fn run_families_coupled(
                 w.exts = m.exts.clone();
                 w.weights = m.weights.clone();
             }
+            // ★ MixDom: the block gets the SHARED parameters and its OWN ψ + adaptation, via the
+            //   existing `resume_mixdom` channel — the same one `--resume` uses, so this needs no new
+            //   transport.  ⚠ Its leaf NAMES must be this family's: the ordered forward keys ψ and the
+            //   column order by name, and the primary's names would silently mis-key every other
+            //   family's columns.
+            if let Some(w) = c.mixdom_term.as_mut() {
+                w.leaf_names = names[f].iter().enumerate().map(|(i, s)| (i as i64, s.clone())).collect();
+            }
+            if let Some(p) = cur_md.as_ref() {
+                if let Some(prev) = md_resume[f].as_ref() {
+                    let mut rs = prev.clone();
+                    rs.domains = p.domains.iter().map(|dm| (dm.freq.clone(), dm.exch.clone(), dm.ins_rate, dm.del_rate)).collect();
+                    rs.dom_dist = p.dom_dist.clone();
+                    rs.kappa_main = p.kappa_main;
+                    c.resume_mixdom = Some(rs);
+                }
+                // Round 0 has no prior block, so the term seeds ψ itself from the wire's params —
+                // which ARE `cur_md` at that point, so the two agree by construction.
+            }
             // ★ DERIVED, then RE-READ: the suppression and the check are separate so a later edit
             //   that re-enables a shared mover AFTER this line still aborts.
             suppress_global_movers(&mut c);
@@ -766,6 +908,7 @@ pub(crate) fn run_families_coupled(
             let out = evolmoves::engine::run_mcmc_native(&histories[f], &cur_q, &cur_pi, c);
             histories[f] = out.final_history.to_history_data();
             sub_mix[f] = out.final_sub_mix;
+            md_resume[f] = out.final_mixdom_resume.clone();
             last[f] = Some(out);
         }
         // ⛔ The per-family likelihoods are computed HERE, after the blocks and before the sweep that
@@ -774,7 +917,7 @@ pub(crate) fn run_families_coupled(
         //    above always runs first and moves every history, so the seed was recomputed before any
         //    reader saw it.  Dropping it removes one whole N-family likelihood evaluation per run and
         //    is byte-neutral by construction — `family_ll` is pure and draws no rng.
-        let mut cur_ll = family_ll(histories, &sub_mix, &cur_q, &cur_pi, lam, mu, r, &cur_mix);
+        let mut cur_ll = family_ll(histories, &sub_mix, &cur_q, &cur_pi, lam, mu, r, &cur_mix, &cur_md, &md_resume);
 
         // (b) the global sweep, families FIXED.
         for _ in 0..moves_per_round {
@@ -787,7 +930,7 @@ pub(crate) fn run_families_coupled(
             }
             // Each arm yields the proposed shared state, the operator's own logHR, and the prior
             // delta for the parameter it moved.  Everything else is shared below.
-            let (prop_lam, prop_mu, prop_r, prop_q, prop_pi, prop_mix, op_log_hr) = match movers[mi].0 {
+            let (prop_lam, prop_mu, prop_r, prop_q, prop_pi, prop_mix, prop_md, op_log_hr) = match movers[mi].0 {
                 Mover::IndelAxis(axis) => {
                     let z = sample_normal(&mut g_rng);
                     // ⛔ The INITIAL σ, not an adapted one — ✔ MEASURED: the reference's coupled loop
@@ -795,7 +938,7 @@ pub(crate) fn run_families_coupled(
                     let sigma = cfg.resume_indel_sigma.map(|s| s[(axis - 2) as usize])
                         .unwrap_or(evolmoves::engine::SIGMA_INDEL);
                     let ([nl, nm, nr], hr) = indel_axis_step(axis, lam, mu, r, z, sigma);
-                    (nl, nm, nr, cur_q.clone(), cur_pi.clone(), cur_mix.clone(), hr)
+                    (nl, nm, nr, cur_q.clone(), cur_pi.clone(), cur_mix.clone(), cur_md.clone(), hr)
                 }
                 Mover::GtrFreqSingle | Mover::GtrFreqPooled => {
                     let g = cfg.gtr.as_ref().expect("a GTR mover without a GTR model");
@@ -825,7 +968,7 @@ pub(crate) fn run_families_coupled(
                         &hs, &cur_q, &cur_pi, &cur_exch, g.normalize,
                         g.a_pi, g.freq_k, g.freq_s, &evolmoves::engine::MixtureCfg::trivial(), rng,
                     );
-                    (lam, mu, r, q_new, pi_new, cur_mix.clone(), hr)
+                    (lam, mu, r, q_new, pi_new, cur_mix.clone(), cur_md.clone(), hr)
                 }
                 // ★ BOTH mixfrag arms are TRANSCRIBED from engine ops 114/115 — same draw
                 //   ORDER, same logit parameterisation, same Jacobian.  ⛔ The draw order is
@@ -843,7 +986,87 @@ pub(crate) fn run_families_coupled(
                     let hr = { let l = ((r_n * (1.0 - r_n)) / (r_f * (1.0 - r_f))).dln();
                                if l.is_finite() { l } else { f64::NEG_INFINITY } };
                     let mut pm = cur; pm.exts[f] = r_n;
-                    (lam, mu, r, cur_q.clone(), cur_pi.clone(), Some(pm), hr)
+                    (lam, mu, r, cur_q.clone(), cur_pi.clone(), Some(pm), cur_md.clone(), hr)
+                }
+                // ★ All six MixDom arms call the SHARED seams, with the slice being EVERY family —
+                //   so the four data-informed ones propose from the POOLED corpus statistics while
+                //   the single-family chain passes one history to the same code.
+                Mover::MixdomFreq | Mover::MixdomExch | Mover::MixdomNu | Mover::MixdomKappaMain => {
+                    let w = cfg.mixdom_term.as_ref().expect("a mixdom mover without a mixdom term");
+                    let cur = cur_md.clone().expect("a mixdom mover without shared parameters");
+                    let res = w.clone().to_resident().expect("resident");
+                    // ⛔⛔ FAMILY 0 ALONE, not the pooled corpus — and this is MEASURED, not assumed.
+                    //    ✔ The reference registers SIX single-ChainState operators for the MixDom term
+                    //    and NO collection operator (48 moves over 8 rounds = 6), so its proposals are
+                    //    informed by `families[0]` exactly as `Mover::GtrFreqSingle` is.  Pooling here
+                    //    instead gave a BETTER-informed proposal and a systematically HIGHER acceptance
+                    //    — 41/48 vs 40/48, 41 vs 37, 42 vs 39 across three seeds — i.e. a different
+                    //    chain.  ⚠ Both are DB-correct (the reverse-E-step firewall makes ANY occupancy
+                    //    statistic valid, so the choice affects mixing and never the stationary law),
+                    //    which is exactly why only a byte comparison could tell them apart.
+                    //    ⇒ the SEAM still pools — the slice is the knob — and the coupled driver simply
+                    //    passes one history, which is what the reference does.
+                    let hs: Vec<&HistoryData> = vec![&histories[0]];
+                    let psi_rows: Vec<&[(evolmoves::tree::Node, evolmoves::tree::Node, Vec<u8>)]> =
+                        vec![md_resume[0].as_ref().map(|r| r.psi.as_slice()).unwrap_or(empty_psi.as_slice())];
+                    let name_rows: Vec<&[(evolmoves::tree::Node, String)]> = vec![leaf_names[0].as_slice()];
+                    let mut pmd = cur.clone();
+                    let hr_op = match movers[mi].0 {
+                        Mover::MixdomFreq => {
+                            let (d, pi_new, op) = evolmoves::engine::mixdom_freq_step_data(
+                                &hs, &cur, &psi_rows, &name_rows,
+                                res.prior.a_pi, res.adapt.freq_k, res.adapt.freq_s, &mut g_rng);
+                            pmd.domains[d].freq = pi_new;
+                            op
+                        }
+                        Mover::MixdomExch => {
+                            let (_d, all_new, op) = evolmoves::engine::mixdom_exch_step_data(
+                                &hs, &cur, &psi_rows, &name_rows,
+                                res.prior.a_s, res.prior.b_s, res.adapt.exch_k, &mut g_rng);
+                            for (dd, ex) in all_new.into_iter().enumerate() { pmd.domains[dd].exch = ex; }
+                            op
+                        }
+                        Mover::MixdomNu => {
+                            let (nu_new, op) = evolmoves::engine::mixdom_nu_step_data(
+                                &hs, &cur, &psi_rows, &name_rows, res.prior.alpha_nu, &mut g_rng);
+                            pmd.dom_dist = nu_new;
+                            op
+                        }
+                        _ => {
+                            let (kap, op) = evolmoves::engine::mixdom_kappa_main_step_data(
+                                &hs, &cur, &psi_rows, &name_rows,
+                                res.prior.a_kap, res.prior.b_kap, &mut g_rng);
+                            pmd.kappa_main = kap;
+                            op
+                        }
+                    };
+                    (lam, mu, r, cur_q.clone(), cur_pi.clone(), cur_mix.clone(), Some(pmd), hr_op)
+                }
+                // ⚠ The two indel slides read NO data, so they need no seam and no pooling: a
+                //   prior-Metropolis proposal is a function of the current parameters alone.
+                Mover::MixdomIndelKappa | Mover::MixdomIndelRate => {
+                    let w = cfg.mixdom_term.as_ref().expect("a mixdom mover without a mixdom term");
+                    let res = w.clone().to_resident().expect("resident");
+                    let cur = cur_md.clone().expect("a mixdom mover without shared parameters");
+                    let is_kappa = movers[mi].0 == Mover::MixdomIndelKappa;
+                    let sigma = if is_kappa { res.adapt.kappa_sigma } else { res.adapt.rate_sigma };
+                    let ndom = cur.domains.len();
+                    let d = ((g_rng.random() * ndom as f64).floor() as usize).min(ndom - 1);
+                    let z = sample_normal(&mut g_rng);
+                    let (li, mi_) = (cur.domains[d].ins_rate, cur.domains[d].del_rate);
+                    let mut pmd = cur.clone();
+                    let op = if is_kappa {
+                        let kappa = li / mi_;
+                        let kappa_n = 1.0 / (1.0 + (-((kappa / (1.0 - kappa)).dln() + sigma * z)).dexp());
+                        pmd.domains[d].ins_rate = kappa_n * mi_;
+                        evolmoves::numerics::math::kappa_logit_slide_log_hr(kappa, sigma * z)
+                    } else {
+                        let sc = (sigma * z).dexp();
+                        pmd.domains[d].ins_rate = li * sc;
+                        pmd.domains[d].del_rate = mi_ * sc;
+                        2.0 * sc.dln()
+                    };
+                    (lam, mu, r, cur_q.clone(), cur_pi.clone(), cur_mix.clone(), Some(pmd), op)
                 }
                 Mover::MixfragWeight => {
                     let cur = cur_mix.clone().expect("a mixfrag mover without a sampled mixture");
@@ -862,12 +1085,12 @@ pub(crate) fn run_families_coupled(
                     let mut pm = cur;
                     pm.weights[i] = sw * p_n;
                     pm.weights[j] = sw * (1.0 - p_n);
-                    (lam, mu, r, cur_q.clone(), cur_pi.clone(), Some(pm), hr)
+                    (lam, mu, r, cur_q.clone(), cur_pi.clone(), Some(pm), cur_md.clone(), hr)
                 }
             };
-            let prop_ll = family_ll(histories, &sub_mix, &prop_q, &prop_pi, prop_lam, prop_mu, prop_r, &prop_mix);
-            let d_prior = global_log_prior(prop_lam, prop_mu, prop_r, &cur_exch, &prop_pi, &prop_mix)
-                - global_log_prior(lam, mu, r, &cur_exch, &cur_pi, &cur_mix);
+            let prop_ll = family_ll(histories, &sub_mix, &prop_q, &prop_pi, prop_lam, prop_mu, prop_r, &prop_mix, &prop_md, &md_resume);
+            let d_prior = global_log_prior(prop_lam, prop_mu, prop_r, &cur_exch, &prop_pi, &prop_mix, &prop_md)
+                - global_log_prior(lam, mu, r, &cur_exch, &cur_pi, &cur_mix, &cur_md);
             let mut d_data = 0.0f64;
             for f in 0..n {
                 d_data += prop_ll[f] - cur_ll[f];
@@ -888,7 +1111,7 @@ pub(crate) fn run_families_coupled(
             if g_rng.random().dln() < log_accept {
                 accepted += 1;
                 lam = prop_lam; mu = prop_mu; r = prop_r;
-                cur_q = prop_q; cur_pi = prop_pi; cur_mix = prop_mix;
+                cur_q = prop_q; cur_pi = prop_pi; cur_mix = prop_mix; cur_md = prop_md;
                 cur_ll = prop_ll;
             }
         }
@@ -1268,7 +1491,7 @@ mod block_sweep_coherence {
         let recomputed = fl.of(
             &out.final_history.to_history_data(),
             out.final_sub_mix,
-            &q, &pi, c.lambda, c.mu, c.r, None,
+            &q, &pi, c.lambda, c.mu, c.r, None, None,
         );
         // NON-VACUITY: a frozen chain would make this identity trivial.
         let distinct: std::collections::BTreeSet<u64> =
@@ -1294,9 +1517,9 @@ mod block_sweep_coherence {
         let c = cfg(10, 19);
         let fl = FamilyLikelihood::new(&c);
         let h = h4();
-        let base = fl.of(&h, [0.0, 1.0], &q, &pi, c.lambda, c.mu, c.r, None);
+        let base = fl.of(&h, [0.0, 1.0], &q, &pi, c.lambda, c.mu, c.r, None, None);
         for (lam, mu, r) in [(0.10, 0.12, 0.4), (0.05, 0.06, 0.8)] {
-            let moved = fl.of(&h, [0.0, 1.0], &q, &pi, lam, mu, r, None);
+            let moved = fl.of(&h, [0.0, 1.0], &q, &pi, lam, mu, r, None, None);
             assert_ne!(
                 base.to_bits(),
                 moved.to_bits(),

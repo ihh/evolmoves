@@ -365,7 +365,7 @@ const runReference = (a: string[]) =>
     ['-i', f0, '--families', f1, '-m', LG, '-n', '16', '-s', '3', '-o', path.join(dir, out), flag];
 
   test.each([
-    ['--sample-mixdom', 'mixdom.sub.frequencies', 'mixdomPrior^F'],
+    ['--sample-mixdom', 'mixdom.sub.frequencies', 'DIFFERENT CHAIN'],
   ])('%s: the reference POOLS %s, so the native refuses rather than running it uncoupled', (flag, slot, law) => {
     // (1) The REFERENCE pools it — the fact the refusal rests on.
     const ref = runReference(argv(flag, `ref${flag}.sto`));

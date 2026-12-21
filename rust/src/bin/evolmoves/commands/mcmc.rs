@@ -228,13 +228,39 @@ pub(crate) fn run(cmd: Cmd) {
         //   family, with the reference's two slides (ext, weight) as coupled movers placed LAST in
         //   its own term order.  The refusal that stood here is lifted; its gate is re-based onto the
         //   byte-identity cells rather than loosened.
-        if sample_mixdom {
-            die("--families with --sample-mixdom is the COUPLED path: the reference POOLS five MixDom slots across families (mixdom.sub.frequencies, mixdom.sub.exchangeabilities, mixdom.indel, mixdom.top.kappa, mixdom.top.nu). Not ported: the native coupled driver shares only the indel rates and the GTR generator, so running this would give every family its own per-domain parameters — targeting mixdomPrior^F instead of mixdomPrior, a different stationary law rather than a slower chain. Use --mixdom (FIXED per-domain parameters, which families legitimately share), drop --families, or use the TypeScript CLI — deferred-by-name.".to_string());
-        }
+        // ⛔⛔ `--sample-mixdom` IS BUILT BUT STAYS REFUSED — the coupled driver carries the whole
+        //    F-7 wiring (five `GLOBAL_SLOTS_MIXDOM` slots, all six training movers, the pooled E-step
+        //    and the per-family ψ carry) and it is NOT byte-identical to the reference, so lifting the
+        //    refusal would ship a DIFFERENT CHAIN, which is the thing the refusal exists to prevent.
+        //    ✔ WHAT IS MEASURED, so the next attempt does not re-derive it:
+        //      · the SLOT LIST matches the reference exactly, as does the mover COUNT (6) and the
+        //        mover SEQUENCE (Nu, KappaMain, IndelRate, Freq, Freq, Nu, … in lockstep);
+        //      · the reference registers SIX SINGLE-ChainState operators and NO collection operator,
+        //        so its proposals are informed by family 0 ALONE.  Pooling instead over-accepts
+        //        systematically — 41/48 vs 40/48, 41 vs 37, 42 vs 39 across three seeds — and both are
+        //        DB-correct (the reverse-E-step firewall makes any occupancy statistic valid), so only
+        //        a byte comparison can tell them apart.  The driver now passes family 0 alone;
+        //      · by the THIRD sweep move the `logHR` and `dPrior` agree to the BIT and only `dData`
+        //        differs, so the residual is NOT in the proposals or the prior;
+        //      · it is in the per-family BLOCK: both tiers start at ≈(−131.2, −131.8) and after round
+        //        0 the SAME family (the primary) improves to ≈−52, but to −52.592 here against
+        //        −51.587 there.  ✔ The block seed formula is identical, ✔ the shared params reaching
+        //        the block are bit-identical to the wire, and ✔ single-family `--sample-mixdom` runs on
+        //        BOTH fixtures are byte-identical to the reference, so the engine agrees and the
+        //        difference is in how the block is CONFIGURED.
+        //    ⬜ NEXT SUSPECT, named rather than guessed at: the reference hands the block
+        //    `resumeExtra = mergedExtra(overrideSlots, families[f].extra)` — the shared MixDom slots
+        //    travel as OVERRIDE slots, not baked into `famParams` — and `globalOverrideSlots` may
+        //    include `indel.ordering` (ψ).  If it does, ψ reaches the round-0 block differently from
+        //    this driver's `resume_mixdom: None`, which would change what `SamplePaths` seeds and
+        //    hence every later draw.  Check that membership first.
         // ⚠ A rate MIXTURE on top of a coupled --gtr run is refused rather than approximated: the
         //    pooled E-step needs ONE shared substitution model, while `rates.gammaAlpha` / `p_inv` are
         //    PER-FAMILY state here, so pooling under a mixture would silently score every family's
         //    statistic at another family's mixture.  Settling that is the mixture's LINKAGE question.
+        if sample_mixdom {
+            die("--families with --sample-mixdom is the COUPLED path: the reference POOLS five MixDom slots across families (mixdom.sub.frequencies, mixdom.sub.exchangeabilities, mixdom.indel, mixdom.top.kappa, mixdom.top.nu). The native driver carries the whole coupled wiring for it but is NOT yet byte-identical to the reference, and running it would give a DIFFERENT CHAIN rather than a slower one. Use --mixdom (FIXED per-domain parameters, which families legitimately share), drop --families, or use the TypeScript CLI — deferred-by-name.".to_string());
+        }
         if gtr && (gamma.is_some() || invariable) {
             die("--families with --gtr and a rate mixture (--gamma / --invariable) is not ported: the POOLED Holmes-Rubin E-step needs ONE shared substitution model, but the mixture values are per-family state here, so pooling under a mixture would score each family's statistic at another family's mixture. Run --gtr --families without the mixture, or use the TypeScript CLI — deferred-by-name.".to_string());
         }
