@@ -312,6 +312,51 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ TWO COUPLED `--families` OWNERS WERE SILENTLY RUNNING UNCOUPLED — found by working a census row (2026-12-21)
+Porting the stale `--families` rows turned up a **MEASURED SILENT WRONG ANSWER**, which is what the
+burn-down is for.  ✔ Reading the reference's OWN `Shared (global) parameters:` line on a 2-family
+collection:
+```text
+  --sample-indel    -> indel.rates                                     ported (F-4)
+  --gtr             -> gtr.{exchangeabilities,frequencies,normalize}   ported (F-5)
+  --sample-mixfrag  -> mixfrag.mixture                                 ⛔ NOT ported
+  --sample-mixdom   -> mixdom.{sub.frequencies,sub.exchangeabilities,indel,top.kappa,top.nu}  ⛔
+  --sample-raser / --sample-cat -> NOTHING (genuinely per-family)
+```
+The native printed **`No shared sampling terms`** for all four and ran **N INDEPENDENT families at
+exit 0**, so each family walked its OWN copy of a shared parameter — targeting `prior^F` instead of
+`prior`, a **DIFFERENT STATIONARY LAW rather than a slower chain**, with every output file looking
+normal.  ⚠ The reference runs 16 shared-parameter moves (15 accepted) on the mixfrag cut; the native
+ran none.  ★ **SAME DEFECT CLASS AS THE `--gtr --families` ONE F-5 FIXED** (*"the dispatch keyed on
+`sample_indel` alone"*) — a third and fourth owner, and the tell was the same: an ABSENT acceptance
+line, not a byte mismatch.
+- **⛔ THE COMMENT'S PREMISE WAS THE BUG.**  The coupled block asserted the shared slots are *"exactly
+  the canonical TKF92 parameter slots (`TKF92_SLOT_SPECS` ∩ present)"*.  ✔ FALSE: `mixfrag.mixture`
+  and the five `mixdom.*` slots are in neither set.  A refusal (or a predicate) resting on a stale
+  fact is worse than none — it sends the reader to the wrong place.
+- **REFUSED BY NAME, not fixed in this increment**, which is the standing posture: a refusal is a
+  declared, countable narrowing; a plausible-looking mis-targeted chain is not.  Each message names
+  its OWN shared slots and the law a silent run would target, and points at the FIXED sibling
+  (`--mixfrag` / `--mixdom`) that families legitimately share.
+- **★ THE GATE PINS THE MEASUREMENT, NOT THE REFUSAL** (`native-cli-families`, 23 → **27**).  Asserting
+  only *"the native exits 1"* would keep passing if the reference ever stopped pooling — i.e. if the
+  refusal became unnecessary — and would say nothing about why.  So each cell ALSO requires the
+  reference to pool that owner BY NAME.  ⇒ when the coupled samplers land, the gate goes red at the
+  refusal leg and the row is lifted deliberately.
+- **★ AND THE CONTROL IS WHAT KEEPS THE REFUSALS NARROW:** `--sample-raser` pools NOTHING on the
+  reference, so the native's uncoupled handling of it is CORRECT.  A blanket *"refuse every sampled
+  owner under `--families`"* would have deleted a configuration that agrees — pinned as a cell.
+- **SIZED FOR THE PORT:** mixfrag **M** (the coupled driver's shared state is the tuple `(λ, μ, r, q, π)`
+  and a mixture is a different shape, so `Mover`'s proposal must widen; the registry is built to take
+  a third entry.  ⚠ The TERM ORDER is measured and load-bearing — `run-analysis.ts` pushes gtr at
+  :650, indel at :685, mixfragSampling at :739, so mixfrag's movers come LAST), mixdom **L** (five
+  slot families spanning BOTH likelihood factors, with a MixDom-specific pooled E-step — the same
+  reason `--sample-cmixture` is refused beside it).
+- **GATES:** cargo **980 passed / 0 failed / 73 ignored** · `native-cli-families` **27/27** · the
+  cargo refusal census green after `sites 355→357`, `rows 312→314`, **`port 39→41`** — ★ it FIRED ON
+  ITS OWN at both new `die()` sites · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** ·
+  clippy seam-gate 0 · typecheck 0.  ⛔ `[[bin]]`-only plus a jest suite ⇒ no wasm rebuild, no backstop.
+
 ### ★★ THE FIRST ROWS THE FOUR CAPABILITY PORTS UNBLOCKED — and both queues were measured EMPTY first (2026-12-21)
 With the four ports landed, the standing rule fired: **re-derive the blockers after ANY workstream
 completes.**  ✔ MEASURED across both registers: **W12's genuine queue is ZERO** (80 owed; its 7

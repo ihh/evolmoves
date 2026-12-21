@@ -325,3 +325,84 @@ const runReference = (a: string[]) =>
     expect(r.stderr).toContain('has no `#=GF NH` tree');
   });
 });
+
+/**
+ * ⛔⛔ THE TWO COUPLED OWNERS THAT WERE SILENTLY RUNNING UNCOUPLED (2026-12-21).
+ *
+ * The reference POOLS five slot families across a `--families` collection; the native coupled driver
+ * knows two of them.  ✔ MEASURED on this very fixture, reading the reference's own
+ * `Shared (global) parameters:` line:
+ *
+ *   --sample-indel   → indel.rates                                    ported (F-4)
+ *   --gtr            → gtr.{exchangeabilities,frequencies,normalize}   ported (F-5)
+ *   --sample-mixfrag → mixfrag.mixture                                 ⛔ NOT ported
+ *   --sample-mixdom  → mixdom.{sub.frequencies,sub.exchangeabilities,indel,top.kappa,top.nu}  ⛔
+ *   --sample-raser / --sample-cat → NOTHING (genuinely per-family)
+ *
+ * Before this the native printed `No shared sampling terms` for all four and ran N INDEPENDENT
+ * families at exit 0, so each family walked its OWN copy of a shared parameter — targeting
+ * `prior^F` instead of `prior`, a DIFFERENT STATIONARY LAW rather than a slower chain, with every
+ * output file looking normal.  Same defect class as the `--gtr --families` one F-5 fixed.
+ *
+ * ★ THE GATE PINS THE MEASUREMENT, NOT JUST THE REFUSAL.  Asserting only "the native exits 1" would
+ * keep passing if the reference ever stopped pooling, i.e. if the refusal became unnecessary; and it
+ * would say nothing about WHY.  So each cell also requires the reference to pool that owner by name.
+ * ⇒ when the coupled samplers are ported, this goes red at the refusal leg and the row is lifted
+ * deliberately — the designed signal, not a loosened assertion.
+ */
+(ready ? describe : describe.skip)('--families, the coupled owners that are NOT ported', () => {
+  let dir!: string;
+  let f0!: string;
+  let f1!: string;
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fam-coupled-'));
+    f0 = path.join(dir, 'f0.stk'); fs.writeFileSync(f0, F0);
+    f1 = path.join(dir, 'f1.stk'); fs.writeFileSync(f1, F1);
+  });
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const argv = (flag: string, out: string) =>
+    ['-i', f0, '--families', f1, '-m', LG, '-n', '16', '-s', '3', '-o', path.join(dir, out), flag];
+
+  test.each([
+    ['--sample-mixfrag', 'mixfrag.mixture', 'mixfragPrior^F'],
+    ['--sample-mixdom', 'mixdom.sub.frequencies', 'mixdomPrior^F'],
+  ])('%s: the reference POOLS %s, so the native refuses rather than running it uncoupled', (flag, slot, law) => {
+    // (1) The REFERENCE pools it — the fact the refusal rests on.
+    const ref = runReference(argv(flag, `ref${flag}.sto`));
+    expect(ref.status).toBe(0);
+    const pooled = /Shared \(global\) parameters: ([^\n;]*)/.exec(ref.stderr ?? '');
+    expect(pooled).not.toBeNull();
+    expect(pooled![1]).toContain(slot);
+
+    // (2) The NATIVE refuses BY NAME, naming the owner and the law a silent run would target.
+    const nat = runNative(argv(flag, `nat${flag}.sto`));
+    expect(nat.status).toBe(1);
+    expect(nat.stderr).toContain('COUPLED path');
+    expect(nat.stderr).toContain(law);
+    // ⛔ And NOT the stale `No shared sampling terms` note, which is what it used to print.
+    expect(nat.stderr).not.toContain('No shared sampling terms');
+  }, 900000);
+
+  /**
+   * ★ THE CONTROL, and it is what keeps the two refusals narrow.  `--sample-raser` pools NOTHING on
+   * the reference, so the native's uncoupled handling of it is CORRECT — a blanket "refuse every
+   * sampled owner under --families" would have deleted a configuration that agrees.
+   */
+  test('--sample-raser pools nothing on the reference, so the native runs it uncoupled', () => {
+    const ref = runReference(argv('--sample-raser', 'ref-raser.sto'));
+    expect(ref.status).toBe(0);
+    expect(ref.stderr ?? '').not.toContain('Shared (global) parameters');
+
+    const nat = runNative(argv('--sample-raser', 'nat-raser.sto'));
+    expect(nat.status).toBe(0);
+    expect(nat.stderr).toContain('No shared sampling terms');
+  }, 900000);
+
+  /** `--sample-mixfrag` WITHOUT a collection is untouched — the refusal is about the composition. */
+  test('--sample-mixfrag alone is unaffected', () => {
+    const r = runNative(['-i', f0, '-m', LG, '-n', '16', '-s', '3',
+      '-o', path.join(dir, 'solo.sto'), '--sample-mixfrag']);
+    expect(r.status).toBe(0);
+  }, 600000);
+});

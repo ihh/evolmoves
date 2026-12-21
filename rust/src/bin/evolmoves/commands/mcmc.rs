@@ -195,10 +195,24 @@ pub(crate) fn run(cmd: Cmd) {
         if auto || target_ess.is_some() {
             die("--families does not support --auto / --target-ess hands-free convergence yet.".to_string());
         }
-        // ★ THE COUPLED PATH, refused BY NAME until F-4.  ✔ MEASURED in `buildMultiFamilyDefault`:
-        //   the shared ('global') slots are exactly the canonical TKF92 parameter slots PRESENT in the
-        //   prior terms (`TKF92_SLOT_SPECS` ∩ present) — `indel.{rates,multiplier}`,
-        //   `gtr.{exchangeabilities,frequencies,normalize}`, `rates.gamma{Alpha,K}`.  So a run that
+        // ★ THE COUPLED PATH, refused BY NAME until F-4.
+        // ⛔⛔ THIS COMMENT'S PREMISE WAS INCOMPLETE, and the gap was a SILENT WRONG ANSWER (2026-12-21).
+        //   It said the shared ('global') slots are *exactly* the canonical TKF92 parameter slots
+        //   (`TKF92_SLOT_SPECS` ∩ present).  ✔ MEASURED against the live reference on a 2-family
+        //   collection, reading its own "Shared (global) parameters:" line:
+        //       --sample-indel   → indel.rates                                   (ported, F-4)
+        //       --gtr            → gtr.{exchangeabilities,frequencies,normalize}  (ported, F-5)
+        //       --sample-mixfrag → mixfrag.mixture                                ⛔ NOT TKF92 slots
+        //       --sample-mixdom  → mixdom.{sub.frequencies,sub.exchangeabilities,indel,top.kappa,top.nu}
+        //       --sample-raser / --sample-cat → NONE (genuinely per-family; the native agrees)
+        //   ⇒ TWO owners pool on the reference and were running here as N INDEPENDENT families, at
+        //   exit 0, with every family's output file looking normal — i.e. each family walking its own
+        //   copy of a shared parameter, which targets `prior^F` instead of `prior`: a DIFFERENT
+        //   STATIONARY LAW, not a slower chain.  Refused by name below rather than left silent.
+        //   ⚠ A refusal here is a declared, countable narrowing (a `port` register row); a silently
+        //   mis-targeted chain is not, and this estate's standing posture is that a refusal is safe
+        //   while a plausible-looking wrong chain is not.
+        //   So a run that
         //   samples any of them is COUPLED: its families share parameters and the accept is over
         //   Σ_f ΔLL.  ⛔ Running those families as if they were independent would silently sample a
         //   DIFFERENT model from the one asked for, so this refuses rather than approximating.
@@ -207,6 +221,15 @@ pub(crate) fn run(cmd: Cmd) {
         // single-family `freqBlockGibbs`, so a coupled --gtr run resamples the shared frequencies by
         // two different routes per round.  What remains is the C-mixture owner.
         let coupled = sample_cmixture;
+        // ⛔ MEASURED SILENT DIVERGENCES — see the census note above.  Each names its OWN shared slots
+        //    (the reference's own wording) so a reader is sent to the sampler that must be pooled, not
+        //    to `--families`, which IS ported.
+        if sample_mixfrag.is_some() {
+            die("--families with --sample-mixfrag is the COUPLED path: the reference POOLS the fragtype mixture across families (one global `mixfrag.mixture`) and accepts a shared-parameter move over the SUM of the per-family likelihood changes. Not ported: the native coupled driver shares only the indel rates and the GTR generator, so running this would give every family its OWN mixture — targeting mixfragPrior^F instead of mixfragPrior, a different stationary law rather than a slower chain. Use --mixfrag (a FIXED mixture, which families legitimately share), drop --families, or use the TypeScript CLI — deferred-by-name.".to_string());
+        }
+        if sample_mixdom {
+            die("--families with --sample-mixdom is the COUPLED path: the reference POOLS five MixDom slots across families (mixdom.sub.frequencies, mixdom.sub.exchangeabilities, mixdom.indel, mixdom.top.kappa, mixdom.top.nu). Not ported: the native coupled driver shares only the indel rates and the GTR generator, so running this would give every family its own per-domain parameters — targeting mixdomPrior^F instead of mixdomPrior, a different stationary law rather than a slower chain. Use --mixdom (FIXED per-domain parameters, which families legitimately share), drop --families, or use the TypeScript CLI — deferred-by-name.".to_string());
+        }
         // ⚠ A rate MIXTURE on top of a coupled --gtr run is refused rather than approximated: the
         //    pooled E-step needs ONE shared substitution model, while `rates.gammaAlpha` / `p_inv` are
         //    PER-FAMILY state here, so pooling under a mixture would silently score every family's

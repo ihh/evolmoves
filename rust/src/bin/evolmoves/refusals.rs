@@ -780,10 +780,10 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 355;
-        pub(crate) const STATED_ROWS: usize = 312;
+        pub(crate) const STATED_SITES: usize = 357;
+        pub(crate) const STATED_ROWS: usize = 314;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 39),
+        (C::Port, 41),
         (C::MirroredRefusal, 29),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
@@ -1235,6 +1235,34 @@ pub(crate) mod register {
                 {wag,jc69,jtt}` runs on the reference and the obvious native implementation (shadow `-m` with the \
                 name) produces a DIFFERENT chain on all three. Refused rather than routed through a path measured to \
                 disagree. The eight structure families are ported and are byte-identical to their explicit flags."),
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--families with --sample-mixfrag is the COUPLED path: the reference POOLS the fragtype \
+                mixture across families (one global `mixfrag.mixture`) and accepts a shared-parameter move over \
+                the SUM of the per-family likelihood changes. Not ported: the native coupled driver shares only \
+                the indel rates and the GTR generator, so running this would give every family its OWN mixture \
+                — targeting mixfragPrior^F instead of mixfragPrior, a different stationary law rather than a \
+                slower chain. Use --mixfrag (a FIXED mixture, which families legitimately share), drop \
+                --families, or use the TypeScript CLI — deferred-by-name.",
+            cls: C::Port,
+            w6b: Some("W6.B table row — the COUPLED `--families` path for the MixFrag owner (F2.8 Seam-1)"),
+            size: Some(PortSize::M),
+            why: Some("⛔ A MEASURED SILENT WRONG ANSWER, refused 2026-12-21 rather than left shipping. ✔ On a                 2-family collection the reference reports `Shared (global) parameters: mixfrag.mixture` and runs                 16 shared-parameter moves (15 accepted); the native printed `No shared sampling terms` and ran N                 INDEPENDENT families, at exit 0, with both output files looking normal — i.e. each family                 walking its own copy of a shared parameter, which targets mixfragPrior^F. ⚠ That is the SAME                 defect class as the `--gtr --families` one fixed in F-5 (the dispatch keyed on `sample_indel`                 alone), a third owner. ★ Found by working the `multifamily-mixfrag-sharing.test.ts` census row,                 whose own blocker named the slot-scope decision that had since shipped. SIZE M: the coupled                 driver's shared state is the tuple (λ, μ, r, q, π) and a mixture is a different shape, so the                 `Mover` proposal must widen; the registry (`GLOBAL_SLOTS_*` / `linkage_for` /                 `suppress_global_movers`) is built to take a third entry. ⚠ The TERM ORDER is measured and                 load-bearing: `ts/run-analysis.ts` pushes gtr at :650, indel at :685, mixfragSampling at :739,                 so mixfrag's movers come LAST among the single-ChainState global ops."),
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--families with --sample-mixdom is the COUPLED path: the reference POOLS five MixDom \
+                slots across families (mixdom.sub.frequencies, mixdom.sub.exchangeabilities, mixdom.indel, \
+                mixdom.top.kappa, mixdom.top.nu). Not ported: the native coupled driver shares only the indel \
+                rates and the GTR generator, so running this would give every family its own per-domain \
+                parameters — targeting mixdomPrior^F instead of mixdomPrior, a different stationary law rather \
+                than a slower chain. Use --mixdom (FIXED per-domain parameters, which families legitimately \
+                share), drop --families, or use the TypeScript CLI — deferred-by-name.",
+            cls: C::Port,
+            w6b: Some("W6.B table row — the COUPLED `--families` path for the MixDom owner (F2.8 Seam-1)"),
+            size: Some(PortSize::L),
+            why: Some("⛔ The second MEASURED silent wrong answer of the same class, refused 2026-12-21. ✔ The                 reference reports five shared `mixdom.*` slots on a 2-family collection; the native printed `No                 shared sampling terms` and ran N independent families at exit 0. SIZE L rather than M because                 the shared state is FIVE slot families spanning both likelihood factors (MixDom owns the                 substitution AND the indel factor) and its pooled resample runs a MixDom-specific E-step                 (`holmes_rubin_mixdom_estep`) — a different object from the GTR pooled conditional, which is                 the same reason `--sample-cmixture` is refused beside it. ⚠ `multifamily-mixdom-sharing.test.ts`                 additionally names a DESIGN question this refusal does not settle: Rust's MixDom is ONE                 resident struct, so `split a term into a global half and a per-family latent half` has no                 counterpart shape. ★ CONTROL, measured the same day: `--sample-raser` and `--sample-cat` pool                 NOTHING on the reference, so the native's uncoupled handling of those is CORRECT and they are                 deliberately not refused."),
         },
         Row {
             file: "commands/mcmc.rs",
