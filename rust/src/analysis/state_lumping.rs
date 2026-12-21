@@ -71,6 +71,58 @@ pub fn topology_key(h: &History, leaf_set: &FxHashSet<Node>) -> String {
     bips.join(";")
 }
 
+/// ★★ The GEOMETRIC branch-length bin edges, the reference's own
+/// (`_stat_db_mixed_labeled_brlen.test.ts`): seven bins — below 0.0625, the five intervals between
+/// consecutive edges, and above 2.0.
+pub const BRANCH_LENGTH_BIN_EDGES: [f64; 6] = [0.0625, 0.125, 0.25, 0.5, 1.0, 2.0];
+
+/// Which [`BRANCH_LENGTH_BIN_EDGES`] bin a length falls in: `0` below the first edge, `6` above the
+/// last.  ⚠ Half-open `[lo, hi)` at every boundary, so a length landing exactly ON an edge goes to
+/// the HIGHER bin — stated because an off-by-one here silently re-lumps every state.
+pub fn branch_length_bin(x: f64) -> usize {
+    BRANCH_LENGTH_BIN_EDGES.iter().filter(|&&e| x >= e).count()
+}
+
+/// ★★ The BRANCH-LENGTH projection of a history: each branch's `(bipartition, length-bin)`, sorted.
+///
+/// ⛔ **Why this exists at all, measured rather than assumed.**  In the (topology, alignment)
+/// lumping that [`state_key`] produces, `treeScale` and `branchSlide` are STRUCTURALLY INVISIBLE —
+/// neither changes topology or alignment, so every one of their accepts is a self-loop and a flux
+/// gate on that key can say nothing about them.  ✔ MEASURED on a 700 k mixed chain: **ZERO**
+/// non-self transitions for both, over 33 363 and 32 109 accepts.  This projection is the only one
+/// in which those two movers have a state to move between.
+///
+/// ⛔ **Keyed by BIPARTITION, not by node id or branch key, and that is load-bearing.**  A regraft
+/// mints a fresh internal node (`p = max_node + 1`), so a node-keyed branch identity would make
+/// every topology move look like a total state change and the two projections could never be
+/// combined.  The bipartition is the branch's CONTENT-derived identity — the same reason
+/// [`topology_key`] is built from bipartitions — so the key is topology-RELATIVE and a branch keeps
+/// its identity across a move that does not alter which leaves it separates.
+///
+/// ⚠ Renders through [`render_sorted`], so it inherits the reference's LEXICOGRAPHIC node-id order
+/// (`10` before `3`).  Deliberate: the two halves of a combined key must agree on that convention.
+pub fn branch_length_bin_key(h: &History, leaf_set: &FxHashSet<Node>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut keys: Vec<_> = h.tree.iter().copied().collect();
+    keys.sort_unstable();
+    for bk in keys {
+        let (a, b) = parse_branch(bk);
+        let s_a = render_sorted(&collect_leaves_via_dfs(h, a, b, leaf_set));
+        let s_b = render_sorted(&collect_leaves_via_dfs(h, b, a, leaf_set));
+        let bip = if s_a < s_b { format!("{s_a}|{s_b}") } else { format!("{s_b}|{s_a}") };
+        // ⚠ An ABSENT branch length is a real possibility on a mid-move history and must not be
+        //   silently read as 0.0 — that is the `split_and_align` defect this estate already paid for
+        //   (debt row H-10).  Here it can only mean the caller handed us an inconsistent history, so
+        //   it is marked rather than binned.
+        match h.branch_length.get(&bk) {
+            Some(&l) => parts.push(format!("{bip}@{}", branch_length_bin(l))),
+            None => parts.push(format!("{bip}@?")),
+        }
+    }
+    parts.sort();
+    parts.join(";")
+}
+
 /// ⚠ The reference renders node ids with JavaScript's default number→string and sorts the resulting
 /// STRINGS, so the order is LEXICOGRAPHIC, not numeric: `10` sorts before `3`. Reproduced exactly —
 /// sorting numerically here would change the key for any tree with ≥10 nodes and silently re-lump
@@ -1852,5 +1904,143 @@ mod atomic_alignnodes_gibbs_tests {
         assert!((tv_emp - TS_TV).abs() < 0.005, "tv {tv_emp:.4} vs reference {TS_TV:.4}");
         assert!((ea - TS_EMP_A).abs() < 0.01, "π_A {ea:.4} vs reference {TS_EMP_A:.4}");
         assert!((eb - TS_EMP_B).abs() < 0.01, "π_B {eb:.4} vs reference {TS_EMP_B:.4}");
+    }
+}
+
+// =====================================================================================
+// ★★ The BRANCH-LENGTH projection — the half of the lumping in which the branch-length
+// movers exist at all.  W5 `_stat_db_mixed_labeled_brlen`'s key.
+// =====================================================================================
+#[cfg(test)]
+mod branch_length_bin_tests {
+    use super::*;
+    use crate::engine::History;
+    use crate::io::parse_tree_and_msa;
+    use crate::tree::degree;
+
+    fn load(newick: &str, rows: &[(&str, &str)]) -> (History, FxHashSet<Node>) {
+        let alphabet: Vec<String> = "acdefghiklmnpqrstvwy".chars().map(|c| c.to_string()).collect();
+        let r: Vec<(String, String)> =
+            rows.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let parsed = parse_tree_and_msa(newick, &r, &alphabet, '-').expect("parse");
+        let h = History::from_data(&parsed.history);
+        let leaf_set: FxHashSet<Node> = crate::tree::get_tree_nodes(&h.tree)
+            .into_iter().filter(|&n| degree(n, &h.tree) == 1).collect();
+        (h, leaf_set)
+    }
+
+    /// The bin boundaries are HALF-OPEN `[lo, hi)` and there are SEVEN bins.
+    ///
+    /// ⛔ Pinned exactly because an off-by-one at a boundary re-lumps every state silently: the
+    /// chain would still run, the flux would still balance, and the cells would be comparing a
+    /// different partition of the same chain than the one documented.
+    #[test]
+    fn the_bins_are_half_open_and_there_are_seven() {
+        assert_eq!(branch_length_bin(0.0), 0);
+        assert_eq!(branch_length_bin(0.06), 0);
+        assert_eq!(branch_length_bin(0.0625), 1, "a length ON an edge belongs to the HIGHER bin");
+        assert_eq!(branch_length_bin(0.1), 1);
+        assert_eq!(branch_length_bin(0.125), 2);
+        assert_eq!(branch_length_bin(0.25), 3);
+        assert_eq!(branch_length_bin(0.5), 4);
+        assert_eq!(branch_length_bin(1.0), 5);
+        assert_eq!(branch_length_bin(2.0), 6);
+        assert_eq!(branch_length_bin(1e6), 6, "there is no bin above the last edge");
+        // ⚠ 7 distinct bins over the edges, so the key can distinguish that many length scales.
+        let seen: std::collections::BTreeSet<usize> =
+            [0.01, 0.07, 0.2, 0.3, 0.7, 1.5, 5.0].iter().map(|&x| branch_length_bin(x)).collect();
+        assert_eq!(seen.len(), 7, "the edges do not produce seven reachable bins");
+    }
+
+    /// **The projection SEES a branch-length change** — which is the entire reason it exists, since
+    /// the `(topology, alignment)` key does not.
+    ///
+    /// ⛔ The paired half is what makes it a real claim: scaling every branch by a factor small
+    /// enough to stay inside its bin must leave the key UNCHANGED.  Without that, "the key moved"
+    /// would be satisfied by a key that moves on any perturbation whatsoever, which is a
+    /// continuous readout rather than a lumping and would give the flux gate no reversible pairs.
+    #[test]
+    fn the_key_moves_with_a_branch_length_and_only_across_a_bin_edge() {
+        let rows = [("A", "acde"), ("B", "acde"), ("C", "acdf"), ("D", "acdg")];
+        let (h, leaves) = load("((A:0.3,B:0.3):0.3,(C:0.3,D:0.3):0.3);", &rows);
+        let base = branch_length_bin_key(&h, &leaves);
+        assert!(!base.is_empty(), "no branches rendered");
+
+        // 0.3 -> 0.31 stays inside bin 3 ([0.25, 0.5)) ⇒ the key must NOT move.
+        let mut same = h.clone();
+        for v in same.branch_length.values_mut() { *v = 0.31; }
+        assert_eq!(branch_length_bin_key(&same, &leaves), base, "the key moved WITHIN a bin");
+
+        // 0.3 -> 0.6 crosses into bin 4 ([0.5, 1.0)) ⇒ it must move.
+        let mut moved = h.clone();
+        for v in moved.branch_length.values_mut() { *v = 0.6; }
+        assert_ne!(branch_length_bin_key(&moved, &leaves), base, "the key is blind to a bin change");
+    }
+
+    /// **The branch identity is the BIPARTITION, so the key survives an INTERNAL-node re-mint** —
+    /// the property that lets this projection be combined with the topology one instead of
+    /// replacing it.
+    ///
+    /// ⛔ A regraft mints a fresh internal node (`p = max_node + 1`), so a node- or branch-key-keyed
+    /// branch identity would make a move that did not change ANY bipartition read as a total state
+    /// change, and no reversible pair could ever form.
+    ///
+    /// ⚠⚠ **THE FIRST VERSION OF THIS TEST WAS VACUOUS, and the perturbation is what showed it.**
+    /// It compared two separately-PARSED Newick strings with the cherries swapped — and that proves
+    /// nothing twice over.  (a) `parse_newick` numbers by first appearance, so both strings yield
+    /// the SAME branch-key SET and a node-keyed rendering coincides by accident: ✔ measured, a
+    /// node-keyed perturbation left the test GREEN.  (b) Worse, bipartitions render LEAF IDS, so the
+    /// two parses do not even denote the same bipartitions — `{A,B}` is `{0,1}` in one and `{3,4}`
+    /// in the other — so the thing being compared was not the invariance that matters.  ⇒ the
+    /// histories are now built BY HAND with identical leaf ids and DIFFERENT internal ids, which is
+    /// exactly what a regraft produces.
+    #[test]
+    fn the_branch_identity_survives_an_internal_node_re_mint() {
+        // Same four leaves (0..3), same bipartition {0,1}|{2,3}, same lengths — and DELIBERATELY
+        // different branch lengths per cherry, so a node-keyed rendering cannot coincide by chance.
+        let mk = |p: u32, q: u32| -> History {
+            History::from_data(&crate::engine::HistoryData {
+                edges: vec![[0, p], [1, p], [2, q], [3, q], [p, q]],
+                branch_length: vec![
+                    (0, p, 0.3), (1, p, 0.3), (2, q, 1.5), (3, q, 1.5), (p, q, 0.7),
+                ],
+                seq_len: vec![(0, 1), (1, 1), (2, 1), (3, 1), (p, 1), (q, 1)],
+                seqs: vec![(0, vec![0]), (1, vec![0]), (2, vec![0]), (3, vec![0])],
+                pairwise: vec![],
+            })
+        };
+        let (a, b) = (mk(4, 5), mk(9, 8));
+        let leaves: FxHashSet<Node> = [0u32, 1, 2, 3].into_iter().collect();
+        // ⛔ NON-VACUITY: the two histories must genuinely differ in their BRANCH KEYS, or a
+        //    node-keyed implementation would pass this by coincidence — which is precisely how the
+        //    first version of this test was green against the defect it was written for.
+        let bk = |h: &History| -> Vec<u64> { let mut v: Vec<u64> = h.tree.iter().copied().collect(); v.sort_unstable(); v };
+        assert_ne!(bk(&a), bk(&b), "the two fixtures share a branch-key set — this cannot discriminate");
+        assert_eq!(
+            branch_length_bin_key(&a, &leaves), branch_length_bin_key(&b, &leaves),
+            "an internal-node re-mint changed the key — the branch identity is not content-derived, \
+             so every topology move would read as a total state change"
+        );
+    }
+
+    /// ⛔ An ABSENT branch length renders `?`, never bin 0.
+    ///
+    /// Reading a missing branch as length 0 is the exact defect debt row H-10 records in
+    /// `split_and_align` (`unwrap_or(&0.0)` turned a missing edge into a NEGATIVE duration and a
+    /// non-terminating loop).  Here it would silently put the branch in the smallest bin, so a
+    /// malformed history would lump with a legitimately short one.
+    #[test]
+    fn an_absent_branch_length_is_marked_not_binned_as_zero() {
+        let rows = [("A", "acde"), ("B", "acde"), ("C", "acdf"), ("D", "acdg")];
+        let (h, leaves) = load("((A:0.3,B:0.3):0.3,(C:0.3,D:0.3):0.3);", &rows);
+        let mut broken = h.clone();
+        let victim = *broken.branch_length.keys().next().expect("a branch");
+        broken.branch_length.remove(&victim);
+        let k = branch_length_bin_key(&broken, &leaves);
+        assert!(k.contains("@?"), "an absent length did not render as `?`: {k}");
+        // ⛔ And it must NOT be indistinguishable from a genuinely tiny branch.
+        let mut tiny = h.clone();
+        tiny.branch_length.insert(victim, 1e-9);
+        assert_ne!(k, branch_length_bin_key(&tiny, &leaves), "absent lumped with bin 0");
     }
 }

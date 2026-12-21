@@ -632,6 +632,20 @@ pub(crate) fn flux_report(keys: &[String], min_each: usize, top_pairs: usize) ->
         transitions += 1;
         *counts.entry((w[0].as_str(), w[1].as_str())).or_insert(0) += 1;
     }
+    assess_flux(counts, states.len(), self_loops, transitions, min_each, top_pairs)
+}
+
+/// The shared ASSESSMENT half of a flux report: pick the densest reversible pairs and take the
+/// worst `|ln(a/b)|` over them.  Both builders — the chain-trace one and the (from, to) PAIR one —
+/// feed it, so the selection rule cannot drift between them.
+fn assess_flux<'a>(
+    counts: std::collections::HashMap<(&'a str, &'a str), usize>,
+    n_states: usize,
+    self_loops: usize,
+    transitions: usize,
+    min_each: usize,
+    top_pairs: usize,
+) -> FluxReport {
     let mut qualifying: Vec<(usize, usize, &str, &str)> = Vec::new();
     let mut seen: std::collections::HashSet<(&str, &str)> = std::collections::HashSet::new();
     for (&(i, j), &a) in counts.iter() {
@@ -643,7 +657,16 @@ pub(crate) fn flux_report(keys: &[String], min_each: usize, top_pairs: usize) ->
         if a < min_each || b < min_each {
             continue;
         }
-        qualifying.push((a, b, i, j));
+        // ⛔⛔ **STORE THE PAIR IN CANONICAL DIRECTION, not the one the map happened to yield.**
+        //     `counts.iter()` may reach `(i, j)` or `(j, i)` first, so pushing the raw `(i, j)`
+        //     leaves the TUPLE order map-dependent — and the tie-break below compares those tuples,
+        //     so the selection stays non-deterministic even with a total sort.  ✔ `|ln(a/b)|` is
+        //     SYMMETRIC under the swap, so each pair's deviation is unaffected; what changes is
+        //     WHICH pairs the top-`top_pairs` cut keeps.  ⚠ This was the residual the determinism
+        //     guard caught in the full suite after passing in isolation — the map seed is fixed per
+        //     PROCESS, so a single-test run can agree by luck.
+        let (fwd, rev) = if i < j { (a, b) } else { (b, a) };
+        qualifying.push((fwd, rev, key.0, key.1));
     }
     // ⛔⛔ **ASSESS THE DENSEST PAIRS, NOT ALL OF THEM — and this is a statistical necessity, not a
     //     convenience.**  `|ln(a/b)|` has sampling sd ≈ `2/sqrt(a+b)`, so at the 30-count floor a
@@ -655,7 +678,20 @@ pub(crate) fn flux_report(keys: &[String], min_each: usize, top_pairs: usize) ->
     //
     // ⚠ This is a one-sided selection — it looks where the evidence is strongest — so it must be
     //    paired with the `min_pairs` floor, or a chain with ONE dense pair would look clean.
-    qualifying.sort_by(|x, y| (y.0 + y.1).cmp(&(x.0 + x.1)));
+    // ⛔⛔ **A TOTAL ORDER, and the tie-break is LOAD-BEARING — without it this gate's statistic is
+    //     not a function of the chain.**  `counts` is a `std::collections::HashMap` with the
+    //     randomly-seeded `RandomState`, so `qualifying` is built in a per-PROCESS order; sorting by
+    //     density ALONE leaves equal-density pairs in that order, and the top-`top_pairs` cut then
+    //     selects a different subset from run to run.  ✔ MEASURED on one fixed chain (same seed,
+    //     same iterations, same parameters), three consecutive runs of the per-move cell:
+    //     pruneGraftAlign reported maxDev **0.3009, 0.3009, 0.1724**.  A gate that can report two
+    //     different numbers for identical input can pass on one run and fail on the next, and every
+    //     "✔ MEASURED maxDev 0.xxxx" recorded against this harness was one draw from that spread
+    //     rather than a reproducible value.
+    //  ⇒ ties break on the pair's own KEYS, which are canonical lumped-state strings, so the
+    //     selection is now a deterministic function of the data.  This is the estate's
+    //     canonical-enumeration rule applied to a REPORTED STATISTIC rather than to a float sum.
+    qualifying.sort_by(|x, y| (y.0 + y.1).cmp(&(x.0 + x.1)).then_with(|| (x.2, x.3).cmp(&(y.2, y.3))));
     let assessed = qualifying.len().min(top_pairs);
     let mut max_dev = 0.0f64;
     let mut worst = String::new();
@@ -669,7 +705,7 @@ pub(crate) fn flux_report(keys: &[String], min_each: usize, top_pairs: usize) ->
     }
     FluxReport {
         pairs: assessed, qualifying: qualifying.len(), max_dev, worst, self_loops, transitions,
-        states: states.len(),
+        states: n_states,
     }
 }
 
@@ -778,21 +814,20 @@ pub(crate) fn assert_flux_balanced_by_move(
 
 /// `flux_report` over a trace laid out as consecutive (from, to) PAIRS rather than a chain.
 pub(crate) fn flux_report_pairs(pairs: &[String], min_each: usize, top_pairs: usize) -> FluxReport {
-    let mut flat: Vec<String> = Vec::new();
-    // Interleave a unique separator so `windows(2)` cannot bridge two unrelated pairs.  ⛔ The
-    // separator must be a key no lumping can produce; `\u{0}` is not a legal coord-key character.
+    let mut counts: std::collections::HashMap<(&str, &str), usize> = std::collections::HashMap::new();
+    let mut states: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let (mut self_loops, mut transitions) = (0usize, 0usize);
     for ch in pairs.chunks(2) {
-        flat.push(ch[0].clone());
-        flat.push(ch[1].clone());
-        flat.push("\u{0}sep".to_string());
+        states.insert(ch[0].as_str());
+        states.insert(ch[1].as_str());
+        if ch[0] == ch[1] {
+            self_loops += 1;
+            continue;
+        }
+        transitions += 1;
+        *counts.entry((ch[0].as_str(), ch[1].as_str())).or_insert(0) += 1;
     }
-    let mut r = flux_report(&flat, min_each, top_pairs);
-    // The separators create 2 bogus transitions per pair; they involve a state no real pair uses,
-    // so they can never form a reversible pair and cannot affect `max_dev` — but they DO inflate the
-    // reported transition count, so correct it rather than report a number that is not true.
-    r.transitions = pairs.len() / 2;
-    r.states = r.states.saturating_sub(1);
-    r
+    assess_flux(counts, states.len(), self_loops, transitions, min_each, top_pairs)
 }
 
 /// The coefficient of variation of a sample — the across-chain statistic the multichain gates use.
@@ -1112,4 +1147,52 @@ pub(crate) fn chi_squared_uniformity(counts: &[usize]) -> f64 {
             d * d / expected
         })
         .sum()
+}
+
+#[cfg(test)]
+mod flux_determinism_tests {
+    use super::*;
+
+    /// ⛔ **The reported statistic must be a FUNCTION OF THE DATA — pinned, because for a long time
+    /// it was not.**
+    ///
+    /// `assess_flux` selects the `top_pairs` DENSEST reversible pairs and takes the worst
+    /// `|ln(a/b)|` over them.  The counts live in a `std::collections::HashMap`, whose iteration
+    /// order is randomly seeded PER PROCESS, so a sort by density alone left equal-density pairs in
+    /// that order and the top-`N` cut picked a different subset from run to run.  ✔ MEASURED on one
+    /// fixed chain, three consecutive runs: `0.3009, 0.3009, 0.1724`.
+    ///
+    /// ★ The fixture below is built to make ties UNAVOIDABLE — every pair carries the identical
+    /// count — so the ordering is decided entirely by the tie-break.  A fixture with distinct
+    /// densities would sort the same way with or without it and could not see the defect.
+    #[test]
+    fn the_densest_pair_selection_is_deterministic_under_ties() {
+        // 12 pairs, ALL with the same (a, b) counts, so density sorting alone cannot order them.
+        // Their deviations differ, so WHICH ones land in the top-4 decides `max_dev`.
+        let mut pairs: Vec<String> = Vec::new();
+        for k in 0..12usize {
+            // `a` forward, `b` reverse — total always 100, but the split (and so |ln(a/b)|) varies.
+            let (a, b) = (50 + k * 2, 50 - k * 2);
+            for _ in 0..a { pairs.push(format!("s{k}")); pairs.push(format!("t{k}")); }
+            for _ in 0..b { pairs.push(format!("t{k}")); pairs.push(format!("s{k}")); }
+        }
+        let first = flux_report_pairs(&pairs, 20, 4);
+        assert!(first.qualifying >= 8, "fixture too thin: {} qualifying", first.qualifying);
+        // ⛔ Repeat IN THIS PROCESS is not enough — `RandomState` is seeded per process, so the map
+        //    order is fixed within a run.  Rebuilding the map from a DIFFERENT insertion order is
+        //    what reproduces the cross-run variation inside one test.
+        let mut shuffled: Vec<String> = Vec::new();
+        for chunk in pairs.chunks(2).rev() { shuffled.push(chunk[0].clone()); shuffled.push(chunk[1].clone()); }
+        let second = flux_report_pairs(&shuffled, 20, 4);
+        assert_eq!(
+            first.qualifying, second.qualifying,
+            "the qualifying count changed with insertion order — the selection is not a function of the data"
+        );
+        assert_eq!(
+            first.max_dev.to_bits(), second.max_dev.to_bits(),
+            "maxDev changed with insertion order ({} vs {}) — the densest-pair selection is still \
+             order-dependent, so this gate can report two different numbers for identical input",
+            first.max_dev, second.max_dev
+        );
+    }
 }

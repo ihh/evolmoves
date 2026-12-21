@@ -2772,10 +2772,33 @@ mod flux_balance_tests {
     /// ★ The breakdown is the point and the register says so: a pooled check over a mixed chain can
     /// be green while one mover is biased one way and another the other, because the two cancel in
     /// the pooled counts.  This localises which mover is wrong.
+    ///
+    /// ⛔⛔ **RE-BASELINED 2026-12-20, and the old numbers were partly an ARTIFACT OF THE
+    /// INSTRUMENT.**  This cell used to record `treeScale 0.0016 · branchSlide 0.0017 ·
+    /// alignSubtree 0.0516 · pruneGraft 0.2534 · pruneGraftAlign 0.1372` and call that spread "the
+    /// whole argument for the breakdown".  ✔ MEASURED: `flux_report_pairs` separated its (from, to)
+    /// pairs with a sentinel key, and the sentinel formed a REVERSIBLE PAIR with every state — one
+    /// direction when a key ended a pair, the other when it began the next.  Those pairs are dense
+    /// (two transitions per accept) and their ratio is ≈1 BY CONSTRUCTION, so they crowded real
+    /// pairs out of the top-16 density ranking and dragged the reported deviation down.  The
+    /// sentinel is gone; the numbers below are what the chain actually does.
+    ///
+    /// ⛔ **TWO OF THE FIVE MOVERS MEASURED NOTHING AT ALL, and now say so.**  ✔ MEASURED:
+    /// `treeScale` and `branchSlide` produce **ZERO** non-self transitions here — 33 363 and 32 109
+    /// accepts, every one a SELF-LOOP — because neither changes topology or alignment, which is the
+    /// whole of this lumping's key.  Their old 0.0016 / 0.0017 was the sentinel's ratio, i.e. a
+    /// near-perfect score for a mover the projection cannot see.  ⇒ they now report "no pair dense
+    /// enough to assess", and `min_movers` is **3**, not 2: at 2 the floor was satisfiable by those
+    /// two movers alone, so the guard against "a per-move breakdown over one mover" could pass
+    /// while every assessable mover was absent.
+    ///
+    /// ⬜ Giving those two a state to move between is `_stat_db_mixed_labeled_brlen`'s branch-length
+    /// -bin projection, which is a SEPARATE register row — named here rather than left as a silent
+    /// hole, because a reader seeing two movers skipped deserves to know where they are covered.
     #[test]
     #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
     fn every_move_type_is_separately_detailed_balanced() {
-        let mut c = base(20261229, 240_000);
+        let mut c = base(20261229, 700_000);
         c.w_align_subtree = 1.0;
         c.w_prune_graft_align = 0.5;
         c.w_prune_graft = 0.5;
@@ -2784,19 +2807,81 @@ mod flux_balance_tests {
         let (q, pi) = jc69();
         let out = run_mcmc_native(&data(), &q, &pi, c);
         assert!(!out.state_key_trace.is_empty(), "no lumped-state trace");
-        // ✔ MEASURED per mover (240 k iterations): treeScale 0.0016 · branchSlide 0.0017 ·
-        //   alignSubtree 0.0516 · pruneGraft 0.2534 · pruneGraftAlign 0.1372 — a spread of 150×
-        //   across movers that the POOLED number (0.2371 in the mixed cell) flattens into one
-        //   figure.  That spread is the whole argument for the breakdown.
+        // ⛔⛔ **`min_each` IS 60, NOT 30, AND THAT IS A DERIVATION RATHER THAN A PREFERENCE.**
+        //   `|ln(a/b)|` has sampling sd ≈ `2/sqrt(a+b)`, so at a 30-count floor a single pair
+        //   fluctuates by ≈0.258 and the MAX over the 16 assessed grows like `0.258 * z_max(16)`
+        //   ≈ 0.57 — ABOVE the 0.5 bound.  The two were never compatible; the sentinel artifact was
+        //   what hid it.  ✔ CONFIRMED by measurement, 3 seeds at 240 k with the artifact removed:
+        //   pruneGraft 0.4796 / 0.5173 / 0.2973 and pruneGraftAlign 0.3747 / 0.5596 / 0.3254 — i.e.
+        //   seed 7 BREACHES 0.5 on two movers.  At `min_each = 60` the same chains give 0.05-0.22,
+        //   which is the tell that those excursions are THIN-PAIR NOISE and not a DB defect.
+        // ✔ MEASURED at 700 k / min_each 60, over seeds 20261229 / 7 / 11 (53-64 qualifying pairs
+        //   per mover, 16 assessed): alignSubtree 0.2281 / 0.1792 / 0.3025 · pruneGraft 0.2151 /
+        //   0.3005 / 0.1693 · pruneGraftAlign 0.3009 / 0.2541 / 0.2570.  ⚠ These are the numbers
+        //   AFTER the harness's pair selection was made deterministic (`assess_flux` now breaks
+        //   density ties on the pair keys); before that fix the same chain reported pruneGraftAlign
+        //   as 0.3009 or 0.1724 depending on the run.  Worst 0.3025 against a
+        //   bound of 0.5, and against a derived expected max of `2/sqrt(120) * z_max(16)` ≈ 0.40 —
+        //   so the bound now has margin over the noise instead of sitting under it.
+        // ⚠ The iteration count went 240 k -> 700 k for exactly that reason: at 240 k the pairs are
+        //   too thin to clear a 60-count floor (seed 7's pruneGraft had ZERO qualifying), so the
+        //   length is what buys the density, not a looser bound.
         assert_flux_balanced_by_move(
             "mixed by move",
             &out.state_key_trace,
             &out.state_key_move_type,
-            30,
+            60,
             16,
             0.5,
-            2,
+            3,
         );
+    }
+
+    /// ⛔ **The two branch-length movers are STRUCTURALLY INVISIBLE to the (topology, alignment)
+    /// lumping — pinned, because the cell above now SKIPS them and a skip must not be mistaken for
+    /// a pass.**
+    ///
+    /// Every `treeScale` / `branchSlide` accept is a self-loop in this projection, so no amount of
+    /// chain length will ever make them assessable here.  ✔ That is a property of the KEY, not of
+    /// the sampler, and it is why `_stat_db_mixed_labeled_brlen` carries a branch-length-bin
+    /// projection as a separate row.
+    ///
+    /// ★ This pins it in BOTH directions: the branch-length movers must contribute no transition,
+    /// and the three structural movers must contribute many.  Without the second half the test
+    /// would pass on a chain where NOTHING moves.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_branch_length_movers_are_self_loops_in_this_lumping() {
+        let mut c = base(20261229, 60_000);
+        c.w_align_subtree = 1.0;
+        c.w_prune_graft_align = 0.5;
+        c.w_prune_graft = 0.5;
+        c.w_tree_scale = 0.5;
+        c.w_branch_slide = 0.5;
+        let (q, pi) = jc69();
+        let out = run_mcmc_native(&data(), &q, &pi, c);
+        let (keys, mts) = (&out.state_key_trace, &out.state_key_move_type);
+        for (mt, name, expect_moves) in
+            [(0u8, "treeScale", false), (1, "branchSlide", false), (7, "alignSubtree", true),
+             (8, "pruneGraft", true), (95, "pruneGraftAlign", true)]
+        {
+            let (mut same, mut diff) = (0usize, 0usize);
+            for (i, &m) in mts.iter().enumerate() {
+                if m != mt { continue; }
+                if keys[i] == keys[i + 1] { same += 1 } else { diff += 1 }
+            }
+            assert!(same + diff > 100, "{name}: only {} accepts — too few to conclude anything", same + diff);
+            if expect_moves {
+                assert!(diff > 100, "{name} changed the lumped state only {diff} times — this cell's \
+                    premise is that the STRUCTURAL movers do move it, and without that the \
+                    branch-length half below is a statement about a frozen chain");
+            } else {
+                assert_eq!(diff, 0, "{name} produced {diff} non-self transitions in the \
+                    (topology, alignment) lumping, over {same} self-loops.  That contradicts the \
+                    documented reason the per-move cell SKIPS it — if the key has started \
+                    distinguishing branch lengths, that cell can and should assess it.");
+            }
+        }
     }
 
     /// `_ultrastat_db_multichain` — FOUR independent chains, compared against EACH OTHER.

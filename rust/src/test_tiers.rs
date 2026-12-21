@@ -60,7 +60,14 @@ const STAT_TIER_MODULES: [(&str, f64); 35] = [
     // ⚠ 219.6 s was the figure before W5-41 added TWO cells on the reference's adjacent-ins/del
     //   fixture (~15 s + ~27 s): the path-lift non-vacuity measurement and a PGA flux cell on the
     //   fixture where that term is actually exercised (7.1 % vs 0.638 % ambiguity).
-    ("engine::topology::moves::flux_balance_tests", 262.0),
+    // ⚠ 262.0 → 320.0 on 2026-12-20: the per-move cell went 240 k → 700 k iterations (~25 s → ~75 s,
+    //   bought to clear a 60-count pair floor once a sentinel artifact stopped inflating its pair
+    //   counts) and a ~8 s self-loop pin was added beside it.  ⛔ INCREMENTAL, like the entry above
+    //   it — the BASE figure is still the 2026-12-04 `--test-threads=4` measurement and was NOT
+    //   re-taken here.  ⚠ And it looks stale: a run of this module at DEFAULT thread count on
+    //   2026-12-20 took 1109.7 s for its 21 cells, which is not comparable (different parallelism)
+    //   but is far enough off to be worth re-measuring the declared way before anyone leans on it.
+    ("engine::topology::moves::flux_balance_tests", 320.0),
     ("engine::align::moves::branch_site_moving_db_tests", 457.0),
     ("engine::timetree::densities::bdmm_db_tests", 441.4),
     ("engine::submodels::site_classes::codon_site_omega_class_pair_tests", 155.4),

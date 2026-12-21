@@ -285,7 +285,7 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **950 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ FULLY re-measured 2026-12-19 after I11: **950 passed / 0 failed / 69 ignored** across 32 binaries — 933 (I8c) → 941 (I10's refusal census, +8) → 944 (I9's shared source census, +3) → 950 (I11's global-state census +4 and BranchKey canonicality +2) — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
+Rust: **959 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ FULLY re-measured 2026-12-20: **959 passed / 0 failed / 70 ignored** across 32 binaries — 950 (I11) → 952 (the `--families` F-4/F-5 commits) → 959 here (+2 pooled-stats, +1 flux determinism, +4 branch-length-bin), the arithmetic even; the one new `#[ignore]`d cell takes the stat lane 69 → 70.  ★ And the full cargo STAT tier is **70 passed / 0 failed**, re-run because the flux harness's pair SELECTION changed and that reaches all 23 of its call sites.  Earlier measurement, after I11: **950 passed / 0 failed / 69 ignored** across 32 binaries — 933 (I8c) → 941 (I10's refusal census, +8) → 944 (I9's shared source census, +3) → 950 (I11's global-state census +4 and BranchKey canonicality +2) — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ⚠ **the `--features "cli gpu"` figure is STALE AND SELF-CONTRADICTORY and was NOT re-measured here:**
 it read "362" against a then-current 359, i.e. +3, while the same sentence said "the extra 14" — both
 cannot be right, and the absolute is wrong now anyway since the lib count has moved.  RE-MEASURE before
 quoting; ⛔ not done in this increment because a gpu build overwrites the same
@@ -303,6 +303,105 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ★★★ `--families` (F2.8 multi-family) — SHIPPED F-1…F-5, and the flux instrument that reviewed it was wrong twice (2026-12-19/20)
+The multi-family collection: `-i` plus each `--families` file is a set of families sharing the canonical
+substitution+indel parameters, each sampling its OWN tree and alignment.  **Three cuts ship**, each
+byte-identical to the reference on BOTH instruments (`-o` AND the full `--trace --thinning 1`):
+**F-1** the UNCOUPLED cut (no shared sampling terms); **F-4** the COUPLED shared-INDEL path; **F-5** the
+coupled shared-GTR one — **both** of its movers, because `buildMultiFamilyDefault` installs
+`gtrPooledFreqCollectionOperator` alongside the ordinary single-family `freqBlockGibbs`, so a coupled
+`--gtr` run resamples the shared frequencies by two routes per round.  Driver
+`rust/src/bin/evolmoves/families.rs`; gate `ts/__tests__/native-cli-families.test.ts` (**23**).
+- **★ THE MOVER LIST IS THE REFERENCE'S TERM ORDER, and getting it wrong is invisible at short chains.**
+  `[...globalOps, ...collectionOps]` ⇒ single-ChainState operators in global-term order, then the
+  collection ones.  The reference pushes the GTR term at `run-analysis.ts:650` and the indel one at
+  `:685`, so **GTR comes BEFORE indel**.  ⛔ Localised by elimination, not by reading: each owner was
+  byte-identical ALONE at n=400 and only the COMBINATION diverged ⇒ the INTERLEAVING.
+- **⛔⛔ A BYTE GATE CAN BE GREEN AGAINST A DEAD SAMPLER, measured twice.**  (a) `kappa_max` defaulted to
+  `0.0`, so `kappa < kappa_max` always failed ⇒ both priors `−∞` ⇒ `d_prior` NaN ⇒ `log(u) < NaN` false
+  ⇒ **every shared move silently rejected (0/24 vs 18/24) while `-o` stayed byte-identical.**  (b) The
+  dispatch keyed on `sample_indel` alone, so `--gtr --families` ran N INDEPENDENT families — revealed by
+  the ABSENT acceptance line, not by a byte mismatch.  ⇒ the gate asserts the shared-parameter
+  ACCEPTANCE COUNTS, not only the bytes.  [[a-byte-gate-can-be-green-against-a-dead-sampler]]
+- **⛔ AND A BYTE GATE IS ONLY AS STRONG AS THE CHAIN IS LONG.**  The mover-order defect is
+  byte-identical at n=40 and differs at n=400: a short block never lets the shared parameters propagate
+  into the written histories.  [[coupled-byte-gate-needs-chain-length]]
+- **★ The propose seam `freq_block_gibbs_step`** (`engine/target.rs`) was lifted out of the arm so the
+  single-family and pooled callers cannot drift — proven byte-neutral on 8 configs covering both
+  `hr_estep_gated` branches.  ✔ Its pooling is now NAMED (`pooled_holmes_rubin_stats`) with the two
+  properties the coupled path rests on asserted for the first time: the stats are the ELEMENTWISE SUM
+  over families (they are corpus totals — `nij`/`ti`/`root_occ`/`logL` are additive over independent
+  data), and a ONE-family collection is BITWISE the single-family answer.
+- **⛔⛔ `extended_obs` IS A PROPERTY OF THE COLLECTION, and reading it off the primary was a CAPABILITY
+  LOSS.**  ✔ MEASURED: a clean primary plus one `--families` member carrying a single IUPAC `X`
+  **PANICKED — `NaN logAccept`, exit 101** — where the reference runs it at exit 0 and writes both
+  families.  `ingest_family` kept the history and names and DROPPED `parsed.uses_extended`, so a
+  base-20 identity table was installed while that family's parse emitted an extended index.  ★ The
+  ASYMMETRY identified it: the files SWAPPED are clean, because `ObsTable::iupac` is a strict WIDENING
+  of the identity table — so the union is exactly right, not merely safe.  ⛔ The fix had to be UPSTREAM
+  of `NativeRunConfig`, because `extended_obs` also drives `extended_leaf_obs_uncomposed_owner`: widening
+  only the driver's table would have turned the panic into an exit-0 run against an owner whose peel
+  cannot index it.  ✔ Both halves measured — a degenerate family + `--sample-raser` now refuses BY NAME,
+  the same owner on an all-canonical collection still runs.
+- **⚠ A SIBLING THAT IS NOT A GAP, and the control is what settled it.**  With no `-m` the alphabet is
+  auto-detected from the PRIMARY alone, so a DNA-looking primary plus a protein family runs the protein
+  family as IUPAC-ambiguous DNA (`MKWVTFISLW` → `MKWVTNNSNW`; `M`/`K`/`W`/`V`/`S` are valid nucleotide
+  ambiguity codes, `F`/`I`/`L` are not).  ✔ The reference does **exactly the same** — both families
+  BYTE-IDENTICAL — so it is a shared property and refusing would be a native-only narrowing.  Recorded as
+  port-debt **I-6**, not fixed.  ⇒ the distinguishing measurement in both cases was one command: run the
+  reference on the identical input and compare bytes.
+- **⬜ TWO REFUSALS REMAIN, both named and neither effort:** `--sample-cmixture` coupled (its shared state
+  is a per-class PROFILE SET, so the pooled conditional is a different object from the GTR one) and a rate
+  mixture on a coupled `--gtr` run (the pooled E-step needs ONE shared substitution model while
+  `rates.gammaAlpha`/`p_inv` are per-family state — the mixture's LINKAGE question).
+- **★★ AND THE PER-MOVE FLUX GATE THAT WOULD REVIEW THIS WORK WAS WRONG TWICE — found by measuring the
+  INSTRUMENT.**  (1) `flux_report_pairs` separated its (from, to) pairs with a sentinel key whose comment
+  claimed it "can never form a reversible pair".  FALSE: a key appears both as one pair's second element
+  and the next pair's first, so `(k, SEP)` qualifies, is DENSE, and its ratio is ≈1 BY CONSTRUCTION.
+  ✔ MEASURED: `treeScale` and `branchSlide` have **ZERO** non-self transitions in the (topology,
+  alignment) lumping — every accept is a SELF-LOOP, since neither changes either — yet the gate reported
+  `16 of 95 pairs, maxDev 0.0016` for them.  And the sentinel pairs CROWDED REAL ONES OUT of the top-16
+  density ranking: removing them moved alignSubtree 0.0516 → 0.3747, pruneGraft 0.2534 → 0.4796,
+  pruneGraftAlign 0.1372 → 0.3747.  (2) The selection was **NOT A FUNCTION OF THE DATA**: counts live in a
+  randomly-seeded `HashMap` and the sort keyed on density alone, so equal-density ties kept per-process
+  order — ✔ one fixed chain, three consecutive runs: **0.3009, 0.3009, 0.1724**.  Ties now break on the
+  pair's canonical keys ([[canonical-enumeration-ledger-reproducibility]] applied to a reported
+  STATISTIC).  (3) ⇒ the 0.5 bound and the top-16 selection were never compatible: the harness's own
+  derivation gives an expected max of `2/√60 · z_max(16)` ≈ 0.57 at a 30-count floor, and with the
+  artifact gone seed 7 breaches at 0.5173/0.5596.  Fixed by DENSITY not by a looser bound — `min_each`
+  30 → 60 and 240 k → 700 k iterations, giving 0.169–0.303 against a derived expected max ≈ 0.40.
+  ⇒ the two branch-length movers now report "no pair dense enough to assess", which is the honest
+  statement, and a new cell PINS that they are self-loops here so a skip cannot be mistaken for a pass.
+  [[flux-gate-can-score-a-mover-that-measures-nothing]]
+- **⚠ THREE REFUSALS WERE ASSERTING A FACT THAT STOPPED BEING TRUE.**  `--family-workers`, `--shared-tree`
+  and `--shared-topology-*` all said `--families` is something "the native binary does not support".  Each
+  now names its OWN gap, and the paired register rows are re-sized: `--family-workers` XL → **S** (the gap
+  is PARALLELISM alone — the driver maps families serially, and `family_seed` fixes each family's stream
+  independent of scheduling, so a serial run samples the same chains) and `--shared-tree` XL → **L** (a
+  different SAMPLER — one tree with per-family rate multipliers — not a mode of the ported one).
+- **★ AND THE REGISTERS WERE UNDERSTATING COMPLETED WORK, which is the direction of staleness nobody
+  looks for.**  Re-deriving the `--families` blockers found `linkage.test.ts` marked `ported: 'no'` behind
+  "W6.B `--families` (XL, 0% ported)" while ✔ `rust/src/engine/linkage.rs` already carried
+  `resolve_scope`/`link_shared`/`link_unlinked` **plus a `mod linkage_tests` whose own header reads "port
+  of `ts/__tests__/linkage.test.ts`"** — 5 of the reference's 7 cases, the other 2 declared deferred.  Four
+  more rows carried the dead "0% ported" clause and were corrected ROW BY ROW against the source (three
+  stay BLOCKED — on the override-SHARING seam and `--shared-tree`, both measured ABSENT; the point was
+  that their stated reason had stopped being true).
+- **⚠ AND THE DETERMINISM FIX NEEDED A SECOND HALF, which only the FULL suite found.**  The first cut
+  broke density ties on the pair's keys — but `qualifying` stored each pair in whichever DIRECTION the
+  map yielded first, so the tuples being compared were themselves map-dependent.  ✔ `|ln(a/b)|` is
+  SYMMETRIC under that swap, so no pair's deviation moved; what moved is WHICH pairs the top-N cut
+  keeps.  ⛔ It passed in ISOLATION five times and failed in the full run, because `RandomState` is
+  seeded per PROCESS — a single-test run can agree by luck.  ⇒ the pair is stored in canonical key
+  order.  *Run a determinism guard inside the whole suite, never only on its own.*
+- **GATES:** cargo **959 passed / 0 failed / 70 ignored** across 32 binaries · the full cargo STAT
+  tier **70 passed / 0 failed** (re-run because the selection change reaches all 23 flux call sites) ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 ·
+  `native-cli-families` **23/23** · `unit-census` 13/13 and `stat-successor-register` 12/12 after five
+  checked literals moved in deliberate, visible edits.  ⛔ ENGINE SOURCE MOVED ⇒ wasm rebuilt +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing **4 of 4** FROZEN
+  trajectory digests.
 
 ### ★★ I6 — THE GENERIC STATE CHANNEL EXISTS, AND HAS A PRODUCTION CONSUMER (2026-12-18)
 `serialize_extra`/`deserialize_extra` in the reference's own wire shape (`{slotName: {kind, value}}`,
@@ -8274,6 +8373,10 @@ UNCHANGED (backstop + native-cli byte-identity gates green). New gates:
   the default are unchanged). REFUSED BY NAME (exit 1, each naming what is missing): `--families`,
   `--family-workers`, `--shared-tree`, `--auto`, `--chains`, `--asdsf`, `--subst-model`,
   `--nn-log-trajectories`. `--json` needed nothing — TS `mcmc` has no `--json` either, pinned on both tiers.
+  ⚠ **TWO OF THAT REFUSAL LIST ARE NOW STALE** — this is a 2026-10-26 record and is kept as written:
+  **`--families` SHIPPED 2026-12-19/20** (see its own landmark above), and `--subst-model`'s eight
+  STRUCTURE families shipped with the W6.B S-row batch (only the fixed-matrix branch is still refused).
+  ⇒ read this list as the surface AT THAT DATE, and `evolmoves mcmc --help` for the live one.
 - Prior commits folded into this batch's record: **`0da62b26`** the codon model loader builds the full ECM Q
   + model indel (was a dummy zero Q — the contaminant behind the slideNode false alarm); **`46b785e4`**
   Batch A, the "implies `--time-tree`" auto-implies port (closing a silent WRONG-RESULT class where a
