@@ -344,10 +344,20 @@ is now localised to one place.
   against −51.587 there**.  ✔ The block SEED formula is identical, ✔ the shared params reaching the
   block are bit-identical to the wire, and ✔ single-family `--sample-mixdom` is byte-identical on BOTH
   fixtures ⇒ the engine agrees and the difference is in how the BLOCK is CONFIGURED.
-  ⬜ **NEXT SUSPECT, named:** the reference hands the block
-  `resumeExtra = mergedExtra(overrideSlots, families[f].extra)` — the shared slots travel as OVERRIDE
-  slots rather than baked params — and `globalOverrideSlots` may include **`indel.ordering` (ψ)**,
-  which would change what `SamplePaths` seeds in the ROUND-0 block and hence every later draw.
+- **★★ AND THE MECHANISM IS CONFIRMED: ψ IS GLOBAL IN THE REFERENCE, DESPITE ITS OWN NOTE SAYING
+  OTHERWISE.**  ✔ `globalOverrideSlots` is each global override term's `stateSchema`, and
+  `mixdomTrainTarget`'s is `[...base.stateSchema, …]` with `base = withIndelOrdering` ⇒
+  **`indel.ordering` (ψ) is a GLOBAL override slot.**  Three consequences, all in the reference's own
+  code: ψ is seeded ONCE before any block by `sampleInitial(seedRng, { history: families0[0].history })`
+  with `seedRng = MT((seed ^ 0x1234567) >>> 0)`; every block receives THAT SAME ψ and its override term
+  is `{ …t, operators: [] }` so `resampleOrdering` cannot fire; and `localExtra` FILTERS OUT the global
+  slots, so a block's ψ is DISCARDED — with `resampleOrdering` absent from the six global movers too,
+  **ψ never moves at all in a coupled run**.  ⚠ The user-visible note *"each family keeps its own
+  within-gap ordering ψ"* is WRONG ABOUT ITS OWN CODE, and the code is what a port must match.
+  ⬜ **THE RECIPE:** seed ψ once from family 0 on `MT(seed ^ 0x1234567)`, hand that same ψ to every
+  block, ALSO suppress `w_resample`, and never carry a block's ψ back — this driver does the opposite
+  on all four counts.  ⚠ What is NOT yet established is how to reproduce
+  `withIndelOrdering.sampleInitial`'s rng consumption bit-for-bit from the `[[bin]]` crate.
 - **⚠ A PROCESS NOTE WORTH MORE THAN THE CODE: `grep -c` EXITS 1 WHEN IT FINDS ZERO MATCHES.**  An
   earlier A/B read `cargo build | grep -cE "^error" && ./evolmoves …`, which printed `0`, exited 1, and
   SHORT-CIRCUITED the `&&` so NEITHER run executed — `cmp` then compared stale files and reported a

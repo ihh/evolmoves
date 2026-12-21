@@ -248,12 +248,28 @@ pub(crate) fn run(cmd: Cmd) {
         //        the block are bit-identical to the wire, and ✔ single-family `--sample-mixdom` runs on
         //        BOTH fixtures are byte-identical to the reference, so the engine agrees and the
         //        difference is in how the block is CONFIGURED.
-        //    ⬜ NEXT SUSPECT, named rather than guessed at: the reference hands the block
-        //    `resumeExtra = mergedExtra(overrideSlots, families[f].extra)` — the shared MixDom slots
-        //    travel as OVERRIDE slots, not baked into `famParams` — and `globalOverrideSlots` may
-        //    include `indel.ordering` (ψ).  If it does, ψ reaches the round-0 block differently from
-        //    this driver's `resume_mixdom: None`, which would change what `SamplePaths` seeds and
-        //    hence every later draw.  Check that membership first.
+        //    ★★ THE MECHANISM IS NOW CONFIRMED, not a suspect — ψ IS GLOBAL IN THE REFERENCE, DESPITE
+        //    ITS OWN NOTE SAYING OTHERWISE.  ✔ `globalOverrideSlots` is built from each global override
+        //    term's `stateSchema`, and `mixdomTrainTarget`'s is `[...base.stateSchema, …five mixdom
+        //    slots]` where `base` is `withIndelOrdering` — so **`indel.ordering` (ψ) is a GLOBAL
+        //    override slot**.  Three consequences, all in the reference's code:
+        //      · ψ is seeded ONCE, before any block, by `t.sampleInitial(seedRng, { history:
+        //        families0[0].history, … })` with `seedRng = MT((config.seed ^ 0x1234567) >>> 0)` —
+        //        i.e. from FAMILY 0's history, on a dedicated stream;
+        //      · every family's block receives THAT SAME ψ via `blockResume`, and the block's override
+        //        term is `{ ...t, operators: [], collectionOperators: [] }`, so `resampleOrdering`
+        //        CANNOT fire there;
+        //      · `localExtra` FILTERS OUT `globalOverrideSlots`, so whatever a block did to ψ is
+        //        DISCARDED — and `resampleOrdering` is not among the six global movers either (48
+        //        moves / 8 rounds = 6), so ψ never moves at all in a coupled run.
+        //    ⚠ The user-visible note *"each family keeps its own within-gap ordering ψ"* is therefore
+        //    WRONG ABOUT ITS OWN CODE; the code is what a port has to match.
+        //    ⬜ ⇒ THE RECIPE: seed ψ ONCE from family 0 on `MT(seed ^ 0x1234567)`, hand that same ψ to
+        //    every block, ALSO suppress `w_resample`, and never carry a block's ψ back.  This driver
+        //    does the opposite on all four counts (per-family ψ, live `w_resample`, carried forward),
+        //    which is exactly the size of divergence measured.  ⚠ What is NOT yet established is how to
+        //    reproduce `withIndelOrdering.sampleInitial`'s rng consumption bit-for-bit from the
+        //    `[[bin]]` crate — `engine_sample_paths` exists but is a different entry point.
         // ⚠ A rate MIXTURE on top of a coupled --gtr run is refused rather than approximated: the
         //    pooled E-step needs ONE shared substitution model, while `rates.gammaAlpha` / `p_inv` are
         //    PER-FAMILY state here, so pooling under a mixture would silently score every family's
