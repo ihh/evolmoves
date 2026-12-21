@@ -746,6 +746,7 @@ pub(crate) fn run_families_coupled(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use evolmoves::engine::PairwiseData;
 
     /// ★★ THE MASTER REDUCTION, at the level the driver controls: family 0's seed IS the base seed,
     /// so a one-family collection runs the identical chain a plain `mcmc` run would.
@@ -785,6 +786,7 @@ mod tests {
 #[cfg(test)]
 mod global_slot_census {
     use super::*;
+    use evolmoves::engine::PairwiseData;
 
     fn cfg_with_everything_live() -> NativeRunConfig {
         let mut c = NativeRunConfig::default();
@@ -890,6 +892,147 @@ mod global_slot_census {
             vec!["gtr.normalize"],
             "a global slot with NO mover is either configuration (gtr.normalize) or a forgotten \
              suppression; declare the mover, or say here why the slot has none"
+        );
+    }
+}
+
+// ============================================================================
+// The MASTER REDUCTION (port of `ts/__tests__/multifamily-n1-bit-identical.test.ts`).
+//
+// ⛔⛔ IT WAS CLAIMED IN TWO DOC COMMENTS AND ASSERTED BY NOTHING.  `run_families_uncoupled`'s own
+// header says *"at N = 1 this is `run_mcmc_native(histories[0], cfg)` with the config UNTOUCHED —
+// `family_seed(s, 0) == s` — so a one-family collection is BIT-IDENTICAL to a plain `mcmc` run"*, and
+// `family_seed`'s says the same.  ✔ MEASURED: no test anywhere checked it (the only
+// `one_family_is_bitwise` test in the crate is the pooled E-step's, a different claim).  That is the
+// Pattern-8 shape — a doc asserting a property a reader cannot verify by reading.
+//
+// ★ It is also the gate `doc/proposals/rust-slot-scope-for-families.md` §6 names for increment 3:
+// *"N=1 byte-identical to a plain `mcmc` run … it is what makes the scaffolding provably neutral"*.
+// Without it, every `--families` run could differ from a single-family one for a reason nobody would
+// look for, because the output of a one-family collection LOOKS exactly like a plain run.
+// ============================================================================
+#[cfg(test)]
+mod master_reduction {
+    use super::*;
+    use evolmoves::engine::PairwiseData;
+
+    fn h4() -> HistoryData {
+        let ung = vec![[0usize, 0], [1, 1], [2, 2]];
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.3), (3, 5, 0.4), (4, 6, 0.2), (5, 6, 0.2)],
+            seq_len: vec![(0, 3), (1, 3), (2, 3), (3, 3), (4, 3), (5, 3), (6, 3)],
+            seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 1, 3]), (2, vec![1, 1, 2]), (3, vec![0, 2, 2])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        }
+    }
+    /// A second family on the SAME tree but different residues — so an N=2 collection is genuinely
+    /// two chains rather than the same one twice.
+    fn h4b() -> HistoryData {
+        let mut d = h4();
+        d.seqs = vec![(0, vec![2, 0, 1]), (1, vec![3, 0, 1]), (2, vec![2, 1, 1]), (3, vec![1, 2, 0])];
+        d
+    }
+    fn jc() -> (Vec<f64>, Vec<f64>) {
+        let mut q = vec![0.0f64; 16];
+        for (i, row) in q.chunks_mut(4).enumerate() {
+            for (j, v) in row.iter_mut().enumerate() {
+                *v = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        (q, vec![0.25; 4])
+    }
+    /// ⛔ Built through SERDE, not `..Default::default()` — eight fields derive type-zeros that are
+    /// wrong (`band_width` must be ∞, `max_internal_seq_len_ratio` 2.0, …) and a derive-Default config
+    /// panics on the cap guard long before move selection.
+    fn cfg(n: usize, seed: u32) -> NativeRunConfig {
+        let mut c: NativeRunConfig = serde_json::from_str("{}").expect("serde defaults");
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = seed;
+        c.n = n;
+        // ⚠ The serde defaults give every move weight 0, which the engine refuses by name at
+        //    selectMove.  A real mix is also what makes the identity worth asserting: it must hold
+        //    across alignment, branch-length AND topology movers, not on a frozen chain.
+        c.w_align_subtree = 5.0;
+        c.w_align_branch = 3.0;
+        c.w_align_node = 3.0;
+        c.w_tree_scale = 1.0;
+        c.w_branch_slide = 1.0;
+        c.w_reattach_mtm = 4.0;
+        c
+    }
+
+    /// The chain as a BITWISE fingerprint: every per-iteration likelihood, the acceptance table, and
+    /// the final history.  ⚠ Compared by BITS, not by a tolerance — the claim is identity, and a
+    /// tolerance would pass against a chain that merely stayed nearby.
+    fn fingerprint(out: &MoveChainOut) -> (Vec<u64>, Vec<(String, [u32; 2])>, String) {
+        let lls: Vec<u64> = out.log_likelihoods.iter().map(|v| v.to_bits()).collect();
+        let mut acc: Vec<(String, [u32; 2])> =
+            out.acceptance.builtin.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        acc.sort();
+        let hd = out.final_history.to_history_data();
+        let hist = format!("{:?}|{:?}|{:?}", hd.edges, hd.seq_len, hd.pairwise.len());
+        (lls, acc, hist)
+    }
+
+    /// **A ONE-FAMILY COLLECTION IS BIT-IDENTICAL TO A PLAIN RUN.**
+    #[test]
+    fn one_family_is_bitwise_a_plain_single_family_chain() {
+        let (q, pi) = jc();
+        let c = cfg(300, 7);
+        let plain = evolmoves::engine::run_mcmc_native(&h4(), &q, &pi, c.clone());
+        let coll = run_families_uncoupled(&[h4()], &q, &pi, &c);
+        assert_eq!(coll.len(), 1);
+        // ⛔ NON-VACUITY FIRST: two chains that never moved would match trivially, and a 300-iteration
+        //    run that froze is exactly the shape this estate has shipped before.
+        let distinct: std::collections::BTreeSet<u64> =
+            plain.log_likelihoods.iter().map(|v| v.to_bits()).collect();
+        assert!(
+            distinct.len() > 20,
+            "the plain chain visited only {} distinct likelihoods in 300 iterations — a frozen chain \
+             makes this identity vacuous",
+            distinct.len()
+        );
+        assert_eq!(
+            fingerprint(&coll[0]),
+            fingerprint(&plain),
+            "a 1-family collection is NOT the plain chain — `family_seed(s, 0) == s` and the config \
+             pass-through are what the master reduction rests on"
+        );
+    }
+
+    /// **FAMILY 0'S CHAIN DOES NOT DEPEND ON HOW MANY OTHER FAMILIES ARE PRESENT.**
+    ///
+    /// ★ This is what "INDEPENDENT families" MEANS in the uncoupled cut, and it is strictly stronger
+    /// than the N=1 identity: N=1 could hold while a second family perturbed the first through a
+    /// shared rng, a shared cache, or a carried config field.  ⚠ The second family must be genuinely
+    /// different data, or the test would compare a chain to itself.
+    #[test]
+    fn a_second_family_does_not_perturb_the_first() {
+        let (q, pi) = jc();
+        let c = cfg(300, 7);
+        let one = run_families_uncoupled(&[h4()], &q, &pi, &c);
+        let two = run_families_uncoupled(&[h4(), h4b()], &q, &pi, &c);
+        assert_eq!(two.len(), 2);
+        assert_eq!(
+            fingerprint(&two[0]),
+            fingerprint(&one[0]),
+            "adding a second family changed family 0's chain — the uncoupled cut is not independent"
+        );
+        // …and the second family really is a DIFFERENT chain, or the comparison above is vacuous.
+        assert_ne!(
+            fingerprint(&two[1]).0,
+            fingerprint(&two[0]).0,
+            "the two families produced the SAME likelihood trace — the fixture cannot see a coupling"
         );
     }
 }

@@ -330,7 +330,7 @@ export const STATED_COUNTS = {
    * the gap between them IS the reachability wall and hiding it behind one field is what let the
    * wall go unnoticed.
    */
-  d13UnblockedRows: 143,
+  d13UnblockedRows: 144,
   /**
    * The number that actually schedules work: D13 rows that are UNPORTED, not a declared drop, and
    * carry no blocker.  ⛔ **0 as of 2026-12-03** — see `doc/findings/port-debt-register.md` §G.  When
@@ -342,9 +342,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 116,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 142,
+  ported: 143,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 141,
+  d13Ported: 142,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2671,8 +2671,9 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     rustCounterpart: 'absent',
     destination: 'BLOCKED on W6.B. This is the cleanest reduction identity in the multifamily population and exactly the shape D-B/W12-2 prizes: a 1-family collection with no shared state runs EXACTLY the single-History chain (full per-iteration move-type + hex-f64 logHR + accept trace, byte-for-byte). ⚠ NOT a committed golden — the header says so explicitly ("Rather than a committed golden file, this compares two live runs in-process") so it is NOT a W3 freeze candidate. Home = a cargo reduction test beside the Rust multi-family driver, and ★ Rust has a strictly better instrument than the jest trace token: `engine::trajectory_fnv1a` / `--trajectory-hash` collapses the 24-row token comparison to one digest equality. The two throw tests (unowned global slot, empty collection) port as refusal assertions.',
     size: 'S',
-    blockers: 'W6.B `--families` port',
-    ported: 'no',
+    blockers: 'nothing — PORTED 2026-12-21. ★ `--families` shipped 2026-12-19/20, so the W6.B clause is dead. ⛔⛔ AND THE INVARIANT WAS ALREADY CLAIMED IN TWO RUST DOC COMMENTS AND ASSERTED BY NOTHING: `run_families_uncoupled`\'s header says \"at N = 1 this is run_mcmc_native(histories[0], cfg) with the config UNTOUCHED — family_seed(s, 0) == s\", and `family_seed`\'s says the same. ✔ MEASURED: no test checked either (the crate\'s only `one_family_is_bitwise` test is the pooled E-step\'s, a different claim) — the Pattern-8 shape. ★ A SECOND cell was added beyond the reference\'s: family 0\'s chain must not depend on how many OTHER families are present, which is what independent families MEANS and is strictly stronger than the N=1 identity. ⚠ The two have DIFFERENT power, measured: perturbing `family_seed(s,0)` fails the N=1 cell by name and leaves the independence cell correctly GREEN.',
+    ported:
+      'rust/src/bin/evolmoves/families.rs::one_family_is_bitwise_a_plain_single_family_chain; rust/src/bin/evolmoves/families.rs::a_second_family_does_not_perturb_the_first',
   },
   {
     suite: 'multifamily-override-seam1.test.ts',
