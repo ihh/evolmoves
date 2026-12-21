@@ -64,12 +64,23 @@ per flag.**  `requiresLeafAnnotations`, `requiresBinaryTree`, `ingestGapsAsMissi
 
 ---
 
-**A-5 · `trait_ref.map_or(0.0, …)` is hand-written at THREE sites in `engine/topology/regraft.rs`**
-— `:350` (`history_weight_target`), `:287` and `:302` (the two `log_lh_prime` arms).  Only the first
-is covered by `weight_assembly_tests`.  ✔ Found by the adversarial critique of a parallel draft
-(2026-12-02).  The 3-18-nat trait-omission defect lived in exactly this class.
-→ UNBLOCKED BY: nothing; a shared accessor (`MoveCtx::trait_term()`) is the `indel_factor()`
-precedent.
+**A-5 · `trait_ref.map_or(0.0, …)` hand-written at THREE sites** — ✔ **CLOSED 2026-12-21.**
+The two `prune_graft_forward` arms were a hand-written SECOND and THIRD copy of
+`history_weight_target`'s whole expression, and only the shared one was covered by
+`weight_assembly_tests`.  ★ The substitution is **bit-identical BY CONSTRUCTION, not merely equal in
+value**: the local `mix` in that function IS `tsp.mix()`, so the two arms are literally
+`history_weight_target(h, tsp, indel_factor, trait_ref)` — and the file's own comment at `:635`
+already said so about a sibling call.
+✔ **BYTE-NEUTRAL, MEASURED not argued**: 9 configurations against the pre-change binary (base, `--gtr`,
+`--gamma 4`, `--sample-indel`, `--weight-spr`, `--weight-nni`, `--weight-nnia`, `--weight-spra`, and a
+live `--trait-ctmc` run) byte-identical on `-o` AND the full `--trace --thinning 1`, all non-vacuous
+(17-25 distinct logL).  ★ The trait cell carries its own CONTROL: the trait run DIFFERS from the
+no-trait one, so the term is demonstrably live and the neutrality is not vacuous.
+★ What it buys: `weight_assembly_tests`' trait coverage now reaches all three sites BY CONSTRUCTION
+instead of one.  The 3-18-nat trait-omission defect §A5 fixed lived in exactly this shape — a weight
+assembly re-spelled per call site.
+⚠ The remaining `trait_ref.map_or` at `:818` is NOT the same expression (a standalone trait term for
+the deferred-pendant breakdown, not the full weight target) and is deliberately left alone.
 
 **A-6 · ✔ RESOLVED 2026-12-02 — NOT a defect, and structurally so; but the safety is now CHECKED.**
 The QUESTION was: `history_weight_target` / `log_lh_prime` (the reattach / SPR / NNI weight) take a
@@ -626,7 +637,11 @@ untouched), with the bound set between them and both numbers recorded at the sit
 measurement showing they have no power on their fixtures: branch-ω's `|Δcorr| < 0.15` and MutSel's
 `0.12`. They guard against a spurious coupling, not a real one.
 
-### H-2 — coverage dropped from a ported suite (3 OWED, 1 FIXED)
+### H-2 — coverage dropped from a ported suite — ✔ **ALL FOUR FIXED (2026-12-06)**
+
+⚠ The heading read *"3 OWED, 1 FIXED"* until 2026-12-21, while every bullet below it already read
+✔ FIXED — the third stale count found in this register in one session (after D-9's 54-vs-127 and
+E-9's four-day-old residual).  One block remains unported and is named at the end of the row.
 
 - ✔ **FIXED** `_stat_bdsky_db` — ran L=1 where the reference runs L=2, so the per-interval `R_e`
   vector was never exercised. Restored, with the bound re-derived.

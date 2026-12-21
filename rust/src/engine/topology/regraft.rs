@@ -509,10 +509,14 @@ pub(crate) fn prune_graft_forward(
     // §A5: the trait-CTMC DATA factor is part of TS's full target (makeTargetLogLikelihood =
     // logSub+logIndel+logTrait), so the reattach/SPR/NNI WEIGHT must add it too (same `(sub+indel)+trait`
     // association) — else the candidate selection + the weight-based logHR diverge by the trait-LL (nats).
-    let log_lh_prime = temper_logsub(log_sub_history_space(&h_prime, tsp.sub()), mix.t_sub) + indel_factor.log_indel(&h_prime)
-        + trait_ref.map_or(0.0, |tm| trait_log_likelihood(&h_prime, tm));
-    let log_lh_history = temper_logsub(log_sub_history_space(history, tsp.sub()), mix.t_sub) + indel_factor.log_indel(history)
-        + trait_ref.map_or(0.0, |tm| trait_log_likelihood(history, tm));
+    // ★ PORT-DEBT **A-5 CLOSED (2026-12-21)**: these two were a hand-written THIRD and SECOND copy of
+    // `history_weight_target`'s expression — `mix` here IS `tsp.mix()`, so the substitution is
+    // bit-identical by construction, not merely equal in value.  ⛔ The class matters more than the
+    // tidiness: the 3-18-nat trait-omission defect §A5 fixed lived in exactly this shape, a weight
+    // assembly re-spelled per call site, and only ONE of the three copies was covered by
+    // `weight_assembly_tests`.  One derivation, three call sites.
+    let log_lh_prime = history_weight_target(&h_prime, tsp, indel_factor, trait_ref);
+    let log_lh_history = history_weight_target(history, tsp, indel_factor, trait_ref);
     let valid = log_prob_mid.is_finite() && log_prob_sampled_paths.is_finite();
 
     PgaBreakdown {
