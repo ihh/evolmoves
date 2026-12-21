@@ -233,9 +233,43 @@ web vitest suite have never been run against the W8-2 / W8-4 work.
 ⛔ Re-measure before quoting; a gpu build overwrites the same binary the 73 `native-cli-*` suites
 spawn, so it cannot be measured casually.
 
-**D-9 · This register is not CHECKED.**  Making it a census over the `DEFERRED-BY-NAME` (54 sites)
-and "NOT fixed" idioms in `rust/src/`, compared to these rows as SETS in both directions, is the
-house pattern and would stop it going stale.
+**D-9 · This register is not CHECKED** — ✔ **the DEFERRAL half is now a CENSUS (2026-12-21).**
+`rust/src/engine/deferral_census.rs` (4 tests) walks the production-truncated crate, extracts every
+`DEFERRED-BY-NAME` COMMENT BLOCK, and compares the per-file counts to a hand-written
+`STATED_PER_FILE` table re-derived exactly.
+
+⛔⛔ **THIS ROW'S OWN NUMBER WAS STALE BY 2.4× — the register failing in the way it warns about, inside
+the sentence proposing the fix.**  It said **54**.  ✔ MEASURED: **127 blocks across 23 files** (174 raw
+line matches, of which 42 sit in test modules and 5 are continuation lines of a block already counted).
+
+★ **The unit is a BLOCK and the key is a per-file COUNT, both on evidence.**  ✔ Keyed by LINE the
+population is 132 and the three shortest are `"(deferred-by-name)."`, `"are deferred-by-name."` and
+`"yet — deferred-by-name: the \"` — tails of WRAPPED sentences carrying no reason, so a line splits one
+decision across rows and makes a re-wrap look like a change.  ⛔ And a TEXT key (the refusal register's
+shape, right there because a refusal MESSAGE is user-facing) would churn on every clarification of an
+internal comment, and the predictable response to a high-churn census is to weaken it.
+⚠ **The hole that leaves, named rather than implied:** a +1/−1 inside the SAME file nets out.
+
+✔ **PROVEN TO BITE** — a separate deferral block inserted into `io/newick.rs` fails with
+`found 3, stated Some(2)`; raising the reason bar fails the substantiveness leg; both sources restored
+byte-exact.  ⚠ **And the FIRST perturbation was INVALID twice over, which is the reusable part:**
+appended at EOF it sat BELOW the `#[cfg(test)]` cut and was invisible (the I7a trap), and prepended at
+the top it MERGED into the adjacent `//!` block, so the block count was unchanged.  A probe for a
+per-block census has to create a genuinely separate block.
+
+⛔⛔ **AND IT FOUND A BLIND SPOT IN THE SHARED WALK ON ITS FIRST RUN.**  `source_census::test_only_modules`
+read declarations only from `mod.rs` and `lib.rs`, so the whole `[[bin]]` crate — whose root is
+`main.rs` — had none read: `#[cfg(test)] mod refusals;` was invisible and **`refusals.rs`, 301 rows of
+refusal TEXT, was being handed to every `crate_sources` consumer as PRODUCTION source.**  Exactly the
+I-10 shape (*"the old extractor scrapes 21 phantoms out of `refusals.rs` itself"*), one directory up.
+✔ **INERT when found** — the only pre-existing consumer is the global-state census and `refusals.rs`
+holds ZERO `static`/`thread_local!` items — so no shipped guard changed; the deferral census is the
+first consumer it would have biased, and it reported the phantom immediately.  FIXED by reading
+`main.rs` too.
+
+⬜ **STILL OPEN:** the `"NOT fixed"` idiom (2 sites) is not censused, and the register's PROSE rows are
+still unchecked — a row whose claim is a MEASUREMENT cannot be auto-verified without re-running it,
+which is how **E-9** sat stale for four days.  The deferral half is the mechanically checkable part.
 
 ---
 

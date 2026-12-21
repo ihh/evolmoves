@@ -78,7 +78,21 @@ pub(crate) mod census {
         src
     }
 
-    /// The engine modules whose FILE is test-only, derived from their declarations.
+    /// The modules whose FILE is test-only, derived from their declarations.
+    ///
+    /// ⛔⛔ **`main.rs` IS A CRATE ROOT, and leaving it out was a measured blind spot (2026-12-21,
+    /// found by the D-9 deferral census).**  This scan reads the files that can CARRY a `mod`
+    /// declaration, and it listed only `mod.rs` and `lib.rs` — so the whole `[[bin]]` crate, whose
+    /// root is `main.rs`, had no declarations read at all.  ✔ MEASURED: `src/bin/evolmoves/main.rs`
+    /// declares `#[cfg(test)] mod refusals;`, so `refusals.rs` — **301 rows of refusal TEXT** — was
+    /// being handed to every [`crate_sources`] consumer as PRODUCTION source.  That is the exact
+    /// shape the I-10 increment recorded (*"the old extractor scrapes 21 phantoms out of
+    /// `refusals.rs` itself"*), one directory up.
+    ///
+    /// ⚠ It was INERT when found, and that is stated rather than glossed: the only pre-existing
+    /// `crate_sources` consumer is the global-state census, and ✔ `refusals.rs` contains ZERO
+    /// `static`/`thread_local!` items, so no shipped guard changed.  The deferral census is the first
+    /// consumer it would have biased, and it reported the phantom on its first run.
     ///
     /// ⛔⛔ A file declared `#[cfg(test)] mod X;` is wholly test code, but its own TEXT carries no
     /// `#[cfg(test)]` near the top — the attribute is on the DECLARATION, one file away.  ✔ MEASURED:
@@ -101,7 +115,7 @@ pub(crate) mod census {
                 let p = e.path();
                 if p.is_dir() {
                     stack.push(p);
-                } else if p.file_name().is_some_and(|n| n == "mod.rs" || n == "lib.rs") {
+                } else if p.file_name().is_some_and(|n| n == "mod.rs" || n == "lib.rs" || n == "main.rs") {
                     let src = std::fs::read_to_string(&p).unwrap_or_default();
                     let mut from = 0usize;
                     while let Some(rel) = src[from..].find("#[cfg(test)]") {

@@ -94,6 +94,8 @@ mod run;
 /// below this one visible to every census.
 #[cfg(test)]
 pub(crate) mod source_census;
+#[cfg(test)]
+mod deferral_census;
 
 pub use self::history::*;
 pub use self::postproc::*;

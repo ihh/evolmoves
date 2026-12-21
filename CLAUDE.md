@@ -312,6 +312,43 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ D-9 — THE DEFERRAL CENSUS: the port's backlog is COUNTED, and the walk had a blind spot (2026-12-21)
+The debt register's own row D-9 asked for this (*"this register is not CHECKED … a census over the
+`DEFERRED-BY-NAME` (54 sites) … would stop it going stale"*).
+`rust/src/engine/deferral_census.rs` (4 tests) walks the production-truncated crate, extracts every
+deferral COMMENT BLOCK and compares the per-file counts to a hand-written table re-derived exactly.
+- **⛔⛔ THE ROW'S OWN NUMBER WAS STALE BY 2.4× — the register failing in the way it warns about, inside
+  the sentence proposing the fix.**  It said **54**.  ✔ MEASURED: **127 blocks across 23 files** (174
+  raw line matches; 42 sit in test modules and 5 are continuation lines of a block already counted).
+  The backlog is concentrated: `commands/mcmc.rs` 59, `move_classes.rs` 16, `args.rs` 11.
+- **★ THE UNIT AND THE KEY ARE BOTH ON EVIDENCE.**  ✔ Keyed by LINE the population is 132 and the three
+  shortest are `"(deferred-by-name)."`, `"are deferred-by-name."` and `"yet — deferred-by-name: the \"`
+  — tails of WRAPPED sentences carrying no reason, so a line splits one decision across rows and makes
+  a re-wrap look like a change.  ⛔ And a TEXT key — the refusal register's shape, right there — would
+  churn on every clarification of an INTERNAL comment, and the predictable response to a high-churn
+  census is to weaken it.  ⚠ The hole that leaves is NAMED: a +1/−1 inside the SAME file nets out.
+- **⛔⛔ AND IT FOUND A BLIND SPOT IN THE SHARED WALK ON ITS FIRST RUN.**
+  `source_census::test_only_modules` read `mod` declarations only from `mod.rs` and `lib.rs`, so the
+  whole `[[bin]]` crate — whose root is **`main.rs`** — had none read: `#[cfg(test)] mod refusals;` was
+  invisible and **`refusals.rs`, 301 rows of refusal TEXT, was handed to every `crate_sources` consumer
+  as PRODUCTION source.**  Exactly the I-10 shape (*"the old extractor scrapes 21 phantoms out of
+  `refusals.rs` itself"*), one directory up.  ✔ **INERT when found** — the only pre-existing consumer is
+  the global-state census and `refusals.rs` holds ZERO `static`/`thread_local!` items — so no shipped
+  guard changed; this census is the first consumer it would have biased, and it reported the phantom
+  immediately.  FIXED by reading `main.rs` too.
+- **⚠⚠ MY FIRST TWO PERTURBATIONS WERE BOTH INVALID, and that is the reusable half.**  Appended at EOF
+  the probe sat BELOW the `#[cfg(test)]` cut and was invisible (the I7a trap, re-encountered); prepended
+  at the top it MERGED into the adjacent `//!` block, so the BLOCK count was unchanged and the census
+  was right to stay green.  ✔ A genuinely separate block then failed it by name
+  (`io/newick.rs: found 3, stated Some(2)`).  ⇒ a probe for a per-block census must CREATE a block.
+- **⬜ STILL OPEN:** the `"NOT fixed"` idiom (2 sites) is uncensused, and the register's PROSE rows stay
+  unchecked — a row whose claim is a MEASUREMENT cannot be auto-verified without re-running it, which is
+  how E-9 sat stale for four days.  The deferral half is the mechanically checkable part.
+- **GATES:** cargo **991 passed / 0 failed / 73 ignored** (+4) · both clippy seam-gates 0 ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved**.  ⛔ **TEST-ONLY** — every hunk is inside a
+  `#[cfg(test)]` module (`source_census`'s whole `mod census` is cfg(test)-gated), so no wasm rebuild and
+  no backstop are owed: a property of the change surface, not a skipped step.
+
 ### ★★ PORT-DEBT E-9 CLOSED BY RE-MEASUREMENT — and the register itself was the stale thing (2026-12-21)
 The ~5e-13 cross-tier residual in the TRACE `logL` readout, carried since 2026-12-06 with a DEADLINE
 (*"close it BEFORE the TypeScript is attic'd, the comparison needs both tiers"*).  ✔ RE-MEASURED on
