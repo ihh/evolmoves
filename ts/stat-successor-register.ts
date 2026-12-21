@@ -428,7 +428,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 79,
+  ported: 80,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -447,11 +447,11 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 26,
+  fixtureTranscribed: 27,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 14,
-  thresholdDerived: 43,
+  thresholdDerived: 44,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
@@ -477,7 +477,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 1,
+  portableAndOwed: 0,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -934,8 +934,24 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'NO external reference — accepted-flux reversibility on the lumped (topology ⊕ alignment) state. topologyKey = sorted leaf bipartitions via a DFS over parseBranch; alignmentKey = BuildMSA + a per-leaf cursor fed into multiLeafMatchKey (experiments/oracle/boss-dp.ts:395). Two cells: exhaustive-uniform (N=1000, inherited pendant, flat prior) and subsampled-carried (N=2, β=0.1, σ=1.0 resampled pendant, Exp prior); gate maxDev = max|log(N_ij/N_ji)| < 0.5 over pairs with ≥30 transitions each way. Header notes the fixture is deliberately chosen so deferredWeight ≠ logLHPrime − logProbAlignFwd (multi-state-path pendants), i.e. non-trivial.',
     successor: 'needs the deferred-pendant weight ported (doc/plans/rust-port-bmtr-port-spec.md Part 4, the refusal message\'s own pointer) + W5-2 for the lumping; then a cargo #[ignore]d heavy lane. Rust already has the BMTR scaffolding (batch_reattach_move) and the pendant-marginal Forward (align/kernels.rs), so the port is the Rao-Blackwellised weight + winner-pendant Gibbs, not the whole move.',
     size: 'L',
-    blockers: 'nothing. ★ BOTH blockers are CLOSED, and the second was already stale when it was written. (1) The deferred-pendant BMTR engine port SHIPPED 2026-12-20 (`--bmtr-defer-pendant`, byte-identical to the reference on 6 configurations covering both the exhaustive and subsampled regimes, both externals, two alphabets) — the refusal that row cited is gone. (2) ⚠ `multiLeafMatchKey` DOES have a Rust peer and has since W5-52: `analysis/state_lumping.rs:409 multi_leaf_match_key`, alongside `topology_key` (:55), `alignment_key` (:187) and `state_key` (:484). ⇒ the whole lumping this suite needs is present. ⛔ Re-measure a `blockers` field before quoting it: this one asserted a grep result that returns a hit.',
-    ported: 'no',
+    blockers: 'nothing — PORTED 2026-12-21 (the SAMPLED-pendant cell). ⛔ The reference\'s OTHER cell runs `pendant: \'inherited\'` and is a MEASURED NON-PORT, not a shortcut: ✔ that policy is LIBRARY-ONLY on BOTH tiers — the production BMTR dispatch hardcodes `{ sigma }` (`ts/moves/core-moves.ts`) — and nothing in the crate can reach a `MoveCtx` to pass it, so expressing it needs either a `NativeRunConfig` knob no CLI can set or a hand-built `MoveCtx` (a second copy of a 60-line assembly). An arm added for a test nothing else can reach is the declaration-nothing-reads shape; it was written, measured unreachable, and reverted. ★ What the ported cell gains in exchange: it drives the PRODUCTION path, which the reference\'s hand-rolled chain does not.',
+    ported: 'rust/src/engine/topology/moves.rs::the_deferred_pendant_bmtr_is_flux_balanced',
+
+    fixture: 'transcribed',
+
+    threshold: 'derived',
+
+    provenanceWhy:
+      "FIXTURE transcribed: the reference's own 4-leaf binary tree ((A,B)P,(C,D)Q)R with the divergent "
+      + 'length-5 leaves 01010/10101/00110/11001 at lambda 0.25 / mu 0.30 / r 0.5. \u26a0 The fixture IS the '
+      + 'condition: the deferred weight is the pendant MARGINAL, so on a fully-matched pendant the sum has '
+      + 'ONE term and the deferred path is the trivial reduction of the sampled one. THRESHOLD derived, not '
+      + "inherited: maxDev is the estate's standardised |ln(n_ij/n_ji)| whose sampling sd is 2/sqrt(n_ij+n_ji), "
+      + 'with an enforced 30-count floor, so 0.5 is a statement about the chain rather than the pair count '
+      + '(the 2026-12-06 audit classifies this family derived for exactly that reason). \u2714 MEASURED 0.145 over '
+      + '12 pairs / 9016 states against the reference 0.268 / 16 / 14653. \u2605 PROVEN TO BITE via the NON-VACUITY '
+      + 'FLOOR, not maxDev: swapping tgt_fwd/tgt_home collapses the chain 9016 -> 542 states so no pair '
+      + 'reaches the floor.',
   },
   {
     suite: '_stat_db_dynfield_column_changing.test.ts',
@@ -1409,7 +1425,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'per-quartet reverse flux of the same chain, with a DIFFERENT statistic from its siblings: a z-score `|c_AB − c_BA|/√(c_AB+c_BA) < 4.0` (not `|log ratio| < 0.5`), over pairs with ≥30 total, interleaved with a shared-b_e scaling move so b_e stays stationary. Its header states the blindness explicitly: flux is blind to a WRONG-but-consistent stationary, which is covered elsewhere (the `multifamily-sharedtree.test.ts` once-counting gate + the N=1 exact reduction to `tryTkfdpTopology`)',
     successor: 'needs the MULTI-FAMILY SUBSYSTEM first — nothing of it exists in Rust. `grep -rl "shared_tree|sharedtree|multifamily|SharedTopology" rust/src` hits only `bin/evolmoves/args.rs` and `bin/evolmoves/commands/mcmc.rs`, and those are the DIE sites: mcmc.rs:111/114/117 refuse `--families`/`--family-workers`/`--shared-tree` and :161 refuses `--shared-topology-moves/-beta/-mtm`, all "deferred-by-name". So: port `ts/multifamily-sharedtree.ts` + `ts/multifamily-mcmc.ts` (the W6.B `--families` row), then an `#[ignore]`d heavy lane',
     size: 'XL',
-    blockers: '⛔ STALE-BLOCKER CORRECTION 2026-12-20: `--families` IS ported (uncoupled + shared-indel + shared-GTR), so "0% ported" is dead and the two halves this row bundled have come apart. ⬜ What still blocks it is the SHARED-TREE half alone — ✔ `materialize_effective_lengths` measured ABSENT, the flag refused by name — which is a different sampler (ONE tree across the collection with per-family rate multipliers) rather than a mode of the ported cuts; then a `quartetKey` lumping, which W5-2\'s wording does not cover.',
+        blockers: '⛔ STALE-BLOCKER CORRECTION 2026-12-21: BOTH halves this row used to name are now PORTED — `--families` (uncoupled + shared-indel + shared-GTR) and `--shared-tree` itself (mode B; `materialize_effective_lengths` / `scale_branch_lengths` / `RATE_MULTIPLIER_SLOT` all exist in `bin/evolmoves/sharedtree.rs`, byte-identical to the reference on 6 configurations). ⬜ What is left is exactly this row\'s own SUBJECT and nothing else: the shared-TOPOLOGY half, reference increment 6c — `proposeSharedTopologyStep` / `proposeSharedTopologyMTM` / `drawSharedAttachment` / `pooledCarriedEdgeScores`, ✔ all measured ABSENT, and natively refused by name via `--shared-topology-moves`; plus the `quartetKey` lumping, which W5-2\'s multi-leaf key does not cover. ⚠ The reference DEFAULTS `--shared-topology-moves` to 0, so the shipped sampler is what a plain `--shared-tree` run does — this row tests an OPT-IN extension, not the feature.',
     ported: 'no',
   },
   {

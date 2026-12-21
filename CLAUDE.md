@@ -312,6 +312,54 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ THE FIRST ROWS THE FOUR CAPABILITY PORTS UNBLOCKED — and both queues were measured EMPTY first (2026-12-21)
+With the four ports landed, the standing rule fired: **re-derive the blockers after ANY workstream
+completes.**  ✔ MEASURED across both registers: **W12's genuine queue is ZERO** (80 owed; its 7
+"portable" rows are all `dynfield`, DECLARED DROPS by standing directive) and **W5's was ONE**.  ⇒ the
+work is no longer "pick a row" but "pick the capability that unblocks the most rows", so the blockers
+were ranked: **27 rows cite a W6.B capability**, led by `--families` (6), `--s-coup`/`--ladder-coup`
+(3 each), `--bmtr-defer-pendant` (2) — and the last two were STALE the moment they were counted.
+- **★ W12 `deferred-reattach-move.test.ts` PORTED** — `rust/tests/batch_reattach.rs`, 2 cells.
+  ★ **TWO of the reference's four assertions are STRONGER here as PRECONDITIONS of the run
+  completing**: *"logHR is never NaN"* is enforced by `kernel_accept`'s `#[track_caller]` panic at
+  EVERY accept site (I3), and *"every accepted h′ passes isValidHistory"* by the check the
+  deferred-pendant port added — so a run that RETURNS has already proved both, rather than at the
+  points a test happened to sample.  ⇒ what the cells assert is NON-VACUITY, which is the half a
+  smoke test gets wrong.  ⚠ The ACCEPTANCE-PARITY half is deliberately NOT ported: the reference's
+  own header concedes the correctness proof lives in the flux gate, and a 0.25-wide band on two
+  rates is a weak restatement of it.
+- **★ W5 `_stat_db_deferred_reattach` PORTED** — the flux-balance confirmation of the M3b
+  Rao-Blackwellised involution.  ✔ **MEASURED 0.145 over 12 pairs / 9 016 states** against the
+  reference's **0.268 / 16 / 14 653** (the reference was RUN FIRST: 980 s, both cells pass).
+  ★ **PROVEN TO BITE — and the statistic with power is the NON-VACUITY FLOOR, not `maxDev`:** swapping
+  `tgt_fwd`/`tgt_home` collapses the chain **9 016 → 542 states**, so no pair reaches the 30-count
+  floor and the cell fails on `pairs == 0`.  This estate has recorded that shape twice before; the
+  floor IS the discriminating assertion here and must not be "simplified" into a guard.
+- **⛔⛔ ONE CELL OF TWO, AND THE MISSING ONE IS A MEASURED NON-PORT.**  The reference's other cell
+  runs `pendant: 'inherited'`.  ✔ That policy is LIBRARY-ONLY on BOTH tiers — the production BMTR
+  dispatch hardcodes `{ sigma }` (`ts/moves/core-moves.ts`) — so it is NOT a D-C capability gap; and
+  nothing in the crate can reach a `MoveCtx` to pass it.  ★ I WROTE the arm, then measured that
+  nothing could set it and **reverted it**: a parameter no caller can pass is the
+  declaration-nothing-reads shape this estate keeps recording.  ⇒ recorded in the row and at the
+  function, so the next reader does not re-derive it.  ★ What the ported cell gains in exchange is
+  real: it drives the PRODUCTION path, which the reference's hand-rolled chain does not.
+- **⛔⛔ AND A CORRECTION TO HOW I CHECKED THE WASM TIER: `npm run test:wasm-tier` CANNOT TELL YOU
+  WHETHER A SOURCE EDIT MOVED THE ARTIFACT.**  It compares the artifact ON DISK to the recorded hash,
+  so with the source edited and NOT rebuilt it passes trivially — I used it that way and read the
+  pass as "the doc comment was inert".  ✔ Rebuilt, the hash MOVED (`be5ea7ef…` → `8fa93398…`) from a
+  DOC-COMMENT-ONLY edit to a production fn, independently reproducing the I6 finding.  ⇒ the only
+  way to answer *"did this edit move the artifact?"* is to REBUILD and diff the provenance; the tier
+  gate answers a different question.  ✔ All 4 FROZEN trajectory digests reproduce ⇒ the artifact
+  moved and no bit did, which is why the ~90-min backstop is not owed here.
+- **GATES:** cargo **975 passed / 0 failed / 73 ignored** across 32 binaries · the new stat cell
+  **1/1** (`#[ignore]`d, `stat-tier:`-declared) · `native-cli-families` **23/23** (the `weight_fields`
+  registry entry is now READ by the suppression check rather than being a dead field) · tier-1
+  **372 suites / 3288 tests** · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both
+  clippy seam-gates 0 · typecheck 0 · `unit-census` 13/13 after `ported 141→142`, `d13Ported
+  140→141`, `d13UnblockedRows 142→143` · `stat-successor-register` 12/12 after `ported 79→80`,
+  `fixtureTranscribed 26→27`, `thresholdDerived 43→44`, **`portableAndOwed 1→0`**.  ⛔ Wasm rebuilt
+  + `WASM-PROVENANCE.json` regenerated in the SAME commit.
+
 ### ★★★ `--shared-tree` (F2.8 mode B) — a D-C gap CLOSED, and a 1-ULP BRANCH LENGTH caught a chain running 4/3 of the reference's work (2026-12-21)
 The partitioned-analysis / IQ-TREE `-p` sampler: ONE topology and ONE set of branch lengths `b_e`
 across the collection, each family keeping its own alignment and carrying a scalar RATE MULTIPLIER

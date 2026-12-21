@@ -447,8 +447,13 @@ pub(crate) fn reattach_mtm_move(
 /// this fn IS reattach_mtm_move with the branch-axis loop.  EXHAUSTIVE (N≥|C|, external g inert, gFold=0)
 /// or SUBSAMPLED (N<|C|, ∝g, the Z_g(H')/Z_g(H) normaliser folded into each weight).  Port of
 /// `ts/mcmc-runner.ts:3287-3482` (the `if (opts.batch)` block) + the undated prune at `:2909-2920`.
-/// Phase-1: Mode-1 sampled-pendant only (dated BMTR + deferred-pendant RB + usePeelBatch forEdge sweep are
-/// DEFERRED-BY-NAME; `doc/plans/rust-port-bmtr-port-spec.md` Part 4).  `external_carried` = the carried-CLV
+/// Mode-1 only.  ★ The deferred-pendant RB variant (`--bmtr-defer-pendant`, M3b) SHIPPED 2026-12-20 and
+/// is the `defer_pendant` arm below; DATED BMTR and the `usePeelBatch` forEdge sweep remain
+/// DEFERRED-BY-NAME (`doc/plans/rust-port-bmtr-port-spec.md` Part 4).
+/// ⚠ The reference's `pendant: 'inherited'` policy is ALSO absent here, deliberately: ✔ MEASURED, the
+/// production BMTR dispatch hardcodes `{ sigma }` on BOTH tiers (`ts/moves/core-moves.ts`), so it is
+/// not a CLI-reachable capability — only the reference's own DB gates drive it, and nothing in this
+/// crate can reach a `MoveCtx` to pass it.  An arm here would be a parameter nothing ever sets.  `external_carried` = the carried-CLV
 /// surrogate (TS `batch.external !== 'uniform'`); `beta` = TS `batch.beta ?? 0.1`; `realign` = TS
 /// `opts.realign` (false ⇒ `--bmtr-no-realign`, the non-realigning pruneGraftForward path).
 #[allow(clippy::too_many_arguments)]
@@ -2295,6 +2300,122 @@ mod flux_balance_tests {
     /// is 4-state; this fixture's alphabet is `['0','1']`, so it needs its own.
     fn jc2() -> (Vec<f64>, Vec<f64>) {
         (vec![-1.0, 1.0, 1.0, -1.0], vec![0.5, 0.5])
+    }
+
+    /// ⛔ **THE REFERENCE'S 4-LEAF DEFERRED-PENDANT FIXTURE** — `((A:0.4,B:0.4)P:0.3,(C:0.4,D:0.4)Q:0.3)R`
+    /// on the binary alphabet with the divergent length-5 leaves `01010` / `10101` / `00110` / `11001`,
+    /// at **λ = 0.25, μ = 0.30, r = 0.5** (`ts/__tests__/_stat_db_deferred_reattach.test.ts`).
+    ///
+    /// ⚠ The FIXTURE is the condition, not decoration: the deferred weight is the pendant MARGINAL
+    /// `log Σ_φ`, so on a fully-matched pendant that sum has ONE term and the deferred path is the
+    /// trivial reduction of the sampled one.  The reference says so — *"the divergent length-5
+    /// sequences + high indel drive multi-state-path pendant alignments … exactly where
+    /// deferredWeight ≠ logLHPrime − logProbAlignFwd"*.  ⇒ porting the gate meant porting the fixture.
+    ///
+    /// ⚠ Node ids follow the Newick TOKEN STREAM: A=0, B=1, P=2, C=3, D=4, Q=5, R=6.
+    fn data_deferred_pendant() -> HistoryData {
+        let ident: Vec<[usize; 2]> = (0..5).map(|i| [i, i]).collect();
+        HistoryData {
+            edges: vec![[0, 2], [1, 2], [3, 5], [4, 5], [2, 6], [5, 6]],
+            branch_length: vec![(0, 2, 0.4), (1, 2, 0.4), (3, 5, 0.4), (4, 5, 0.4), (2, 6, 0.3), (5, 6, 0.3)],
+            seq_len: vec![(0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5), (6, 5)],
+            seqs: vec![
+                (0, vec![0, 1, 0, 1, 0]),
+                (1, vec![1, 0, 1, 0, 1]),
+                (3, vec![0, 0, 1, 1, 0]),
+                (4, vec![1, 1, 0, 0, 1]),
+            ],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: ident.clone() },
+                PairwiseData { lo: 1, hi: 2, pairs: ident.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ident.clone() },
+                PairwiseData { lo: 4, hi: 5, pairs: ident.clone() },
+                PairwiseData { lo: 2, hi: 6, pairs: ident.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ident },
+            ],
+        }
+    }
+
+    /// **M3b deferred-pendant BMTR is REVERSIBLE — the empirical confirmation of the
+    /// Rao-Blackwellised involution** (port of `_stat_db_deferred_reattach.test.ts`,
+    /// `\secref{deferredpendant}`).
+    ///
+    /// ★ WHY THIS GATE AND NOT THE BYTE GATE.  `native-cli-bmtr-defer-pendant` proves the port
+    /// reproduces the reference's chain; it cannot say that chain is RIGHT, because both tiers would
+    /// share a defect.  This says the deferred move is reversible with respect to the law it scores —
+    /// the property the Rao-Blackwellisation rests on, which is an involution argument, NOT
+    /// weight-matching.  ⚠ `deferredWeight` and the sampled-pendant estimate legitimately DIVERGE
+    /// (the reference measures ~0.4 nat on gapped pendants); that is by design, so a gate comparing
+    /// the two weights would be asserting something false.
+    ///
+    /// ⛔⛔ **ONE CELL, NOT THE REFERENCE'S TWO, and the missing one is a MEASURED non-port rather
+    /// than a shortcut.**  The reference's first cell runs `pendant: 'inherited'` (keep the current
+    /// pendant, draw nothing, contribute nothing to q).  ✔ MEASURED: that policy is LIBRARY-ONLY on
+    /// BOTH tiers — the production BMTR dispatch hardcodes `{ sigma }` (`ts/moves/core-moves.ts`) —
+    /// and nothing in this crate can reach a `MoveCtx` to pass it, so expressing it would mean either
+    /// widening `NativeRunConfig` with a knob no CLI can set or hand-building a `MoveCtx` (a second
+    /// copy of a 60-line assembly whose own comments document the `prop_q`-vs-`scorer_q` trap).  An
+    /// arm added for a test nothing else can reach is the "declaration nothing reads" shape.  ⇒ the
+    /// SAMPLED-pendant cell is ported, and it drives the PRODUCTION path, which the reference's
+    /// hand-rolled chain does not.
+    ///
+    /// ⚠ THE BOUND IS THE ESTATE'S STANDARDISED ONE, not an inherited number: `|ln(n_ij/n_ji)|` has
+    /// sampling sd ≈ `2/√(n_ij+n_ji)`, and the 30-count floor is what makes 0.5 a statement about the
+    /// chain rather than about the pair count.  ✔ The reference measures **0.268** on its own driver
+    /// (16 pairs, 14 653 states, 30.8 % accept); this cell measures **0.145** over 12 pairs and 9 016
+    /// states, printed below so the next reader does not have to re-run either tier to see the margin.
+    ///
+    /// ★ **PROVEN TO BITE — and the statistic with power is the NON-VACUITY FLOOR, not `maxDev`.**
+    /// ✔ MEASURED: swapping `tgt_fwd` and `tgt_home` inside `deferred_targets` (a genuinely wrong
+    /// deferred weight, demonstrably live — it moves the byte gate's acceptance 9/17 → 13/17) collapses
+    /// this chain from **9 016 states to 542**, so NO pair reaches the 30-count floor and the cell
+    /// fails on `pairs == 0`.  ⚠ It does NOT fail on a measured flux asymmetry, and saying so matters:
+    /// this estate has recorded the same shape twice before (*"what DOES bite is a chain that stops
+    /// moving — caught by the FLOOR"*).  ⇒ do not "simplify" the floor away as a mere guard; here it
+    /// IS the discriminating assertion.
+    #[test]
+    #[ignore = "stat-tier: a 60k-iteration flux chain (~1 min); `npm run test:rust-stat`"]
+    fn the_deferred_pendant_bmtr_is_flux_balanced() {
+        let mut c = base(20_260_708, 60_000);
+        // The reference's own indel rates — high, which is what makes the pendant alignments
+        // multi-path (see the fixture's note).
+        c.lambda = 0.25;
+        c.mu = 0.30;
+        c.r = 0.5;
+        // Only BMTR moves, as the reference's hand-rolled chain does.
+        c.w_align_subtree = 0.0;
+        c.w_align_branch = 0.0;
+        c.w_align_node = 0.0;
+        c.w_reattach_mtm = 0.0;
+        c.w_tree_scale = 0.0;
+        c.w_branch_slide = 0.0;
+        c.w_batch_reattach = 1.0;
+        c.bmtr_candidates = 2; // the SUBSAMPLED regime — the g-fold arm, BMTR's own rather than MTM's
+        c.bmtr_external = "carried".to_string();
+        c.bmtr_beta = 0.1;
+        c.bmtr_realign = true;
+        c.bmtr_defer_pendant = true;
+        c.pendant_sigma = 1.0;
+        let keys = keys_for_binary(&data_deferred_pendant(), c);
+        let r = crate::stat_harness::flux_report(&keys, 30, 12);
+        // eslint-disable-next-line
+        println!(
+            "[defer-flux] states={} pairs={} maxDev={:.3} (reference: 14653 / 16 / 0.268)",
+            r.states, r.pairs, r.max_dev
+        );
+        assert!(
+            r.pairs > 0,
+            "NO pair reached the 30-count floor in either direction ({} states) — the cell asserts \
+             nothing; lengthen the chain rather than lowering the floor, which is what makes the \
+             0.5 bound a statement about the chain",
+            r.states
+        );
+        assert!(
+            r.max_dev < 0.5,
+            "deferred-pendant BMTR flux maxDev {:.4} over {} pairs — the Rao-Blackwellised \
+             involution does not close",
+            r.max_dev, r.pairs
+        );
     }
 
     fn keys_for_binary(d: &HistoryData, c: NativeRunConfig) -> Vec<String> {

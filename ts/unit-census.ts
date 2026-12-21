@@ -330,7 +330,7 @@ export const STATED_COUNTS = {
    * the gap between them IS the reachability wall and hiding it behind one field is what let the
    * wall go unnoticed.
    */
-  d13UnblockedRows: 142,
+  d13UnblockedRows: 143,
   /**
    * The number that actually schedules work: D13 rows that are UNPORTED, not a declared drop, and
    * carry no blocker.  ⛔ **0 as of 2026-12-03** — see `doc/findings/port-debt-register.md` §G.  When
@@ -342,9 +342,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 116,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 141,
+  ported: 142,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 140,
+  d13Ported: 141,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -1165,7 +1165,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     rustCounterpart: 'absent',
     destination: 'BLOCKED, and when unblocked the assertion should be RE-EXPRESSED, not transcribed. The suite freezes a trajectory fingerprint hash (\'20cfddb59006ff42\') over 60 moves\' accept flags + logHR to 10 dp + the final branch-length hex — but its own header says the hash exists only to be diffed across `git stash` against the Phase-A per-candid…',
     size: 'L',
-    blockers: 'W6.B — --bmtr-defer-pendant is DEFERRED-BY-NAME natively: commands/mcmc.rs:914 dies with \'the deferred-pendant Rao-Blackwellised BMTR variant is not yet porte…',
+        blockers: '⛔ STALE-BLOCKER CORRECTION 2026-12-21, NARROWED not cleared: the clause reading \"--bmtr-defer-pendant is DEFERRED-BY-NAME natively\" is DEAD — the M3b variant SHIPPED 2026-12-20 (`engine/topology/reattach_marginal.rs`, byte-identical to the reference on 6 configurations). ⬜ What REMAINS is this row\'s other half and only that: `batchedDeferredWeights` — the shared-descendant batch prep and the length-bucketed ancestor premultiply — which the port deliberately did NOT take. ✔ MEASURED and recorded as port-debt I-8: `deferred_targets` evaluates ONE pendant Forward per candidate per direction, which is the reference\'s own single-call `deferredReattachWeightFromSplit` (the form its byte gate certifies directly) rather than the batched one. ⚠ Re-check I-8 before quoting this row.',
     ported: 'no',
   },
   {
@@ -1176,8 +1176,9 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     rustCounterpart: 'absent',
     destination: '`rust/src/engine/topology/moves.rs` — a new `mod bmtr_deferred_smoke` next to `batch_reattach_move` (:415), AFTER W6.B ports the deferred variant. ⚠ Port only the SMOKE half (gappy fixture: logHR never NaN, every accepted h\' passes `is_valid_history`, proposed>10, accepts>0). The ACCEPTANCE-PARITY half (|plainRate − deferRate| < 0.25 over 150 iters) is a weak restatement of the W5 flux gate `_stat_db_deferred_reattach.test.ts` and should be routed there, not duplicated — its own header already concedes the correctness proof lives in that gate.',
     size: 'S',
-    blockers: 'W6.B must port the deferred-pendant RB variant first: `rust/src/engine/state.rs` wires only the Phase-1 Mode-1 SAMPLED-pendant BMTR, and `--bmtr-defer-pendant` dies by name at `rust/src/bin/evolmoves/commands/mcmc.rs:914` ("not yet ported … doc/plans/rust-port-bmtr-port-spec.md Part 4"). Under D-C that refusal is a funded capability loss, so this is a PORT row, not a drop.',
-    ported: 'no',
+        blockers: 'nothing — PORTED 2026-12-21. ★ `--bmtr-defer-pendant` shipped 2026-12-20, so the W6.B clause this row carried is dead. ⚠ The port is the SMOKE half ONLY, as this row\'s own `destination` prescribes: the ACCEPTANCE-PARITY half (|plainRate − deferRate| < 0.25) is NOT ported, because the reference\'s own header concedes the correctness proof lives in the flux gate `_stat_db_deferred_reattach` and a 0.25-wide band on two rates is a weak restatement of it. ★ And two of the four reference assertions are STRONGER here as PRECONDITIONS of the run completing: `kernel_accept` is `#[track_caller]` and PANICS on a NaN acceptance ratio, and `batch_reattach_move` checks `is_valid_history` on the winner — so a run that RETURNS has proved both at every site, not just the ones a test sampled. ⛔ The fixture is GAPPY by necessity: on a fully-matched pendant the marginal has ONE term and the deferred weight is the trivial reduction of the sampled one.',
+        ported:
+      'rust/tests/batch_reattach.rs::deferred_pendant_bmtr_fires_and_accepts_on_a_multi_path_fixture; rust/tests/batch_reattach.rs::the_deferred_flag_changes_the_chain_rather_than_being_ignored',
   },
   {
     suite: 'deferred-reattach-weight-gapped.test.ts',

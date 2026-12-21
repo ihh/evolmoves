@@ -202,3 +202,98 @@ fn the_batch_reattach_arm_is_a_deterministic_function_of_its_seed() {
     let (y, _) = run(7, 1000, "carried");
     assert_ne!(x, y, "two different seeds produced the same trajectory — the seed is not reaching the RNG");
 }
+
+/// A GAPPY 4-leaf fixture — unequal leaf lengths, so the pendant alignment has MULTIPLE state paths.
+///
+/// ⛔⛔ THE FIXTURE IS THE POINT, and the ungapped `fixture()` above cannot stand in for it.  The
+/// deferred weight is the pendant MARGINAL, `log Σ_φ`; on a fully-matched pendant that sum has ONE
+/// term, so `deferredWeight ≡ logLHPrime − logProbAlignFwd` and the deferred path is the trivial
+/// reduction of the sampled one.  ✔ The reference's own gate says so in as many words: *"the divergent
+/// length-5 sequences + high indel drive multi-state-path pendant alignments … exactly where
+/// deferredWeight ≠ logLHPrime − logProbAlignFwd"*.  A smoke test on the ungapped fixture would
+/// exercise the deferred CODE and none of its CONTENT.
+fn gappy_fixture() -> HistoryData {
+    // Leaves of length 5/4/5/4 under two cherries; the internal nodes carry 5, so each pendant has
+    // genuine insert/delete freedom.
+    let m5 = vec![[0usize, 0], [1, 1], [2, 2], [3, 3], [4, 4]];
+    let m4 = vec![[0usize, 0], [1, 1], [2, 2], [3, 3]]; // leaf shorter than its parent ⇒ a gap region
+    HistoryData {
+        edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+        branch_length: vec![(0, 4, 0.4), (1, 4, 0.4), (2, 5, 0.4), (3, 5, 0.4), (4, 6, 0.3), (5, 6, 0.3)],
+        seq_len: vec![(0, 5), (1, 4), (2, 5), (3, 4), (4, 5), (5, 5), (6, 5)],
+        seqs: vec![
+            (0, vec![0, 1, 0, 1, 0]),
+            (1, vec![1, 0, 1, 0]),
+            (2, vec![0, 0, 1, 1, 0]),
+            (3, vec![1, 1, 0, 0]),
+        ],
+        pairwise: vec![
+            PairwiseData { lo: 0, hi: 4, pairs: m5.clone() },
+            PairwiseData { lo: 1, hi: 4, pairs: m4.clone() },
+            PairwiseData { lo: 2, hi: 5, pairs: m5.clone() },
+            PairwiseData { lo: 3, hi: 5, pairs: m4 },
+            PairwiseData { lo: 4, hi: 6, pairs: m5.clone() },
+            PairwiseData { lo: 5, hi: 6, pairs: m5 },
+        ],
+    }
+}
+
+/// **M3b `--bmtr-defer-pendant` smoke (port of `ts/__tests__/deferred-reattach-move.test.ts`).**
+///
+/// ★ WHAT THE REFERENCE SUITE ASSERTS, and why two of its four assertions are STRONGER here as
+/// PRECONDITIONS of the run completing rather than as checks:
+///   - *"logHR is never NaN"* — `kernel_accept` is `#[track_caller]` and PANICS on a NaN acceptance
+///     ratio (I3), so a run that RETURNS has already proved it, at every accept site, not just the
+///     ones a test happened to sample.  ⛔ `x < NaN` is false in IEEE-754, so without that guard a NaN
+///     would be an ordinary rejection — exit 0 and a plausible file.
+///   - *"every accepted h′ passes isValidHistory"* — `batch_reattach_move` checks it on the winner
+///     before the reverse set is built, mirroring the reference.
+/// ⇒ what is left to assert is NON-VACUITY, which is the half a smoke test can get wrong: that the
+/// move fired, accepted, and that the DEFERRED path is the one that ran.
+///
+/// ⚠ The ACCEPTANCE-PARITY half of the reference suite (|plainRate − deferRate| < 0.25) is
+/// deliberately NOT ported: its own header concedes the correctness proof lives in the flux gate
+/// `_stat_db_deferred_reattach`, and a 0.25-wide band on two rates is a weak restatement of it.
+#[test]
+fn deferred_pendant_bmtr_fires_and_accepts_on_a_multi_path_fixture() {
+    let (q, pi) = jc();
+    let mut c = cfg(400, 11);
+    c.w_batch_reattach = 4.0;
+    c.bmtr_candidates = 32;
+    c.bmtr_realign = true;
+    c.bmtr_defer_pendant = true;
+    let out = run_mcmc_native(&gappy_fixture(), &q, &pi, c);
+    let [acc, prop] = counts(&out, "batchReattach");
+    assert!(prop > 10, "the deferred BMTR proposed only {prop} times — the smoke is vacuous");
+    assert!(acc > 0, "the deferred BMTR accepted {acc} of {prop} — an inert move proves nothing");
+}
+
+/// **The deferred flag CHANGES the chain** — the control that makes the smoke above mean something.
+///
+/// ⛔ Without it, that test would pass identically against a binary that parsed `bmtr_defer_pendant`
+/// and ignored it: the issue-#159 silent-drop class, which this estate has shipped before.
+/// ⚠ The comparison is the per-move ACCEPT COUNT, not the final history: on a short chain two
+/// different samplers can land on the same state.
+#[test]
+fn the_deferred_flag_changes_the_chain_rather_than_being_ignored() {
+    let (q, pi) = jc();
+    let run = |defer: bool| {
+        let mut c = cfg(400, 11);
+        c.w_batch_reattach = 4.0;
+        c.bmtr_candidates = 32;
+        c.bmtr_realign = true;
+        c.bmtr_defer_pendant = defer;
+        let out = run_mcmc_native(&gappy_fixture(), &q, &pi, c);
+        let ll = *out.log_likelihoods.last().expect("a run of 400 iterations records a logL");
+        (counts(&out, "batchReattach"), ll)
+    };
+    let (plain, ll_plain) = run(false);
+    let (defer, ll_defer) = run(true);
+    assert!(plain[1] > 10 && defer[1] > 10, "both arms must propose: {plain:?} vs {defer:?}");
+    assert!(
+        plain != defer || (ll_plain - ll_defer).abs() > 1e-12,
+        "the deferred arm produced the IDENTICAL chain ({plain:?}, logL {ll_plain}) — the flag is \
+         being parsed and ignored, or the fixture's pendants are single-path so the deferred weight \
+         reduces to the sampled one"
+    );
+}

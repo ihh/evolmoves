@@ -143,13 +143,41 @@ pub(crate) fn suppress_global_movers(c: &mut NativeRunConfig) {
 /// plausible output file at exit 0 under the WRONG stationary law.  A loud abort is the only outcome
 /// that cannot be mistaken for a working run.
 pub(crate) fn assert_global_movers_suppressed(c: &NativeRunConfig) {
+    // ★ The weight VALUES are read here, but WHICH names can appear comes from the registry's own
+    //   `weight_fields` — so a declared field that no branch below tests is a compile-time-visible
+    //   inconsistency (the registry claims a mover this function cannot see) rather than a silent one.
+    let declared: Vec<&'static str> = GLOBAL_SLOTS_INDEL
+        .iter()
+        .chain(GLOBAL_SLOTS_GTR.iter())
+        .flat_map(|g| g.weight_fields.iter().copied())
+        .collect();
     let mut live: Vec<&'static str> = Vec::new();
-    if c.w_indel_kappa != 0.0 { live.push("w_indel_kappa"); }
-    if c.w_indel_rate != 0.0 { live.push("w_indel_rate"); }
-    if c.w_indel_r != 0.0 { live.push("w_indel_r"); }
+    let mut seen: Vec<&'static str> = Vec::new();
+    let mut check = |name: &'static str, w: f64| {
+        seen.push(name);
+        if w != 0.0 {
+            live.push(name);
+        }
+    };
+    check("w_indel_kappa", c.w_indel_kappa);
+    check("w_indel_rate", c.w_indel_rate);
+    check("w_indel_r", c.w_indel_r);
     if let Some(g) = c.gtr.as_ref() {
-        if g.w_freq != 0.0 { live.push("gtr.w_freq"); }
-        if g.w_exch != 0.0 { live.push("gtr.w_exch"); }
+        check("gtr.w_freq", g.w_freq);
+        check("gtr.w_exch", g.w_exch);
+    }
+    // ⛔ Every DECLARED mover must be one this function actually inspects — otherwise the registry
+    //    would name a suppression nobody performs, which is the exact drift it exists to close.
+    //    (Skipped when there is no GTR resident: its two fields are then legitimately absent.)
+    if c.gtr.is_some() {
+        for d in &declared {
+            assert!(
+                seen.contains(d),
+                "GLOBAL_SLOTS_* declares the mover `{d}`, but assert_global_movers_suppressed does \
+                 not inspect it — add the check, or the registry is claiming a suppression that is \
+                 never verified"
+            );
+        }
     }
     assert!(
         live.is_empty(),
