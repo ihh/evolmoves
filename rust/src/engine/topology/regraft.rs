@@ -108,8 +108,21 @@ pub(crate) struct PgaBreakdown {
     pub(crate) h_prime: History,
     pub(crate) log_prob_sampled_paths: f64,       // raw forward SamplePaths density (srcLiftSum before L_jx strip)
     pub(crate) log_prob_sampled_paths_prime: f64, // raw reverse SamplePaths density (destLiftSum before L_mx strip)
-    pub(crate) log_prob_mid_fwd: f64,             // logProbSplit / logProbMidFwd
-    pub(crate) log_prob_mid_rev: f64,             // log_h2 / logProbMidRev
+    pub(crate) log_prob_mid_fwd: f64,             // logProbMidFwd (the MID-only half)
+    pub(crate) log_prob_mid_rev: f64,             // log_h2 / logProbMidRev (the MID-only half)
+    /// `logProbSplit` / `logProbSplitPrime` — the FULL SplitAndAlign densities (mid + align), each
+    /// with its OWN float grouping inside `split_and_align` / `log_split_and_align_prob`.
+    ///
+    /// ⛔ These are NOT `log_prob_mid_* + log_prob_align_*` re-added here: the two kernels return the
+    /// total as a separate value, and the STANDALONE PruneGraftAlign Hastings ratio
+    /// (`ts/mcmc.ts PruneGraftAlign`, `(splitPrime - split) + (pathsPrime - paths) + (lhPrime - lhHistory)`)
+    /// is specified over THOSE totals.  `reattach_weight` uses the decomposed halves instead, which is
+    /// why both pairs have to be carried: the MTM engine and the standalone assembly are different
+    /// float expressions over the same quantities.
+    /// ★ For a non-realigning pruneGraft the align densities are 0 and TS sets
+    /// `logProbSplit: logProbMidFwd` / `logProbSplitPrime: logProbMidRev` verbatim (ts/mcmc.ts:2767-8).
+    pub(crate) log_prob_split: f64,
+    pub(crate) log_prob_split_prime: f64,
     pub(crate) log_lh_prime: f64,
     pub(crate) log_lh_history: f64,
     pub(crate) valid: bool,
@@ -195,6 +208,8 @@ pub(crate) fn prune_graft_forward(
                 log_prob_sampled_paths_prime: NEG_INF,
                 log_prob_mid_fwd: NEG_INF,
                 log_prob_mid_rev: NEG_INF,
+                log_prob_split: NEG_INF,
+                log_prob_split_prime: NEG_INF,
                 log_lh_prime: f64::NAN,
                 log_lh_history: f64::NAN,
                 valid: false,
@@ -235,6 +250,8 @@ pub(crate) fn prune_graft_forward(
         log_prob_sampled_paths_prime: NEG_INF,
         log_prob_mid_fwd: NEG_INF,
         log_prob_mid_rev: NEG_INF,
+        log_prob_split: NEG_INF,
+        log_prob_split_prime: NEG_INF,
         log_lh_prime: f64::NAN,
         log_lh_history: f64::NAN,
         valid: false,
@@ -328,6 +345,9 @@ pub(crate) fn prune_graft_forward(
         log_prob_sampled_paths_prime,
         log_prob_mid_fwd: log_prob_mid,
         log_prob_mid_rev: log_h2,
+        // TS pruneGraftForward: `logProbSplit: logProbMidFwd`, `logProbSplitPrime: logProbMidRev`.
+        log_prob_split: log_prob_mid,
+        log_prob_split_prime: log_h2,
         log_lh_prime,
         log_lh_history,
         valid,
@@ -458,7 +478,8 @@ pub(crate) fn prune_graft_align_forward(
             return PgaBreakdown {
                 h_prime: history.clone(), log_prob_sampled_paths: NEG_INF,
                 log_prob_sampled_paths_prime: NEG_INF, log_prob_mid_fwd: NEG_INF,
-                log_prob_mid_rev: NEG_INF, log_lh_prime: f64::NAN, log_lh_history: f64::NAN,
+                log_prob_mid_rev: NEG_INF, log_prob_split: NEG_INF, log_prob_split_prime: NEG_INF,
+                log_lh_prime: f64::NAN, log_lh_history: f64::NAN,
                 valid: false, len_ln: f64::NAN, len_ik: f64::NAN, log_prob_align_fwd: 0.0,
                 log_prob_align_rev: 0.0, dest_lift_sum: NEG_INF, src_lift_sum: NEG_INF,
             };
@@ -483,6 +504,7 @@ pub(crate) fn prune_graft_align_forward(
     let invalid = |lps: f64| PgaBreakdown {
         h_prime: history.clone(), log_prob_sampled_paths: lps,
         log_prob_sampled_paths_prime: NEG_INF, log_prob_mid_fwd: NEG_INF, log_prob_mid_rev: NEG_INF,
+        log_prob_split: NEG_INF, log_prob_split_prime: NEG_INF,
         log_lh_prime: f64::NAN, log_lh_history: f64::NAN, valid: false, len_ln: f64::NAN,
         len_ik: f64::NAN, log_prob_align_fwd: NEG_INF, log_prob_align_rev: NEG_INF,
         dest_lift_sum: NEG_INF, src_lift_sum: NEG_INF,
@@ -567,7 +589,7 @@ pub(crate) fn prune_graft_align_forward(
     } else {
         Vec::new()
     };
-    let (_log_prob_split_prime, log_prob_mid_rev, log_prob_align_rev) =
+    let (log_prob_split_prime, log_prob_mid_rev, log_prob_align_rev) =
         log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, spaces.proposal().sub(), lambda, mu, r_frag, use_edge_peel, relay_rev, &guide_msa_rev, band_width, &pin_cols_rev, None, rev_peel_cache);
 
     // Reverse SamplePaths density over {(l,m),(m,n),(m,x),(i,k)} rooted l, oriented anc→desc.
@@ -643,6 +665,8 @@ pub(crate) fn prune_graft_align_forward(
         log_prob_sampled_paths_prime,
         log_prob_mid_fwd,
         log_prob_mid_rev,
+        log_prob_split,
+        log_prob_split_prime,
         log_lh_prime,
         log_lh_history,
         valid,
@@ -1020,7 +1044,9 @@ mod minimal_envelope_reverse_pin_tests {
             &[("A", "ac"), ("B", "ac"), ("C", "ac"), ("D", "ac")]);
         let bd = |align_rev: f64| PgaBreakdown {
             h_prime: h.clone(), log_prob_sampled_paths: -1.0, log_prob_sampled_paths_prime: -1.0,
-            log_prob_mid_fwd: -1.0, log_prob_mid_rev: -1.0, log_lh_prime: -10.0, log_lh_history: -10.0,
+            log_prob_mid_fwd: -1.0, log_prob_mid_rev: -1.0,
+            log_prob_split: -2.0, log_prob_split_prime: -2.0,
+            log_lh_prime: -10.0, log_lh_history: -10.0,
             valid: true, len_ln: 0.2, len_ik: 0.2, log_prob_align_fwd: -1.0,
             log_prob_align_rev: align_rev, dest_lift_sum: -1.0, src_lift_sum: -1.0,
         };

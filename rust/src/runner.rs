@@ -46,6 +46,7 @@ pub fn builtin_move_name(code: u8) -> Option<&'static str> {
         54 => "timeValidSlideMtm",
         55 => "timeValidSlide",
         116 => "batchReattach", // BMTR (branch-axis MTM)
+        118 => "tkfdpTopology", // `\secref{cat-topology}` symmetric NNI + decoupled realign + born-only repair
         95 => "pruneGraftAlign", // §X5a SPRA
         96 => "slideNode",       // §X5a
         97 => "slideNodeAlign",  // §X5a

@@ -312,6 +312,67 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★★ `\secref{cat-topology}` tkfdpTopology — a D-C capability gap CLOSED, and the defect was in the SELECTION WEIGHT (2026-12-20)
+The reference accepts `--sample-cat --weight-cat-topology`, registers the move and co-samples the TREE
+jointly with the alignment and the DP site-class partition; the native refused it BY NAME, so a
+documented reference invocation had no native path.  Now
+`engine/topology/moves.rs::tkfdp_topology_move_cat` (MT = 118), **byte-identical to the reference on
+6 configurations** with the move highly non-vacuous (accepted/proposed — DNA-5: **27/47, 29/89, 14/26**; protein-6: **30/45, 45/92, 16/30** — over
+topo+align / topo-only / CAT-GTR).  Gate
+`ts/__tests__/native-cli-cat-topology.test.ts` (**7**).
+- **⛔⛔ IT IS DELIBERATELY NOT BUILT ON THE MTM ENGINE, and that is why it is a separate function
+  rather than a flag on `nni_move_impl`.**  `reattach_weight` folds the PRIOR into its `w_z` weights,
+  which double-counts against the born-only repair's patched-extra `priorDelta` — TS says so in as many
+  words (*"that is why `reattachMTM` throws for a repair term"*).  ⇒ it uses the STANDALONE
+  `PruneGraftAlign` ratio, `(splitPrime − split) + (pathsPrime − paths) + (lhPrime − lhHistory)`, which
+  is why `PgaBreakdown` gained `log_prob_split`/`log_prob_split_prime` ALONGSIDE the decomposed
+  mid/align halves `reattach_weight` reads.  ★ Both kernels already RETURNED the totals; the forward
+  discarded them.  The two are different float expressions over the same quantities, so collapsing
+  them would re-baseline one of the two engines.
+- **⛔⛔ THE ONE REAL DEFECT WAS THE SELECTION WEIGHT, AND IT IS INVISIBLE TO EVERY VALUE-LEVEL CHECK.**
+  tkfdpTopology is a TOPOLOGY-class move, so the reference multiplies it by `--class-weight-topology`,
+  which **defaults to 3**; the native convention is to pre-multiply at the config boundary and I passed
+  the flag RAW.  ✔ MEASURED: the move proposed **24 of 120** iterations (= its raw share `4/20`) where
+  the reference selects it **47** times (= `12/28`), so the two tiers drew DIFFERENT MOVES and every
+  later draw was re-mapped.  ★ The move BODY was correct throughout — the first byte comparison failed
+  for a reason that had nothing to do with the kernel.
+- **⛔⛔ AND IT WAS NEARLY MISREAD AS "THE MOVE NEVER FIRED", BY TWO INSTRUMENTS AT ONCE.**  The
+  native's `--move-stats` showed NO `tkfdpTopology` row (move 118 was missing from
+  `runner::builtin_move_name`, so its 24 proposals were silently lumped into `termOperator`), and the
+  reference's acceptance report shows no such row EITHER — ✔ `ts/cli/evolmoves.ts` drives it from
+  `moveNames`, a HAND-WRITTEN 16-label list that omits `tkfdpTopology` and skips any key with
+  `proposed === 0`, so an ABSENT key is indistinguishable from a move that never ran.  ⇒ a run spending
+  **39 %** of its iterations on one move prints NOTHING about it on the reference.  ★ What separated
+  "never selected" from "selected and unreported" was arithmetic on the reference's own table: its rows
+  sum to **73 of 120**, and the missing **47** is exactly the count.  ⇒ move 118 is now named natively,
+  and the REFERENCE defect is port-debt **I-7** (recorded, not fixed — it is a readout in the tier being
+  retired).  [[check-the-move-actually-fired]]
+- **⛔ `require_binary_tree: FALSE`, and it is load-bearing rather than a default copied across.**  TS
+  calls `isValidHistory(proposed)` with NO opts and `defaultIsValidHistoryOpts` is
+  `{ requireBinaryTree: false }`.  ✔ Passing `true` would reject every proposal on a TRIFURCATING-root
+  fixture — and that is exactly the shape the move NEEDS, since `enumerate_nni_moves` keeps only
+  interchanges whose edge has BOTH endpoints of degree ≥ 3, so the usual `((A,B)P,(C,D)Q)R` yields ZERO.
+  ★ **That also SETTLES an open question the register carried**: it said the move could not be shown to
+  accept productively on a 4-taxon fixture.  The cause was the FIXTURE, not the move.
+- **★ THE SHARED TAIL IS EXTRACTED, NOT COPIED.**  `cat_repair_accept_fold` is the repair + prior +
+  accept half of `cat_realign_fold`, which now calls it — the realign arms and this move form
+  `kernel_log_hr` with DIFFERENT float expressions (the arms recompute `(X + new) − cur` in place; this
+  one is specified over the standalone PGA ratio), so the SPLIT is the faithful shape and only the tail
+  is genuinely shared.
+- **⚠ NO F2.10 Part-1 DOWNGRADE, deliberately.**  TS calls `PruneGraftAlign` unconditionally.  A
+  downgrade would be a different move, not an optimisation: the born-only repair's whole subject is the
+  columns a realign CREATES, and a non-realigning forward creates none.
+- **⛔ CAT-GATED ON BOTH TIERS, and the engine REFUSES rather than degenerating.**  TS's own note is
+  that without a repair term the move *"degenerates to a plain symmetric NNIAlign"*.  A run whose
+  acceptance table reports `tkfdpTopology` while a different move produced the trajectory is the worse
+  failure — so `--weight-cat-topology` without `--sample-cat` is a named refusal (register row
+  reclassified `port` → `precondition`), pinned on the MESSAGE.  ⚠ The TKF-DP variant of the SAME move
+  stays a Port row of its own: it additionally needs `repair_bookkeeping`/`annealed_repair`, ✔ MEASURED
+  absent.
+- **✔ PROVEN TO BITE on the move BODY, not just the weight:** dropping the prune-graft branch-length
+  Jacobian `ln ℓ_ln − ln(ℓ_ij + ℓ_jk)` turns **6 of 6** parity cells RED while the refusal cell correctly
+  stays green.
+
 ### ★★ W5 `_stat_db_mixed_labeled_{brlen,long}` — the TWO projections the sibling flux cell cannot make, and `portableAndOwed` hits ZERO (2026-12-20)
 **W5 is 79 of 114.**  Both rows are `ASSERT_NOTHING_TODAY` — the reference `console.log`s every number
 and its only `expect` is `samples.length > 100`, behind a 10-hour timeout — so BOTH thresholds are

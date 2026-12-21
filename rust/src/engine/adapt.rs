@@ -377,6 +377,8 @@ pub(crate) struct X5Cfg {
     // "carried"); `bmtr_reach` = BFS hop-reach (∞ ⇒ whole reduced tree); `bmtr_realign` = realign:true
     // (false ⇒ --bmtr-no-realign); `bmtr_beta` = carried-surrogate β (TS `batch.beta ?? 0.1`).
     #[serde(default)] pub(crate) w_batch_reattach: f64,
+    /// tkfdpTopology (MT=118), the CAT variant.  0 ⇒ absent ⇒ byte-identical.
+    #[serde(default)] pub(crate) w_tkfdp_topology: f64,
     #[serde(default = "x5_bmtr_n")] pub(crate) bmtr_candidates: usize,
     #[serde(default = "x5_bmtr_ext")] pub(crate) bmtr_external: String,
     #[serde(default = "x5_inf")] pub(crate) bmtr_reach: f64,
@@ -428,6 +430,7 @@ impl Default for X5Cfg {
             ess_min_samples: 50,
             ess_also_compute_alignment: false,
             w_batch_reattach: 0.0,
+            w_tkfdp_topology: 0.0,
             bmtr_candidates: 32,
             bmtr_external: "carried".to_string(),
             bmtr_reach: f64::INFINITY,

@@ -1136,8 +1136,18 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     if bmtr_defer_pendant {
         die("--bmtr-defer-pendant: the deferred-pendant Rao-Blackwellised BMTR variant is not yet ported to the native engine (deferred-by-name; doc/plans/rust-port-bmtr-port-spec.md Part 4). Drop the flag for the standard sampled-pendant BMTR (--weight-batch-reattach).".into());
     }
-    if weight_cat_topology > 0.0 {
-        die("--weight-cat-topology: CAT topology co-sampling (the tkfdpTopology move — symmetric NNI + decoupled realign through the born-only column-changing repair) is not yet ported to the native engine (deferred-by-name). CAT moving-ALIGNMENT co-sampling (the default alignBranch/alignNode/alignSubtree) is supported.".into());
+    // `\secref{cat-topology}` tkfdpTopology is PORTED for the CAT owner.  It is the ONLY topology move
+    // compatible with the born-only column-changing repair — the reattachMTM-routed nni/pruneGraft fold
+    // the prior into `w_z` and TS THROWS on a repair term there — so it is CAT-gated on both tiers, and
+    // without the owner there is no repair to fire and the move would silently degenerate into a plain
+    // symmetric nniAlign.  ⛔ Refuse rather than degenerate: a run whose acceptance table reports
+    // `tkfdpTopology` while a different move produced the trajectory is the worse failure.
+    if weight_cat_topology > 0.0 && !sample_cat {
+        die("--weight-cat-topology needs --sample-cat: tkfdpTopology is the DP site-class topology \
+             co-sampler, and its forward is scored DECOUPLED so the owner's born-only column repair can \
+             re-add the owner's factor. With no CAT owner there is nothing to repair and the move would \
+             degenerate into a symmetric nniAlign under another move's name. (The TKF-DP variant of the \
+             SAME move is a separate deferral — see --weight-tkfdp-topology.)".into());
     }
     // A codon model FILE needs a codon substitution factor — the native CLI has no fixed-codon-Q path for
     // a `-m <codon.json>` yet.  (--partition / --sample-cat / --sample-cmixture are ANY-alphabet owners ⇒
@@ -1564,7 +1574,12 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             die("--tkfdp-realign (S-1 pinned-pair realign co-sampling) is not ported to the native binary (deferred-by-name); --sample-tkfdp is cap-2 FIXED-alignment".into());
         }
         if weight_tkfdp_topology > 0.0 {
-            die("--weight-tkfdp-topology (TKF-DP topology co-sampling) is not ported to the native binary (deferred-by-name); --sample-tkfdp is FIXED-topology".into());
+            die("--weight-tkfdp-topology: the TKF-DP half of the tkfdpTopology move is not ported to the \
+                 native binary (deferred-by-name); --sample-tkfdp is FIXED-topology. ★ Its CAT sibling IS \
+                 ported (--sample-cat --weight-cat-topology, \\secref{cat-topology}) and the two ARE the same \
+                 move, but porting one did NOT supply the other: the CAT variant's repair is \
+                 cat_column_changing_repair, which exists, while this one needs repair_bookkeeping / \
+                 annealed_repair over the cap-2 partition, which do not.".into());
         }
         if tkfdp_anneal_rungs > 0 {
             die("--tkfdp-anneal-rungs (DP-6b annealed column-changing repair) is not ported to the native binary (deferred-by-name)".into());
@@ -2982,8 +2997,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             ("--weight-batch-reattach (batchReattach)", 116, eff_batch_reattach),
             ("--weight-timevalid-slide (timeValidSlide)", 55, eff_tv_slide),
             ("--weight-timevalid-slide-mtm (timeValidSlideMtm)", 54, eff_tv_slide_mtm),
-            ("--weight-tkfdp-topology (tkfdpTopology)", 117, weight_tkfdp_topology),
-            ("--weight-cat-topology (tkfdpTopology)", 117, weight_cat_topology),
+            ("--weight-tkfdp-topology (tkfdpTopology)", 118, weight_tkfdp_topology),
+            ("--weight-cat-topology (tkfdpTopology)", 118, weight_cat_topology),
         ];
         let live_untracked: Vec<&str> = untracked.iter()
             .filter(|(_, code, w)| *w > 0.0 && !tracked.iter().any(|(c, _, _, _)| c == code))
@@ -3043,7 +3058,21 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         realign_branch_pick: realign_branch_pick.clone(),
         scale_bound, max_internal_seq_len_ratio, max_seq_length, max_branch_length,
         pendant_tries, pendant_sigma, slide_reach, slide_decay, slice_width, slice_steps,
-        w_batch_reattach: eff_batch_reattach, bmtr_candidates, bmtr_external: bmtr_external.clone(),
+        w_batch_reattach: eff_batch_reattach,
+        // `\secref{cat-topology}` tkfdpTopology.  TS zeroes it with the rest of the CAT-disabled topology
+        // set and then RE-ENABLES it from this flag (`run-analysis.ts`, `if (wCatTopo > 0)
+        // moveWeights.tkfdpTopology = wCatTopo`), so the forcing above does not reach it and the flag is
+        // the only thing that turns it on.  Refused above unless --sample-cat.
+        //
+        // ⛔⛔ `c_topo` IS LOAD-BEARING AND ITS ABSENCE IS INVISIBLE TO EVERY VALUE-LEVEL CHECK.
+        // tkfdpTopology is a TOPOLOGY-class move, so the reference's `classWeightOf('tkfdpTopology')`
+        // multiplies it by `--class-weight-topology`, which DEFAULTS TO 3 — the native convention is to
+        // pre-multiply at the config boundary.  ✔ MEASURED without it: the move proposed 24 of 120
+        // iterations (= 4/(4+11+2+3), its raw share) where the reference selects it ~47 times
+        // (= 12/(12+11+2+3)), so the two tiers drew DIFFERENT MOVES and every later draw was re-mapped.
+        // The move body was correct throughout; the divergence was entirely in the selection weight.
+        w_tkfdp_topology: c_topo * weight_cat_topology,
+        bmtr_candidates, bmtr_external: bmtr_external.clone(),
         bmtr_reach: bmtr_reach_eff, bmtr_realign: !bmtr_no_realign, bmtr_beta: reattach_attach_beta,
         indel_prior_h: indel_h, indel_kappa_max, w_indel_kappa: c_param * weight_indel_kappa, w_indel_rate: c_param * weight_indel_rate,
         w_indel_r: c_param * weight_indel_r, bl_prior_rate,

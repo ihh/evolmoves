@@ -138,7 +138,7 @@ pub fn run_mcmc_minimal(
         band_width: f64::INFINITY, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
         scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
         pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
-        w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
+        w_batch_reattach: 0.0, w_tkfdp_topology: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
         bmtr_realign: true, bmtr_beta: 0.1,
         site_nu: None, // S34 RASER per-site — base-TKF92 shim ⇒ off
         tkfdp_json: None, // S32 cap-2 TKF-DP — base-TKF92 shim ⇒ off
@@ -262,6 +262,15 @@ pub struct NativeRunConfig {
     // S35 BMTR (batchReattachMTM, MT=116): the X5Cfg already carries these — these NRC fields just let the native
     // mcmc handler set them (defaults reuse the engine-private x5_bmtr_* fns ⇒ the x5_json the engine reads).
     #[serde(default)] pub w_batch_reattach: f64,
+    /// `\secref{cat-topology}` tkfdpTopology (MT = 118) — co-sample the TREE jointly with the
+    /// alignment and the DP site-class partition.  TS `--weight-cat-topology` / `--weight-tkfdp-topology`
+    /// (ONE move, two flags: the CAT and the TKF-DP owner each reach it).
+    ///
+    /// ⚠ Only the CAT variant is wired: it needs an `onHistoryProposed` repair term, and the engine's
+    /// TKF-DP half additionally needs `repair_bookkeeping`/`annealed_repair`, which are ✔ MEASURED absent.
+    /// With no CAT resident the move cannot run and the CLI refuses the flag by name.
+    /// 0.0 ⇒ absent ⇒ byte-identical.
+    #[serde(default)] pub w_tkfdp_topology: f64,
     #[serde(default = "x5_bmtr_n")] pub bmtr_candidates: usize,
     #[serde(default = "x5_bmtr_ext")] pub bmtr_external: String,
     #[serde(skip_serializing_if = "skip_positive_infinity", default = "x5_inf")] pub bmtr_reach: f64,
@@ -767,6 +776,10 @@ pub fn run_mcmc_native_with_stop(
     if let Some(j) = cfg.tkfdp_json.as_ref() { x5_parts.push(format!(r#""tkfdp":{j}"#)); }
     // S35 BMTR (batchReattachMTM, MT=116): the X5Cfg fields.  w_batch_reattach==0 ⇒ absent ⇒ byte-identical.
     // bmtr_reach default INF (x5_inf) ⇒ pushed only when FINITE (same JSON-INF rule as slide_reach).
+    // tkfdpTopology (MT=118): 0 ⇒ the key is OMITTED ⇒ serde default 0.0 ⇒ byte-identical.
+    if cfg.w_tkfdp_topology != 0.0 {
+        x5_parts.push(format!(r#""w_tkfdp_topology":{}"#, cfg.w_tkfdp_topology));
+    }
     if cfg.w_batch_reattach != 0.0 {
         let reach = if cfg.bmtr_reach.is_finite() { format!(r#","bmtr_reach":{}"#, cfg.bmtr_reach) } else { String::new() };
         x5_parts.push(format!(
@@ -1152,7 +1165,7 @@ pub fn run_mcmc_minimal_mix(
         band_width: f64::INFINITY, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
         scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
         pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
-        w_batch_reattach: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
+        w_batch_reattach: 0.0, w_tkfdp_topology: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
         bmtr_realign: true, bmtr_beta: 0.1,
         site_nu: None, // S34 RASER per-site — base-TKF92 shim ⇒ off
         tkfdp_json: None, // S32 cap-2 TKF-DP — base-TKF92 shim ⇒ off
@@ -1698,7 +1711,16 @@ mod dump_engine_config_contract {
     // ⚠ 110 -> 111: `realign_branch_pick`.  It has no `skip_serializing_if`, so it is ALWAYS in the
     // dump — which is what the wasm oracle wants, since the mode changes which branch each realign
     // move draws and a leg that silently defaulted it would be comparing two different chains.
-    const SERIALISED_FIELD_COUNT: usize = 106;
+    // ⚠ 106 -> 107 on 2026-12-20: `w_tkfdp_topology` (`\secref{cat-topology}`, MT = 118).  It likewise
+    // carries NO `skip_serializing_if`, for the SAME reason and a sharper one: it is a move WEIGHT, so
+    // it changes which move `selectMove` draws at every iteration — a leg that silently defaulted it to
+    // 0 would run a chain with the move absent and compare it against one where it fires.  ✔ That is
+    // not hypothetical: the port's one real defect was this weight arriving UNSCALED by the topology
+    // class multiplier, which changed the selection distribution and nothing else, and the first byte
+    // comparison failed for a reason that had nothing to do with the kernel.
+    // ⚠ The x5 WIRE key is still omitted at 0.0 (so an off run's engine-facing bytes are unchanged);
+    // what this literal counts is the CONFIG dump, which always carries it.
+    const SERIALISED_FIELD_COUNT: usize = 107;
 
     /// The JSON-in-a-string channels. They are compared BYTE-WISE rather than parsed, because their
     /// contents are what the engine literally receives; a re-serialisation that changed key order inside

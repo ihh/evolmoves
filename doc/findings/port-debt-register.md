@@ -1334,3 +1334,44 @@ the UNION of the collection's residues (the same shape the obs-table fix took �
 already parses every family before the config is built, so the text is in hand), or refuse a
 collection whose families disagree.  Either is a **two-tier behaviour change** needing the reference
 moved in the same commit, not a port item.
+
+---
+
+## I-7 — the reference's acceptance report is a HAND-MAINTAINED 16-label table and `tkfdpTopology` is absent from it (2026-12-20)
+
+⚠ **A REFERENCE REPORTING DEFECT, recorded rather than fixed** — the standing posture is *"I'd rather
+be retiring typescript code than fixing it in parallel"*, and this one is a readout, not a sampler.
+
+✔ **MEASURED** while porting `\secref{cat-topology}` (`--sample-cat --weight-cat-topology 4`, DNA-5,
+120 iterations): the reference's acceptance report lists
+
+```text
+  Subtree realignment              15 /  24
+  Branch realignment               14 /  14
+  Node realignment                  8 /   9
+  Tree scaling                      6 /   6
+  Branch sliding                    5 /   6
+  catPoissonPrior.* (3 term ops)   13 /  14
+```
+
+— **73 of 120 iterations.**  The missing **47** are `tkfdpTopology`, which the native (byte-identical
+on the same argv) reports as **27 accepted / 47 proposed**.  So a run that spends **39 %** of its
+iterations on one move prints NOTHING about it.
+
+⛔ **The cause is the shape, not the entry.**  `ts/cli/evolmoves.ts` drives the report from
+`moveNames`, a hand-written `[key, label]` list of SIXTEEN moves, and skips any key with
+`proposed === 0` — so an ABSENT key is indistinguishable from a move that never fired.
+`tkfdpTopology` is missing from that list AND from the sibling `_topoKeys` set, so its RF/s is
+uncounted too.  [[hand-maintained-list-drift-class]], in the one surface a user reads to decide
+whether their chain is mixing.
+
+★ **The native does not inherit it.**  `runner::builtin_move_name` now names move 118, so
+`--move-stats` reports the row, and that readout is native-only (no TS counterpart to diverge from).
+⇒ the gate `ts/__tests__/native-cli-cat-topology.test.ts` reads its NON-VACUITY from the native's
+`--move-stats` rather than the reference's report, with the reason recorded at the test: a cell
+reading the reference's table would have concluded the move never fired.
+
+⚠ **Why the asymmetry is safe here:** reading the count from the tier under test is sound only
+because the byte comparison corroborates it — a native that ran this move while the reference did
+not could not match byte-for-byte on the same argv.  Do not copy the pattern where that
+corroboration is absent.

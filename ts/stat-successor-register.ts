@@ -909,7 +909,21 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     successor: 'needs the tkfdpTopology MOVE ported to the Rust engine first (a W6.B PORT row under D-C: it is a by-name refusal today, not a capability the native has) AND the joint-key lumping ported. Once both land: a cargo #[ignore]d heavy lane driving run_mcmc_native in-process. The lumping\'s column half is cheap (engine/coord_keys.rs:70 column_coords_key already exists); the bipartition half needs canonicalize_tree/directed_topology, also present.',
     size: 'L',
     blockers:
-      'the `tkfdpTopology` MOVE itself — a W6.B PORT row under D-C, refused by name at BOTH NATIVE SITES (the CLI flag and the engine capability row).  ⚠ "both tiers" previously read as TS-vs-native and is NOT: ✔ MEASURED 2026-12-20, the REFERENCE CLI accepts `--sample-cat --weight-cat-topology` at exit 0 and registers the move (its own stderr names it), so the native refusal IS a D-C narrowing of a capability the reference exposes. ⚠ What I could NOT establish on a 4-taxon fixture is that the move ACCEPTS productively — at weight 200 it crowds out the other movers and the chain comes back near its input branch lengths with the topology unchanged; that needs a fixture with more than three unrooted topologies to settle, and the D-C claim does not depend on it (reachability, not effectiveness). ⚠ W5-2 is SHIPPED and is NOT the blocker; this row\'s real precondition lives in its `successor` field, and an earlier bulk repair of the stale W5-2 blockers overwrote it. ★ ASYMMETRY the two sibling rows hide by sharing one move: the CAT half\'s ingredients ALL exist in Rust (`cat_column_changing_repair`, `cat_realign_fold`, `enumerate_nni_moves`, `nni_move_impl`) and only the composite is missing, whereas the TKF-DP half additionally needs `repair_bookkeeping`/`annealed_repair`, ✔ measured ABSENT. ⇒ the CAT variant is materially cheaper than its twin.',
+      "\u2605\u2605 THE MOVE IS PORTED (2026-12-20) \u2014 `engine/topology/moves.rs::tkfdp_topology_move_cat` " +
+      "(MT = 118), byte-identical to the reference on 6 configurations with the move highly " +
+      "non-vacuous (accepted/proposed \u2014 DNA-5: 27/47, 29/89, 14/26; protein-6: 30/45, 45/92, " +
+      "16/30), gated by `native-cli-cat-topology.test.ts`. " +
+      "\u2714 AND THE OPEN QUESTION THIS ROW CARRIED IS SETTLED: it said the move could not be shown to " +
+      "ACCEPT PRODUCTIVELY on a 4-taxon fixture.  The cause was the FIXTURE, not the move \u2014 " +
+      "`enumerate_nni_moves` keeps only interchanges whose edge has BOTH endpoints of degree >= 3, so " +
+      "the usual DEGREE-2-rooted shape yields ZERO and every proposal self-rejects.  On a " +
+      "TRIFURCATING-root fixture it accepts 27 of 47 at weight 4. " +
+      "\u26d4 WHAT REMAINS IS THE JOINT-KEY LUMPING, which is this row's own work: topology bipartitions " +
+      "(+) canonical column set (+) CAT class partition, branch lengths EXCLUDED.  The column half is " +
+      "`engine/coord_keys.rs::column_coords_key` and the bipartition half is " +
+      "`canonicalize_tree`/`directed_topology`, both present; the CAT-partition half and the composite " +
+      "are not.  \u26a0 W5-2's `state_key` is NOT it \u2014 that lumping is (topology, alignment) and carries no " +
+      "class partition, so a CAT chain's class moves would be invisible to it.",
     ported: 'no',
   },
   {

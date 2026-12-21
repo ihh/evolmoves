@@ -1138,6 +1138,117 @@ pub(crate) fn nni_move_impl(
     (mt, log_a, accepted)
 }
 
+/// \secref{cat-topology} — the `tkfdpTopology` move (MT = 118), CAT variant: co-sample the TREE
+/// jointly with the alignment and the DP site-class partition.
+///
+/// Port of `ts/mcmc-runner.ts tryTkfdpTopologyProposal`.  A SYMMETRIC nearest-neighbour interchange
+/// (uniform over the invariant `2(n−3)` set ⇒ selection ratio 1 ⇒ `logAttach = 0`) plus a realign,
+/// routed through the VALIDATED born-only column-changing repair.
+///
+/// ⛔⛔ **IT IS DELIBERATELY NOT BUILT ON THE MTM ENGINE, and that is the whole reason this is a
+/// separate function rather than a flag on `nni_move_impl`.**  `reattach_weight` folds the PRIOR into
+/// its `w_z` weights, which is incompatible with the decoupled-score-then-repair contract — the repair
+/// re-adds the owner's factor and CANCELS the CRP prior through the patched-extra `priorDelta`, so a
+/// prior already folded into the weight would be counted twice.  TS says so in as many words
+/// (*"that is why `reattachMTM` throws for a repair term"*).  ⇒ this uses the STANDALONE
+/// `PruneGraftAlign` Hastings ratio instead:
+/// ```text
+///   logHR_PGA = (logProbSplitPrime − logProbSplit)
+///             + (logProbSampledPathsPrime − logProbSampledPaths)
+///             + (logLHPrime − logLHistory)
+/// ```
+/// — which is why `PgaBreakdown` carries `log_prob_split`/`log_prob_split_prime` ALONGSIDE the
+/// decomposed mid/align halves `reattach_weight` reads.  The two are different float expressions over
+/// the same quantities; collapsing them would re-baseline one of the two engines.
+///
+/// ★ **Decoupled scoring is automatic, not arranged.**  `log_lh_prime`/`log_lh_history` are peeled at
+/// `spaces.target()`, and under a CAT resident that IS the base generator (CAT's per-column mixture
+/// lives in the z-map + profiles, not in a folded Q) — the same fact `align_branch_move_cat` relies
+/// on.  So the PGA ratio is already the decoupled `ℓ_base` ratio TS gets by passing `params`.
+///
+/// ⚠ The `+ logLengthCorrection` term is the prune-graft branch-length Jacobian for the uniform split
+/// `ℓ_lm = u·ℓ_ln` / merge `ℓ_ij + ℓ_jk → ℓ_ik`, i.e. `ln ℓ_ln − ln(ℓ_ij + ℓ_jk)`.  ⛔ It is NOT
+/// `log_q_tilde − log_q` written differently and then reused: `nni_move_impl` forms the SAME quantity
+/// as two separate negated logs feeding `reattach_weight`, and TS's tkfdpTopology forms it as one
+/// subtraction of two positive logs.  Those are different float expressions; this one is TS's.
+///
+/// ⚠ **NO F2.10 Part-1 DOWNGRADE.**  TS calls `PruneGraftAlign` unconditionally — there is no
+/// `realignOnlyWhenNecessary` on this path — so the realign always runs.  A downgrade would be a
+/// different move, not an optimisation: the born-only repair's whole subject is the columns a realign
+/// CREATES, and a non-realigning forward creates none.
+///
+/// rng order (child stream): NNI pick (1) → `l_lm` (1) → SamplePaths + SplitAndAlign (forward) →
+/// the repair's `draw_by_weights` + `sample_dirichlet` per born column → accept (1).  Every early
+/// reject returns BEFORE the repair and BEFORE the accept draw, matching TS's `acceptDraw: undefined`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn tkfdp_topology_move_cat(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &mut CatResident,
+    ctx: &MoveCtx, mode2: Option<&Mode2State>,
+) -> (u8, f64, bool) {
+    let MoveCtx { q, pi, lambda, mu, r_frag, bl_prior_rate, caps, spaces, prior_terms, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let table = spaces.target().table();
+    const MT: u8 = 118; // tkfdpTopology
+    // 1. symmetric NNI attachment — ONE child draw (nnAttachmentProposal.sample).  null ⇒ reject with
+    //    NO accept draw (TS returns `{ proposed: history, acceptDraw: undefined }`).
+    let att = match propose_nni_point(&mut || child.random(), history) {
+        Some(a) => a,
+        None => return (MT, NEG_INF, false),
+    };
+    let (i, j, x, k, l, n) = (att.i, att.j, att.x, att.k, att.l, att.n);
+    // 2. undated wrapper, inherited pendant: l_lm = rng()·ℓ_ln (1 draw), l_mx = ℓ_jx (no draw).
+    let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
+    let len_jx = *history.branch_length.get(&make_branch_key(j, x)).unwrap();
+    let len_ij = *history.branch_length.get(&make_branch_key(i, j)).unwrap();
+    let len_jk = *history.branch_length.get(&make_branch_key(j, k)).unwrap();
+    let l_lm = child.random() * len_ln;
+    let l_mx = len_jx;
+    let log_length_correction = len_ln.dln() - (len_ij + len_jk).dln();
+    // 3. the STANDALONE PruneGraftAlign forward (always realigning; K=1 ⇒ no fast peel, scorer None).
+    let bd = prune_graft_align_forward(
+        child, i, j, x, l, n, history, l_lm, l_mx, lambda, mu, r_frag, caps, None, false, spaces,
+        None, indel_factor, band_width, false, 0, trait_ref,
+        history_weight_target(history, spaces.target(), indel_factor, trait_ref), &mut None, &mut None,
+    );
+    // TS `PruneGraftAlign`: `!valid ⇒ -Infinity`, else the three grouped differences.
+    let pga_log_hr = if !bd.valid {
+        NEG_INF
+    } else {
+        (bd.log_prob_split_prime - bd.log_prob_split)
+            + (bd.log_prob_sampled_paths_prime - bd.log_prob_sampled_paths)
+            + (bd.log_lh_prime - bd.log_lh_history)
+    };
+    // `isValidHistory` + the non-finite guard — both reject with NO accept draw and NO repair draws.
+    // ⛔ `require_binary_tree: FALSE`, and it is load-bearing rather than a default copied across.
+    //    TS calls `isValidHistory(proposed)` with NO opts and `defaultIsValidHistoryOpts` is
+    //    `{ requireBinaryTree: false }` (`ts/history.ts:80`).  ✔ Passing `true` here would reject every
+    //    proposal on a TRIFURCATING-root fixture — and a trifurcating root is exactly what this move
+    //    NEEDS, since `enumerate_nni_moves` keeps only interchanges whose edge has both endpoints of
+    //    degree >= 3, so the usual `((A,B)P,(C,D)Q)R` shape yields ZERO of them.  The move would become a
+    //    silent no-op on precisely the fixtures it is for.
+    // ⚠ THE ORDER IS TS'S: `isValidHistory` FIRST (a clean reject), THEN the NaN THROW, THEN the
+    //    non-finite reject.  They differ only when the history is invalid AND the ratio is NaN — TS
+    //    rejects there and a NaN-first arrangement would panic instead.
+    if is_valid_history(&bd.h_prime, false).is_err() {
+        return (MT, NEG_INF, false);
+    }
+    // ⛔ TS THROWS on a NaN (`PruneGraftAlign returned NaN logHR (kernel bug)`); `kernel_accept` would
+    //    too, but the throw must fire BEFORE the repair consumes rng, so it is asserted where TS asserts
+    //    it.  `#[track_caller]` is unnecessary here: the message already names the producer.
+    assert!(!pga_log_hr.is_nan(), "tkfdp_topology: prune_graft_align_forward returned NaN logHR (kernel bug)");
+    if !pga_log_hr.is_finite() {
+        return (MT, NEG_INF, false);
+    }
+    // 4. the shared CAT repair / prior / accept tail (TS `buildAlignProposal`).  `realignedRegion` is
+    //    ALL nodes in TS — a non-empty PRESENCE gate so the born-only repair runs at all; the Rust
+    //    `cat_column_changing_repair` recovers the created/destroyed columns by DIFFING the histories,
+    //    so the region's contents are unused on both tiers and there is nothing to pass.
+    let (log_a, accepted) = cat_repair_accept_fold(
+        history, cur_ll, rs, child, bd.h_prime, pga_log_hr + log_length_correction,
+        q, pi, bl_prior_rate, mode2, caps, table, indel_factor, trait_ref, prior_terms,
+    );
+    (MT, log_a, accepted)
+}
+
 /// §X5a SPRA (pruneGraftAlign, MT=95) — `reattachMTMProposal {realign:true, K:1, pendant:'inherited',
 /// attach:cfgAttach, realignOnlyWhenNecessary:config??true, minimalRealignEnvelope:config??true}`
 /// (ts/moves/core-moves.ts:171).  Structurally `nni_move_impl` with the NN attach swapped for the SHARED

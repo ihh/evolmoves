@@ -832,6 +832,29 @@ pub(crate) fn cat_realign_fold(
     if !proposal_finite {
         kernel_log_hr = f64::NEG_INFINITY;
     }
+    cat_repair_accept_fold(history, cur_ll, rs, child, h_prime, kernel_log_hr, q, pi,
+        bl_prior_rate, mode2, caps, table, indel_factor, trait_ref, prior_terms)
+}
+
+/// ★ The SHARED tail of every CAT `onHistoryProposed` arm: fire the born-only repair, fold the
+/// patched-extra prior delta, and decide — TS `buildAlignProposal` (`mcmc-runner.ts:2211`),
+/// `logAccept = logHR + priorDelta + hookLogHR`, accept draw LAST.
+///
+/// ⛔ The `kernel_log_hr` ARGUMENT is why this is a separate function rather than more parameters on
+/// `cat_realign_fold`: the realign arms and `tkfdpTopology` form that quantity with DIFFERENT float
+/// expressions over the same quantities — the realign arms recompute `(X + new_ll_base) − cur_ll_base`
+/// in place, while `tkfdpTopology` is specified over the STANDALONE `PruneGraftAlign` ratio, whose
+/// likelihood term is its own grouped subtraction.  Collapsing the two into one spelling would
+/// re-baseline one of them, so the SPLIT is the faithful shape and the tail below is what is genuinely
+/// shared (the repair, the prior, the accept).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cat_repair_accept_fold(
+    history: &mut History, cur_ll: &mut f64, rs: &mut CatResident, child: &mut MersenneTwister,
+    h_prime: History, kernel_log_hr: f64,
+    q: &[f64], pi: &[f64],
+    bl_prior_rate: Option<f64>, mode2: Option<&Mode2State>,
+    caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, trait_ref: Option<&TraitModel>, prior_terms: PriorTerms,
+) -> (f64, bool) {
     // Base-only substitution logL for the hook cancellation (SAME bits as new_ll_base's sub component).
     let l_base_new = log_sub_history(&h_prime, q, pi, table);
     let l_base_old = log_sub_history(history, q, pi, table);

@@ -783,11 +783,11 @@ pub(crate) mod register {
     pub(crate) const STATED_SITES: usize = 352;
     pub(crate) const STATED_ROWS: usize = 309;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 42),
+        (C::Port, 41),
         (C::MirroredRefusal, 27),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
-        (C::Precondition, 56),
+        (C::Precondition, 57),
         (C::ArgumentValidation, 60),
         (C::ErrorPropagation, 78),
         (C::NativeOnlyTooling, 33),
@@ -1817,16 +1817,22 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--weight-cat-topology: CAT topology co-sampling (the tkfdpTopology move — symmetric NNI + decoupled \
-                realign through the born-only column-changing repair) is not yet ported to the native engine \
-                (deferred-by-name). CAT moving-ALIGNMENT co-sampling (the default \
-                alignBranch/alignNode/alignSubtree) is supported.",
-            cls: C::Port,
-            w6b: Some("W6.B table row — `--weight-cat-topology` + TKF-DP co-sampling"),
-            size: Some(PortSize::M),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            message: "--weight-cat-topology needs --sample-cat: tkfdpTopology is the DP site-class topology \
+                co-sampler, and its forward is scored DECOUPLED so the owner's born-only column repair can \
+                re-add the owner's factor. With no CAT owner there is nothing to repair and the move would \
+                degenerate into a symmetric nniAlign under another move's name. (The TKF-DP variant of the \
+                SAME move is a separate deferral — see --weight-tkfdp-topology.)",
+            cls: C::Precondition,
+            w6b: None,
+            size: None,
+            why: Some("★ THE PORT ROW THIS REPLACES IS CLOSED: `--weight-cat-topology` USED to be a `Port` refusal \
+                (the move was unported); `\\secref{cat-topology}` tkfdpTopology now ships for the CAT owner, so what \
+                survives is a PRECONDITION — the move is CAT-gated on BOTH tiers, and with no owner there is no \
+                repair to fire. ⛔ The engine REFUSES rather than degenerating: TS's own note is that without a \
+                repair term the move \"degenerates to a plain symmetric NNIAlign\", and a run whose acceptance \
+                table reports `tkfdpTopology` while a different move produced the trajectory is the worse \
+                failure. ⚠ The TKF-DP variant of the SAME move stays a Port row of its own: it additionally \
+                needs `repair_bookkeeping`/`annealed_repair`, ✔ MEASURED absent."),
         },
         Row {
             file: "commands/mcmc.rs",
@@ -2039,17 +2045,28 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--weight-tkfdp-topology (TKF-DP topology co-sampling) is not ported to the native binary \
-                (deferred-by-name); --sample-tkfdp is FIXED-topology",
+            message: "--weight-tkfdp-topology: the TKF-DP half of the tkfdpTopology move is not ported to the \
+                native binary (deferred-by-name); --sample-tkfdp is FIXED-topology. ★ Its CAT sibling IS \
+                ported (--sample-cat --weight-cat-topology, \\secref{cat-topology}) and the two ARE the same \
+                move, but porting one did NOT supply the other: the CAT variant's repair is \
+                cat_column_changing_repair, which exists, while this one needs repair_bookkeeping / \
+                annealed_repair over the cap-2 partition, which do not.",
             cls: C::Port,
-            w6b: Some("W6.B SIZED L (2026-12-06 measurement pass) — the tkfdpTopology move (symmetric NNI over the cap-2 \
-                partition). SHARED with --weight-cat-topology, already a sized W6.B row — porting one supplies the \
-                other. MEASURED gap."),
-            size: Some(PortSize::L),
-            why: Some("`--weight-tkfdp-topology` (TKF-DP topology co-sampling) — the TKF-DP co-sampling family. ⚠ The \
-                table's `--weight-cat-topology` row says \"+ TKF-DP co-sampling\", so :1255 is ARGUABLY covered \
-                there; :1252 and :1258 are not, and the three are one engine capability, so they should be sized as \
-                one item rather than three."),
+            w6b: Some("W6.B — the TKF-DP half of the tkfdpTopology move. ⛔⛔ RE-SIZED L → M AND A CLAIM CORRECTED \
+                2026-12-20: this row used to say the move is \"SHARED with --weight-cat-topology — porting one \
+                supplies the other\". ✔ MEASURED FALSE on the day the CAT half shipped. The MOVE is shared and \
+                its whole skeleton is now reusable (propose_nni_point, the standalone PGA ratio, the branch-length \
+                Jacobian, cat_repair_accept_fold's prior/accept fold); what is NOT shared is the REPAIR, and that \
+                is the only part this row still owes."),
+            size: Some(PortSize::M),
+            why: Some("★ WHAT IS LEFT IS THE REPAIR, NOT THE MOVE. The CAT half shipped 2026-12-20 as \
+                `engine/topology/moves.rs::tkfdp_topology_move_cat` (MT = 118), byte-identical to the reference on \
+                6 configurations. Its repair hook is `cat_column_changing_repair`; the TKF-DP one is \
+                `repair_bookkeeping` / `annealed_repair` over the cap-2 partition (+ the coupling-excess \
+                decoupled factor), ✔ MEASURED ABSENT from `rust/src/`. ⚠ So the shape to copy is settled and the \
+                remaining work is one repair hook plus its DB gate, which is why the size drops L → M. ⚠ Its two \
+                siblings in the same block (`--tkfdp-realign`, `--tkfdp-anneal-rungs`) need the SAME repair and \
+                should be taken together with it."),
         },
         Row {
             file: "commands/mcmc.rs",

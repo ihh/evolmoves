@@ -269,6 +269,7 @@ pub struct EngineState {
     /// = N; `bmtr_external_carried` = (external != "uniform"); `bmtr_reach` = BFS hop-reach; `bmtr_realign`
     /// = realign:true; `bmtr_beta` = carried β.  Phase-1 Mode-1 sampled-pendant (dated/deferred DEFERRED).
     pub(crate) w_batch_reattach: f64,
+    pub(crate) w_tkfdp_topology: f64,
     pub(crate) bmtr_candidates: usize,
     pub(crate) bmtr_external_carried: bool,
     pub(crate) bmtr_reach: f64,
@@ -1095,6 +1096,7 @@ impl EngineState {
             pendant_sigma,
             attach_likelihood,
             w_batch_reattach: x5.w_batch_reattach,
+            w_tkfdp_topology: x5.w_tkfdp_topology,
             bmtr_candidates: x5.bmtr_candidates.max(1),
             bmtr_external_carried: x5.bmtr_external != "uniform",
             bmtr_reach: x5.bmtr_reach,
@@ -2349,7 +2351,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     pub(crate) fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            branch_pick, history, rng, q, pi, scorer_q, scorer_pi, final_target, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_state_keys: _, state_key_branch_bin_edges: _, record_proposals: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, t_sub: _, t_indel, base_memo,
+            branch_pick, history, rng, q, pi, scorer_q, scorer_pi, final_target, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, w_tkfdp_topology, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_state_keys: _, state_key_branch_bin_edges: _, record_proposals: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, t_sub: _, t_indel, base_memo,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -2357,6 +2359,7 @@ impl EngineState {
         // BMTR (MT=116): copy the five scalar fields by value (external_carried/realign bool, reach/beta f64).
         let (w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta) =
             (*w_batch_reattach, *bmtr_candidates, *bmtr_external_carried, *bmtr_reach, *bmtr_realign, *bmtr_beta);
+        let w_tkfdp_topology = *w_tkfdp_topology;
         let (w_nni, w_nnia) = (*w_nni, *w_nnia);
         let realign_only_when_necessary = *realign_only_when_necessary;
         let band_width = *band_width;
@@ -3016,7 +3019,7 @@ impl EngineState {
         // §X5: the four CLI-flag moves fold in at their TS BUILTIN_MOVE_TYPES positions (pruneGraftAlign
         // AFTER alignNode/before pruneGraft; sliceBranch/slideNode/slideNodeAlign AFTER branchSlide/before
         // reattachMtm).  Zero weights are exact-no-op adds ⇒ byte-identical to the pre-§X5 fold when off.
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + w_prune_graft_align + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + w_slice_branch + w_slide_node + w_slide_node_align + *w_reattach_mtm + w_batch_reattach + m2_tvsm + m2_tvs + term_axes.iter().map(|&(_, w)| w).sum::<f64>();
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + w_prune_graft_align + *w_prune_graft + w_nnia + w_nni + w_tkfdp_topology + *w_tree_scale + *w_branch_slide + w_slice_branch + w_slide_node + w_slide_node_align + *w_reattach_mtm + w_batch_reattach + m2_tvsm + m2_tvs + term_axes.iter().map(|&(_, w)| w).sum::<f64>();
         // ── #188.  TS guards this EXACT normalizer before the loop (`mcmc-runner.ts`:4318-4323,
         // `if (!(totalWeight > 0)) throw`), and its own comment records WHY the predicate is `!(>0)` and
         // not `<= 0`: "catches NaN (an explicit NaN weight) as well as ≤0, instead of the old `<= 0`
@@ -3111,6 +3114,24 @@ impl EngineState {
             let mut child = rng.fork();
             // NNI is non-realigning ⇒ realign_only_when_necessary is inert (use_realign=false regardless).
             return nni_move_impl(history, cur_ll, &mut child, &ctx, false, realign_only_when_necessary, minimal_realign_envelope, minimal_env_flank_erode);
+        }
+        // `\secref{cat-topology}` tkfdpTopology (MT=118) — selectMove order: AFTER nni, BEFORE treeScale
+        // (`ts/mcmc-runner.ts selectMove`, `acc += wNNI; … acc += wTkfdpTopo; … acc += wTS`).  ⛔ The
+        // position is the rng contract, not a preference: a move inserted anywhere else re-maps every
+        // later selection draw and the chain diverges from the reference at the first proposal.
+        acc_w += w_tkfdp_topology;
+        if sel < acc_w {
+            let mut child = rng.fork();
+            // ⛔ CAT-ONLY, and the engine REFUSES rather than degrading.  TS's own note: without a repair
+            // term the move "degenerates to a plain symmetric NNIAlign (the move is TKF-DP-gated in the
+            // dispatch, so that path is only hit by a misconfiguration)".  A silent degeneration is the
+            // worse failure — it would run a DIFFERENT move under this move's name and its acceptance
+            // statistics — so a positive weight with no CAT resident is a hard refusal, mirrored
+            // gracefully by the CLI.
+            let rs = cat.as_mut().expect(
+                "engine selectMove: w_tkfdp_topology > 0 needs a CAT resident (--sample-cat).  The                  tkfdpTopology move is the DP site-class co-sampler: its forward is scored DECOUPLED and                  the born-only column-changing repair re-adds the owner's factor, so with no owner there                  is nothing to repair and the move would silently degenerate into a symmetric nniAlign.                   The TKF-DP variant of the same move needs repair_bookkeeping/annealed_repair, which are                  not ported.",
+            );
+            return tkfdp_topology_move_cat(history, cur_ll, &mut child, rs, &ctx, mode2.as_ref());
         }
         acc_w += *w_tree_scale;
         if sel < acc_w {
