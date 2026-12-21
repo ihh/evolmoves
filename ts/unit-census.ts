@@ -330,7 +330,7 @@ export const STATED_COUNTS = {
    * the gap between them IS the reachability wall and hiding it behind one field is what let the
    * wall go unnoticed.
    */
-  d13UnblockedRows: 147,
+  d13UnblockedRows: 148,
   /**
    * The number that actually schedules work: D13 rows that are UNPORTED, not a declared drop, and
    * carry no blocker.  ⛔ **0 as of 2026-12-03** — see `doc/findings/port-debt-register.md` §G.  When
@@ -605,7 +605,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     rustCounterpart: 'absent',
     destination: 'DEFERRED, not dropped — destination is a #[cfg(test)] reduction test beside the Rust batched_deferred_weights once it exists. The subject is the M3b deferred-pendant Rao-Blackwellised BMTR: `grep -rn \'deferred_reattach_weight\\|batched_deferred\' rust/src` returns ZERO hits, rust/src/engine/topology/moves.rs:410 names it DEFERRED, and rust/src/bin/evolmoves/commands/mcmc.rs:913 refuses --bmtr-defer-pendant outright. The assertion itself is cheap (three fields, toBe-exact, over the same prune\'s candidate set); the three-way cost is the subject.',
     size: 'L',
-    blockers: 'port the M3b deferred-pendant path (deferredReattachWeightFromSplit + the shared-descendant batch prep + the length-bucketed ancestor premultiply). ★ SHARED BLOCKER: this is the SAME port attach-locus-ratchet.test.ts needs for its frozen-truth generator, and the same one batch-reattach-dated-reduction.test.ts sits behind — three rows, one work item. ⚠ Unlike dated BMTR, --bmtr-defer-pendant IS a TS CLI flag the native refuses by name, so this one IS a D-C capability row.',
+    blockers: '⛔ STALE-BLOCKER CORRECTION 2026-12-21, NARROWED not cleared — the same repair its sibling `deferred-reattach-batched.test.ts` already took. The clause reading \'--bmtr-defer-pendant IS a TS CLI flag the native refuses by name, so this one IS a D-C capability row\' is DEAD: the M3b variant SHIPPED 2026-12-20 (`engine/topology/reattach_marginal.rs`, byte-identical to the reference on 6 configurations), so the native refuses nothing here and this is no longer a capability row. ⬜ What REMAINS is this row\'s OWN subject and only that: `batchedDeferredWeights` — the shared-descendant batch prep and the length-bucketed ancestor premultiply — which the port deliberately did NOT take, recorded as port-debt I-8 (`deferred_targets` evaluates ONE pendant Forward per candidate per direction, the reference\'s own single-call `deferredReattachWeightFromSplit`, which is the form its byte gate certifies directly). ★ The SHARED-BLOCKER note survives and is now accurate: the same batched prep is what `attach-locus-ratchet.test.ts` needs for its frozen-truth generator — two rows, one work item, not three.',
     ported: 'no',
   },
   {
@@ -2605,7 +2605,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     rustCounterpart: 'absent',
     destination: 'W6.B PORT FIRST (`--families` XL, 0% ported; dies at commands/mcmc.rs:111), then a W5 BATCH — this is a DB gate, not a unit test (two 40k/60k-step chains against an exact grid posterior, TV < 0.04/0.05). ★ It is NOT in the W5-6 register: all 114 rows of ts/stat-successor-register.ts are keyed on `_stat_`/`_ultrastat_` FILENAMES and this suite sits in the fast tier. ⚠ The \'VALUE\' cell (`exact.accRate - fam0.accRate > 0.1`) is a MIXING claim, not a correctness one, so it will not survive an RNG change and must be ported as a verdict-level claim (per W5-5\'s rule) or not at all.',
     size: 'L',
-    blockers: 'W6.B (`--families`); and W5-2 (the flux/lumping machinery) for the DB half\'s reference, though the reference here is a closed-form grid softmax, i.e. `mathematics` in W5-6\'s own taxonomy and therefore portable once the subject is',
+    blockers: 'nothing — ★ FREED 2026-12-21 and NOT yet ported (an L DB gate, scheduled rather than done). ✔ BOTH named blockers are dead: `--families` shipped 2026-12-19/20 INCLUDING the coupled cut, and W5-2 (the flux/lumping machinery) shipped in Phase B increment 10. ★ This row\'s SUBJECT is now present by name: `CollectionOperator`/`proposeCollection` is `Mover::GtrFreqPooled` and `globalMetropolisStep` is `run_families_coupled`\'s sweep — which already carries the two properties the reference\'s operator rests on (a collection operator draws from a FORK of the global stream where a single one draws DIRECTLY; the shared prior is differenced WHOLE rather than per-moved-parameter). ⚠ SIZE L and it is the DB half that makes it so: two 40k/60k-step chains against an exact grid posterior (TV < 0.04/0.05). ★ Its reference is a CLOSED-FORM grid softmax — `mathematics` in W5-6\'s own taxonomy — so it needs no TypeScript oracle and survives the retirement. ⚠ The \'VALUE\' cell (`exact.accRate - fam0.accRate > 0.1`) asserts the pooled operator BEATS the single-family one, which is a MIXING claim, not a correctness one; port it as such or not at all.',
     ported: 'no',
   },
   {
