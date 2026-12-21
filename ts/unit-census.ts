@@ -330,7 +330,7 @@ export const STATED_COUNTS = {
    * the gap between them IS the reachability wall and hiding it behind one field is what let the
    * wall go unnoticed.
    */
-  d13UnblockedRows: 144,
+  d13UnblockedRows: 145,
   /**
    * The number that actually schedules work: D13 rows that are UNPORTED, not a declared drop, and
    * carry no blocker.  ⛔ **0 as of 2026-12-03** — see `doc/findings/port-debt-register.md` §G.  When
@@ -342,9 +342,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 116,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 143,
+  ported: 144,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 142,
+  d13Ported: 143,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2683,8 +2683,9 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     rustCounterpart: 'absent',
     destination: 'BLOCKED on W6.B. Same block==sweep coherence invariant as the mixfrag/tkfdp rows but probed with a hand-built term rather than a real plugin, so its subject is the SEAM alone. Home = the same cargo invariant test (merge into that tranche). ⛔ The MECHANISM cannot be transliterated: the probe term is a closure-bearing LogTargetTerm whose `likelihoodFactorOverrides` map holds an async closure over `extra` — the precise architecture the no-closures HARD RULE forbids in new Rust. Re-express with a test-only tag-dispatched factor kind whose params are readable fields; the PROPERTY (one coherent joint target) is what ports.',
     size: 'S',
-    blockers: 'W6.B `--families` port',
-    ported: 'no',
+    blockers: 'nothing — PORTED 2026-12-21 as the PROPERTY, not the mechanism, exactly as this row\'s `destination` prescribes. ★ `--families` shipped 2026-12-19/20. ⛔ The reference probes the seam with a hand-built `LogTargetTerm` whose `likelihoodFactorOverrides` map holds an ASYNC CLOSURE over `extra` — the architecture the no-closures HARD RULE forbids in new Rust — so what ports is \'one coherent joint target\', re-expressed: the coupled sweep accepts on Sum_f [LL_f(proposed) − LL_f(current)] via `FamilyLikelihood::of`, while the per-family BLOCKS sample under the engine\'s own carried `cur_ll`; if those are not the same function of (history, params) the sweep differences a quantity the blocks do not sample. ✔ MEASURED BITWISE on the FINAL state after 200 iterations (the initial one would hold even if the carry drifted, and drift is the failure mode) — a carried-vs-recomputed seam this estate has paid for before. ★ PROVEN TO BITE: scaling the indel half by 0.999 fails it by name. A second cell pins that the evaluator READS its parameters, without which the identity would pass against an evaluator that ignored them and made d_data identically 0.',
+    ported:
+      'rust/src/bin/evolmoves/families.rs::the_sweeps_family_likelihood_is_bitwise_the_blocks_carried_target; rust/src/bin/evolmoves/families.rs::the_evaluator_is_not_blind_to_the_shared_parameters',
   },
   {
     suite: 'multifamily-sharedtree.test.ts',

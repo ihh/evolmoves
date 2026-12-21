@@ -1036,3 +1036,120 @@ mod master_reduction {
         );
     }
 }
+
+// ============================================================================
+// BLOCK == SWEEP coherence (port of `ts/__tests__/multifamily-override-seam1.test.ts`).
+//
+// ⛔ THE MECHANISM DOES NOT TRANSLITERATE, and the census row says so: the reference probes the seam
+// with a hand-built `LogTargetTerm` whose `likelihoodFactorOverrides` map holds an ASYNC CLOSURE over
+// `extra` — precisely the architecture the no-closures HARD RULE forbids in new Rust.  ⇒ what ports
+// is the PROPERTY, re-expressed: **the coupled driver and the per-family blocks must score ONE
+// coherent joint target.**
+//
+// ★ Concretely: the global sweep accepts on `Σ_f [LL_f(proposed) − LL_f(current)]`, where `LL_f` is
+// `FamilyLikelihood::of`.  The per-family BLOCKS sample under the ENGINE's own `cur_ll`.  If those two
+// are not the same function of (history, params), the sweep differences a quantity the blocks are not
+// sampling — a wrong stationary law, at exit 0, with every family's output file looking normal.
+// ============================================================================
+#[cfg(test)]
+mod block_sweep_coherence {
+    use super::*;
+    use evolmoves::engine::PairwiseData;
+
+    fn h4() -> HistoryData {
+        let ung = vec![[0usize, 0], [1, 1], [2, 2]];
+        HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.3), (3, 5, 0.4), (4, 6, 0.2), (5, 6, 0.2)],
+            seq_len: vec![(0, 3), (1, 3), (2, 3), (3, 3), (4, 3), (5, 3), (6, 3)],
+            seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 1, 3]), (2, vec![1, 1, 2]), (3, vec![0, 2, 2])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        }
+    }
+    fn jc() -> (Vec<f64>, Vec<f64>) {
+        let mut q = vec![0.0f64; 16];
+        for (i, row) in q.chunks_mut(4).enumerate() {
+            for (j, v) in row.iter_mut().enumerate() {
+                *v = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        (q, vec![0.25; 4])
+    }
+    fn cfg(n: usize, seed: u32) -> NativeRunConfig {
+        let mut c: NativeRunConfig = serde_json::from_str("{}").expect("serde defaults");
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = seed;
+        c.n = n;
+        c.w_align_subtree = 5.0;
+        c.w_align_branch = 3.0;
+        c.w_tree_scale = 1.0;
+        c.w_branch_slide = 1.0;
+        c
+    }
+
+    /// **The sweep's evaluator IS the block's target — BITWISE, on the state the block ended in.**
+    ///
+    /// ★ The two are assembled by independent routes: the engine carries `cur_ll` forward through
+    /// every accept, while `FamilyLikelihood::of` recomputes `logSub + logIndel` from scratch.  A
+    /// carried-vs-recomputed seam is one this estate has paid for before, so it is pinned by BITS
+    /// rather than a tolerance.
+    ///
+    /// ⚠ The ASSERTION IS ON THE FINAL STATE, not the initial one: the initial likelihood would hold
+    /// even if the engine's carry drifted, and drift is the failure mode.
+    #[test]
+    fn the_sweeps_family_likelihood_is_bitwise_the_blocks_carried_target() {
+        let (q, pi) = jc();
+        let c = cfg(200, 19);
+        let out = evolmoves::engine::run_mcmc_native(&h4(), &q, &pi, c.clone());
+        let carried = *out.log_likelihoods.last().expect("200 iterations record a likelihood");
+        let fl = FamilyLikelihood::new(&c);
+        let recomputed = fl.of(
+            &out.final_history.to_history_data(),
+            out.final_sub_mix,
+            &q, &pi, c.lambda, c.mu, c.r,
+        );
+        // NON-VACUITY: a frozen chain would make this identity trivial.
+        let distinct: std::collections::BTreeSet<u64> =
+            out.log_likelihoods.iter().map(|v| v.to_bits()).collect();
+        assert!(distinct.len() > 10, "the chain visited {} distinct likelihoods", distinct.len());
+        assert_eq!(
+            carried.to_bits(),
+            recomputed.to_bits(),
+            "the coupled sweep's evaluator ({recomputed}) is not the block's carried target \
+             ({carried}) — the sweep would difference a quantity the blocks do not sample"
+        );
+    }
+
+    /// **The evaluator reads the PARAMETERS it is handed** — the half that makes the identity above a
+    /// statement about the shared parameters rather than about one fixed model.
+    ///
+    /// ⛔ Without this the coherence test would pass against an evaluator that ignored `(λ, μ, r)`
+    /// entirely, which is exactly the failure a coupled sweep cannot survive: every proposal would
+    /// score the same and `d_data` would be identically 0.
+    #[test]
+    fn the_evaluator_is_not_blind_to_the_shared_parameters() {
+        let (q, pi) = jc();
+        let c = cfg(10, 19);
+        let fl = FamilyLikelihood::new(&c);
+        let h = h4();
+        let base = fl.of(&h, [0.0, 1.0], &q, &pi, c.lambda, c.mu, c.r);
+        for (lam, mu, r) in [(0.10, 0.12, 0.4), (0.05, 0.06, 0.8)] {
+            let moved = fl.of(&h, [0.0, 1.0], &q, &pi, lam, mu, r);
+            assert_ne!(
+                base.to_bits(),
+                moved.to_bits(),
+                "the evaluator returned the same value at (lambda {lam}, mu {mu}, r {r}) — it is \
+                 blind to the shared parameters the coupled sweep moves"
+            );
+        }
+    }
+}
