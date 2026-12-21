@@ -235,6 +235,118 @@ pub(crate) fn mixdom_freq_step(
     (d, pi_new, if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY })
 }
 
+/// The `mixdomExchGibbs` PROPOSE seam (engine op 90).  Returns `(domain, exch_for_EVERY_domain,
+/// op_log_hr)`.
+///
+/// ⚠ EVERY domain's exchangeabilities come back, not just the moved one: the reference's proposed
+/// slot is `extractExchFlat` over ALL domains (a 1-ULP `Q[i][j]/pi[j]` ROUND-TRIP through the built
+/// `Q = S*pi`) with domain `d`'s block resampled on top.  Returning only `d` would silently drop the
+/// round-trip on the others — a 1-ULP divergence on every other domain, which is exactly the class
+/// `doc/findings/rust-port-mixdom-exch-roundtrip-1ulp-2026-10-01.md` records.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mixdom_exch_step(
+    histories: &[&crate::engine::History],
+    params: &crate::engine::MixDomParamsR,
+    psis: &[&rustc_hash::FxHashMap<crate::tree::BranchKey, Vec<u8>>],
+    names: &[&rustc_hash::FxHashMap<crate::tree::Node, String>],
+    table: &crate::engine::ObsTable,
+    a_s: f64,
+    b_s: f64,
+    exch_k: usize,
+    rng: &mut crate::numerics::rng::MersenneTwister,
+) -> (usize, Vec<Vec<f64>>, f64) {
+    use crate::kernels::block_gibbs as bg;
+    let a = params.a;
+    let ndom = params.domains.len();
+    let (per_cur, _m, _e, _n) = pooled_mixdom_estep_h(histories, params, psis, names, table);
+    let d = ((rng.random() * ndom as f64).floor() as usize).min(ndom - 1);
+    let pi_cur = params.domains[d].freq.clone();
+    let pairs = bg::exch_pairs(a);
+    let blk = bg::pick_block(pairs.len(), exch_k, rng);
+    let rt_all: Vec<Vec<f64>> = (0..ndom)
+        .map(|dd| {
+            let fr = &params.domains[dd].freq;
+            let q = bg::build_gtr_q(&params.domains[dd].exch, fr, false);
+            pairs.iter().map(|&(i, j)| q[i * a + j] / fr[j]).collect::<Vec<f64>>()
+        })
+        .collect();
+    let dom_exch_cur = rt_all[d].clone();
+    let mut dom_exch_new = dom_exch_cur.clone();
+    let cond_fwd = |e: usize| -> (f64, f64) {
+        let (i, j) = pairs[e];
+        (a_s + per_cur[d].nij[i * a + j] + per_cur[d].nij[j * a + i],
+         b_s + per_cur[d].ti[i] * pi_cur[j] + per_cur[d].ti[j] * pi_cur[i])
+    };
+    bg::sample_gamma_block_into(&mut dom_exch_new, &blk, &cond_fwd, rng);
+
+    let mut proposed: crate::engine::MixDomParamsR = (*params).clone();
+    for dd in 0..ndom {
+        proposed.domains[dd].exch = if dd == d { dom_exch_new.clone() } else { rt_all[dd].clone() };
+    }
+    let (per_new, _m2, _e2, _n2) = pooled_mixdom_estep_h(histories, &proposed, psis, names, table);
+    let pi_new = proposed.domains[d].freq.clone(); // freq unchanged ⇒ = pi_cur
+    let cond_rev = |e: usize| -> (f64, f64) {
+        let (i, j) = pairs[e];
+        (a_s + per_new[d].nij[i * a + j] + per_new[d].nij[j * a + i],
+         b_s + per_new[d].ti[i] * pi_new[j] + per_new[d].ti[j] * pi_new[i])
+    };
+    let op_raw = bg::gamma_block_log_q(&blk, &dom_exch_cur, &cond_rev)
+        - bg::gamma_block_log_q(&blk, &dom_exch_new, &cond_fwd);
+    let all_new: Vec<Vec<f64>> = proposed.domains.iter().map(|dm| dm.exch.clone()).collect();
+    (d, all_new, if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY })
+}
+
+/// The `mixdomNuGibbs` PROPOSE seam (engine op 93): the domain distribution
+/// `nu ~ Dirichlet(alpha_nu + E[n_dom])`, with the reverse E-step firewall.
+pub(crate) fn mixdom_nu_step(
+    histories: &[&crate::engine::History],
+    params: &crate::engine::MixDomParamsR,
+    psis: &[&rustc_hash::FxHashMap<crate::tree::BranchKey, Vec<u8>>],
+    names: &[&rustc_hash::FxHashMap<crate::tree::Node, String>],
+    table: &crate::engine::ObsTable,
+    alpha_nu: f64,
+    rng: &mut crate::numerics::rng::MersenneTwister,
+) -> (Vec<f64>, f64) {
+    use crate::kernels::block_gibbs as bg;
+    let (_p, _m, _e, en_cur) = pooled_mixdom_estep_h(histories, params, psis, names, table);
+    let a_f: Vec<f64> = en_cur.iter().map(|&n| alpha_nu + n).collect();
+    let nu_new = bg::sample_dirichlet(&a_f, rng);
+    let nu_cur = params.dom_dist.clone();
+    let mut proposed: crate::engine::MixDomParamsR = (*params).clone();
+    proposed.dom_dist = nu_new.clone();
+    let (_p2, _m2, _e2, en_new) = pooled_mixdom_estep_h(histories, &proposed, psis, names, table);
+    let a_r: Vec<f64> = en_new.iter().map(|&n| alpha_nu + n).collect();
+    let op_raw = bg::log_dirichlet_density(&nu_cur, &a_r) - bg::log_dirichlet_density(&nu_new, &a_f);
+    (nu_new, if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY })
+}
+
+/// The `mixdomKappaMainGibbs` PROPOSE seam (engine op 94):
+/// `kappa_main ~ Beta(a_kap + E[D], b_kap + 1)`, with the reverse E-step firewall.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mixdom_kappa_main_step(
+    histories: &[&crate::engine::History],
+    params: &crate::engine::MixDomParamsR,
+    psis: &[&rustc_hash::FxHashMap<crate::tree::BranchKey, Vec<u8>>],
+    names: &[&rustc_hash::FxHashMap<crate::tree::Node, String>],
+    table: &crate::engine::ObsTable,
+    a_kap: f64,
+    b_kap: f64,
+    rng: &mut crate::numerics::rng::MersenneTwister,
+) -> (f64, f64) {
+    use crate::kernels::block_gibbs as bg;
+    let (_p, _m, ed_cur, _n) = pooled_mixdom_estep_h(histories, params, psis, names, table);
+    let a_f = a_kap + ed_cur;
+    let b_f = b_kap + 1.0;
+    let kap_new = bg::sample_beta(a_f, b_f, rng);
+    let kap_cur = params.kappa_main;
+    let mut proposed: crate::engine::MixDomParamsR = (*params).clone();
+    proposed.kappa_main = kap_new;
+    let (_p2, _m2, ed_new, _n2) = pooled_mixdom_estep_h(histories, &proposed, psis, names, table);
+    let a_r = a_kap + ed_new;
+    let op_raw = bg::log_beta_pdf(kap_cur, a_r, b_f) - bg::log_beta_pdf(kap_new, a_f, b_f);
+    (kap_new, if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY })
+}
+
 /// The `freqBlockGibbs` PROPOSE seam (port of `gtr-blockgibbs.ts FreqBlockOperator.propose`), lifted
 /// out of the `run_move` arm so a caller OUTSIDE the chain can drive it — the "operator-level propose
 /// seam" the `--families` coupled sweep needs and that five W5 rows cite as their blocker.
@@ -2023,6 +2135,86 @@ mod pooled_stats_tests {
         );
         // …and the two legs must have consumed the SAME number of draws, or a later move re-phases.
         assert_eq!(rng_seam.save_state_hex(), rng_arm.save_state_hex(), "the rng streams diverged");
+    }
+
+    /// **The `nu` and `kappa_main` seams reproduce the arms they replaced, VALUE FOR VALUE.**
+    ///
+    /// ⛔ Needed for the SAME reason as the freq gate, and the scope is MEASURED rather than assumed.
+    /// ✔ Forcing each seam's `op_log_hr` to `-inf` in turn and re-running a 200-iteration
+    /// `--sample-mixdom` chain on a 70-column fixture:
+    /// ```text
+    ///   mixdomExchGibbs       -> the chain MOVES   (the byte-identity A/B has power)
+    ///   mixdomNuGibbs         -> BYTE-IDENTICAL    (blind)
+    ///   mixdomKappaMainGibbs  -> BYTE-IDENTICAL    (blind)
+    /// ```
+    /// ⇒ exch is covered end-to-end and needs no transcription here; these two are not, so their
+    /// arms are transcribed inline and compared off the same seed.  ⚠ Two independent rngs, so a
+    /// draw-order change is exposed rather than shared.
+    #[test]
+    fn the_mixdom_nu_and_kappa_seams_reproduce_the_arms_they_replaced() {
+        use crate::kernels::block_gibbs as bg;
+        use rustc_hash::FxHashMap;
+        let (d, names) = mixdom_fixture();
+        let psi_rows = mixdom_run(&d, &names, 2).final_psi.expect("psi");
+        let wire = crate::models::mixdom_d3f1::mixdom_d3f1_term_wire(
+            names.iter().map(|(n, s)| (*n as i64, s.clone())).collect(), true);
+        let res = wire.to_resident().expect("resident");
+        let params = &res.sampled.params;
+        let h = crate::engine::History::from_data(&d);
+        let psi: FxHashMap<crate::tree::BranchKey, Vec<u8>> =
+            psi_rows.iter().map(|(lo, hi, v)| (crate::tree::make_branch_key(*lo, *hi), v.clone())).collect();
+        let nm: FxHashMap<crate::tree::Node, String> = names.iter().cloned().collect();
+        let table = crate::engine::ObsTable::default();
+
+        // ── nu (op 93) ───────────────────────────────────────────────────────────────────────
+        let alpha_nu = res.prior.alpha_nu;
+        let mut r_seam = crate::numerics::rng::MersenneTwister::new(909);
+        let (got_nu, got_hr) = mixdom_nu_step(&[&h], params, &[&psi], &[&nm], &table, alpha_nu, &mut r_seam);
+
+        let mut r_arm = crate::numerics::rng::MersenneTwister::new(909);
+        let (_p, _m, _e, en_cur) = crate::engine::mixdom_estep_core(&h, params, &psi, &nm, &table);
+        let a_f: Vec<f64> = en_cur.iter().map(|&n| alpha_nu + n).collect();
+        let want_nu = bg::sample_dirichlet(&a_f, &mut r_arm);
+        let nu_cur = params.dom_dist.clone();
+        let mut moved: crate::engine::MixDomParamsR = params.clone();
+        moved.dom_dist = want_nu.clone();
+        let (_p2, _m2, _e2, en_new) = crate::engine::mixdom_estep_core(&h, &moved, &psi, &nm, &table);
+        let a_r: Vec<f64> = en_new.iter().map(|&n| alpha_nu + n).collect();
+        let raw = bg::log_dirichlet_density(&nu_cur, &a_r) - bg::log_dirichlet_density(&want_nu, &a_f);
+        let want_hr = if raw.is_finite() { raw } else { f64::NEG_INFINITY };
+
+        for i in 0..want_nu.len() {
+            assert_eq!(got_nu[i].to_bits(), want_nu[i].to_bits(), "nu[{i}] moved");
+        }
+        assert_eq!(got_hr.to_bits(), want_hr.to_bits(), "the nu logHR moved");
+        assert!(want_hr.is_finite() && want_hr != 0.0, "the transcribed nu logHR is {want_hr}");
+        assert!((0..want_nu.len()).any(|i| want_nu[i] != nu_cur[i]), "nu did not move");
+        assert_eq!(r_seam.save_state_hex(), r_arm.save_state_hex(), "the nu rng streams diverged");
+
+        // ── kappa_main (op 94) ───────────────────────────────────────────────────────────────
+        let (a_kap, b_kap) = (res.prior.a_kap, res.prior.b_kap);
+        let mut k_seam = crate::numerics::rng::MersenneTwister::new(1717);
+        let (got_kap, got_khr) =
+            mixdom_kappa_main_step(&[&h], params, &[&psi], &[&nm], &table, a_kap, b_kap, &mut k_seam);
+
+        let mut k_arm = crate::numerics::rng::MersenneTwister::new(1717);
+        let (_q, _mm, ed_cur, _nn) = crate::engine::mixdom_estep_core(&h, params, &psi, &nm, &table);
+        let af = a_kap + ed_cur;
+        let bf = b_kap + 1.0;
+        let want_kap = bg::sample_beta(af, bf, &mut k_arm);
+        let kap_cur = params.kappa_main;
+        let mut moved2: crate::engine::MixDomParamsR = params.clone();
+        moved2.kappa_main = want_kap;
+        let (_q2, _mm2, ed_new, _nn2) = crate::engine::mixdom_estep_core(&h, &moved2, &psi, &nm, &table);
+        let ar = a_kap + ed_new;
+        let raw2 = bg::log_beta_pdf(kap_cur, ar, bf) - bg::log_beta_pdf(want_kap, af, bf);
+        let want_khr = if raw2.is_finite() { raw2 } else { f64::NEG_INFINITY };
+
+        assert_eq!(got_kap.to_bits(), want_kap.to_bits(), "kappa_main moved");
+        assert_eq!(got_khr.to_bits(), want_khr.to_bits(), "the kappa_main logHR moved");
+        assert!(want_khr.is_finite(), "the transcribed kappa logHR is {want_khr}");
+        assert!(want_kap != kap_cur, "kappa_main did not move, so this compares two copies");
+        assert_eq!(k_seam.save_state_hex(), k_arm.save_state_hex(), "the kappa rng streams diverged");
     }
 
     /// **A ONE-family collection is BITWISE the single-family MixDom E-step.**

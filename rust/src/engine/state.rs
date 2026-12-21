@@ -4392,53 +4392,23 @@ impl EngineState {
                 // MixDom mixdomExchGibbs (slice 4): per-domain exchangeabilities S^(d) conjugate-Gamma block
                 // move (data-informed MH, reverse-E-step firewall).  RNG: eStep(cur) → domain pick (1) →
                 // pickBlock(nExch,K) (K) → sampleGammaBlockInto (K) → eStep(new) → accept.
+                // ★ PROPOSAL via the shared seam `mixdom_exch_step`; the prior bookkeeping and the
+                //   reject-restore stay here (they are rng-free, so lifting the proposal moves no draw).
                 let md = mixdom_term.as_mut().unwrap();
-                let a = md.sampled.params.a;
-                let ndom = md.sampled.params.domains.len();
-                let (a_s, b_s) = (md.prior.a_s, md.prior.b_s);
-                let (per_cur, _m, _ed, _en) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
-                let d = ((rng.random() * ndom as f64).floor() as usize).min(ndom - 1);
-                let pi_cur = md.sampled.params.domains[d].freq.clone();
-                let pairs = crate::kernels::block_gibbs::exch_pairs(a);
-                let n_exch = pairs.len();
-                let blk = crate::kernels::block_gibbs::pick_block(n_exch, md.adapt.exch_k, rng);
-                // TS `MixDomExchOperator` reads the "current exchangeabilities" via
-                // `mixDomSlotsFromParams(stCur.params)` = `extractExchFlat(Q)` = `Q[i][j]/π[j]` — a 1-ULP
-                // round-trip through the built `Q=S·π` (`S·π[j]/π[j] ≈ S`), and writes `exNew` =
-                // extractExchFlat over ALL domains with domain `d`'s `blk` resampled.  Match it exactly:
-                // round-trip every domain (`dom-rt`), resample `d`'s block into the round-tripped `d`.
-                // (`doc/findings/rust-port-mixdom-exch-roundtrip-1ulp-2026-10-01.md`.)
                 let orig_exch: Vec<Vec<f64>> = md.sampled.params.domains.iter().map(|dm| dm.exch.clone()).collect();
-                let rt_all: Vec<Vec<f64>> = (0..ndom)
-                    .map(|dd| {
-                        let fr = &md.sampled.params.domains[dd].freq;
-                        let q = crate::kernels::block_gibbs::build_gtr_q(&md.sampled.params.domains[dd].exch, fr, false);
-                        pairs.iter().map(|&(i, j)| q[i * a + j] / fr[j]).collect::<Vec<f64>>()
-                    })
-                    .collect();
-                let dom_exch_cur = rt_all[d].clone();
-                let mut dom_exch_new = dom_exch_cur.clone();
-                let cond_fwd = |e: usize| -> (f64, f64) {
-                    let (i, j) = pairs[e];
-                    (a_s + per_cur[d].nij[i * a + j] + per_cur[d].nij[j * a + i], b_s + per_cur[d].ti[i] * pi_cur[j] + per_cur[d].ti[j] * pi_cur[i])
+                let (_d, exch_all_new, op) = {
+                    let psi_ref = &md.sampled.psi;
+                    let names_ref = &md.cfg.leaf_names;
+                    crate::engine::mixdom_exch_step(
+                        &[history], &md.sampled.params, &[psi_ref], &[names_ref], obs_table,
+                        md.prior.a_s, md.prior.b_s, md.adapt.exch_k, rng,
+                    )
                 };
-                crate::kernels::block_gibbs::sample_gamma_block_into(&mut dom_exch_new, &blk, &cond_fwd, rng);
                 let cur_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                // proposed slot = ALL domains round-tripped (`exNew`), domain `d` with its `blk` resampled.
-                for dd in 0..ndom {
-                    md.sampled.params.domains[dd].exch = if dd == d { dom_exch_new.clone() } else { rt_all[dd].clone() };
+                for (dd, ex) in exch_all_new.into_iter().enumerate() {
+                    md.sampled.params.domains[dd].exch = ex;
                 }
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let (per_new, _m2, _ed2, _en2) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
-                let pi_new = md.sampled.params.domains[d].freq.clone(); // freq unchanged ⇒ = pi_cur
-                let cond_rev = |e: usize| -> (f64, f64) {
-                    let (i, j) = pairs[e];
-                    (a_s + per_new[d].nij[i * a + j] + per_new[d].nij[j * a + i], b_s + per_new[d].ti[i] * pi_new[j] + per_new[d].ti[j] * pi_new[i])
-                };
-                let log_q_fwd = crate::kernels::block_gibbs::gamma_block_log_q(&blk, &dom_exch_new, &cond_fwd);
-                let log_q_rev = crate::kernels::block_gibbs::gamma_block_log_q(&blk, &dom_exch_cur, &cond_rev);
-                let op_raw = log_q_rev - log_q_fwd;
-                let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
                 let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
@@ -4447,7 +4417,7 @@ impl EngineState {
                     *cur_ll = new_ll;
                 } else {
                     // TS keeps the OLD slot on reject (it only patches `exNew` on accept) ⇒ revert every
-                    // domain to the pre-move snapshot, NOT the round-tripped `dom_exch_cur`.
+                    // domain to the pre-move snapshot, NOT the round-tripped current.
                     for (dd, ex) in orig_exch.into_iter().enumerate() {
                         md.sampled.params.domains[dd].exch = ex;
                     }
@@ -4496,17 +4466,18 @@ impl EngineState {
                 // MixDom mixdomNuGibbs (slice 4): domain distribution ν ~ Dirichlet(α_ν + E[n^dom])
                 // (data-informed MH; sampleDirichlet = the CLAMPED gtr gamma).  ν enters log_v in the forward.
                 let md = mixdom_term.as_mut().unwrap();
-                let (_p, _m, _ed, en_cur) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
-                let a_f: Vec<f64> = en_cur.iter().map(|&n| md.prior.alpha_nu + n).collect();
-                let nu_new = crate::kernels::block_gibbs::sample_dirichlet(&a_f, rng);
+                let (nu_new, op) = {
+                    let psi_ref = &md.sampled.psi;
+                    let names_ref = &md.cfg.leaf_names;
+                    crate::engine::mixdom_nu_step(
+                        &[history], &md.sampled.params, &[psi_ref], &[names_ref], obs_table,
+                        md.prior.alpha_nu, rng,
+                    )
+                };
                 let cur_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
                 let nu_cur = md.sampled.params.dom_dist.clone();
-                md.sampled.params.dom_dist = nu_new.clone();
+                md.sampled.params.dom_dist = nu_new;
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let (_p2, _m2, _ed2, en_new) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
-                let a_r: Vec<f64> = en_new.iter().map(|&n| md.prior.alpha_nu + n).collect();
-                let op_raw = crate::kernels::block_gibbs::log_dirichlet_density(&nu_cur, &a_r) - crate::kernels::block_gibbs::log_dirichlet_density(&nu_new, &a_f);
-                let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
                 let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
@@ -4522,18 +4493,18 @@ impl EngineState {
                 // MixDom mixdomKappaMainGibbs (slice 4): κ_main ~ Beta(a_κ + E[D], b_κ + 1) (data-informed MH;
                 // sampleBeta = two UNCLAMPED block-gibbs gammas).  κ_main enters log_kappa in the forward.
                 let md = mixdom_term.as_mut().unwrap();
-                let (_p, _m, ed_cur, _en) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
-                let a_f = md.prior.a_kap + ed_cur;
-                let b_f = md.prior.b_kap + 1.0;
-                let kap_new = crate::kernels::block_gibbs::sample_beta(a_f, b_f, rng);
+                let (kap_new, op) = {
+                    let psi_ref = &md.sampled.psi;
+                    let names_ref = &md.cfg.leaf_names;
+                    crate::engine::mixdom_kappa_main_step(
+                        &[history], &md.sampled.params, &[psi_ref], &[names_ref], obs_table,
+                        md.prior.a_kap, md.prior.b_kap, rng,
+                    )
+                };
                 let cur_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
                 let kap_cur = md.sampled.params.kappa_main;
                 md.sampled.params.kappa_main = kap_new;
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let (_p2, _m2, ed_new, _en2) = mixdom_estep_core(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
-                let a_r = md.prior.a_kap + ed_new;
-                let op_raw = crate::kernels::block_gibbs::log_beta_pdf(kap_cur, a_r, b_f) - crate::kernels::block_gibbs::log_beta_pdf(kap_new, a_f, b_f);
-                let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
                 let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
