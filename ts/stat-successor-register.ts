@@ -197,6 +197,26 @@ export const ASSERT_NOTHING_TODAY: readonly string[] = [
  * it costs a line someone has to write.
  */
 export const WROTE_THE_MISSING_ASSERTION: Readonly<Record<string, string>> = {
+  '_stat_db_mixed_labeled_brlen.test.ts':
+    'The reference computes TWO projections of the same chain and asserts NEITHER -- both are ' +
+    'console.logged and its only expect is `samples.length > 100`.  The port supplies: per-move ' +
+    'flux balance on the (topology, alignment, branch-length-bin) key, |ln(a/b)| < 0.5 over the 16 ' +
+    'densest pairs clearing a 100-count floor, with min_movers = 5 so ALL FIVE movers must be ' +
+    'assessable -- including the two the COARSE key cannot see at all.  ' +
+    'That last clause is the cell existence: in the (topology, alignment) lumping treeScale and ' +
+    'branchSlide produce ZERO non-self transitions (every accept is a self-loop, since neither ' +
+    'changes topology or alignment), so the sibling cell SKIPS them; with the bins appended they ' +
+    'produce 15416 and 40613.  A non-vacuity leg requires each to exceed 5000, so if the bins ever ' +
+    'stop resolving the branch-length moves the cell fails rather than degrading into its sibling.  ' +
+    '\u26a0\u26a0 THE POWER IS NARROWER THAN THAT HEADLINE AND IS DECLARED AT THE CELL.  Proven to bite ' +
+    'on an asymmetric proposal (a genuine reversibility break) -- but at the NON-VACUITY floor, not ' +
+    'at the flux statistic, because an asymmetry strong enough to show starves the bin-crossing ' +
+    'transitions (15416 -> 3660) before it skews their balance.  MEASURED NOT to bite: a wrong ' +
+    'treeScale Jacobian (CORRECT -- that re-targets, and the chain stays detailed-balanced w.r.t. ' +
+    'the new law; W5-54 lesson), a mild proposal asymmetry, and a direction-dependent Hastings ' +
+    'bonus at 0.25 AND 2.0 nats.  \u21d2 read a green result as "the binned flux is symmetric", NOT ' +
+    'as "the branch-length movers are verified".  What would add power is an occupancy-vs-density ' +
+    'instrument (the W5-33 shape), which sees re-targeting exactly where flux cannot.',
   '_ultrastat_db_3leaf_Kinf.test.ts':
     'The reference PRINTS an occupancy table and a flux table and asserts `expect(true).toBe(true)`.  ' +
     'Its own header names the three readings those tables are for -- DB violated means a kernel bug, ' +
@@ -386,7 +406,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 77,
+  ported: 78,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -405,11 +425,11 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 24,
+  fixtureTranscribed: 25,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 14,
-  thresholdDerived: 41,
+  thresholdDerived: 42,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
@@ -435,7 +455,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 2,
+  portableAndOwed: 1,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1023,7 +1043,24 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     size: 'M',
     blockers:
       'nothing — PORTABLE TODAY.  ⚠ A STALE-BLOCKER CORRECTION, 2026-12-09: this row previously named W5-2 (and in some cases asserted that a grep for the lumping returns NOTHING).  ✔ MEASURED: topology_key / alignment_key / state_key are at rust/src/analysis/state_lumping.rs:55/118/151 and were USED by W5-50; the SBC harness (draw_tree_prior_truth_snis, snis_resample, normalised_rank, histogram_ranks, chi_squared_uniformity, caterpillar_tree) is in rust/src/stat_harness.rs; simulate_history is at analysis/simulator.rs:294.  ⇒ that clause is dead.  The row\'s own parenthetical already said the rest: \'the engine side needs nothing new: every move, weight, prior and cap in the config has a Rust field\', and the successor\'s one extra need (a bipartition-keyed branch-length-bin key) is satisfied by `bipartitions_leaf_id` (engine/state.rs:14). ⚠ The port must DECIDE the threshold this file has never had.',
-    ported: 'no',
+    ported: 'rust/src/engine/topology/moves.rs::the_branch_length_movers_are_detailed_balanced_in_the_bin_projection',
+    fixture: 'transcribed',
+    threshold: 'derived',
+    provenanceWhy:
+      "FIXTURE transcribed: the reference's own 3-leaf binary fixture, the 5-move production mix at its " +
+      "weights (alignSubtree 1.0 / pgAlign 0.5 / pruneGraft 0.5 / treeScale 0.5 / branchSlide 0.5), its " +
+      "exponential bl prior and its maxBranchLength 100.  \u26a0 The first attempt used the local 4-taxon " +
+      "flux fixture and that was a MEASURED mistake: 206640 distinct keys from 348187 accepts, about 1.7 " +
+      "visits per state, so NOT ONE pair cleared the count floor in both directions and the flux report " +
+      "had nothing to assess.  The reference's fixture gives 580.  " +
+      "THRESHOLD derived, by the harness's own noise model and NOT inherited (the reference asserts " +
+      "nothing): |ln(a/b)| has sd ~ 2/sqrt(a+b), so the max over the 16 assessed pairs is ~sd*z_max(16); " +
+      "baseline over 3 seeds x 5 movers is 0.078-0.364, bound 0.5.  " +
+      "\u2605 One DECISION that is the port's, not the reference's: the BIN RESOLUTION.  Swept at 700k, the " +
+      "reference's own seven edges leave 0 of 5 movers assessable, 4 bins and 3 bins leave 3 of 5; ONE edge " +
+      "at 0.5 leaves 5 of 5 with 18-51 pairs each.  A finer grid enlarges the state space faster than the " +
+      "chain populates it, and a flux statistic over pairs nobody revisits is not a weaker measurement but " +
+      "no measurement -- which is presumably why the reference only ever console.logged these numbers.",
   },
   {
     suite: '_stat_db_mixed_labeled_long.test.ts',

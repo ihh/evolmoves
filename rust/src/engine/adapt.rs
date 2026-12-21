@@ -350,6 +350,8 @@ pub(crate) struct X5Cfg {
     #[serde(default)] pub(crate) record_sampled: bool,
     /// W5-18 — see `NativeRunConfig::record_state_keys`.  Default false ⇒ byte-identical.
     #[serde(default)] pub(crate) record_state_keys: bool,
+    /// W5 `_stat_db_mixed_labeled_brlen` — see `NativeRunConfig::state_key_branch_bins`.
+    #[serde(default)] pub(crate) state_key_branch_bin_edges: Vec<f64>,
     /// W5-57 — see `NativeRunConfig::record_proposals`.  Default false ⇒ byte-identical.
     #[serde(default)] pub(crate) record_proposals: bool,
     // §I1 R4 — record per-iteration move-type + accept flag (TS `config.recordPerIter`, default false ⇒
@@ -417,6 +419,7 @@ impl Default for X5Cfg {
             burn_in: 0,
             record_sampled: false,
             record_state_keys: false,
+            state_key_branch_bin_edges: Vec::new(),
             record_proposals: false,
             record_per_iter: false,
             target_ess: None,

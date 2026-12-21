@@ -427,6 +427,9 @@ pub struct EngineState {
     /// Default false ⇒ byte-identical; see `NativeRunConfig::record_state_keys` for the cost and
     /// the fixture obligation the leaf ORDER carries.
     pub(crate) record_state_keys: bool,
+    /// W5 `_stat_db_mixed_labeled_brlen` — append the branch-length-bin projection to the lumped
+    /// key.  Default false ⇒ the key is unchanged ⇒ every existing flux cell is byte-identical.
+    pub(crate) state_key_branch_bin_edges: Vec<f64>,
     /// W5-57 (port-debt H-9) — arm the proposal recorder.  Default false ⇒ byte-identical; see
     /// `NativeRunConfig::record_proposals`.
     pub(crate) record_proposals: bool,
@@ -1121,6 +1124,7 @@ impl EngineState {
             burn_in_iters: x5.burn_in,
             record_sampled: x5.record_sampled, // §I1 R3 (default false ⇒ byte-identical)
             record_state_keys: x5.record_state_keys, // W5-18 (default false ⇒ byte-identical)
+            state_key_branch_bin_edges: x5.state_key_branch_bin_edges.clone(),
             record_proposals: x5.record_proposals, // W5-57 (default false ⇒ byte-identical)
             record_per_iter: x5.record_per_iter, // §I1 R4 (default false ⇒ arrays empty)
             target_ess: x5.target_ess, // §I1 R5a-2 (None ⇒ no stop ⇒ byte-identical)
@@ -2345,7 +2349,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     pub(crate) fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            branch_pick, history, rng, q, pi, scorer_q, scorer_pi, final_target, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_state_keys: _, record_proposals: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, t_sub: _, t_indel, base_memo,
+            branch_pick, history, rng, q, pi, scorer_q, scorer_pi, final_target, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_state_keys: _, state_key_branch_bin_edges: _, record_proposals: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, t_sub: _, t_indel, base_memo,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);

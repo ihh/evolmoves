@@ -98,7 +98,7 @@ pub fn run_mcmc_minimal(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, record_proposals: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, state_key_branch_bin_edges: Vec::new(), record_proposals: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma: false, gamma_k: 0, w_gamma_alpha: 0.0, gamma_alpha_sigma: 0.0, gamma_alpha_prior_rate: 0.0,
         has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.0, beta_a: 0.0, beta_b: 0.0,
         gtr: None,
@@ -319,6 +319,27 @@ pub struct NativeRunConfig {
     /// where the reference sorts leaf NAMES.  The two agree only on a fixture whose names sort like
     /// its ids — a FIXTURE obligation, stated here because it is invisible at the call site.
     #[serde(default)] pub record_state_keys: bool,
+    /// ★★ W5 `_stat_db_mixed_labeled_brlen` — APPEND the branch-length-bin projection to each lumped
+    /// state key, so the key is `state_key :: branch_length_bin_key`.
+    ///
+    /// ⛔ **Why a second projection exists at all, measured rather than argued.**  In the
+    /// `(topology, alignment)` lumping alone, `treeScale` and `branchSlide` are STRUCTURALLY
+    /// INVISIBLE: neither changes topology or alignment, so every one of their accepts is a
+    /// SELF-LOOP and flux balance — which counts `i→j` with `i ≠ j` — has nothing to assess.
+    /// ✔ MEASURED on a 700 k mixed chain: ZERO non-self transitions for both, over 33 363 and
+    /// 32 109 accepts.  With the bins appended they have a state to move between.
+    ///
+    /// ⚠ It is a strictly FINER lumping, so pairs are thinner at a given chain length — the bound
+    /// and the chain length must be re-derived for it, not inherited from the coarse key.
+    ///
+    /// ⚠ The EDGE LIST is the instrument's RESOLUTION and is carried here rather than hidden in a
+    /// constant, because it is a statistical decision: a finer grid enlarges the lumped state space,
+    /// so pairs thin out and `|ln(a/b)|` gets noisier at a given chain length.  ✔ MEASURED — the
+    /// reference's seven bins give 206 640 distinct keys on a 4-taxon 6-column fixture and 14 825 on
+    /// the 3-leaf binary one, and at neither does a branch-length mover clear a 30-count floor.
+    ///
+    /// EMPTY ⇒ off ⇒ the key is unchanged ⇒ every existing flux cell is byte-identical.
+    #[serde(default)] pub state_key_branch_bin_edges: Vec<f64>,
     /// ★★ W5-57 (port-debt H-9) — arm the PROPOSAL-level recorder.  Off ⇒ the recorder is a bool test
     /// inside the mover and `proposal_rows` is empty ⇒ byte-identical.  See `proposal_rows`.
     #[serde(default)] pub record_proposals: bool,
@@ -765,6 +786,10 @@ pub fn run_mcmc_native_with_stop(
         x5_parts.push(r#""ancestral_onhp":true"#.to_string());
     }
     // W5-18 — pushed ONLY when true, so an omitting caller is byte-identical (serde default false).
+    if !cfg.state_key_branch_bin_edges.is_empty() {
+        let e: Vec<String> = cfg.state_key_branch_bin_edges.iter().map(|v| format!("{v}")).collect();
+        x5_parts.push(format!(r#""state_key_branch_bin_edges":[{}]"#, e.join(",")));
+    }
     if cfg.record_state_keys {
         x5_parts.push(r#""record_state_keys":true"#.to_string());
     }
@@ -1087,7 +1112,7 @@ pub fn run_mcmc_minimal_mix(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, record_proposals: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, state_key_branch_bin_edges: Vec::new(), record_proposals: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
         has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
         gtr: None,
@@ -1179,6 +1204,18 @@ pub fn engine_move_chain(
 /// by ID.  The TypeScript reference sorts leaf NAMES; the two coincide only on a fixture whose
 /// names sort like its ids, which is a FIXTURE obligation — stated here because nothing downstream
 /// can detect a violation (both orders produce a well-formed key, just a different lumping).
+fn lumped_state_key_with(h: &crate::engine::History, edges: &[f64]) -> String {
+    let base = lumped_state_key(h);
+    if edges.is_empty() {
+        return base;
+    }
+    // The leaf set the bin key needs is the same DEGREE-1 set `lumped_state_key` derives; rebuilt
+    // here rather than threaded, because this path is opt-in and off the hot loop.
+    let leaves: rustc_hash::FxHashSet<crate::tree::Node> = crate::tree::get_tree_nodes(&h.tree)
+        .into_iter().filter(|&n| crate::tree::degree(n, &h.tree) == 1).collect();
+    format!("{base}::{}", crate::analysis::state_lumping::branch_length_bin_key_with(h, &leaves, edges))
+}
+
 fn lumped_state_key(h: &crate::engine::History) -> String {
     use rustc_hash::FxHashSet;
     let mut leaves: Vec<crate::tree::Node> = Vec::new();
@@ -1267,6 +1304,7 @@ pub(crate) fn engine_move_chain_inner_with_stop(
     let need_ess_sigs = s.target_ess.is_some() && record_sampled && (s.ess_metric != "logL" || s.ess_also_compute_alignment);
     let mut sampled_sigs: Vec<crate::analysis::trace_diag::HistSig> = Vec::new();
     let cfg_record_state_keys = s.record_state_keys; // W5-18
+    let cfg_state_key_branch_bins = s.state_key_branch_bin_edges.clone(); // W5 brlen projection
     // ★ W5-57: arm the proposal recorder for this chain (and drop any rows a previous chain on this
     //   thread left behind).  Disarmed + drained after the loop.
     crate::engine::proposal_rec_arm(s.record_proposals);
@@ -1282,12 +1320,12 @@ pub(crate) fn engine_move_chain_inner_with_stop(
             }
         }
         if cfg_record_state_keys && iter == 0 {
-            state_key_trace.push(lumped_state_key(&s.history));
+            state_key_trace.push(lumped_state_key_with(&s.history, &cfg_state_key_branch_bins));
         }
         let (move_type, log_hr, accepted) = s.step();
         trace.push(MoveTraceRecord { move_type, log_hr, accepted });
         if cfg_record_state_keys && accepted {
-            state_key_trace.push(lumped_state_key(&s.history));
+            state_key_trace.push(lumped_state_key_with(&s.history, &cfg_state_key_branch_bins));
             state_key_move_type.push(move_type);
         }
         if record_per_iter {
@@ -1660,7 +1698,7 @@ mod dump_engine_config_contract {
     // ⚠ 110 -> 111: `realign_branch_pick`.  It has no `skip_serializing_if`, so it is ALWAYS in the
     // dump — which is what the wasm oracle wants, since the mode changes which branch each realign
     // move draws and a leg that silently defaulted it would be comparing two different chains.
-    const SERIALISED_FIELD_COUNT: usize = 105;
+    const SERIALISED_FIELD_COUNT: usize = 106;
 
     /// The JSON-in-a-string channels. They are compared BYTE-WISE rather than parsed, because their
     /// contents are what the engine literally receives; a re-serialisation that changed key order inside

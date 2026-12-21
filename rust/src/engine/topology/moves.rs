@@ -2837,6 +2837,121 @@ mod flux_balance_tests {
         );
     }
 
+    /// ★★ W5 `_stat_db_mixed_labeled_brlen` — the BRANCH-LENGTH projection, in which the two
+    /// branch-length movers exist at all.
+    ///
+    /// Same 5-move production mix as the cell above, on the reference's 3-leaf binary fixture, with
+    /// the lumped key extended to `state_key :: branch_length_bin_key`.
+    ///
+    /// ⛔ **This is not a second look at movers already covered.**  In the `(topology, alignment)`
+    /// key `treeScale` and `branchSlide` produce ZERO non-self transitions — every accept is a
+    /// self-loop, because neither changes topology or alignment — so the sibling cell SKIPS them.
+    /// With the bins appended they produce 15 416 and 40 613.  This is their only flux coverage.
+    ///
+    /// ⛔⛔ **THE REFERENCE ASSERTS NOTHING HERE** (its only `expect` is `samples.length > 100`), so
+    /// BOTH the resolution and the threshold are DECIDED here, and are recorded as decisions rather
+    /// than dressed up as the reference's.
+    ///
+    /// ★ **THE RESOLUTION IS MEASURED, AND THE REFERENCE'S OWN SEVEN BINS CANNOT SUPPORT AN
+    /// ASSERTION.**  ✔ Swept at 700 k on this fixture (distinct keys / movers with a usable pair
+    /// pool, floor 60):
+    ///
+    /// ```text
+    ///   edges [0.0625,0.125,0.25,0.5,1,2]  (ref)  14 825 distinct   0 of 5 movers assessable
+    ///   edges [0.125,0.5,2.0]                      3 914 distinct   3 of 5 (pruneGraft 0, pga 0)
+    ///   edges [0.25,1.0]                           1 906 distinct   3 of 5 (pruneGraft 0, pga 0)
+    ///   edges [0.5]                                  580 distinct   5 of 5, 38-91 pairs each
+    /// ```
+    ///
+    /// ⇒ ONE edge at 0.5.  A finer grid enlarges the state space faster than the chain can populate
+    /// it, and a flux statistic over pairs nobody revisits is not a weaker measurement — it is no
+    /// measurement.  ⚠ That is also why the reference only ever `console.log`ged these numbers.
+    ///
+    /// ★ **`min_each` IS 100 AND THE BOUND IS 0.5, from the SAME derivation the sibling uses.**
+    /// ⚠ A correction worth keeping: raising the floor 60 → 100 leaves every maxDev IDENTICAL
+    /// (0.2034 / 0.1127 / 0.1094 / 0.2248 / 0.2196), because the top-16 densest pairs are the same
+    /// 16 either way — the floor removes only pairs that were never assessed.  So the floor does NOT
+    /// control the noise here; the density of the ASSESSED pairs does, and those carry hundreds of
+    /// counts, putting 0.5 many sd out rather than the ~2.7 a floor-density estimate suggests.
+    /// ⛔ 160 is too strict: pruneGraft and pruneGraftAlign drop to ZERO qualifying pairs.
+    ///
+    /// ✔ THE BASELINE, 3 seeds × 5 movers at 700 k (worst 0.3637):
+    /// ```text
+    ///   treeScale    0.2034 0.2124 0.1614      pruneGraft  0.2248 0.1883 0.3637
+    ///   branchSlide  0.1127 0.0980 0.0782      pgAlign     0.2196 0.3144 0.2443
+    ///   alignSubtree 0.1094 0.1174 0.0881
+    /// ```
+    ///
+    /// ⛔ `min_movers` is **5**, not 3: ALL FIVE must be assessable.  That is the property this
+    /// projection adds over the coarse key, so if the bins ever stop resolving the branch-length
+    /// moves the cell fails rather than quietly degrading into its sibling.
+    ///
+    /// ⚠⚠ **WHAT THIS CELL IS MEASURED TO CATCH, AND WHAT IT IS NOT — stated because the headline
+    /// ("the branch-length movers are now covered") is easy to over-read.**  ✔ PROVEN TO BITE on an
+    /// ASYMMETRIC PROPOSAL (`log_alpha` drawn over `[-0.6b, 1.4b]` instead of `[-b, b]`, with no
+    /// Hastings correction — a genuine reversibility break): the cell fails.  ⚠ But it fails at the
+    /// NON-VACUITY floor, not at the flux statistic — an asymmetry strong enough to show starves the
+    /// bin-crossing transitions (15 416 → 3 660) before it skews their balance.
+    ///
+    /// ✔ MEASURED NOT TO BITE, three perturbations, each for a reason worth keeping:
+    ///  - **a WRONG treeScale Jacobian** (`n−1` for `n`): 0.2034 → 0.2400.  ⛔ CORRECT behaviour,
+    ///    not a gap — a wrong Jacobian RE-TARGETS the chain, which stays perfectly detailed-balanced
+    ///    with respect to the new law.  Flux balance is blind to re-targeting BY CONSTRUCTION; this
+    ///    is W5-54's lesson (a chain tempered to `π^k` passes every flux cell) in a new place.
+    ///  - **a MILD proposal asymmetry** (`[-0.93b, 1.07b]`): 0.1648 — BELOW baseline.
+    ///  - **a direction-dependent Hastings bonus** on up-moves, at 0.25 AND at 2.0 nats: 0.1799 and
+    ///    0.1991 — both below baseline.
+    ///
+    /// ⇒ **Read a green result here as "the binned flux is symmetric", NOT as "the branch-length
+    /// movers are verified".**  Its demonstrated power is against breakage gross enough to distort
+    /// the transition counts.  ⛔ Do NOT respond by tightening the bound: the baseline spread
+    /// (0.078-0.364 over 3 seeds × 5 movers) is wider than every non-biting perturbation moved it,
+    /// so a tighter bound would buy flakiness and no power.  What WOULD add power is a different
+    /// instrument — an occupancy-vs-density comparison on the binned key, the W5-33 shape, which
+    /// sees a re-targeted chain exactly where flux cannot.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_branch_length_movers_are_detailed_balanced_in_the_bin_projection() {
+        let mut c = base(20261229, 700_000);
+        c.w_align_subtree = 1.0;
+        c.w_prune_graft_align = 0.5;
+        c.w_prune_graft = 0.5;
+        c.w_tree_scale = 0.5;
+        c.w_branch_slide = 0.5;
+        // The reference's own cap.  ⚠ A finite cap is a SYMMETRIC support restriction (the
+        // post-acceptance reversion applies to a proposal whichever direction it came from), so it
+        // preserves detailed balance by the support-restriction lemma.
+        c.max_branch_length = 100.0;
+        c.state_key_branch_bin_edges = vec![0.5];
+        let q = vec![-1.0, 1.0, 1.0, -1.0];
+        let pi = vec![0.5, 0.5];
+        let fx = crate::analysis::state_lumping::oracle_fixture_support::fixture_history();
+        let out = run_mcmc_native(&fx, &q, &pi, c);
+        assert!(!out.state_key_trace.is_empty(), "no lumped-state trace");
+
+        // ⛔ NON-VACUITY, and it is the whole claim: the two movers the COARSE key cannot see must
+        //    each produce MANY non-self transitions in THIS key.  Zero would mean the bins are too
+        //    coarse to resolve their moves, and the cell would be its sibling wearing a longer key.
+        let (keys, mts) = (&out.state_key_trace, &out.state_key_move_type);
+        for (mt, name) in [(0u8, "treeScale"), (1, "branchSlide")] {
+            let diff = mts.iter().enumerate()
+                .filter(|&(i, &m)| m == mt && keys[i] != keys[i + 1]).count();
+            assert!(
+                diff > 5_000,
+                "{name} changed the binned key only {diff} times — the bins are not resolving the                  branch-length moves, so this projection is not covering what it exists to cover"
+            );
+        }
+        assert_flux_balanced_by_move(
+            "brlen by move",
+            &out.state_key_trace,
+            &out.state_key_move_type,
+            100,
+            16,
+            0.5,
+            5,
+        );
+    }
+
     /// ⛔ **The two branch-length movers are STRUCTURALLY INVISIBLE to the (topology, alignment)
     /// lumping — pinned, because the cell above now SKIPS them and a skip must not be mistaken for
     /// a pass.**

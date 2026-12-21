@@ -67,7 +67,9 @@ const STAT_TIER_MODULES: [(&str, f64); 35] = [
     //   re-taken here.  ⚠ And it looks stale: a run of this module at DEFAULT thread count on
     //   2026-12-20 took 1109.7 s for its 21 cells, which is not comparable (different parallelism)
     //   but is far enough off to be worth re-measuring the declared way before anyone leans on it.
-    ("engine::topology::moves::flux_balance_tests", 320.0),
+    // ⚠ 320.0 → 350.0 on 2026-12-20: W5 `_stat_db_mixed_labeled_brlen` adds a ~28 s cell (the
+    //   branch-length-bin projection, where the two branch-length movers are assessable at all).
+    ("engine::topology::moves::flux_balance_tests", 350.0),
     ("engine::align::moves::branch_site_moving_db_tests", 457.0),
     ("engine::timetree::densities::bdmm_db_tests", 441.4),
     ("engine::submodels::site_classes::codon_site_omega_class_pair_tests", 155.4),

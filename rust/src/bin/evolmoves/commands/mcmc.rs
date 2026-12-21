@@ -3104,6 +3104,10 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // ★ The families are parsed ABOVE rather than inside the driver precisely so this bit can
         // reach `extended_leaf_obs_uncomposed_owner` below — widening only the driver's own table
         // would leave that capability refusal reading the primary alone.
+        // ⛔ NOT CLI-reachable: the branch-length-bin projection is a FLUX-GATE instrument, not a
+        //    chain-defining option — it changes only what the lumped-state TRACE records.  Exposing
+        //    a flag would put a readout knob in the manifest's binding surface for no user.
+        state_key_branch_bin_edges: Vec::new(),
         extended_obs: parsed.uses_extended || families_extended,
         alphabet: alphabet.clone(),
         // §I3 — set by the resume path below; None/0 ⇒ a fresh run (byte-identical).

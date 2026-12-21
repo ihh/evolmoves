@@ -169,6 +169,20 @@ const runReference = (a: string[]) =>
   //   counts caught a sweep that accepted nothing and a run that silently took the UNCOUPLED path,
   //   neither of which the bytes could see; the bytes caught a wrong mover ORDER that the counts
   //   could not (30/40 against 29/40 reads as near-agreement across genuinely different chains).
+  // ★★ THE SHARED PRIOR IS COUNTED ONCE, AND THE BYTE CELLS BELOW ARE WHAT ENFORCE IT.
+  //
+  // `doc/proposals/rust-slot-scope-for-families.md` §6 increment 4 asks for "a gate that FAILS when
+  // the shared prior is summed F times" — counting it per family targets `globalPrior^F` and skews
+  // the stationary law, and it is the one property distinguishing a SHARED parameter from F
+  // independent copies.  ✔ MEASURED 2026-12-20 by perturbing the accept to `d_prior * n`: the
+  // `--sample-indel` and `--gtr + --sample-indel` cells BOTH go red.  So the property is enforced
+  // here rather than by a dedicated cell.
+  //
+  // ⚠ A DECLARED NON-BITE, because the third cell does NOT move under that perturbation and a
+  //   reader would otherwise read it as a hole: a `--gtr`-ONLY coupled run has `a_pi = 1.0`, a FLAT
+  //   Dirichlet on the frequencies, and both GTR movers leave the exchangeabilities fixed — so
+  //   `global_log_prior` is CONSTANT across the move, `d_prior` is exactly 0, and `0 * F` is 0.
+  //   The perturbation is structurally unable to bite there; it is not that the cell is weak.
   describe('coupled --gtr (F-5)', () => {
     const LONG = '400';
     const cases: Array<{ name: string; extra: string[]; moves: string }> = [

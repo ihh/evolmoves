@@ -80,7 +80,18 @@ pub const BRANCH_LENGTH_BIN_EDGES: [f64; 6] = [0.0625, 0.125, 0.25, 0.5, 1.0, 2.
 /// last.  ⚠ Half-open `[lo, hi)` at every boundary, so a length landing exactly ON an edge goes to
 /// the HIGHER bin — stated because an off-by-one here silently re-lumps every state.
 pub fn branch_length_bin(x: f64) -> usize {
-    BRANCH_LENGTH_BIN_EDGES.iter().filter(|&&e| x >= e).count()
+    bin_with(x, &BRANCH_LENGTH_BIN_EDGES)
+}
+
+/// [`branch_length_bin`] against an arbitrary ascending edge list.
+///
+/// ⚠ The edge list is a RESOLUTION knob with a real statistical cost, not a style choice: a finer
+/// grid makes the lumped state space larger, so pairs are thinner and `|ln(a/b)|` noisier at a given
+/// chain length.  ✔ MEASURED on a 4-taxon 6-column fixture at the reference's seven bins: 206 640
+/// DISTINCT keys from 348 187 accepts — about 1.7 visits per state, so NOT ONE pair cleared a
+/// 30-count floor in both directions and the flux report had nothing to assess.
+pub fn bin_with(x: f64, edges: &[f64]) -> usize {
+    edges.iter().filter(|&&e| x >= e).count()
 }
 
 /// ★★ The BRANCH-LENGTH projection of a history: each branch's `(bipartition, length-bin)`, sorted.
@@ -102,6 +113,12 @@ pub fn branch_length_bin(x: f64) -> usize {
 /// ⚠ Renders through [`render_sorted`], so it inherits the reference's LEXICOGRAPHIC node-id order
 /// (`10` before `3`).  Deliberate: the two halves of a combined key must agree on that convention.
 pub fn branch_length_bin_key(h: &History, leaf_set: &FxHashSet<Node>) -> String {
+    branch_length_bin_key_with(h, leaf_set, &BRANCH_LENGTH_BIN_EDGES)
+}
+
+/// [`branch_length_bin_key`] against an arbitrary edge list — see [`bin_with`] for why the
+/// resolution is a statistical decision rather than a cosmetic one.
+pub fn branch_length_bin_key_with(h: &History, leaf_set: &FxHashSet<Node>, edges: &[f64]) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut keys: Vec<_> = h.tree.iter().copied().collect();
     keys.sort_unstable();
@@ -115,7 +132,7 @@ pub fn branch_length_bin_key(h: &History, leaf_set: &FxHashSet<Node>) -> String 
         //   (debt row H-10).  Here it can only mean the caller handed us an inconsistent history, so
         //   it is marked rather than binned.
         match h.branch_length.get(&bk) {
-            Some(&l) => parts.push(format!("{bip}@{}", branch_length_bin(l))),
+            Some(&l) => parts.push(format!("{bip}@{}", bin_with(l, edges))),
             None => parts.push(format!("{bip}@?")),
         }
     }
