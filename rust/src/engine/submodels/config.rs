@@ -1276,7 +1276,11 @@ pub fn parse_mixfrag_json(s: &str) -> Option<(crate::models::mixfrag::MixFragMix
 /// MixFrag mixture param prior — port of `mixfragSamplingTarget.logProb`: `r_f~U(0,1)` support guard (density
 /// 0 within (0,1), −∞ outside) + `w~Dir(α0)` (`log_dirichlet_density(weights, [α0;F])`).  Folded into the
 /// resident prior (the #74 full-sumPrior rule) so it cancels across non-mixfrag moves + deltas across the slides.
-pub(crate) fn mixfrag_log_prior(mix: &crate::models::mixfrag::MixFragMixture, conc: f64) -> f64 {
+/// ★ `pub` (not `pub(crate)`) because the `[[bin]]` coupled `--families` driver scores the SHARED
+/// mixfrag prior itself — the sibling `mixfrag_indel_score_from_data` is `pub` for the same reason.
+/// ⛔ Re-implementing it there would be a DUPLICATED DERIVATION of a prior, the class this estate
+/// keeps recording (the `tkfdp_log_prior` CRP copy, measured).
+pub fn mixfrag_log_prior(mix: &crate::models::mixfrag::MixFragMixture, conc: f64) -> f64 {
     for &r in &mix.exts {
         if !(r > 0.0 && r < 1.0) {
             return f64::NEG_INFINITY;

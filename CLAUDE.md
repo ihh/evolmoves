@@ -312,6 +312,57 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ F-6: THE COUPLED MIXFRAG CUT — a refusal lifted the same day it was written, and `-o` measured BLIND (2026-12-21)
+The first of the two silent divergences above, CLOSED.  `mixfrag.mixture` is now the THIRD
+`GLOBAL_SLOTS_*` family, with the reference's two slides (`mixfragExtSlide`, `mixfragWeightSlide`)
+as coupled movers.  ✔ **Byte-identical to the reference on 6 cuts** — seeds 3/7/11, n=40/120, a
+3-FAMILY collection, mixfrag×indel and mixfrag×gtr — with the shared-parameter ACCEPTANCE TALLY equal
+cell by cell (14/16 · 15/16 · 16/16 · 37/40 · 28/32, against an indel-only control at 24/24).
+- **⛔⛔ `-o` IS MEASURED BLIND HERE, so the TALLY is the load-bearing assertion.**  ✔ A
+  `--sample-mixfrag` collection and a `--sample-indel` one produce the **SAME `-o` bytes at n=120**
+  (`0fe60af3f8d4`), because the per-family blocks are seeded from `(seed, round, f)` INDEPENDENTLY of
+  the sweep's stream and no accept decision flipped.  ⇒ a byte-only gate would have been green
+  against a dead sampler — the class this file already records twice — so the gate asserts the
+  cross-tier tally, which IS config-sensitive, alongside the bytes.
+- **★ THE DISPATCH WAS A FOURTH HAND LADDER, and that is how the defect got in.**  The driver was
+  called with `sample_indel || gtr`, re-deciding from flags what `global_slots` already knows — the
+  same expression whose `|| gtr` half was itself added to fix this exact defect for GTR.  Now
+  `!global_slots(&cfg).is_empty()`, so adding a shared parameter requires remembering NO call site.
+- **⛔ `FamilyLikelihood` NOW DISPATCHES THE INDEL FACTOR** (the #86/#90D wrong-factor class): with a
+  mixture resident the indel half is an OVERRIDE, so scoring `engine_log_indel` would have
+  differenced a factor the per-family blocks are not sampling under.  ⚠ `r` is deliberately unused in
+  that arm — MixFrag OWNS the fragment-extension parameter.
+- **⚠⚠ AND THE MOVER ORDER IS PINNED STRUCTURALLY, NOT BEHAVIOURALLY, because the perturbation was
+  MEASURED NOT TO BITE.**  ✔ Permuting the mixfrag block ahead of the indel block leaves a
+  `--sample-mixfrag --sample-indel` collection **BYTE-IDENTICAL with its tally unmoved at 37/40**.
+  ⇒ a behavioural gate would be VACUOUS here, and claiming the order "bites" would be an assertion
+  nobody measured.  It is load-bearing ANYWAY — the weighted pick INDEXES the list, and F-5 measured
+  a real divergence from exactly this class — so `coupled_movers` was EXTRACTED and the order is
+  asserted directly (`[GtrFreqSingle, IndelAxis×3, MixfragExt, MixfragWeight, GtrFreqPooled]`,
+  collection operators last).  ★ *When a property is load-bearing but not observable on the fixtures
+  to hand, pin it structurally and say which it is.*
+- **★ A FIXED `--mixfrag` MIXTURE IS NOT A COUPLED OWNER**, and the predicate reads the `sample` field
+  rather than the flag: families share a fixed mixture as CONFIGURATION, like the `-m` rates.  Reading
+  the flag would couple a run with nothing to sample, which `run_families_coupled`'s non-empty-mover
+  assertion turns into a panic rather than a quiet wrong answer.  Pinned both ways.
+- **★ THE REFUSAL GATE WENT RED AND WAS RE-BASED, NOT LOOSENED** — the signal its own comment promised:
+  the cell that required the reference to pool `mixfrag.mixture` AND the native to refuse now requires
+  byte identity plus an equal tally.  `--sample-mixdom` keeps its refusal (L: five slot families across
+  BOTH likelihood factors, with a MixDom-specific pooled E-step).
+- **GATES:** cargo **983 passed / 0 failed / 73 ignored** (+3 = the order census) ·
+  `native-cli-families` **31/31** · tier-1 **372 suites / 3288 tests** (⚠ the first run showed ONE red,
+  the documented timing-flaky suite, under concurrent load; green on the uncontended re-run) ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 ·
+  the refusal census green after `sites 357→356`, `rows 314→313`, **`port 41→40`** · `unit-census`
+  13/13.  ⛔ **ENGINE SOURCE MOVED** — one visibility keyword (`mixfrag_log_prior` `pub(crate)` → `pub`,
+  so the `[[bin]]` scores the shared prior rather than re-deriving it) ⇒ wasm rebuilt +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit (`8fa93398…` → `f199f9e7…`), `test:wasm-tier`
+  reproducing **4 of 4** FROZEN trajectory digests.  ⚠ The ~90-min backstop is NOT owed, as a property
+  of the change surface: the engine diff is a visibility keyword and no float operation moved.
+  ⚠ **AND THE FIRST WASM REBUILD SILENTLY DID NOTHING** — `setsid` dropped the PATH, `wasm-pack: not
+  found`, **exit 127** — which a tier run would have passed over, since it compares the artifact ON
+  DISK to its own record.  Read the exit code.
+
 ### ⛔⛔ TWO COUPLED `--families` OWNERS WERE SILENTLY RUNNING UNCOUPLED — found by working a census row (2026-12-21)
 Porting the stale `--families` rows turned up a **MEASURED SILENT WRONG ANSWER**, which is what the
 burn-down is for.  ✔ Reading the reference's OWN `Shared (global) parameters:` line on a 2-family

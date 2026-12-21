@@ -224,9 +224,10 @@ pub(crate) fn run(cmd: Cmd) {
         // ⛔ MEASURED SILENT DIVERGENCES — see the census note above.  Each names its OWN shared slots
         //    (the reference's own wording) so a reader is sent to the sampler that must be pooled, not
         //    to `--families`, which IS ported.
-        if sample_mixfrag.is_some() {
-            die("--families with --sample-mixfrag is the COUPLED path: the reference POOLS the fragtype mixture across families (one global `mixfrag.mixture`) and accepts a shared-parameter move over the SUM of the per-family likelihood changes. Not ported: the native coupled driver shares only the indel rates and the GTR generator, so running this would give every family its OWN mixture — targeting mixfragPrior^F instead of mixfragPrior, a different stationary law rather than a slower chain. Use --mixfrag (a FIXED mixture, which families legitimately share), drop --families, or use the TypeScript CLI — deferred-by-name.".to_string());
-        }
+        // ★ `--sample-mixfrag` is PORTED (F-6): `mixfrag.mixture` is the third `GLOBAL_SLOTS_*`
+        //   family, with the reference's two slides (ext, weight) as coupled movers placed LAST in
+        //   its own term order.  The refusal that stood here is lifted; its gate is re-based onto the
+        //   byte-identity cells rather than loosened.
         if sample_mixdom {
             die("--families with --sample-mixdom is the COUPLED path: the reference POOLS five MixDom slots across families (mixdom.sub.frequencies, mixdom.sub.exchangeabilities, mixdom.indel, mixdom.top.kappa, mixdom.top.nu). Not ported: the native coupled driver shares only the indel rates and the GTR generator, so running this would give every family its own per-domain parameters — targeting mixdomPrior^F instead of mixdomPrior, a different stationary law rather than a slower chain. Use --mixdom (FIXED per-domain parameters, which families legitimately share), drop --families, or use the TypeScript CLI — deferred-by-name.".to_string());
         }
@@ -3542,10 +3543,14 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         crate::families::run_families_cli(
             &family_histories, &family_names, &parsed.history, &parsed.node_names, &q, &pi, &cfg,
             &out_alphabet, Some(output.as_str()), quiet,
-            // COUPLED ⟺ any canonical shared slot is SAMPLED.  ⚠ Not `sample_indel` alone: a `--gtr`
-            // run shares `gtr.{exchangeabilities,frequencies,normalize}` and is just as coupled, and
-            // dispatching on the indel flag alone silently ran it as N independent families.
-            sample_indel || gtr,
+            // COUPLED ⟺ any canonical shared slot is SAMPLED — DERIVED from the ONE registry the
+            // note, the `LinkageSpec` and the suppression also read.
+            // ⛔⛔ IT USED TO BE `sample_indel || gtr`, a FOURTH hand ladder over the same flags, and
+            //    that is exactly how `--sample-mixfrag` came to run as N INDEPENDENT families while
+            //    the reference POOLED `mixfrag.mixture` — the same defect the `--gtr` half of this
+            //    very expression was added to fix.  Adding a shared parameter must not require
+            //    remembering this line, so it no longer names any flag.
+            !crate::families::global_slots(&cfg).is_empty(),
         );
         return;
     }

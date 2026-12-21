@@ -91,6 +91,15 @@ pub(crate) const GLOBAL_SLOTS_GTR: &[GlobalSlot] = &[
     // declaration rather than an omission: the census requires the empty case to be DELIBERATE.
     GlobalSlot { slot: "gtr.normalize", weight_fields: &[] },
 ];
+/// ★ The THIRD family, added 2026-12-21 after ✔ MEASURING that the reference pools it
+/// (`Shared (global) parameters: mixfrag.mixture`) while the native was running N INDEPENDENT
+/// families — each walking its own copy, i.e. targeting `mixfragPrior^F`.  ⚠ ONE slot carrying BOTH
+/// halves of the mixture `{(r_f, w_f)}`, because that is how the reference names it: a single
+/// `mixfrag.mixture` slot with two movers, not one slot per half.
+pub(crate) const GLOBAL_SLOTS_MIXFRAG: &[GlobalSlot] = &[GlobalSlot {
+    slot: "mixfrag.mixture",
+    weight_fields: &["mixfrag.sample.ext_weight", "mixfrag.sample.weight_weight"],
+}];
 
 /// The slots a coupled run actually shares, in the reference's own order.
 ///
@@ -105,7 +114,17 @@ pub(crate) fn global_slots(cfg: &NativeRunConfig) -> Vec<&'static str> {
     if cfg.gtr.is_some() {
         v.extend(GLOBAL_SLOTS_GTR.iter().map(|g| g.slot));
     }
+    if shares_mixfrag(cfg) {
+        v.extend(GLOBAL_SLOTS_MIXFRAG.iter().map(|g| g.slot));
+    }
     v
+}
+
+/// The fragtype mixture is shared only when it is SAMPLED.  ⚠ A FIXED `--mixfrag` mixture is shared
+/// too, but as CONFIGURATION — like the `-m` rates, it needs no mover and no pooled accept, which is
+/// the uncoupled case and prints a different note.
+pub(crate) fn shares_mixfrag(cfg: &NativeRunConfig) -> bool {
+    cfg.mixfrag.as_ref().and_then(|m| m.sample.as_ref()).is_some()
 }
 
 /// The indel rates are shared only when they are SAMPLED — with no indel mover the families share
@@ -134,6 +153,10 @@ pub(crate) fn suppress_global_movers(c: &mut NativeRunConfig) {
         g.w_freq = 0.0;
         g.w_exch = 0.0;
     }
+    if let Some(sm) = c.mixfrag.as_mut().and_then(|m| m.sample.as_mut()) {
+        sm.ext_weight = 0.0;
+        sm.weight_weight = 0.0;
+    }
 }
 
 /// ★ THE INVARIANT, re-read from the BUILT config rather than assumed from the call above it.
@@ -149,6 +172,7 @@ pub(crate) fn assert_global_movers_suppressed(c: &NativeRunConfig) {
     let declared: Vec<&'static str> = GLOBAL_SLOTS_INDEL
         .iter()
         .chain(GLOBAL_SLOTS_GTR.iter())
+        .chain(GLOBAL_SLOTS_MIXFRAG.iter())
         .flat_map(|g| g.weight_fields.iter().copied())
         .collect();
     let mut live: Vec<&'static str> = Vec::new();
@@ -166,11 +190,20 @@ pub(crate) fn assert_global_movers_suppressed(c: &NativeRunConfig) {
         check("gtr.w_freq", g.w_freq);
         check("gtr.w_exch", g.w_exch);
     }
+    if let Some(sm) = c.mixfrag.as_ref().and_then(|m| m.sample.as_ref()) {
+        check("mixfrag.sample.ext_weight", sm.ext_weight);
+        check("mixfrag.sample.weight_weight", sm.weight_weight);
+    }
     // ⛔ Every DECLARED mover must be one this function actually inspects — otherwise the registry
     //    would name a suppression nobody performs, which is the exact drift it exists to close.
     //    (Skipped when there is no GTR resident: its two fields are then legitimately absent.)
-    if c.gtr.is_some() {
-        for d in &declared {
+    let present = |d: &str| -> bool {
+        if d.starts_with("gtr.") { c.gtr.is_some() }
+        else if d.starts_with("mixfrag.") { c.mixfrag.as_ref().and_then(|m| m.sample.as_ref()).is_some() }
+        else { true }
+    };
+    {
+        for d in declared.iter().filter(|d| present(d)) {
             assert!(
                 seen.contains(d),
                 "GLOBAL_SLOTS_* declares the mover `{d}`, but assert_global_movers_suppressed does \
@@ -222,13 +255,32 @@ impl FamilyLikelihood {
     /// `sub_mix` is the family's `[p_inv, gamma_alpha]` pair, in `MoveChainOut::final_sub_mix` order.
     pub(crate) fn of(
         &self, h: &HistoryData, sub_mix: [f64; 2], q: &[f64], pi: &[f64], lam: f64, mu: f64, r: f64,
+        mixfrag: Option<&evolmoves::models::mixfrag::MixFragMixture>,
     ) -> f64 {
         let ls = if self.mix {
             evolmoves::engine::engine_log_sub_gamma(h, q, pi, sub_mix[1], self.gk, sub_mix[0], &self.table)
         } else {
             evolmoves::engine::engine_log_sub(h, q, pi, &self.table)
         };
-        ls + evolmoves::engine::engine_log_indel(h, lam, mu, r)
+        ls + self.log_indel(h, lam, mu, r, mixfrag)
+    }
+
+    /// ⛔⛔ THE INDEL FACTOR IS DISPATCHED, NOT ASSUMED — the #86/#90D WRONG-FACTOR class.
+    ///
+    /// With a MixFrag mixture resident the indel likelihood is an OVERRIDE, not TKF92, so scoring
+    /// `engine_log_indel` here would difference a factor the per-family blocks are not sampling
+    /// under: the coupled sweep accepts on `Σ_f ΔLL_f`, and an `LL_f` built from the wrong factor
+    /// gives a wrong stationary law at exit 0.  ⚠ `r` is DELIBERATELY unused in the override arm —
+    /// MixFrag OWNS the fragment-extension parameter, which is why the engine auto-disables the
+    /// r-slide when it is resident.
+    fn log_indel(
+        &self, h: &HistoryData, lam: f64, mu: f64, r: f64,
+        mixfrag: Option<&evolmoves::models::mixfrag::MixFragMixture>,
+    ) -> f64 {
+        match mixfrag {
+            Some(m) => evolmoves::engine::mixfrag_indel_score_from_data(h, lam, mu, &m.exts, &m.weights),
+            None => evolmoves::engine::engine_log_indel(h, lam, mu, r),
+        }
     }
 }
 
@@ -504,6 +556,67 @@ pub(crate) enum Mover {
     /// The POOLED `gtrPooledFreq` collection operator, informed by EVERY family — and drawn from a
     /// FORK of the global stream, because the reference hands a collection operator `forkRng(gRng)`.
     GtrFreqPooled,
+    /// `mixfragExtSlide` — logit-slide one fragtype's extension r_f.  Drawn DIRECTLY (a single op).
+    MixfragExt,
+    /// `mixfragWeightSlide` — logit-slide the split of mass between two fragtypes.  Drawn DIRECTLY.
+    MixfragWeight,
+}
+
+/// The coupled sweep's mover list, in the REFERENCE'S TERM ORDER.
+///
+/// ★ EXTRACTED so the ORDER can be ASSERTED, because it is a property whose behavioural effect is
+/// NOT observable on the fixtures to hand.  ✔ MEASURED: permuting the mixfrag block ahead of the
+/// indel block leaves a `--sample-mixfrag --sample-indel` collection BYTE-IDENTICAL and its
+/// shared-parameter tally unmoved at 37/40 — so a behavioural gate would be VACUOUS here and
+/// claiming the order "bites" would be an assertion nobody measured.
+///
+/// ⛔ It is load-bearing ANYWAY, which is why it is pinned structurally instead: the weighted pick
+/// INDEXES this list, so on some other collection a permutation sends the same draw to a different
+/// mover.  F-5 measured exactly that for gtr-vs-indel — each owner ALONE was byte-identical and only
+/// the COMBINATION diverged, which is the signature of a wrong order and nothing else.
+///
+/// ✔ The order is read off `ts/run-analysis.ts`: gtr `pushTerm` at :650, indel at :685,
+/// mixfragSampling at :739; COLLECTION operators come last (`[...globalOps, ...collectionOps]`).
+pub(crate) fn coupled_movers(cfg: &NativeRunConfig) -> Vec<(Mover, f64)> {
+    let mut movers: Vec<(Mover, f64)> = Vec::new();
+    // ⛔⛔ THE ORDER IS THE REFERENCE'S TERM ORDER, and it is GTR BEFORE INDEL.  ✔ MEASURED in
+    //    `ts/run-analysis.ts`: `pushTerm({type:'gtrBlockGibbs'})` is at :650 and
+    //    `pushTerm({type:'indelRates'})` at :685.  The weighted pick INDEXES this list, so a
+    //    permutation sends the same draw to a different mover.  ✔ With indel first, each owner ALONE
+    //    was byte-identical at n=400 (order cannot matter with one) and only the COMBINATION
+    //    diverged — which is the signature of a wrong order and nothing else.
+    if let Some(g) = cfg.gtr.as_ref() {
+        // The gtr term registers [ExchBlockOperator, FreqBlockOperator]; exch defaults to weight 0
+        // and is filtered out, so the term contributes the single-family freq move.
+        if g.w_freq > 0.0 { movers.push((Mover::GtrFreqSingle, g.w_freq)); }
+    }
+    // ⛔ The indel axes ride on the indel PRIOR being active, mirroring how the engine builds its own
+    //    `IndelMoveCfg` (`if cfg.indel_prior_h > 0.0`).  Without that gate a `--gtr`-only run picked up
+    //    indel movers whose prior `h` is 0 ⇒ `ln(0)` = −∞ on BOTH sides ⇒ `d_prior` = NaN.
+    //    ✔ The NaN assertion below CAUGHT exactly that, which is what it is for.
+    if cfg.indel_prior_h > 0.0 {
+        for (axis, w) in [(2u8, cfg.w_indel_kappa), (3, cfg.w_indel_rate), (4, cfg.w_indel_r)] {
+            if w > 0.0 { movers.push((Mover::IndelAxis(axis), w)); }
+        }
+    }
+    // ★ COLLECTION operators come LAST, after every single-ChainState one — the reference assembles
+    //   `[...globalOps, ...collectionOps]`.
+    // ⛔⛔ THE TERM ORDER IS THE REFERENCE'S, and mixfrag comes LAST among the single-ChainState
+    //    global ops: ✔ `ts/run-analysis.ts` pushes gtr at :650, indel at :685, mixfragSampling at
+    //    :739.  The weighted pick INDEXES this list, so a permutation sends the same draw to a
+    //    different mover — the defect F-5 measured when indel was placed before gtr.
+    if shares_mixfrag(cfg) {
+        let sm = cfg.mixfrag.as_ref().and_then(|m| m.sample.as_ref()).expect("shares_mixfrag");
+        let f_count = cfg.mixfrag.as_ref().map(|m| m.exts.len()).unwrap_or(0);
+        if sm.ext_weight > 0.0 { movers.push((Mover::MixfragExt, sm.ext_weight)); }
+        // ⚠ The weight slide needs TWO fragtypes to move mass between; the engine's own rule
+        //   ("op absent if F<2"), not a guess.
+        if sm.weight_weight > 0.0 && f_count >= 2 { movers.push((Mover::MixfragWeight, sm.weight_weight)); }
+    }
+    if cfg.gtr.is_some() {
+        movers.push((Mover::GtrFreqPooled, 1.0)); // the TS default weight
+    }
+    movers
 }
 
 /// The COUPLED path (F-4/F-5): N families SHARING parameters, each sampling its own tree +
@@ -553,6 +666,19 @@ pub(crate) fn run_families_coupled(
     //   and the single-family `freqBlockGibbs`), so the exchangeabilities are constant for the whole
     //   coupled run.  The compiler says so; leaving the `mut` would imply a mover that does not exist.
     let cur_exch: Vec<f64> = cfg.gtr.as_ref().map(|g| g.exch.clone()).unwrap_or_default();
+    // ★ The SHARED fragtype mixture (F-6).  `None` unless it is SAMPLED — a FIXED `--mixfrag`
+    //   mixture is shared as CONFIGURATION and rides in the per-family config untouched.
+    let mut cur_mix: Option<evolmoves::models::mixfrag::MixFragMixture> = if shares_mixfrag(cfg) {
+        cfg.mixfrag.as_ref().map(|m| evolmoves::models::mixfrag::MixFragMixture { exts: m.exts.clone(), weights: m.weights.clone() })
+    } else {
+        None
+    };
+    // ⚠ The INITIAL σ, not an adapted one — the reference's coupled loop never calls `op.adapt`,
+    //   the same rule the indel axes already follow.
+    let mf_sigma: [f64; 2] = cfg.mixfrag.as_ref().and_then(|m| m.sample.as_ref())
+        .map(|sm| [sm.ext_sigma, sm.weight_sigma]).unwrap_or([0.3, 0.3]);
+    let mf_conc: f64 = cfg.mixfrag.as_ref().and_then(|m| m.sample.as_ref())
+        .map(|sm| sm.weight_conc).unwrap_or(1.0);
     let h_prior = cfg.indel_prior_h;
     // ⛔⛔ The prior's second argument is `kappa_max`, NOT a spare.  Passing 0.0 makes its guard
     //    `kappa < kappa_max` ALWAYS fail, so both priors return −∞, `d_prior` is `(−∞)−(−∞)` = NaN,
@@ -566,32 +692,7 @@ pub(crate) fn run_families_coupled(
     //    `ExchBlockOperator` is constructed with `exchWeight ?? 0` (protein exchangeabilities are
     //    weakly identified), so a DEFAULT `--gtr` run has TWO movers, not three.  ✔ MEASURED against
     //    the reference: `--gtr` reports 16 moves over 8 rounds (= 2), `--gtr --sample-indel` 40 (= 5).
-    let mut movers: Vec<(Mover, f64)> = Vec::new();
-    // ⛔⛔ THE ORDER IS THE REFERENCE'S TERM ORDER, and it is GTR BEFORE INDEL.  ✔ MEASURED in
-    //    `ts/run-analysis.ts`: `pushTerm({type:'gtrBlockGibbs'})` is at :650 and
-    //    `pushTerm({type:'indelRates'})` at :685.  The weighted pick INDEXES this list, so a
-    //    permutation sends the same draw to a different mover.  ✔ With indel first, each owner ALONE
-    //    was byte-identical at n=400 (order cannot matter with one) and only the COMBINATION
-    //    diverged — which is the signature of a wrong order and nothing else.
-    if let Some(g) = cfg.gtr.as_ref() {
-        // The gtr term registers [ExchBlockOperator, FreqBlockOperator]; exch defaults to weight 0
-        // and is filtered out, so the term contributes the single-family freq move.
-        if g.w_freq > 0.0 { movers.push((Mover::GtrFreqSingle, g.w_freq)); }
-    }
-    // ⛔ The indel axes ride on the indel PRIOR being active, mirroring how the engine builds its own
-    //    `IndelMoveCfg` (`if cfg.indel_prior_h > 0.0`).  Without that gate a `--gtr`-only run picked up
-    //    indel movers whose prior `h` is 0 ⇒ `ln(0)` = −∞ on BOTH sides ⇒ `d_prior` = NaN.
-    //    ✔ The NaN assertion below CAUGHT exactly that, which is what it is for.
-    if cfg.indel_prior_h > 0.0 {
-        for (axis, w) in [(2u8, cfg.w_indel_kappa), (3, cfg.w_indel_rate), (4, cfg.w_indel_r)] {
-            if w > 0.0 { movers.push((Mover::IndelAxis(axis), w)); }
-        }
-    }
-    // ★ COLLECTION operators come LAST, after every single-ChainState one — the reference assembles
-    //   `[...globalOps, ...collectionOps]`.
-    if cfg.gtr.is_some() {
-        movers.push((Mover::GtrFreqPooled, 1.0)); // the TS default weight
-    }
+    let movers = coupled_movers(cfg);
     assert!(!movers.is_empty(), "run_families_coupled: no global movers to sample the shared parameters");
     let total_w: f64 = movers.iter().map(|&(_, w)| w).sum();
     let moves_per_round = movers.len();
@@ -601,8 +702,9 @@ pub(crate) fn run_families_coupled(
     // ⚠ The per-family mixture values are PER-FAMILY state (the reference merges the global slots
     //    over each family's own extra), so they travel with the histories.
     let fl = FamilyLikelihood::new(cfg);
-    let family_ll = |hs: &[HistoryData], sm: &[[f64; 2]], q: &[f64], p: &[f64], lam: f64, mu: f64, r: f64| -> Vec<f64> {
-        hs.iter().zip(sm.iter()).map(|(h, m)| fl.of(h, *m, q, p, lam, mu, r)).collect()
+    let family_ll = |hs: &[HistoryData], sm: &[[f64; 2]], q: &[f64], p: &[f64], lam: f64, mu: f64, r: f64,
+                     mix: &Option<evolmoves::models::mixfrag::MixFragMixture>| -> Vec<f64> {
+        hs.iter().zip(sm.iter()).map(|(h, m)| fl.of(h, *m, q, p, lam, mu, r, mix.as_ref())).collect()
     };
     // ⛔⛔ The SHARED prior is differenced WHOLE, not per-moved-parameter.  The reference is
     //    `globalLogPrior(proposed) − globalLogPrior(current)`, a sum over EVERY global term, so an
@@ -612,13 +714,19 @@ pub(crate) fn run_families_coupled(
     //    30/40 accepted against the reference's 29/40 — one move, and exactly this.
     let indel_shared = cfg.indel_prior_h > 0.0
         && (cfg.w_indel_kappa > 0.0 || cfg.w_indel_rate > 0.0 || cfg.w_indel_r > 0.0);
-    let global_log_prior = |lam: f64, mu: f64, r: f64, exch: &[f64], p: &[f64]| -> f64 {
+    let global_log_prior = |lam: f64, mu: f64, r: f64, exch: &[f64], p: &[f64],
+                            mix: &Option<evolmoves::models::mixfrag::MixFragMixture>| -> f64 {
         let mut lp = 0.0;
         if indel_shared {
             lp += log_indel_rates_prior(lam, mu, r, Some((h_prior, kappa_max)));
         }
         if let Some(g) = cfg.gtr.as_ref() {
             lp += gtr_prior_slot(Some((exch, p, g.a_rho, g.b_rho, g.a_pi)));
+        }
+        // ⚠ Only when SAMPLED: a FIXED mixture contributes the same constant to both legs and
+        //   the reference registers no term for it.
+        if let Some(m) = mix.as_ref() {
+            lp += evolmoves::engine::mixfrag_log_prior(m, mf_conc);
         }
         lp
     };
@@ -643,6 +751,14 @@ pub(crate) fn run_families_coupled(
                 g.exch = cur_exch.clone();
                 g.freq = cur_pi.clone();
             }
+            // ★ The shared mixture, as the sweep last left it.  ⚠ Written even though the block's own
+            //   mixfrag movers are suppressed below: the mixture is the block's INDEL FACTOR, so a
+            //   stale copy here would have every family realign under a mixture the sweep has moved
+            //   away from — the carried-vs-recomputed seam, in the one place it would be silent.
+            if let (Some(m), Some(w)) = (cur_mix.as_ref(), c.mixfrag.as_mut()) {
+                w.exts = m.exts.clone();
+                w.weights = m.weights.clone();
+            }
             // ★ DERIVED, then RE-READ: the suppression and the check are separate so a later edit
             //   that re-enables a shared mover AFTER this line still aborts.
             suppress_global_movers(&mut c);
@@ -658,7 +774,7 @@ pub(crate) fn run_families_coupled(
         //    above always runs first and moves every history, so the seed was recomputed before any
         //    reader saw it.  Dropping it removes one whole N-family likelihood evaluation per run and
         //    is byte-neutral by construction — `family_ll` is pure and draws no rng.
-        let mut cur_ll = family_ll(histories, &sub_mix, &cur_q, &cur_pi, lam, mu, r);
+        let mut cur_ll = family_ll(histories, &sub_mix, &cur_q, &cur_pi, lam, mu, r, &cur_mix);
 
         // (b) the global sweep, families FIXED.
         for _ in 0..moves_per_round {
@@ -671,7 +787,7 @@ pub(crate) fn run_families_coupled(
             }
             // Each arm yields the proposed shared state, the operator's own logHR, and the prior
             // delta for the parameter it moved.  Everything else is shared below.
-            let (prop_lam, prop_mu, prop_r, prop_q, prop_pi, op_log_hr) = match movers[mi].0 {
+            let (prop_lam, prop_mu, prop_r, prop_q, prop_pi, prop_mix, op_log_hr) = match movers[mi].0 {
                 Mover::IndelAxis(axis) => {
                     let z = sample_normal(&mut g_rng);
                     // ⛔ The INITIAL σ, not an adapted one — ✔ MEASURED: the reference's coupled loop
@@ -679,7 +795,7 @@ pub(crate) fn run_families_coupled(
                     let sigma = cfg.resume_indel_sigma.map(|s| s[(axis - 2) as usize])
                         .unwrap_or(evolmoves::engine::SIGMA_INDEL);
                     let ([nl, nm, nr], hr) = indel_axis_step(axis, lam, mu, r, z, sigma);
-                    (nl, nm, nr, cur_q.clone(), cur_pi.clone(), hr)
+                    (nl, nm, nr, cur_q.clone(), cur_pi.clone(), cur_mix.clone(), hr)
                 }
                 Mover::GtrFreqSingle | Mover::GtrFreqPooled => {
                     let g = cfg.gtr.as_ref().expect("a GTR mover without a GTR model");
@@ -709,12 +825,49 @@ pub(crate) fn run_families_coupled(
                         &hs, &cur_q, &cur_pi, &cur_exch, g.normalize,
                         g.a_pi, g.freq_k, g.freq_s, &evolmoves::engine::MixtureCfg::trivial(), rng,
                     );
-                    (lam, mu, r, q_new, pi_new, hr)
+                    (lam, mu, r, q_new, pi_new, cur_mix.clone(), hr)
+                }
+                // ★ BOTH mixfrag arms are TRANSCRIBED from engine ops 114/115 — same draw
+                //   ORDER, same logit parameterisation, same Jacobian.  ⛔ The draw order is
+                //   bit-critical: 114 is one `random()` then a Box-Muller pair; 115 is TWO
+                //   `random()`s then the pair, and the `if j >= i { j += 1 }` bump is what makes
+                //   the second pick uniform over the OTHER fragtypes.
+                Mover::MixfragExt => {
+                    let cur = cur_mix.clone().expect("a mixfrag mover without a sampled mixture");
+                    let fc = cur.exts.len();
+                    let f = ((g_rng.random() * fc as f64).floor() as usize).min(fc - 1);
+                    let r_f = cur.exts[f];
+                    let z = sample_normal(&mut g_rng);
+                    let y = (r_f / (1.0 - r_f)).dln() + mf_sigma[0] * z;
+                    let r_n = 1.0 / (1.0 + (-y).dexp());
+                    let hr = { let l = ((r_n * (1.0 - r_n)) / (r_f * (1.0 - r_f))).dln();
+                               if l.is_finite() { l } else { f64::NEG_INFINITY } };
+                    let mut pm = cur; pm.exts[f] = r_n;
+                    (lam, mu, r, cur_q.clone(), cur_pi.clone(), Some(pm), hr)
+                }
+                Mover::MixfragWeight => {
+                    let cur = cur_mix.clone().expect("a mixfrag mover without a sampled mixture");
+                    let fc = cur.weights.len();
+                    let i = ((g_rng.random() * fc as f64).floor() as usize).min(fc - 1);
+                    let mut j = ((g_rng.random() * (fc - 1) as f64).floor() as usize).min(fc - 2);
+                    if j >= i { j += 1; }
+                    let (wi, wj) = (cur.weights[i], cur.weights[j]);
+                    let sw = wi + wj;
+                    let pr = wi / sw;
+                    let z = sample_normal(&mut g_rng);
+                    let y = (pr / (1.0 - pr)).dln() + mf_sigma[1] * z;
+                    let p_n = 1.0 / (1.0 + (-y).dexp());
+                    let hr = { let l = ((p_n * (1.0 - p_n)) / (pr * (1.0 - pr))).dln();
+                               if l.is_finite() { l } else { f64::NEG_INFINITY } };
+                    let mut pm = cur;
+                    pm.weights[i] = sw * p_n;
+                    pm.weights[j] = sw * (1.0 - p_n);
+                    (lam, mu, r, cur_q.clone(), cur_pi.clone(), Some(pm), hr)
                 }
             };
-            let prop_ll = family_ll(histories, &sub_mix, &prop_q, &prop_pi, prop_lam, prop_mu, prop_r);
-            let d_prior = global_log_prior(prop_lam, prop_mu, prop_r, &cur_exch, &prop_pi)
-                - global_log_prior(lam, mu, r, &cur_exch, &cur_pi);
+            let prop_ll = family_ll(histories, &sub_mix, &prop_q, &prop_pi, prop_lam, prop_mu, prop_r, &prop_mix);
+            let d_prior = global_log_prior(prop_lam, prop_mu, prop_r, &cur_exch, &prop_pi, &prop_mix)
+                - global_log_prior(lam, mu, r, &cur_exch, &cur_pi, &cur_mix);
             let mut d_data = 0.0f64;
             for f in 0..n {
                 d_data += prop_ll[f] - cur_ll[f];
@@ -735,7 +888,7 @@ pub(crate) fn run_families_coupled(
             if g_rng.random().dln() < log_accept {
                 accepted += 1;
                 lam = prop_lam; mu = prop_mu; r = prop_r;
-                cur_q = prop_q; cur_pi = prop_pi;
+                cur_q = prop_q; cur_pi = prop_pi; cur_mix = prop_mix;
                 cur_ll = prop_ll;
             }
         }
@@ -1115,7 +1268,7 @@ mod block_sweep_coherence {
         let recomputed = fl.of(
             &out.final_history.to_history_data(),
             out.final_sub_mix,
-            &q, &pi, c.lambda, c.mu, c.r,
+            &q, &pi, c.lambda, c.mu, c.r, None,
         );
         // NON-VACUITY: a frozen chain would make this identity trivial.
         let distinct: std::collections::BTreeSet<u64> =
@@ -1141,9 +1294,9 @@ mod block_sweep_coherence {
         let c = cfg(10, 19);
         let fl = FamilyLikelihood::new(&c);
         let h = h4();
-        let base = fl.of(&h, [0.0, 1.0], &q, &pi, c.lambda, c.mu, c.r);
+        let base = fl.of(&h, [0.0, 1.0], &q, &pi, c.lambda, c.mu, c.r, None);
         for (lam, mu, r) in [(0.10, 0.12, 0.4), (0.05, 0.06, 0.8)] {
-            let moved = fl.of(&h, [0.0, 1.0], &q, &pi, lam, mu, r);
+            let moved = fl.of(&h, [0.0, 1.0], &q, &pi, lam, mu, r, None);
             assert_ne!(
                 base.to_bits(),
                 moved.to_bits(),
@@ -1151,5 +1304,108 @@ mod block_sweep_coherence {
                  blind to the shared parameters the coupled sweep moves"
             );
         }
+    }
+}
+
+// ============================================================================
+// THE COUPLED MOVER ORDER (F-6).
+// ============================================================================
+#[cfg(test)]
+mod coupled_mover_order {
+    use super::*;
+
+    fn cfg_with(gtr: bool, indel: bool, mixfrag: bool) -> NativeRunConfig {
+        let mut c: NativeRunConfig = serde_json::from_str("{}").expect("serde defaults");
+        if gtr {
+            c.gtr = Some(evolmoves::engine::GtrModelWire {
+                exch: vec![1.0; 190], freq: vec![0.05; 20], normalize: true,
+                w_freq: 1.0, freq_k: 4, freq_s: 8.0, a_pi: 1.0,
+                // ⚠ `w_exch` is 0 BY DEFAULT in the reference (protein exchangeabilities are weakly
+                //    identified), which is why a plain --gtr run has TWO movers, not three.
+                w_exch: 0.0, exch_k: 4, a_rho: 1.0, b_rho: 1.0,
+            });
+        }
+        if indel {
+            c.indel_prior_h = 100.0;
+            c.w_indel_kappa = 1.0;
+            c.w_indel_rate = 1.0;
+            c.w_indel_r = 1.0;
+        }
+        if mixfrag {
+            c.mixfrag = Some(evolmoves::engine::MixFragWire {
+                exts: vec![0.3, 0.7], weights: vec![0.5, 0.5],
+                sample: Some(evolmoves::engine::MixFragSampleCfg {
+                    ext_weight: 1.0, weight_weight: 1.0, ext_sigma: 0.3, weight_sigma: 0.3,
+                    weight_conc: 1.0,
+                }),
+            });
+        }
+        c
+    }
+
+    /// **The sweep's movers are in the reference's TERM ORDER, with COLLECTION operators last.**
+    ///
+    /// ⛔ Asserted STRUCTURALLY, and the reason is measured rather than stylistic: permuting the
+    /// mixfrag block ahead of the indel block leaves a `--sample-mixfrag --sample-indel` collection
+    /// BYTE-IDENTICAL with its shared-parameter tally unmoved at 37/40, so a behavioural gate would
+    /// be VACUOUS on the fixtures to hand.  The order is load-bearing anyway — the weighted pick
+    /// INDEXES this list — and F-5 measured a real divergence from exactly this class, where each
+    /// owner ALONE was byte-identical and only the COMBINATION differed.
+    #[test]
+    fn the_mover_order_is_the_references_term_order_with_collection_operators_last() {
+        let all = coupled_movers(&cfg_with(true, true, true));
+        let kinds: Vec<Mover> = all.iter().map(|&(m, _)| m).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                Mover::GtrFreqSingle,                                   // run-analysis.ts :650
+                Mover::IndelAxis(2), Mover::IndelAxis(3), Mover::IndelAxis(4), // :685
+                Mover::MixfragExt, Mover::MixfragWeight,                // :739
+                Mover::GtrFreqPooled,                                   // collectionOps, last
+            ],
+            "the coupled mover order drifted from the reference's pushTerm order"
+        );
+    }
+
+    /// **Each owner contributes exactly its own movers, and NONE when it is absent.**
+    ///
+    /// ⚠ The mixfrag half is the one worth pinning: `shares_mixfrag` is false for a FIXED `--mixfrag`
+    /// mixture, which families share as CONFIGURATION — reading the flag instead of the `sample`
+    /// field would couple a run that has nothing to sample, and `run_families_coupled` asserts its
+    /// mover list is non-empty, so that would be a panic rather than a quiet wrong answer.
+    #[test]
+    fn an_owner_contributes_movers_only_when_its_parameters_are_sampled() {
+        assert!(coupled_movers(&cfg_with(false, false, false)).is_empty(), "no owner, no movers");
+        assert_eq!(coupled_movers(&cfg_with(false, false, true)).len(), 2, "mixfrag alone: ext + weight");
+        assert_eq!(coupled_movers(&cfg_with(false, true, false)).len(), 3, "indel alone: three axes");
+
+        // A FIXED mixture (no `sample`) is NOT a coupled owner.
+        let mut fixed = cfg_with(false, false, true);
+        fixed.mixfrag.as_mut().unwrap().sample = None;
+        assert!(!shares_mixfrag(&fixed), "a FIXED --mixfrag mixture is configuration, not sampler state");
+        assert!(coupled_movers(&fixed).is_empty(), "a fixed mixture contributed a mover");
+        assert!(global_slots(&fixed).is_empty(), "a fixed mixture claimed a shared SLOT");
+
+        // ⛔ The weight slide needs TWO fragtypes to move mass between — the engine's own rule.
+        let mut one = cfg_with(false, false, true);
+        {
+            let w = one.mixfrag.as_mut().unwrap();
+            w.exts = vec![0.4];
+            w.weights = vec![1.0];
+        }
+        assert_eq!(coupled_movers(&one).len(), 1, "F=1 must contribute the ext slide ALONE");
+    }
+
+    /// **The registry, the note and the suppression agree — for mixfrag as for the other two.**
+    #[test]
+    fn the_mixfrag_slot_is_declared_and_its_movers_are_suppressed_in_the_block() {
+        let c = cfg_with(false, false, true);
+        assert!(global_slots(&c).contains(&"mixfrag.mixture"), "the shared slot is not declared");
+        let mut block = c.clone();
+        suppress_global_movers(&mut block);
+        let sm = block.mixfrag.as_ref().unwrap().sample.as_ref().unwrap();
+        assert_eq!((sm.ext_weight, sm.weight_weight), (0.0, 0.0), "a mixfrag mover survived into the block");
+        // …and the invariant check agrees, which is what aborts a run that forgot one.
+        assert_global_movers_suppressed(&block);
     }
 }

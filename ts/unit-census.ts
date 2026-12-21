@@ -330,7 +330,7 @@ export const STATED_COUNTS = {
    * the gap between them IS the reachability wall and hiding it behind one field is what let the
    * wall go unnoticed.
    */
-  d13UnblockedRows: 146,
+  d13UnblockedRows: 147,
   /**
    * The number that actually schedules work: D13 rows that are UNPORTED, not a declared drop, and
    * carry no blocker.  ⛔ **0 as of 2026-12-03** — see `doc/findings/port-debt-register.md` §G.  When
@@ -342,9 +342,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 116,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 145,
+  ported: 146,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 144,
+  d13Ported: 145,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2660,8 +2660,9 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     rustCounterpart: 'absent',
     destination: 'BLOCKED on W6.B. The load-bearing assertion is a MATHS invariant of the Metropolis-within-Gibbs scheme, not TS plumbing: for a fixed (family history, shared mixture) the per-family BLOCK data-LL must EQUAL that family\'s contribution to the GLOBAL SWEEP data-LL, else block and sweep target different distributions. Home = a cargo invariant test beside the Rust multi-family driver (⚠ `rust/src/engine/multifamily.rs` is a name I am PROPOSING — grep for multifamily/multi_family/MultiFamily across rust/src returns NOTHING, so no module exists to point at). ★ Route as ONE tranche with multifamily-override-seam1 / -tkfdp-sharing / -mixdom-sharing: all four assert the SAME block==sweep coherence with a different factor owner, so a single invariant test parameterised over factor kinds replaces four suites. The `prepareOverrideSharing` policy half (globalSlots contains MIXFRAG_SLOT, term passes through unsplit) does NOT port as written — see notes.',
     size: 'M',
-    blockers: '⛔ STALE-BLOCKER CORRECTION 2026-12-20: `--families` IS ported (the uncoupled cut, the shared-INDEL coupled cut and the shared-GTR one, both of that path\'s movers), so any clause reading "0% ported" or citing a refusal at commands/mcmc.rs:111/114/117 is dead. ✔ RE-MEASURED rather than rewritten from itself — the lesson of the 2026-12-04 repair, which overshot by trusting the blockers field alone. ⬜ The REAL remaining blocker is NARROWER and unchanged in substance: the override-SHARING seam (`prepare_override_sharing` / `split_override_term`), ✔ measured ABSENT under rust/src/ — plus the decision this row already names, how Rust represents the global-vs-per-family slot scope split, since it has no `LogTargetTerm` to split. `--families` landing does not supply either.',
-    ported: 'no',
+    blockers: 'nothing — PORTED 2026-12-21 (F-6). ★ The two things this row named as missing are now BOTH answered, and neither needed `prepare_override_sharing`: (a) how Rust represents the global-vs-per-family slot scope split — `GLOBAL_SLOTS_*` + `linkage_for`/`resolve_scope`, shipped 2026-12-20; (b) the coupled path for this owner — `mixfrag.mixture` is now the THIRD `GLOBAL_SLOTS_*` family, with the reference\'s two slides as coupled movers. ⛔⛔ FOUND BY WORKING THIS ROW: the native was running `--families --sample-mixfrag` as N INDEPENDENT families at exit 0 while the reference POOLED the mixture — targeting mixfragPrior^F, a different stationary law. ✔ Now byte-identical to the reference on 6 cuts (seeds 3/7/11, n=40/120, a 3-family collection, mixfrag+indel, mixfrag+gtr) with the shared-parameter ACCEPTANCE TALLY equal cell by cell. ⚠ The byte comparison is NOT the load-bearing half here: ✔ MEASURED, a mixfrag collection and an indel one give the SAME `-o` bytes at n=120 (the per-family blocks are seeded independently of the sweep), so the TALLY is the config-sensitive instrument and the gate asserts it. ⚠ The MOVER ORDER is pinned STRUCTURALLY, not behaviourally, because ✔ permuting mixfrag ahead of indel leaves the chain byte-identical and the tally unmoved at 37/40 — a behavioural gate would be vacuous, so claiming it bites would be an assertion nobody measured.',
+    ported:
+      'rust/src/bin/evolmoves/families.rs::the_mover_order_is_the_references_term_order_with_collection_operators_last, an_owner_contributes_movers_only_when_its_parameters_are_sampled, the_mixfrag_slot_is_declared_and_its_movers_are_suppressed_in_the_block',
   },
   {
     suite: 'multifamily-n1-bit-identical.test.ts',

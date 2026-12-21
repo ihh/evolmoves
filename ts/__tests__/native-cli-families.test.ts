@@ -365,7 +365,6 @@ const runReference = (a: string[]) =>
     ['-i', f0, '--families', f1, '-m', LG, '-n', '16', '-s', '3', '-o', path.join(dir, out), flag];
 
   test.each([
-    ['--sample-mixfrag', 'mixfrag.mixture', 'mixfragPrior^F'],
     ['--sample-mixdom', 'mixdom.sub.frequencies', 'mixdomPrior^F'],
   ])('%s: the reference POOLS %s, so the native refuses rather than running it uncoupled', (flag, slot, law) => {
     // (1) The REFERENCE pools it — the fact the refusal rests on.
@@ -404,5 +403,70 @@ const runReference = (a: string[]) =>
     const r = runNative(['-i', f0, '-m', LG, '-n', '16', '-s', '3',
       '-o', path.join(dir, 'solo.sto'), '--sample-mixfrag']);
     expect(r.status).toBe(0);
+  }, 600000);
+});
+
+/**
+ * ★ `--sample-mixfrag` IS PORTED (F-6) — the cell its refusal row became.
+ *
+ * ⛔ The refusal gate above went red the day the sampler landed, which is the signal it was built to
+ * give; it is RE-BASED onto byte identity here rather than loosened.  ⚠ The byte comparison is NOT
+ * the load-bearing half on this fixture: ✔ MEASURED, a `--sample-mixfrag` collection and a
+ * `--sample-indel` one produce the SAME `-o` bytes at n=120, because the per-family blocks are
+ * seeded independently of the sweep and no accept decision flipped.  What IS config-sensitive is the
+ * SHARED-PARAMETER TALLY (14/16, 15/16, 16/16, 24/24, 28/32, 37/40 across the cuts measured), so the
+ * gate asserts the tally cross-tier as well as the bytes — the lesson this estate recorded when a
+ * `--gtr --families` byte gate stayed green against a dead sampler.
+ */
+(ready ? describe : describe.skip)('--families, the COUPLED mixfrag cut (F-6)', () => {
+  let dir!: string;
+  let f0!: string;
+  let f1!: string;
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fam-mixfrag-'));
+    f0 = path.join(dir, 'f0.stk'); fs.writeFileSync(f0, F0);
+    f1 = path.join(dir, 'f1.stk'); fs.writeFileSync(f1, F1);
+  });
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const tally = (s: string) => /Shared-parameter moves: (\d+)\/(\d+)/.exec(s ?? '')?.[0];
+
+  test.each([
+    ['seed 3, n=40', ['-n', '40', '-s', '3'], ['--sample-mixfrag']],
+    ['seed 11, n=120', ['-n', '120', '-s', '11'], ['--sample-mixfrag']],
+    // ★ The two MULTI-OWNER cuts: five movers and four, so the sweep's weighted pick indexes a
+    //   list whose ORDER is the reference's term order.
+    ['mixfrag + indel', ['-n', '120', '-s', '5'], ['--sample-mixfrag', '--sample-indel']],
+    ['mixfrag + gtr', ['-n', '120', '-s', '5'], ['--sample-mixfrag', '--gtr']],
+  ])('%s: byte-identical to the reference, with the same shared-parameter tally', (_lbl, run, flags) => {
+    const out = (tag: string) => path.join(dir, `${tag}.sto`);
+    const argv = (tag: string) =>
+      ['-i', f0, '--families', f1, '-m', LG, ...run, '-o', out(tag), ...flags];
+
+    const nat = runNative(argv('nat'));
+    const ref = runReference(argv('ref'));
+    expect(nat.status).toBe(0);
+    expect(ref.status).toBe(0);
+
+    // (1) The sweep RAN and both tiers accepted the same shared-parameter moves — the instrument
+    //     with power here, and the one a dead sampler cannot fake.
+    const t = tally(nat.stderr);
+    expect(t).toBeDefined();
+    expect(t).toBe(tally(ref.stderr));
+    expect(nat.stderr).toContain('mixfrag.mixture');
+
+    // (2) …and every family's history is byte-identical.
+    for (const f of [0, 1]) {
+      expect(fs.readFileSync(out('nat').replace(/\.sto$/, `.fam${f}.sto`), 'utf-8'))
+        .toBe(fs.readFileSync(out('ref').replace(/\.sto$/, `.fam${f}.sto`), 'utf-8'));
+    }
+  }, 1200000);
+
+  /** A FIXED `--mixfrag` mixture is shared as CONFIGURATION, so it stays the UNCOUPLED cut. */
+  test('a FIXED --mixfrag mixture is not a coupled owner', () => {
+    const r = runNative(['-i', f0, '--families', f1, '-m', LG, '-n', '40', '-s', '3',
+      '-o', path.join(dir, 'fixed.sto'), '--mixfrag']);
+    expect(r.status).toBe(0);
+    expect(r.stderr).toContain('No shared sampling terms');
   }, 600000);
 });
