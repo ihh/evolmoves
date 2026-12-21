@@ -1337,6 +1337,97 @@ mod tkfdp_prior_tests {
     /// ⛔ The sizes ARE the CRP density's argument, so a wrong count is a wrong prior — and the ORDER
     /// matters because the Ewens density is written over the first-encounter sequence. Singletons must
     /// report 1 rather than being omitted, since the CRP normalises over every column.
+    /// **GLOBAL (the Potts field H) and PER-FAMILY (the column partition and α_z) separate ADDITIVELY
+    /// in the TKF-DP prior** — port of `ts/__tests__/multifamily-tkfdp-sharing.test.ts`, the MIXED-scope
+    /// sharing case.
+    ///
+    /// ⛔ THE MECHANISM DOES NOT TRANSLITERATE, and that row's `destination` says so: the reference
+    /// probes `prepareOverrideSharing` splitting `columnCRPCap2Prior` into a `globalTerm` and a
+    /// `latentTerm` and asserts (i) `globalTerm.logProb + latentTerm.logProb == term.logProb` and
+    /// (ii) the global half is UNMOVED by a different partition or α_z.  Rust has no `LogTargetTerm`
+    /// to split (✔ `prepare_override_sharing` / `split_override_term` measured ABSENT), so what ports
+    /// is the ALGEBRA those two assertions encode, which needs no seam at all.
+    ///
+    /// ★ Both collapse into ONE statement: the MIXED SECOND DIFFERENCE over (H, partition) vanishes.
+    /// `prior` is `crp(partition, α_z) + (potts(H) + az(α_z))`, so moving H must shift every partition's
+    /// prior by the SAME amount — which is exactly "the global half is additive and independent of the
+    /// per-family latents".  If a future TKF-DP prior coupled H to the partition (a per-block field, say)
+    /// this fails, and a `--families` run sharing H across families would then be scoring a term its
+    /// per-family blocks do not own.
+    ///
+    /// ⚠ The bound is DERIVED, not chosen: the three addends are common to both legs, so the only
+    /// thing between the second difference and an exact zero is the rounding of those common sums —
+    /// a few ULP of the largest term, which is what is asserted.  ⚠ And the existing CRP-difference
+    /// pin below is NOT this: it holds the slot FIXED at zeros, so it never varies the global half.
+    #[test]
+    fn the_global_potts_half_separates_additively_from_the_per_family_latents() {
+        let h = History::from_data(&fixture());
+        let keys = col_keys();
+        let (a, b) = if keys[0] <= keys[1] { (&keys[0], &keys[1]) } else { (&keys[1], &keys[0]) };
+        let cid = format!("{a}:{b}");
+        let mut paired: FxHashMap<String, String> = FxHashMap::default();
+        paired.insert(keys[0].clone(), cid.clone());
+        paired.insert(keys[1].clone(), cid);
+        let singles: FxHashMap<String, String> = FxHashMap::default();
+
+        let (sigma_h, w, shape, rate) = (0.7f64, 1.0f64, 2.0f64, 1.0f64);
+        let k = 4usize;
+        let n = k * (k + 1) / 2;
+        let h0 = vec![0.0f64; n];
+        let mut h1 = vec![0.0f64; n];
+        // A NON-UNIFORM field: a constant H is gauge-equivalent to zero coupling for the likelihood,
+        // and a uniform slot would make this a weaker probe than it looks.
+        for (i, v) in h1.iter_mut().enumerate() {
+            *v = 0.25 * (i as f64) - 0.4;
+        }
+
+        let at = |slot: &[f64], part: &FxHashMap<String, String>, alpha_z: f64| {
+            tkfdp_log_prior(&h, part, slot, alpha_z, sigma_h, w, shape, rate, None)
+        };
+
+        // ⛔ NON-VACUITY FIRST — both axes must genuinely move the prior, or the separability below is
+        //    a statement about two numbers that were equal anyway.
+        let base = at(&h0, &singles, 1.3);
+        let moved_h = at(&h1, &singles, 1.3);
+        let moved_p = at(&h0, &paired, 1.3);
+        let moved_a = at(&h0, &singles, 5.2887);
+        assert!(base.is_finite() && moved_h.is_finite(), "prior not finite: {base}, {moved_h}");
+        assert!((moved_h - base).abs() > 1e-6, "the Potts field does not reach the prior: {base} vs {moved_h}");
+        assert!((moved_p - base).abs() > 1e-6, "the partition does not reach the prior: {base} vs {moved_p}");
+        assert!((moved_a - base).abs() > 1e-6, "alpha_z does not reach the prior: {base} vs {moved_a}");
+
+        // (1) THE MIXED SECOND DIFFERENCE over (H, partition), and again over (H, alpha_z).
+        let scale = [base, moved_h, moved_p, moved_a].iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let tol = 8.0 * f64::EPSILON * scale.max(1.0);
+        for (name, d_other) in [
+            ("partition", at(&h1, &paired, 1.3) - at(&h0, &paired, 1.3)),
+            ("alpha_z", at(&h1, &singles, 5.2887) - at(&h0, &singles, 5.2887)),
+        ] {
+            let d_base = moved_h - base;
+            assert!(
+                (d_other - d_base).abs() <= tol,
+                "the Potts field's contribution changed when the {name} changed                  ({d_base} vs {d_other}, tol {tol}) — the global half is NOT independent of the                  per-family latents, so a shared-H --families run would score a term its per-family                  blocks do not own"
+            );
+        }
+
+        // (2) THE GLOBAL HALF IS THE POTTS NORMAL PRIOR AND NOTHING ELSE — recomputed here from the
+        //     definition, sharing no code with the production loop, so (1) cannot pass by both halves
+        //     being wrong in the same way.
+        let potts = |slot: &[f64]| -> f64 {
+            let ln_2pi = (2.0 * std::f64::consts::PI).dln();
+            slot.iter().map(|&x| {
+                let z = x / sigma_h;
+                -0.5 * ln_2pi - sigma_h.dln() - 0.5 * z * z
+            }).sum::<f64>()
+        };
+        let want = potts(&h1) - potts(&h0);
+        assert!(
+            (moved_h - base - want).abs() <= tol,
+            "the prior's H-dependence is {} but the Potts normal prior's own difference is {want}              (tol {tol}) — the global half is not the term it is documented to be",
+            moved_h - base
+        );
+    }
+
     #[test]
     fn the_block_sizes_count_every_column_and_report_singletons_as_one() {
         let d = fixture();

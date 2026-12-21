@@ -330,7 +330,7 @@ export const STATED_COUNTS = {
    * the gap between them IS the reachability wall and hiding it behind one field is what let the
    * wall go unnoticed.
    */
-  d13UnblockedRows: 145,
+  d13UnblockedRows: 146,
   /**
    * The number that actually schedules work: D13 rows that are UNPORTED, not a declared drop, and
    * carry no blocker.  ⛔ **0 as of 2026-12-03** — see `doc/findings/port-debt-register.md` §G.  When
@@ -342,9 +342,9 @@ export const STATED_COUNTS = {
   /** Rows carrying at least one field the emit truncated and no journal could restore. */
   truncatedProseRows: 116,
   /** ★ W12 BURN-DOWN: rows whose assertions now have a named, RESOLVABLE Rust home. */
-  ported: 144,
+  ported: 145,
   /** …of those, the ones in the D13 population — the number D-B's decision is about. */
-  d13Ported: 143,
+  d13Ported: 144,
 } as const;
 
 export const D13_DROPS: readonly string[] = [
@@ -2695,7 +2695,7 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     rustCounterpart: 'absent',
     destination: 'BLOCKED on W6.B, and ★ SPLIT by assertion kind rather than ported as one suite — this is the biggest suite in the batch (491 lines) and the kinds have different homes. (a) To a cargo module beside the Rust `--shared-tree` driver: the MTM K=1 EXACT reduction to the validated single-try move (same logAccept, same accept decision, same resulting tree, same RNG consumption — the highest-value row here); the ONCE-COUNTING property (the shared b_e prior and topology prior enter the accept as a SINGLE difference, never summed over families — the test\'s own comment calls this "the load-bearing mode-b property a flux-DB gate is blind to", so it must NOT be routed to W5); per-family data-LL == direct scoring at r_f·b_e; the shared-topology sync invariant; r_0≡1; the closed-form `scaleBranchLengths` = v·r pin; and the three refusals (differing trees rejected; a POOLED global-scoped override refused; override × shared-topology refused). (b) To a W5 batch: the two DIRECTIONAL checks (`r_1 > 1` averaged over 4 seeds; the topology migrates away from the unfavoured quartet in ≥1 of 6 seeds) — these are seed-thresholded stochastic recovery claims, and W5\'s verdict-not-bytes rule is the right contract for them.',
     size: 'L',
-    blockers: '⛔ STALE-BLOCKER CORRECTION 2026-12-20: `--families` IS ported (the uncoupled cut, the shared-INDEL coupled cut and the shared-GTR one, both of that path\'s movers), so any clause reading "0% ported" or citing a refusal at commands/mcmc.rs:111/114/117 is dead. ✔ RE-MEASURED rather than rewritten from itself — the lesson of the 2026-12-04 repair, which overshot by trusting the blockers field alone. ⬜ `--shared-tree` is STILL blocked and is a DIFFERENT SAMPLER, not a mode of the ported one: ✔ `materialize_effective_lengths` is measured ABSENT, and the native refuses the flag by name (re-worded in the same sweep, because its old message claimed `--families` was unsupported). The three `--shared-topology-*` knobs are tuning on top of it and carry its disposition. ⇒ RE-SIZED with the refusal row: L on its own, not XL as part of a `--families` family that no longer blocks it.',
+    blockers: '⚠ RE-MEASURED 2026-12-21 and the previous text is STALE IN ITS HEADLINE CLAIM: it said `--shared-tree` is STILL blocked and `materialize_effective_lengths` is measured ABSENT. ✔ `--shared-tree` SHIPPED 2026-12-21 (`rust/src/bin/evolmoves/sharedtree.rs`, byte-identical to the reference on 6 configurations) and that function\'s job — `b_e` scaled by the family\'s `r_f` — is `effective_lengths` there. ★ THREE of this row\'s named assertions are consequently ALREADY ASSERTED, in that module: the ONCE-COUNTING property (`the_shared_branch_length_prior_sums_over_branches_once`), `r_0 ≡ 1` (`the_reference_family_multiplier_is_the_exact_identity`) and the rate prior\'s exact form. ⛔ BUT THE ROW STAYS BLOCKED, because its own destination calls the MTM K=1 EXACT reduction *the highest-value row here* and that move is NOT ported: `proposeSharedTopologyMTM` is reference increment 6c (one NNI on the shared tree, every family realigned, accepted over the pooled Sum_f), and the port deliberately stopped short of it — ✔ the reference DEFAULTS `--shared-topology-moves` to 0, so what shipped is exactly what a plain `--shared-tree` run does on BOTH tiers, and the native refusal now names that half specifically rather than claiming `--families` is unsupported. ⇒ RE-SIZED M (the remaining half alone), and the three shared-topology knobs carry its disposition.',
     ported: 'no',
   },
   {
@@ -2706,8 +2706,9 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     rustCounterpart: 'partial',
     destination: 'BLOCKED on W6.B. `partial` because the SUBJECT under share exists in Rust (TKF-DP cap-2: `TkfDpResident`, `tkfdp_sub_logl`, `tkfdp_class_weight`, `--sample-tkfdp`) but the sharing/split seam is 0%. Two assertions are genuinely algebraic and must survive: the EXACT additive split (`globalTerm.logProb + latentTerm.logProb == term.logProb`) and the global prior\'s INDEPENDENCE of the per-family latents (a different partition / alphaZ leaves it unmoved) — together they encode the DB-safety scope decision the header spells out (only Potts H is shared; alphaZ stays per-family because `crpLogDensity(C_f | alphaZ)` depends on it, so a shared alphaZ would make the global accept miss the Σ_f CRP-prior change). In Rust that re-expresses as "the once-counted global Potts prior + Σ_f per-family CRP priors == the single-chain prior" over tag-dispatched priors; home = the shared multifamily cargo module plus rust/src/engine/submodels/ for the tkfdp half. The slot/operator-routing assertions (which ops land on `.params` vs `.latent`, scope tags) do NOT port — see notes.',
     size: 'M',
-    blockers: 'W6.B `--families` port; plus the same no-LogTargetTerm re-expression decision as the other sharing suites',
-    ported: 'no',
+    blockers: 'nothing — PORTED 2026-12-21 as the ALGEBRA, not the mechanism, exactly as this row\'s `destination` prescribes (\'two assertions are genuinely algebraic and must survive\'). ★ `--families` shipped 2026-12-19/20, killing the W6.B clause, and the re-expression decision this row names has now been made twice by precedent (multifamily-override-seam1, same day). ⛔ `prepare_override_sharing` / `split_override_term` are still ABSENT and are NOT needed: Rust has no `LogTargetTerm` to split, and the reference\'s two assertions — the exact additive split and the global half\'s INDEPENDENCE of the per-family latents — collapse into ONE seam-free statement, because `tkfdp_log_prior` is literally `crp(partition, alpha_z) + (potts(H) + az(alpha_z))`: the MIXED SECOND DIFFERENCE over (H, partition) and over (H, alpha_z) must vanish. ⚠ The bound is DERIVED (the three addends are common to both legs, so only the rounding of those common sums stands between it and exact zero), and a second leg recomputes the Potts normal prior from its definition so the first cannot pass by both halves being wrong the same way. ★ PROVEN TO BITE: coupling H to the block count fails it by name. ⚠ It is NOT the existing CRP-difference pin, which holds the slot FIXED at zeros and so never varies the global half.',
+    ported:
+      'rust/src/engine/submodels/tkfdp.rs::the_global_potts_half_separates_additively_from_the_per_family_latents',
   },
   {
     suite: 'mutsel-sites.test.ts',
