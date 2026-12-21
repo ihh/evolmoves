@@ -197,6 +197,28 @@ export const ASSERT_NOTHING_TODAY: readonly string[] = [
  * it costs a line someone has to write.
  */
 export const WROTE_THE_MISSING_ASSERTION: Readonly<Record<string, string>> = {
+  '_stat_db_mixed_labeled_long.test.ts':
+    'The reference snapshots maxDev at four checkpoints to answer its own stated question — does the ' +
+    'ratio TIGHTEN with iterations (slow mixing) or stay stuck (a real bug) — and asserts NEITHER ' +
+    'reading: every number is console.logged and its only expect is `samples.length > 100`, behind a ' +
+    '10-hour timeout that guards a test which cannot fail.  The port supplies FOUR assertions: ' +
+    '(a) the CONFOUND GUARD — every snapshot assesses exactly the same 16 pairs, because a snapshot ' +
+    'assessing fewer reports a smaller max for a reason unrelated to convergence (MEASURED on the ' +
+    'same chain and prefix, floor 30 -> 60: it assesses 14 of 14 rather than 16 of 21 and reads ' +
+    '0.1993 against 0.2921, while the three later snapshots are unmoved); ' +
+    '(b) NON-VACUITY — the qualifying pool must grow more than threefold (21 → 174 measured), so ' +
+    '"more data" is genuinely more exploration and not more visits to a frozen support; ' +
+    '(c) the DB claim at full length, |ln(a/b)| < 0.5 over the 16 densest pairs; and ' +
+    '(d) THE TIGHTENING ITSELF — maxDev at 100 % strictly below maxDev at 3 %.  ' +
+    '\u26a0\u26a0 (d) is asserted on the ENDPOINTS and NOT as a monotone decline, deliberately: both seeds ' +
+    'RISE at the 30 % prefix (0.1700 → 0.2062 and 0.1493 → 0.1897), so the obvious assertion would ' +
+    'have been flaky on the very data that motivates the cell.  ' +
+    '\u2b1c AND ONE QUESTION IS LEFT OPEN RATHER THAN ASSERTED EITHER WAY: the decline is ~2x across a ' +
+    '33x increase in data where pure sampling noise on the assessed pairs would give ~sqrt(33) ~ 5.7x. ' +
+    'Two readings fit — the qualifying pool grows as the chain reaches new states, so the top-16 ' +
+    'pairs\u2019 counts do NOT scale with the chain; or a small residual does not shrink.  Settling it ' +
+    'needs an occupancy-vs-density instrument (the W5-33 shape), which measures the stationary law ' +
+    'rather than the reversibility of the kernel, and this cell does not claim to.',
   '_stat_db_mixed_labeled_brlen.test.ts':
     'The reference computes TWO projections of the same chain and asserts NEITHER -- both are ' +
     'console.logged and its only expect is `samples.length > 100`.  The port supplies: per-move ' +
@@ -406,7 +428,7 @@ export const STAT_STATED_COUNTS = {
   /** Every `_stat_`/`_ultrastat_` suite. */
   suites: 114,
   /** …of those, the ones with a Rust home already built. */
-  ported: 78,
+  ported: 79,
   /**
    * ★★ **THE PROVENANCE SPLIT of the ported rows — what the port did with the reference's fixture
    * and where its bound came from.**
@@ -425,11 +447,11 @@ export const STAT_STATED_COUNTS = {
    * is that the estate had been doing both by DEFAULT and recording neither.  The target is to move
    * `chosen` toward `derived` by measuring a baseline and a perturbation for each.
    */
-  fixtureTranscribed: 25,
+  fixtureTranscribed: 26,
   fixtureAdapted: 27,
   fixtureAuthored: 26,
   thresholdInherited: 14,
-  thresholdDerived: 42,
+  thresholdDerived: 43,
   thresholdChosen: 21,
   thresholdNotApplicable: 1,
   /**
@@ -455,7 +477,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 1,
+  portableAndOwed: 0,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -1068,11 +1090,44 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     asserts: 'flux-balance',
     referenceTier: 'ts-only',
     reference: 'Its own reverse flux on the (topology, alignment) lumping, per move type, snapshotted at 4 checkpoints so the CONVERGENCE RATE of maxDev is visible (the file\'s stated question: does the ratio tighten with iterations = slow mixing, or stay stuck = a real bug). ⚠ REPORTED, NOT ASSERTED: the only `expect` is `samples.length > 100` (line 283); the 10-hour timeout guards a test that cannot fail.',
-    successor: 'An `#[ignore]`d cargo heavy lane on W5-2\'s lumping, plus a RESUME-capable driver: the native binary already has `--checkpoint`/`--resume` (bit-identical straight==resume is gated), but there is no cargo-test equivalent of `runOrResumeMCMC`, which this file depends on to survive a kill/restart mid-run.',
+    successor:
+      "\u2605\u2605 RE-SIZED 2026-12-20, and the register's stated blocker is a PLAN CORRECTION. " +
+      "This row needs NO resume-capable driver: `runOrResumeMCMC` is a COST workaround for a " +
+      "10-hour TypeScript run, not part of the question. \u2714 MEASURED: the native 4 M-iteration " +
+      "chain (1.9 M accepts) takes ~150 s, so nothing has to survive a kill/restart and the " +
+      "snapshots are plain prefixes of one `state_key_trace`. \u21d2 an `#[ignore]`d cargo heavy " +
+      "lane beside its two siblings, snapshotting `flux_report` at 3/10/30/100 % of the accepted " +
+      "trace. " +
+      "\u26d4\u26d4 THE ONE THING THE PORT HAD TO DECIDE, and it is not the bound: EVERY SNAPSHOT " +
+      "MUST ASSESS THE SAME NUMBER OF PAIRS. \u2714 MEASURED on the SAME chain and the SAME prefix, " +
+      "changing only the count floor 30 -> 60: the 3 % snapshot's qualifying pool falls 21 -> 14, it " +
+      "then assesses 14 of 14 rather than 16 of 21, and the reported maxDev falls 0.2921 -> 0.1993 \u2014 " +
+      "a third smaller, from two fewer draws, for a reason that has nothing to do with convergence. " +
+      "The three LATER snapshots are UNMOVED either way, so the floor tilts the trend at exactly one " +
+      "end, which is what makes it a confound rather than noise.",
     size: 'M',
     blockers:
-      'nothing — W5-2 SHIPPED (Phase B increment 10: `rust/src/analysis/state_lumping.rs` `topology_key`/`alignment_key`/`state_key`, with the TypeScript keys reproduced whole-string).  ⚠ The previous entry named W5-2 and went STALE the day it landed; a blocker nobody re-measures is how available work stays invisible.',
-    ported: 'no',
+      "nothing \u2014 PORTED. \u26a0 The previous entry's stated need (a cargo equivalent of " +
+      "`runOrResumeMCMC`) was a MIS-SIZING, not a blocker: see the successor field. W5-2 shipped " +
+      "in Phase B increment 10 and this row's earlier W5-2 clause had been dead since.",
+    ported: 'rust/src/engine/topology/moves.rs::the_flux_deviation_tightens_as_the_chain_grows',
+    fixture: 'transcribed',
+    threshold: 'derived',
+    provenanceWhy:
+      "FIXTURE transcribed: the reference's own 3-leaf binary fixture and its 5-move production " +
+      "mix at its weights, the same pair its two siblings use. " +
+      "THRESHOLD derived, by the harness's own noise model and NOT inherited (the reference " +
+      "asserts nothing): |ln(a/b)| has sd ~ 2/sqrt(a+b), so the max over the 16 assessed pairs " +
+      "is ~sd*z_max(16); at full length the assessed pairs carry hundreds of counts and the " +
+      "measured maxDev is 0.1565 / 0.1319 over two seeds against a 0.5 bound. " +
+      "\u2605 But the bound is the LESSER of the two decisions. The cell's subject is the TREND, " +
+      "and the trend's validity rests on a CONFOUND GUARD the reference never needed because it " +
+      "asserted nothing: every snapshot must assess the SAME number of pairs, or a snapshot that " +
+      "assessed fewer reports a smaller maximum for a reason unrelated to convergence. " +
+      "\u26a0\u26a0 AND THE OBVIOUS ASSERTION WOULD HAVE BEEN FLAKY ON ITS OWN MOTIVATING DATA. " +
+      "\u2714 Measured, 2 seeds x 4 prefixes: 0.2921 / 0.1700 / 0.2062 / 0.1565 and 0.2803 / " +
+      "0.1493 / 0.1897 / 0.1319 \u2014 BOTH seeds RISE at 30 %, so the cell asserts the ENDPOINTS " +
+      "and says so, rather than a monotone decline that happens to hold on one seed.",
   },
   {
     suite: '_stat_db_mixed_moves.test.ts',

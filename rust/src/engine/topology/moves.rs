@@ -2837,6 +2837,110 @@ mod flux_balance_tests {
         );
     }
 
+    /// ★★ W5 `_stat_db_mixed_labeled_long` — the CONVERGENCE RATE of the flux deviation.
+    ///
+    /// The same 5-move mix and 3-leaf fixture as its siblings, but the question is different and is
+    /// the file's own: snapshot `maxDev` at growing chain lengths and ask whether it TIGHTENS.  That
+    /// discriminates the two readings a single flux number cannot — a correct-but-slowly-mixing
+    /// chain's deviation shrinks as data accumulates, a BIASED one's stays stuck.
+    ///
+    /// ⛔ The reference asserts NONE of it (its only `expect` is `samples.length > 100`, behind a
+    /// 10-hour timeout), so the assertions here are the port's.
+    ///
+    /// ⚠ PLAN CORRECTION: the register routes this as needing "a RESUME-capable driver … there is
+    /// no cargo equivalent of `runOrResumeMCMC`".  That machinery is a COST workaround for a
+    /// 10-hour TypeScript run, not part of the question — natively the 4 M-iteration chain below
+    /// takes ~150 s, so nothing needs to survive a restart.
+    ///
+    /// ⛔⛔ **EVERY SNAPSHOT MUST ASSESS THE SAME NUMBER OF PAIRS, or the trend is a SELECTION
+    /// ARTIFACT.**  ✔ MEASURED on THIS chain and THIS prefix, changing only the count floor 30 → 60:
+    /// the 3 % snapshot's qualifying pool falls 21 → 14, it then assesses **14 of 14** rather than 16
+    /// of 21, and the reported `maxDev` falls **0.2921 → 0.1993** — a third smaller, from two fewer
+    /// draws, for a reason that has nothing to do with convergence.  The three LATER snapshots are
+    /// UNMOVED (0.1700 / 0.2062 / 0.1565 either way, since each still assesses its densest 16), so the
+    /// floor tilts the trend at exactly one end.  A convergence cell without this guard reads its own
+    /// selection as a trend.  ✔ PROVEN TO BITE: that reversion fails here BY NAME — *"the shortest
+    /// snapshot assessed 14 pairs, not the full 16"*.
+    ///
+    /// ✔ THE MEASURED SHAPE, 2 seeds × 4 prefixes of a 4 M chain (1.9 M accepts), floor 30, 16
+    /// assessed at every point:
+    /// ```text
+    ///              3%       10%      30%      100%
+    ///   seed …229  0.2921   0.1700   0.2062   0.1565
+    ///   seed 7     0.2803   0.1493   0.1897   0.1319
+    /// ```
+    /// ⚠⚠ **NOT MONOTONE — both seeds RISE at 30 %** — which is why this cell asserts the ENDPOINTS
+    /// and not a monotone decline: the obvious assertion would have been flaky on the very data that
+    /// motivates it.
+    ///
+    /// ⬜ **AND AN OPEN QUESTION, recorded rather than asserted either way.**  The decline is ~1.9-2.1×
+    /// across a 33× increase in data, where pure sampling noise on the ASSESSED pairs would give
+    /// ~√33 ≈ 5.7×.  Two readings fit: the qualifying pool grows 21 → 174 as the chain reaches new
+    /// states, so the top-16 pairs' counts do NOT scale with the chain; or there is a small residual
+    /// that does not shrink.  ⛔ This cell does NOT claim to settle it — settling it needs an
+    /// occupancy-vs-density instrument (the W5-33 shape), which measures the stationary law rather
+    /// than the reversibility of the kernel.  It is the file's own question, left honestly open.
+    #[test]
+    #[ignore = "stat-tier: a heavy statistical/DB cell — see `test_tiers`"]
+    fn the_flux_deviation_tightens_as_the_chain_grows() {
+        let mut c = base(20261229, 4_000_000);
+        c.w_align_subtree = 1.0;
+        c.w_prune_graft_align = 0.5;
+        c.w_prune_graft = 0.5;
+        c.w_tree_scale = 0.5;
+        c.w_branch_slide = 0.5;
+        c.max_branch_length = 100.0;
+        let q = vec![-1.0, 1.0, 1.0, -1.0];
+        let pi = vec![0.5, 0.5];
+        let fx = crate::analysis::state_lumping::oracle_fixture_support::fixture_history();
+        let out = run_mcmc_native(&fx, &q, &pi, c);
+        let keys = &out.state_key_trace;
+        assert!(keys.len() > 500_000, "only {} accepts — too short to see a trend", keys.len());
+
+        let snaps: Vec<(usize, crate::stat_harness::FluxReport)> = [3usize, 10, 30, 100]
+            .iter()
+            .map(|&f| {
+                let n = keys.len() * f / 100;
+                (f, crate::stat_harness::flux_report(&keys[..n], 30, 16))
+            })
+            .collect();
+        for (f, r) in &snaps {
+            println!("long: {f}% — {} of {} pair(s), maxDev {:.4}", r.pairs, r.qualifying, r.max_dev);
+        }
+
+        // ⛔ THE CONFOUND GUARD, and it is load-bearing: a snapshot assessing FEWER pairs reports a
+        //    smaller max for a reason unrelated to convergence.
+        let assessed = snaps[0].1.pairs;
+        assert_eq!(assessed, 16, "the shortest snapshot assessed {assessed} pairs, not the full 16");
+        for (f, r) in &snaps {
+            assert_eq!(r.pairs, assessed, "snapshot {f}% assessed {} pairs against {assessed} — the \
+                trend would be a selection artifact, not a convergence measurement", r.pairs);
+        }
+
+        // ⛔ NON-VACUITY: the chain must keep REACHING new states, or "more data" is just more
+        //    visits to a frozen support and the trend says nothing about mixing.
+        assert!(
+            snaps[3].1.qualifying > 3 * snaps[0].1.qualifying,
+            "the qualifying pool grew only {} → {} — the chain is not exploring, so this is not a \
+             convergence measurement",
+            snaps[0].1.qualifying, snaps[3].1.qualifying
+        );
+
+        // (1) THE DB CLAIM at full length, the estate's own bound with its own statistic.
+        assert!(
+            snaps[3].1.max_dev < 0.5,
+            "flux imbalance {:.4} at full length", snaps[3].1.max_dev
+        );
+        // (2) THE TIGHTENING — endpoints, NOT a monotone decline (measured non-monotone at 30%).
+        assert!(
+            snaps[3].1.max_dev < snaps[0].1.max_dev,
+            "maxDev did NOT tighten: {:.4} at 3% → {:.4} at 100%.  A deviation that does not shrink \
+             as data accumulates is the signature this suite exists to separate from slow mixing — \
+             it is what a BIASED chain looks like.",
+            snaps[0].1.max_dev, snaps[3].1.max_dev
+        );
+    }
+
     /// ★★ W5 `_stat_db_mixed_labeled_brlen` — the BRANCH-LENGTH projection, in which the two
     /// branch-length movers exist at all.
     ///

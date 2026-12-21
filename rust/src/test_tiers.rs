@@ -69,7 +69,12 @@ const STAT_TIER_MODULES: [(&str, f64); 35] = [
     //   but is far enough off to be worth re-measuring the declared way before anyone leans on it.
     // ⚠ 320.0 → 350.0 on 2026-12-20: W5 `_stat_db_mixed_labeled_brlen` adds a ~28 s cell (the
     //   branch-length-bin projection, where the two branch-length movers are assessable at all).
-    ("engine::topology::moves::flux_balance_tests", 350.0),
+    // ⚠ 350.0 → 515.0 on 2026-12-20: W5 `_stat_db_mixed_labeled_long` adds a MEASURED 162.95 s cell
+    //   (a 4 M-iteration chain snapshotted at four prefixes — the CONVERGENCE RATE of maxDev).  That
+    //   one cell is now the module's single largest entry, and it is where the 4 M comes from: at the
+    //   sibling's 700 k the shortest 3 % prefix cannot clear a count floor at all, so the trend has
+    //   nothing to be measured over.
+    ("engine::topology::moves::flux_balance_tests", 515.0),
     ("engine::align::moves::branch_site_moving_db_tests", 457.0),
     ("engine::timetree::densities::bdmm_db_tests", 441.4),
     ("engine::submodels::site_classes::codon_site_omega_class_pair_tests", 155.4),

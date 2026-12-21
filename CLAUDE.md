@@ -150,11 +150,19 @@ was nothing to check progress against; `W5-6b` added the field + `STAT_STATED_CO
 mirroring W12's, including one W12 does not need: a ported `ASSERT_NOTHING_TODAY` suite must DECLARE
 what assertion its port SUPPLIED (`WROTE_THE_MISSING_ASSERTION`), because nine of the 114 compute a
 statistic and assert `expect(true).toBe(true)`, so "porting" one means DECIDING a threshold the
-TypeScript never committed to.  **W5 is 75 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield
-family, omitted from the port by standing owner directive) ⇒ 32 owed, and 2 of those portable
-today** (W5-52 freed four at once by porting the lumping's FIXTURE-TOKEN half; W5-53/-54/-55/-56 took all four; W5-57 closed port-debt H-9, which UNBLOCKS W5-44's Measurement 1).  ⚠ Read `portableToday` (77) as *"is this row blocked?"*, NEVER as the work queue: it
-counts rows already ported and the seven drops as well.  `portableAndOwed` is the queue figure, and
-both are CHECKED literals.
+TypeScript never committed to.  ★★ **W5 is 79 of 114 — with 7 PERMANENT DROPS (the cap>2 dynfield family, omitted from the port
+by standing owner directive) ⇒ 28 owed, and `portableAndOwed` is now ZERO: every W5 row that is
+portable today has been ported.**  ⚠ That is NOT "W5 is nearly done" — the 28 are owed under D-A and
+every one of them is BLOCKED, 21 of the W12 analogue on a capability that must be ported first.  It
+means the W5 queue is EMPTY until a capability lands, which is exactly why the next work is the
+capability ports rather than more cells.  ⚠ The figure this line carried was **75, stale by four**;
+the register's derived count is the authority (`ts/stat-successor-register.ts`, re-derived exactly by
+its census) and this prose is not.  (W5-52 freed four at once by porting the lumping's FIXTURE-TOKEN
+half; W5-53/-54/-55/-56 took all four; W5-57 closed port-debt H-9, which UNBLOCKS W5-44's
+Measurement 1; then `_stat_db_mixed_labeled_brlen` and `_stat_db_mixed_labeled_long`.)  ⚠ Read
+`portableToday` (79) as *"is this row blocked?"*, NEVER as the work queue: it counts rows already
+ported and the seven drops as well.  `portableAndOwed` is the queue figure, and both are CHECKED
+literals.
 
 ★★ **AND THE W12 BURN-DOWN IS RUNNING — 139 of 220 D13 rows PORTED** (owner directive 2026-11-29: *"Hold off on web.  Start porting unit suites, then statistical suites"* ⇒ W9 is DEFERRED, W12 first, W5 after).  See the consolidated landmark **"W12 burn-down, increments 14-110"** below for what the first twelve increments MEASURED; the headline is that **17 of 17 census rows claiming existing Rust coverage were over-stated, four of them covered nothing at all**, so a row's own routing prose is not evidence and each port must start from the subject.  ★ **B-6b —
 the RE-BASELINE WINDOW — closed by W11-1/O5 WITHOUT a re-baseline**, because the row's premise
@@ -303,6 +311,72 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ★★ W5 `_stat_db_mixed_labeled_{brlen,long}` — the TWO projections the sibling flux cell cannot make, and `portableAndOwed` hits ZERO (2026-12-20)
+**W5 is 79 of 114.**  Both rows are `ASSERT_NOTHING_TODAY` — the reference `console.log`s every number
+and its only `expect` is `samples.length > 100`, behind a 10-hour timeout — so BOTH thresholds are
+DECIDED here and declared in `WROTE_THE_MISSING_ASSERTION`.  Same 5-move production mix, same 3-leaf
+binary fixture, same chain as `_stat_db_mixed_moves`; what differs is the PROJECTION and the AXIS.
+- **★★ brlen — the branch-length-bin projection is the ONLY flux coverage `treeScale` and
+  `branchSlide` can EVER have.**  ✔ MEASURED: in the `(topology, alignment)` lumping those two movers
+  produce **ZERO** non-self transitions — 33 363 and 32 109 accepts, every one a SELF-LOOP, because
+  neither changes topology or alignment, which is the whole of that key.  No chain length fixes it; it
+  is a property of the projection.  With `state_key :: branch_length_bin_key` appended they produce
+  **15 416 and 40 613**.  `min_movers = 5` so the cell FAILS rather than quietly degrading into its
+  sibling, and a non-vacuity leg requires each mover to exceed 5 000.
+- **⛔ THE BIN RESOLUTION IS THE PORT'S DECISION, AND THE REFERENCE'S OWN SEVEN BINS CANNOT SUPPORT AN
+  ASSERTION.**  ✔ Swept at 700 k (distinct keys / movers with a usable pair pool, floor 60): the
+  reference's `[0.0625,0.125,0.25,0.5,1,2]` gives **14 825 distinct states and 0 of 5 movers
+  assessable**; `[0.125,0.5,2.0]` 3 914 / 3 of 5; `[0.25,1.0]` 1 906 / 3 of 5; **`[0.5]` 580 / 5 of 5**,
+  38-91 pairs each.  ⇒ ONE edge.  A finer grid enlarges the state space faster than the chain can
+  populate it, and a flux statistic over pairs nobody revisits is not a weaker measurement — it is no
+  measurement.  ★ That is also why the reference only ever `console.log`ged these numbers.
+- **⚠ A CORRECTION WORTH KEEPING: the COUNT FLOOR does not control the noise here.**  Raising
+  `min_each` 60 → 100 leaves every maxDev IDENTICAL (0.2034 / 0.1127 / 0.1094 / 0.2248 / 0.2196),
+  because the top-16 densest pairs are the same 16 either way — the floor removes only pairs that were
+  never assessed.  What controls it is the density of the ASSESSED pairs, which carry hundreds of
+  counts.  ⇒ size a bound from the assessed pairs, never from the floor.
+- **★★ long — the CONVERGENCE RATE, and the confound guard is the cell's real content.**  The
+  reference's stated question is whether maxDev TIGHTENS with iterations (slow mixing) or stays stuck
+  (a real bug).  ✔ MEASURED, 2 seeds × 4 prefixes of a 4 M chain (1.9 M accepts), floor 30, 16 assessed
+  at every point:
+```text
+             3%       10%      30%      100%     qualifying pool
+  seed …229  0.2921   0.1700   0.2062   0.1565   21 → 43 → 71 → 174
+  seed 7     0.2803   0.1493   0.1897   0.1319
+```
+- **⛔⛔ EVERY SNAPSHOT MUST ASSESS THE SAME NUMBER OF PAIRS, or the trend is a SELECTION ARTIFACT.**
+  ✔ MEASURED on THE SAME CHAIN and THE SAME PREFIX, changing only the count floor 30 → 60: the 3 %
+  snapshot's qualifying pool falls **21 → 14**, it then assesses **14 of 14** rather than 16 of 21, and
+  the reported maxDev falls **0.2921 → 0.1993** — a THIRD SMALLER, from two fewer draws, for a reason
+  that has nothing to do with convergence.  ★ The three LATER snapshots are UNMOVED (0.1700 / 0.2062 /
+  0.1565 either way, since each still assesses its densest 16), so the floor tilts the trend at exactly
+  one end — which is what makes it a confound rather than noise.  ✔ PROVEN TO BITE: that reversion
+  fails the cell BY NAME, *"the shortest snapshot assessed 14 pairs, not the full 16"*.
+- **⚠⚠ AND THE OBVIOUS ASSERTION WOULD HAVE BEEN FLAKY ON ITS OWN MOTIVATING DATA — BOTH seeds RISE at
+  30 %.**  So the cell asserts the ENDPOINTS (100 % strictly below 3 %) and says so, rather than a
+  monotone decline that happens to hold on one seed.
+- **⬜ ONE QUESTION LEFT OPEN RATHER THAN ASSERTED EITHER WAY.**  The decline is ~2× across a 33×
+  increase in data where pure sampling noise on the assessed pairs would give ~√33 ≈ 5.7×.  Two
+  readings fit — the qualifying pool grows 21 → 174 as the chain reaches new states, so the top-16
+  pairs' counts do NOT scale with the chain; or a small residual does not shrink.  ⛔ Settling it needs
+  an occupancy-vs-density instrument (the W5-33 shape), which measures the STATIONARY LAW rather than
+  the REVERSIBILITY of the kernel, and this cell does not claim to.
+- **⚠ PLAN CORRECTION on `long`: it needs NO resume-capable driver.**  The register routed it as
+  blocked on a cargo equivalent of `runOrResumeMCMC`; that machinery is a COST workaround for a 10-hour
+  TypeScript run, not part of the question.  ✔ The native 4 M chain takes **162.95 s**, so nothing has
+  to survive a kill/restart and the snapshots are plain prefixes of one `state_key_trace`.
+- **⚠ AND A MEASURED NON-ASSERTION both cells share, declared rather than implied:** flux balance is
+  BLIND BY CONSTRUCTION to a RE-TARGETING defect — a chain tempered to `π^k` is still perfectly
+  detailed-balanced with respect to the tempered law (the W5-33 measurement, where all sixteen flux
+  cells stayed green under exactly that perturbation).  What these cells see is a REVERSIBILITY break.
+- **GATES:** cargo STAT **+2 cells** (brlen ~28 s, long **162.95 s**) · cargo FAST unchanged (both are
+  `#[ignore]`d) · `stat-successor-register` **12/12** after `ported 78→79`, `fixtureTranscribed 25→26`,
+  `thresholdDerived 42→43`, **`portableAndOwed 1→0`** · the tier census after the module budget moved
+  350 → 515 s, the one cell now being the module's largest entry.  ⛔ **TEST-ONLY** — the diff under
+  `rust/src/` outside `#[cfg(test)]` is `analysis/state_lumping.rs`'s bin-key helpers and one
+  `NativeRunConfig` field defaulting EMPTY (⇒ off ⇒ byte-identical), so no wasm rebuild and no backstop
+  are owed.
 
 ### ★★★ `--families` (F2.8 multi-family) — SHIPPED F-1…F-5, and the flux instrument that reviewed it was wrong twice (2026-12-19/20)
 The multi-family collection: `-i` plus each `--families` file is a set of families sharing the canonical
