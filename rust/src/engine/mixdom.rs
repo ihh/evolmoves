@@ -816,6 +816,24 @@ pub fn mixdom_param_prior_pub(md: &MixDomResident) -> f64 {
 
 /// Value-gate entry for the MixDom training E-step (slice 3 part 2): per-domain Holmes-Rubin sufficient
 /// stats `(Nij, Ti, rootOcc)` + `domain_mass` — vs TS `holmesRubinMixDomEStep`.
+/// All FOUR E-step outputs, for the coupled `--families` pooling.
+///
+/// ⚠ `mixdom_estep_ordered_from_data` DROPS `e_d` and `en_dom`, which the ν-Dirichlet and
+/// κ_main-Beta movers consume — so a pooled sweep built on it would silently have no statistics for
+/// two of its six movers.
+pub fn mixdom_estep_all_from_data(
+    d: &HistoryData,
+    p: &MixDomParamsR,
+    psi_rows: &[(Node, Node, Vec<u8>)],
+    leaf_names: &[(Node, String)],
+) -> (Vec<crate::kernels::holmes_rubin::HrResult>, Vec<f64>, f64, Vec<f64>) {
+    let h = History::from_data(d);
+    let psi: FxHashMap<BranchKey, Vec<u8>> =
+        psi_rows.iter().map(|(lo, hi, s)| (make_branch_key(*lo, *hi), s.clone())).collect();
+    let names: FxHashMap<Node, String> = leaf_names.iter().cloned().collect();
+    mixdom_estep_core(&h, p, &psi, &names, &ObsTable::default())
+}
+
 pub fn mixdom_estep_ordered_from_data(
     d: &HistoryData,
     p: &MixDomParamsR,

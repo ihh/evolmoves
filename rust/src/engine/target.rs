@@ -104,6 +104,55 @@ pub(crate) fn pooled_holmes_rubin_stats(
     acc
 }
 
+/// The POOLED MixDom E-step: the corpus-wide sufficient statistics a COUPLED `--families` run needs.
+///
+/// ★ The MixDom sibling of `pooled_holmes_rubin_stats`, and additive for the same reason: each of the
+/// four outputs is a CORPUS TOTAL over independent families — per-domain `(nij, ti, root_occ, log_l)`,
+/// the domain mass, the expected per-domain counts `e_d` and the expected number of domains `en_dom`
+/// are all sums over data, so pooling is an ELEMENTWISE SUM and nothing else.
+///
+/// ⛔ Counting them any other way is not a slower chain: the four data-informed MixDom movers
+/// (`mixdomFreqGibbs`, `mixdomExchGibbs`, `mixdomNuGibbs`, `mixdomKappaMainGibbs`) each propose FROM
+/// these statistics, so a per-family statistic would make every family's shared parameter chase its
+/// OWN data — `mixdomPrior^F` instead of `mixdomPrior`, a different stationary law.
+///
+/// ⚠ ψ is PER-FAMILY state (each family keeps its own within-gap ordering), so it is passed per
+/// family and NOT pooled; the PARAMETERS are shared and are passed once.
+///
+/// ★ A ONE-family collection is BITWISE the single-family E-step — asserted, because that identity is
+/// what makes the coupled path a generalisation of the single-family one rather than a second
+/// implementation of it.
+#[allow(clippy::type_complexity)]
+pub fn pooled_mixdom_estep(
+    histories: &[&crate::engine::HistoryData],
+    p: &crate::engine::MixDomParamsR,
+    psis: &[Vec<(crate::tree::Node, crate::tree::Node, Vec<u8>)>],
+    names: &[Vec<(crate::tree::Node, String)>],
+) -> (Vec<crate::kernels::holmes_rubin::HrResult>, Vec<f64>, f64, Vec<f64>) {
+    assert_eq!(histories.len(), psis.len(), "pooled_mixdom_estep: one psi per family");
+    assert_eq!(histories.len(), names.len(), "pooled_mixdom_estep: one name map per family");
+    assert!(!histories.is_empty(), "pooled_mixdom_estep: no histories");
+    let one = |f: usize| crate::engine::mixdom_estep_all_from_data(histories[f], p, &psis[f], &names[f]);
+    let (mut per, mut mass, mut e_d, mut en_dom) = one(0);
+    for f in 1..histories.len() {
+        let (pf, mf, ef, nf) = one(f);
+        for (acc, s) in per.iter_mut().zip(pf.iter()) {
+            acc.log_l += s.log_l;
+            for i in 0..acc.ti.len() {
+                acc.ti[i] += s.ti[i];
+                acc.root_occ[i] += s.root_occ[i];
+            }
+            for i in 0..acc.nij.len() {
+                acc.nij[i] += s.nij[i];
+            }
+        }
+        for (a, b) in mass.iter_mut().zip(mf.iter()) { *a += b; }
+        e_d += ef;
+        for (a, b) in en_dom.iter_mut().zip(nf.iter()) { *a += b; }
+    }
+    (per, mass, e_d, en_dom)
+}
+
 /// The `freqBlockGibbs` PROPOSE seam (port of `gtr-blockgibbs.ts FreqBlockOperator.propose`), lifted
 /// out of the `run_move` arm so a caller OUTSIDE the chain can drive it — the "operator-level propose
 /// seam" the `--families` coupled sweep needs and that five W5 rows cite as their blocker.
@@ -1783,6 +1832,117 @@ mod pooled_stats_tests {
     /// all, so there is no addition to round.  That distinction matters because `0.0 + x` is NOT
     /// the identity for `x = -0.0`, and a pooling seeded with a zero accumulator rather than with
     /// the first family would be relying on exactly that.
+    fn mixdom_fixture() -> (crate::engine::HistoryData, Vec<(crate::tree::Node, String)>) {
+        let ung = vec![[0usize, 0], [1, 1], [2, 2], [3, 3]];
+        let d = crate::engine::HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, 0.3), (1, 3, 0.55), (2, 3, 0.8)],
+            seq_len: vec![(0, 4), (1, 4), (2, 4), (3, 4)],
+            seqs: vec![(0, vec![0, 1, 2, 3]), (1, vec![0, 1, 3, 3]), (2, vec![1, 1, 2, 0])],
+            pairwise: vec![
+                crate::engine::PairwiseData { lo: 0, hi: 3, pairs: ung.clone() },
+                crate::engine::PairwiseData { lo: 1, hi: 3, pairs: ung.clone() },
+                crate::engine::PairwiseData { lo: 2, hi: 3, pairs: ung },
+            ],
+        };
+        (d, vec![(0, "A".into()), (1, "B".into()), (2, "C".into())])
+    }
+
+    /// ψ is SEEDED BY `SamplePaths` inside `EngineState::new`, so an empty map is not a valid input
+    /// (`mixdom_column_order` indexes per branch and panics).  ★ A tiny real chain is also how the
+    /// coupled driver obtains it — per-family ψ travels on `MoveChainOut::final_psi` — so the fixture
+    /// and the production path get ψ the same way rather than by two different constructions.
+    fn mixdom_run(d: &crate::engine::HistoryData, names: &[(crate::tree::Node, String)], n: usize)
+        -> crate::engine::MoveChainOut {
+        let wire = crate::models::mixdom_d3f1::mixdom_d3f1_term_wire(
+            names.iter().map(|(nd, s)| (*nd as i64, s.clone())).collect(), true);
+        let mut c: crate::engine::NativeRunConfig = serde_json::from_str("{}").expect("serde defaults");
+        c.lambda = 0.05; c.mu = 0.06; c.r = 0.4; c.seed = 11; c.n = n;
+        c.w_align_branch = 1.0;
+        c.mixdom_term = Some(wire);
+        let a = 20usize;
+        let mut q = vec![0.0f64; a * a];
+        for (i, row) in q.chunks_mut(a).enumerate() {
+            for (j, v) in row.iter_mut().enumerate() { *v = if i == j { -1.0 } else { 1.0 / (a as f64 - 1.0) }; }
+        }
+        crate::engine::run_mcmc_native(d, &q, &vec![1.0 / a as f64; a], c)
+    }
+
+    /// **A ONE-family collection is BITWISE the single-family MixDom E-step.**
+    ///
+    /// ★ The MixDom sibling of the GTR reduction below, and it carries the same weight: the coupled
+    /// `--families` path must be a GENERALISATION of the single-family one, not a second
+    /// implementation that happens to agree.  ⚠ Bitwise, because `pooled_mixdom_estep` SEEDS its
+    /// accumulator with family 0 rather than with zeros — for a single family there is no addition
+    /// to round, and `0.0 + x` is not the identity for `x = -0.0`.
+    #[test]
+    fn one_family_is_bitwise_the_single_family_mixdom_estep() {
+        let (d, names) = mixdom_fixture();
+        let wire = crate::models::mixdom_d3f1::mixdom_d3f1_term_wire(
+            names.iter().map(|(n, s)| (*n as i64, s.clone())).collect(), true);
+        let res = wire.to_resident().expect("the bundled d3f1 model builds a resident");
+        let p = &res.sampled.params;
+        let psi = mixdom_run(&d, &names, 2).final_psi.expect("a mixdom chain reports psi");
+
+        let single = crate::engine::mixdom_estep_all_from_data(&d, p, &psi, &names);
+        let pooled = pooled_mixdom_estep(&[&d], p, &[psi.clone()], &[names.clone()]);
+
+        assert_eq!(single.0.len(), pooled.0.len(), "domain count");
+        assert!(!single.0.is_empty(), "the d3f1 model has domains to pool over");
+        for (dom, (a, b)) in single.0.iter().zip(pooled.0.iter()).enumerate() {
+            assert_eq!(a.log_l.to_bits(), b.log_l.to_bits(), "domain {dom} log_l");
+            for i in 0..a.ti.len() {
+                assert_eq!(a.ti[i].to_bits(), b.ti[i].to_bits(), "domain {dom} ti[{i}]");
+                assert_eq!(a.root_occ[i].to_bits(), b.root_occ[i].to_bits(), "domain {dom} root_occ[{i}]");
+            }
+            for i in 0..a.nij.len() {
+                assert_eq!(a.nij[i].to_bits(), b.nij[i].to_bits(), "domain {dom} nij[{i}]");
+            }
+        }
+        assert_eq!(single.2.to_bits(), pooled.2.to_bits(), "e_d");
+        for i in 0..single.1.len() { assert_eq!(single.1[i].to_bits(), pooled.1[i].to_bits(), "mass[{i}]"); }
+        for i in 0..single.3.len() { assert_eq!(single.3[i].to_bits(), pooled.3[i].to_bits(), "en_dom[{i}]"); }
+    }
+
+    /// **Two families pool to the ELEMENTWISE SUM — and the statistics are not already equal.**
+    ///
+    /// ⛔ Without the second leg this would pass against a pooling that returned family 0 and ignored
+    /// the rest, which is exactly the defect "each family walks its own copy" describes.
+    #[test]
+    fn two_families_pool_to_the_elementwise_sum() {
+        let (d0, names) = mixdom_fixture();
+        let mut d1 = d0.clone();
+        d1.seqs = vec![(0, vec![3, 2, 1, 0]), (1, vec![3, 2, 0, 0]), (2, vec![2, 2, 1, 3])];
+        let wire = crate::models::mixdom_d3f1::mixdom_d3f1_term_wire(
+            names.iter().map(|(n, s)| (*n as i64, s.clone())).collect(), true);
+        let res = wire.to_resident().expect("resident");
+        let p = &res.sampled.params;
+        let psi = mixdom_run(&d0, &names, 2).final_psi.expect("a mixdom chain reports psi");
+
+        let a = crate::engine::mixdom_estep_all_from_data(&d0, p, &psi, &names);
+        let b = crate::engine::mixdom_estep_all_from_data(&d1, p, &psi, &names);
+        let pooled = pooled_mixdom_estep(&[&d0, &d1], p, &[psi.clone(), psi.clone()], &[names.clone(), names.clone()]);
+
+        // ⛔ NON-VACUITY, and it CAUGHT MY FIRST DISCRIMINATOR: `domains[0].log_l` is 0.0 for BOTH
+        //    fixtures, so comparing it asserted nothing.  The statistic that carries the data is the
+        //    transition-count tensor, so the check is over the WHOLE of it and names what differs.
+        let differing: usize = a.0.iter().zip(b.0.iter())
+            .map(|(x, y)| x.nij.iter().zip(y.nij.iter()).filter(|(p, q)| p != q).count())
+            .sum();
+        assert!(
+            differing > 0,
+            "the two fixtures produce IDENTICAL per-domain transition counts, so \"the pooled value \
+             is the sum\" would hold for a pooling that ignored family 1 entirely"
+        );
+        for (dom, p_dom) in pooled.0.iter().enumerate() {
+            for i in 0..p_dom.nij.len() {
+                let want = a.0[dom].nij[i] + b.0[dom].nij[i];
+                assert_eq!(p_dom.nij[i].to_bits(), want.to_bits(), "domain {dom} nij[{i}] is not the sum");
+            }
+        }
+        assert_eq!(pooled.2.to_bits(), (a.2 + b.2).to_bits(), "e_d is not the sum");
+    }
+
     #[test]
     fn one_family_is_bitwise_the_single_family_estep() {
         let a = family_a();
