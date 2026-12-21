@@ -1,0 +1,10 @@
+# STOCKHOLM 1.0
+#=GF NH ((a:0.005,b:0.005)e:0.005,(c:0.005,d:0.005)f:0.005)g;
+a ACGTACG-TACG
+b ACGTAC-TTACG
+c A-GTACGT-ACG
+d ACGT-CGTTACG
+e ************
+f ************
+g ************
+//

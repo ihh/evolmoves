@@ -312,6 +312,41 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ PORT-DEBT E-9 CLOSED BY RE-MEASUREMENT — and the register itself was the stale thing (2026-12-21)
+The ~5e-13 cross-tier residual in the TRACE `logL` readout, carried since 2026-12-06 with a DEADLINE
+(*"close it BEFORE the TypeScript is attic'd, the comparison needs both tiers"*).  ✔ RE-MEASURED on
+the reference's own fixture, config, movers and seeds through BOTH CLIs: **all seven chains are
+BYTE-IDENTICAL, trace and `-o` alike** — including the ×10 seed-22 transient the row recorded
+separating by **12.5 nats at record 5**.  Full 17-significant-digit shortest-round-trip text,
+matching character for character.
+- **⚠⚠ THE BLINDNESS THAT NEARLY MADE IT A FALSE CLOSURE.**  My first comparison parsed the TSV into
+  floats and printed `|Δ| = 0.0` for every record — but a ~5e-13 difference on a value of ≈44 sits at
+  the **13th decimal**, and I had not checked how many digits the writers emit.  **A
+  parse-and-subtract over a truncated rendering reports an agreement it never measured.**  ⇒ the gate
+  compares BYTES, and additionally asserts the writers still emit ≥15 significant digits, so it
+  cannot go quietly weak if a format string changes.
+- **★ CONVERTED INTO A GATE** — `ts/__tests__/native-cli-trace-logl-cross-tier.test.ts` (9): the seven
+  chains byte-compared, plus three non-vacuity legs (the logL column must MOVE — 74-82 distinct of
+  100; the digit floor; and two CONTROLS, a cross-seed pair that must DIFFER and a ×10 transient that
+  must score >10 nats below the 1× start, so it is exercising the regime the row was about).
+  ✔ **PROVEN TO BITE AT THE ROW'S OWN MAGNITUDE**: adding `5e-13` to the native trace writer's
+  `log_likelihood_thinned[i]` turns it RED; source restored byte-exact.
+- **★ WHAT IT COVERS THAT THE BACKSTOP STRUCTURALLY CANNOT:** `engine-logsub-parity` pins `logHR`, a
+  **DIFFERENCE**, while the trace carries the carried **ABSOLUTE** `cur_ll` — two tiers can agree on
+  every `logHR` and still drift if one accumulates a delta where the other re-assigns.
+- **⛔ WHICH FIX CLOSED IT IS NOT ESTABLISHED**, and is recorded as a candidate, not a finding: most
+  likely the 2026-12-17 §X1/§X2 repair (I-4), whose `wHome` defect sat in a guard that *"fires on a
+  FINITE BAND with no minimal envelope at all"* and whose movers are exactly this chain's
+  `alignSubtree` + `pruneGraftAlign`.  Bisecting needs builds of the intervening commits.
+- **★ THE REUSABLE LESSON IS ABOUT THE REGISTER, NOT THE DEFECT.**  `doc/findings/port-debt-register.md`
+  is HAND-MAINTAINED and a row is *true when written*; E-9 had been **stale for four days**, closed by
+  somebody else's increment with nobody re-measuring.  ⇒ re-measure a row before acting on it — which
+  is what debt row **D-9** (making the register a CHECKED census) exists to fix.
+- **GATES:** the new suite **9/9** · `unit-census` 13/13 (no row owed — `native-cli-*` is the W3/§4.2
+  population, not W12's) · cargo unchanged.  ⛔ **NO Rust source moved** (the perturbation was restored
+  byte-exact, `git diff rust/` empty), so no wasm rebuild and no backstop are owed — a property of the
+  change surface, not a skipped step.
+
 ### ⛔⛔ F-7 COUPLED MIXDOM: BUILT, MEASURED, AND STILL REFUSED — and the brief for finishing it (2026-12-21)
 The second silent divergence.  The whole coupled wiring is in — five `GLOBAL_SLOTS_MIXDOM` slots, all
 six training movers, a POOLED E-step and the per-family ψ carry — and it is **NOT byte-identical to

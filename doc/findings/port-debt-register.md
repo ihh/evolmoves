@@ -457,7 +457,7 @@ fixture HANGS rather than panicking — a single iteration did not complete in ~
 a second, separate manifestation that is NOT diagnosed here.  ⇒ a 3+-taxon port of that suite needs
 a 3-D reference rather than the 2-D helper, so the row stays unported with this note attached.
 
-### E-9 — a ~5e-13 cross-tier residual in the TRACE `logL` readout (2026-12-06, W5-39)
+### E-9 — a ~5e-13 cross-tier residual in the TRACE `logL` readout — ✔ **CLOSED BY RE-MEASUREMENT (2026-12-21)**
 
 **MEASURED by dumping both tiers' thinned `logL` traces for the same chain**, element by element —
 the `_stat_m1_fixture_validation` fixture, config and seeds transcribed exactly (4 taxa × 12 gapped
@@ -491,6 +491,41 @@ reference's, which is its own increment — and the right instrument already exi
 per-iteration `--trace --thinning 1` cross-tier compare), so this row is a work item, not a mystery.
 ⇒ it should be closed BEFORE the TypeScript is attic'd (D-M), because the comparison needs both
 tiers present.
+
+✔✔ **CLOSED 2026-12-21 — RE-MEASURED AND GONE, on all seven chains.**  The reference's fixture,
+config, movers and seeds, driven through BOTH CLIs at `--thinning 4` for 400 iterations: **every one
+of the seven traces is BYTE-IDENTICAL, as is every `-o`** — including the ×10 seed-22 transient that
+this row recorded separating by **12.5 nats at record 5**.  The native writes f64 with Rust's `{}`
+(shortest round-trip, 17 significant digits) and the reference's rows match character for character,
+so this is bit equality rather than a rounding of it.
+
+⚠⚠ **THE BLINDNESS THAT NEARLY MADE IT A FALSE CLOSURE, recorded because it is reusable.**  The
+first comparison parsed the TSV into floats and reported `|Δ| = 0.0` for every record — but a ~5e-13
+difference on a value of ≈44 sits at the 13th decimal, and I had not checked how many digits the
+writers emit.  **A parse-and-subtract over a truncated rendering reports an agreement it never
+measured.**  ⇒ the comparison is now over BYTES, which cannot be blind that way.
+
+★ **CONVERTED INTO A GATE**, so it cannot come back silently:
+`ts/__tests__/native-cli-trace-logl-cross-tier.test.ts` (9 tests) runs all seven chains, compares the
+whole trace and output as bytes, and carries three non-vacuity legs — the logL column must MOVE
+(>20 distinct of 100), the writers must emit ≥15 significant digits (or a byte comparison is weaker
+than it looks), and two CONTROLS: a cross-seed pair must DIFFER, and the ×10 transient must score
+>10 nats below the 1× start so it is exercising the regime the row was about.
+✔ **PROVEN TO BITE AT THE ROW'S OWN MAGNITUDE**: adding `5e-13` to `log_likelihood_thinned[i]` in the
+native trace writer turns the cell RED; the source was restored byte-exact afterwards.
+★ What this gate covers that `engine-logsub-parity` structurally cannot: that backstop pins `logHR`,
+a **DIFFERENCE**, while the trace carries the carried **ABSOLUTE** `cur_ll` — two tiers can agree on
+every `logHR` and still drift if one accumulates a delta where the other re-assigns.
+
+⛔ **WHICH FIX CLOSED IT IS NOT ESTABLISHED, and is recorded as a candidate rather than a finding.**
+The most likely is the 2026-12-17 §X1/§X2 repair (**I-4**): its `wHome` defect turned a `+inf` home
+weight into weight ZERO inside a membership guard that — by that landmark's own words — *"fires on a
+FINITE BAND with no minimal envelope at all"*, and this chain's movers are exactly `alignSubtree` +
+`pruneGraftAlign`.  That would produce a small density residual plus an occasional accept flip, which
+is the shape this row measured.  Bisecting it needs builds of the intervening commits and was not
+done.  ★ The reusable lesson is about the REGISTER rather than the defect: this file is
+hand-maintained, a row is *true when written*, and E-9 had been **stale for four days** — closed by
+somebody else's increment, with nobody re-measuring.  Re-measure before acting on a row.
 
 ## H. The 2026-12-06 port-faithfulness audit — fixtures, thresholds, and dropped coverage
 
