@@ -226,8 +226,16 @@ pub(crate) fn run(cmd: Cmd) {
     if family_workers.is_some() {
         die("--family-workers sizes the reference's multi-family WORKER POOL; the native --families driver runs its families SERIALLY, so there is no pool to size — deferred-by-name. Drop the flag: --families itself IS supported, and a serial run samples the same chains.".to_string());
     }
-    if shared_tree {
-        die("--shared-tree is the mode-B SHARED-TOPOLOGY sampler (ONE tree across the collection with per-family rate multipliers), which is not ported — deferred-by-name. The ported --families cuts give each family its OWN tree and alignment; --shared-tree is a different sampler, not a flag on top of them.".to_string());
+    // ★ `--shared-tree` (mode B) is PORTED.  ⛔ It is a VARIANT of `--families`, not a move on top of
+    //    one: with no collection there is nothing to share a tree WITH, so the flag would be parsed
+    //    and silently ignored — the issue-#159 silent-drop class.  ⚠ The REFERENCE accepts the flag
+    //    alone and ignores it (✔ measured: exit 0, an ordinary single-family run), so refusing here
+    //    is a DECLARED narrowing in the louder direction rather than a mirrored refusal.
+    if shared_tree && families.is_empty() {
+        die("--shared-tree shares ONE tree across a multi-family COLLECTION, so it has no effect \
+             without --families: there is nothing to share a tree with. Add --families <file>..., or \
+             drop --shared-tree. (The reference accepts the flag alone and ignores it; the native \
+             refuses rather than running a chain whose flag did nothing.)".to_string());
     }
     if auto {
         die("--auto (hands-free mode; its DEFAULT stop is the MULTI-CHAIN ASDSF topology criterion) is not ported — the native binary is single-chain — deferred-by-name. The ported single-chain pieces are --auto-burn-in (post-run burn-in cut) and --target-ess (single-chain ESS auto-stop).".to_string());
@@ -297,7 +305,13 @@ pub(crate) fn run(cmd: Cmd) {
     if shared_topology_moves.is_some() || shared_topology_beta.is_some() || shared_topology_mtm.is_some() {
         // ⛔ The parenthetical here used to read "(it is single-family, like --families)", which is
         //    now false twice over: the binary runs multi-family, and `--families` is the proof.
-        die("--shared-topology-moves / --shared-topology-beta / --shared-topology-mtm configure the MULTI-FAMILY SHARED-TREE topology sampler (--shared-tree), which is not ported — deferred-by-name. They have no effect on the ported --families cuts, where each family samples its own tree.".to_string());
+        die("--shared-topology-moves / --shared-topology-beta / --shared-topology-mtm configure the \
+             SHARED-TOPOLOGY half of --shared-tree (reference increment 6c): one NNI applied to the \
+             shared tree, EVERY family realigned, accepted over the pooled Sum_f. That half is not \
+             ported — deferred-by-name. The shared-tree sampler ITSELF is supported (--shared-tree \
+             with --families): it samples each family's alignment, the per-family rate multipliers \
+             and the shared branch lengths, with the shared TOPOLOGY held fixed — which is exactly \
+             what the reference does at the default --shared-topology-moves 0.".to_string());
     }
     if allow_ts_fallback {
         die("--allow-ts-fallback permits the TypeScript kernel fallback when the WASM kernel fails to load; the native binary HAS no TypeScript tier, so the flag has no meaning here — refused rather than silently ignored. Drop it.".to_string());
@@ -1133,8 +1147,19 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // and --weight-cat-topology (the CAT tkfdpTopology co-sampling move) are DEFERRED-BY-NAME in the
     // native engine (neither numeric is ported yet).  Refuse with a clear message rather than let a
     // user pass them silently (the flags are now DEFINED so a graceful die() fires, not a clap error).
-    if bmtr_defer_pendant {
-        die("--bmtr-defer-pendant: the deferred-pendant Rao-Blackwellised BMTR variant is not yet ported to the native engine (deferred-by-name; doc/plans/rust-port-bmtr-port-spec.md Part 4). Drop the flag for the standard sampled-pendant BMTR (--weight-batch-reattach).".into());
+    // M3b `--bmtr-defer-pendant` is PORTED.  ⛔ Two preconditions the reference enforces and the native
+    // must mirror, or the flag is silently inert: the move must be LIVE, and the variant REQUIRES the
+    // realigning forward (TS: "batch.deferPendant requires realign:true") — the pendant marginal is a
+    // marginal over the pendant ALIGNMENT, so there is nothing to marginalise on the carry-through path.
+    if bmtr_defer_pendant && weight_batch_reattach <= 0.0 {
+        die("--bmtr-defer-pendant has no effect without --weight-batch-reattach > 0: it is a variant of \
+             the batched multiple-try reattachment move, not a move of its own.".into());
+    }
+    if bmtr_defer_pendant && bmtr_no_realign {
+        die("--bmtr-defer-pendant requires the REALIGNING forward and so cannot be combined with \
+             --bmtr-no-realign (the reference refuses the same pair: \"batch.deferPendant requires \
+             realign:true\"). The deferred weight is the marginal over the pendant ALIGNMENT; with the \
+             alignment carried through there is nothing to marginalise.".into());
     }
     // `\secref{cat-topology}` tkfdpTopology is PORTED for the CAT owner.  It is the ONLY topology move
     // compatible with the born-only column-changing repair — the reattachMTM-routed nni/pruneGraft fold
@@ -3072,6 +3097,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // (= 12/(12+11+2+3)), so the two tiers drew DIFFERENT MOVES and every later draw was re-mapped.
         // The move body was correct throughout; the divergence was entirely in the selection weight.
         w_tkfdp_topology: c_topo * weight_cat_topology,
+        bmtr_defer_pendant,
         bmtr_candidates, bmtr_external: bmtr_external.clone(),
         bmtr_reach: bmtr_reach_eff, bmtr_realign: !bmtr_no_realign, bmtr_beta: reattach_attach_beta,
         indel_prior_h: indel_h, indel_kappa_max, w_indel_kappa: c_param * weight_indel_kappa, w_indel_rate: c_param * weight_indel_rate,
@@ -3480,6 +3506,16 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // independent.  ⛔ Returns EARLY: the per-family outputs are `<base>.fam<f>.sto` (the reference's
     // own naming), which is a different shape from the single-family writer below.
     if !families.is_empty() {
+        // ★ Mode B (`--shared-tree`): ONE tree across the collection with per-family rate multipliers.
+        //   A DIFFERENT SAMPLER, not a flag on the mode-a cuts — which is why it dispatches here
+        //   rather than threading a bool into `run_families_cli`.
+        if shared_tree {
+            crate::sharedtree::run_shared_tree_cli(
+                &family_histories, &family_names, &parsed.history, &parsed.node_names, &q, &pi,
+                &cfg, &out_alphabet, Some(output.as_str()), quiet,
+            );
+            return;
+        }
         crate::families::run_families_cli(
             &family_histories, &family_names, &parsed.history, &parsed.node_names, &q, &pi, &cfg,
             &out_alphabet, Some(output.as_str()), quiet,

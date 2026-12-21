@@ -456,6 +456,15 @@ pub(crate) fn batch_reattach_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     ctx: &MoveCtx,
     n_candidates: usize, external_carried: bool, reach: f64, realign: bool, pendant_sigma: f64, beta: f64,
+    // M3b `--bmtr-defer-pendant` (`\secref{deferredpendant}`): Rao-Blackwellise the pendant — score each
+    // candidate by the pendant MARGINAL instead of a sampled state path, and draw the pendant for the
+    // WINNER alone after selection.  `false` ⇒ byte-identical to the sampled-pendant path.
+    //
+    // ⛔ TS REQUIRES `realign: true` here (`mcmc-runner.ts`: "batch.deferPendant requires realign:true"),
+    // and the three substitution FAST PATHS are disabled under it (`usePeel` / `usePeelBatch` /
+    // `useFastLogSub` are all `&& !deferPendant`) — their seqm shortcuts are defined against the
+    // sampled-pendant forward, not the marginal one.
+    defer_pendant: bool,
     mutsel: Option<&MutSelModel>, // CO-2: a MutSel factorOverride ⇒ disable the carried-CLV weight fast path + fold the Class-E owner prior
     // T2.6 symmetry with `reattach_mtm_move`: a RASER factorOverride must ALSO disable the carried-CLV
     // weight fast path (TS useFastLogSub=false).  Threaded even though `OWNER_CAPS` currently refuses
@@ -523,7 +532,9 @@ pub(crate) fn batch_reattach_move(
     //  • use_fast_logsub — the WEIGHT `logLHPrime` carried-CLV scorer (TS `useFastLogSub` :3141), which
     //    DIVERGES from the full peel (~1e-12), so it MUST match TS's gate; also gated OFF under a sub/indel
     //    override (gy94/mixfrag) or a trait factor, matching TS's `factorOverrides.size==0`.
-    let enough_fast = n >= k_star(history.tree.len());
+    // ⛔ TS gates all three substitution fast paths on `!deferPendant` — their `seqm` shortcuts are
+    //    defined against the SAMPLED-pendant forward, which the deferred variant does not build.
+    let enough_fast = !defer_pendant && n >= k_star(history.tree.len());
     // INC-O2 forward-peel C·A (Inc B): the BMTR whole-tree forward edge-peel now runs under a rate MIXTURE
     // too — `midpoint_seqm_edge_peel`'s whole-tree branch is block-diagonal C·A (same port as the l-rooted
     // branch, Inc A), so drop `sub.mix.is_trivial()`.  Pairs TS `usePeelBatch` (drops subIsSingleClass).
@@ -571,7 +582,11 @@ pub(crate) fn batch_reattach_move(
         let l_mx = log_normal_multiplier_sample(&mut || child.random(), len_pend, pendant_sigma);
         let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
         let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
-        let bd = if realign {
+        let bd = if defer_pendant {
+            // M3b: the midpoint-only forward — no per-candidate pendant AlignNodes traceback and no
+            // `logLHPrime` Felsenstein, because the weight below is the pendant MARGINAL.
+            prune_graft_deferred_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, lambda, mu, r_frag, caps, spaces, None)
+        } else if realign {
             // INC-O2b: BMTR's do_candidate is called per-candidate over a per-direction `base`; the base
             // weight target is computed inline here (bit-identical, no regression vs the former per-call peel).
             // Hoisting it per-direction for BMTR is a follow-up (BMTR is not the measured default bottleneck).
@@ -580,7 +595,20 @@ pub(crate) fn batch_reattach_move(
             prune_graft_forward(child, c.i, j, x, c.l, c.n, base, l_lm, l_mx, spaces.target(), lambda, mu, r_frag, caps, indel_factor, trait_ref)
         };
         let prior_prime = if bd.valid { full_prior_from_param(prior_terms, bl_prior_rate, &bd.h_prime, None) } else { 0.0 };
-        let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_base, log_q, log_q_tilde);
+        let (log_w, log_w_home) = if defer_pendant {
+            // ★ THE SWAP: the TARGET term becomes the pendant MARGINAL on BOTH sides; the lifts, the
+            // midpoint densities, `q` and the prior are UNTOUCHED (TS `mcmc-runner.ts`).  That is the
+            // whole of the Rao-Blackwellisation.
+            //
+            // ⚠ `tgt_home` depends only on `base`, so it is the SAME value for every candidate in a
+            // direction — recomputed per candidate anyway, as TS does.  It consumes no rng and is
+            // deterministic, so hoisting would be bit-identical; it is left per-candidate so the two
+            // tiers read the same way.
+            let (tgt_fwd, tgt_home) = deferred_targets(&bd, base, j, x, l_mx, spaces, lambda, mu, r_frag, indel_factor);
+            reattach_weight_with_targets(&bd, tgt_fwd, tgt_home, prior_prime, prior_base, log_q, log_q_tilde)
+        } else {
+            reattach_weight(&bd, prior_prime, prior_base, log_q, log_q_tilde)
+        };
         (log_w, log_w_home, bd)
     };
 
@@ -607,7 +635,20 @@ pub(crate) fn batch_reattach_move(
     if !fwd[star_idx].2.valid { return (MT, NEG_INF, false); }
     let sc = fwd_cands[fwd[star_idx].3];
     let star_log_w_home = fwd[star_idx].1;
-    let h_prime = fwd[star_idx].2.h_prime.clone();
+    let mut h_prime = fwd[star_idx].2.h_prime.clone();
+    // M3b: the deferred SCORING forward left a PLACEHOLDER pendant on the winner; draw its REAL pendant
+    // against its OWN sampled midpoint.  ★ This is the exact-conditional RB Gibbs step and it sits
+    // OUTSIDE the MTM acceptance, which used the pendant-marginal weight — so it cannot bias the chain.
+    // ⛔ It must happen HERE, before the reverse reference set: TS enumerates `revCands` on the REAL
+    // `hPrime`, and the draw consumes rng between the selection and the reverse loop.
+    if defer_pendant {
+        h_prime = sample_deferred_winner_pendant(
+            j, x, sc.l, sc.n, history, &h_prime, spaces.proposal().sub(), lambda, mu, r_frag,
+            band_width, &mut || child.random(),
+        );
+    }
+    // TS checks `isValidHistory(hPrime)` on BOTH paths at this point.
+    if is_valid_history(&h_prime, false).is_err() { return (MT, NEG_INF, false); }
     let ik_key = make_branch_key(sc.i, sc.k);
 
     // ── Reverse reference SET (TS :3443-3472): home stratum (selected W̃ − homeGFold) + the K−1/|C|−1

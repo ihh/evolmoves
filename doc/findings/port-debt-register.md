@@ -1375,3 +1375,40 @@ reading the reference's table would have concluded the move never fired.
 because the byte comparison corroborates it — a native that ran this move while the reference did
 not could not match byte-for-byte on the same argv.  Do not copy the pattern where that
 corroboration is absent.
+
+## I-8 — the deferred-pendant forward is a THIRD copy of the regraft forward's structure (2026-12-20)
+
+**Status:** RECORDED, not fixed. Found while porting `--bmtr-defer-pendant` (M3b,
+`\secref{deferredpendant}`).
+
+`rust/src/engine/topology/regraft.rs` now holds **three** forwards for one move family:
+`prune_graft_forward` (carry-through), `prune_graft_align_forward` (sampled pendant), and
+`prune_graft_deferred_forward` (pendant marginal, ~152 lines). The third shares the first ~60 % of
+the second's body verbatim — the prune, the four-branch `temp_tree`
+`{(i,j),(j,k),(j,x),(l,n)}`, the `sample_paths` call, the lift sums, the `sample_midpoint_core`
+call and the `temp_prime` assembly.
+
+**⛔ WHY IT WAS NOT WRITTEN AS A FLAG ON `prune_graft_align_forward`, which is the obvious shape.**
+The difference is in the **RNG STREAM**, not in a returned value. The deferred variant still samples
+the pendant path (so the draw count matches) but then does NOT run the per-candidate AlignNodes
+traceback and does NOT evaluate `log_lh_prime`; it installs a placeholder empty pendant instead. A
+boolean threaded into the existing function would have had to change which draws are taken inside a
+body whose draw order is the contract — and ✔ this estate has already measured that a fork
+consuming one extra parent draw re-phases the chain from the first proposal, with every value-level
+assertion still green. A duplicated body that is byte-identical to the reference is cheaper to
+verify than a shared body with a draw-order branch in it.
+
+**⚠ What would make merging safe, if it is ever worth doing:** a draw-count pin per arm (the
+`rng-fork` shape — assert the number of `rng.random()` calls each arm consumes against a frozen
+literal), plus the 6-configuration cross-tier byte gate re-run. Without the draw-count pin a merge
+can be byte-identical on the tested fixtures and re-phase on an untested one.
+
+**⬜ A second, independent item in the same code: the pendant Forwards are NOT BATCHED.**
+`deferred_targets` evaluates one `deferred_pendant_log_forward` per candidate per direction, and
+recomputes `tgt_home` for every candidate even though it depends only on the direction's base. ✔ The
+reference has both optimisations — `batchedDeferredWeights` (Phase B, pinned BIT-IDENTICAL to N
+calls of the per-candidate form) and a WebGPU dispatcher (`gpuBatchDeferredForward`). The port
+deliberately ships the per-candidate form first because it is the reference's own single-call
+function and so the one the byte gate certifies directly. ⚠ `tgt_home` hoisting is bit-identical
+(deterministic, consumes no rng) and is the cheap half; the batched Forward is the real one, and it
+is the `\secref{deferredpendant}` performance claim that currently has no native expression.

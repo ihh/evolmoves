@@ -780,16 +780,16 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-    pub(crate) const STATED_SITES: usize = 352;
-    pub(crate) const STATED_ROWS: usize = 309;
+        pub(crate) const STATED_SITES: usize = 355;
+        pub(crate) const STATED_ROWS: usize = 312;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 41),
-        (C::MirroredRefusal, 27),
+        (C::Port, 39),
+        (C::MirroredRefusal, 29),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
-        (C::Precondition, 57),
+        (C::Precondition, 59),
         (C::ArgumentValidation, 60),
-        (C::ErrorPropagation, 78),
+        (C::ErrorPropagation, 79),
         (C::NativeOnlyTooling, 33),
         (C::InternalInvariant, 2),
     ];
@@ -1255,20 +1255,21 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--shared-tree is the mode-B SHARED-TOPOLOGY sampler (ONE tree across the collection with \
-                per-family rate multipliers), which is not ported — deferred-by-name. The ported --families cuts \
-                give each family its OWN tree and alignment; --shared-tree is a different sampler, not a flag on \
-                top of them.",
-            cls: C::Port,
-            w6b: Some("W6.B table row — `--shared-tree` / mode-B (`ts/multifamily-sharedtree.ts`)"),
-            size: Some(PortSize::L),
-            why: Some("⛔ RE-WORDED 2026-12-20: the old message said `--families` was unsupported, which the shipped \
-                families driver makes false, and a refusal asserting a stale fact sends a reader to port something \
-                already ported. ★ The REAL gap is narrower and is a different SAMPLER, not a mode of the ported \
-                one: `materializeEffectiveLengths` / `runSharedTreeMultiFamilyMCMC` / `proposeSharedTopologyMTM` / \
-                `makeSharedTreeGlobalTarget` — ONE tree with per-family rate multipliers r_f (r_0 ≡ 1) — where \
-                every ported cut gives each family its own tree. ⇒ sized L on its own, not XL as part of a \
-                `--families` family that no longer blocks it."),
+            message: "--shared-tree shares ONE tree across a multi-family COLLECTION, so it has no effect \
+                without --families: there is nothing to share a tree with. Add --families <file>..., or \
+                drop --shared-tree. (The reference accepts the flag alone and ignores it; the native \
+                refuses rather than running a chain whose flag did nothing.)",
+            cls: C::Precondition,
+            w6b: None,
+            size: None,
+            why: Some("★ THE PORT ROW THIS REPLACES IS CLOSED: `--shared-tree` (mode B — ONE tree with per-family \
+                rate multipliers r_f, r_0 ≡ 1) SHIPPED 2026-12-20, byte-identical to the reference on 6 \
+                configurations. What survives is a PRECONDITION: `--shared-tree` is a VARIANT of `--families`, so \
+                with no collection there is nothing to share a tree with. ⚠ NOT a capability loss, and the \
+                distinction matters under D-C: ✔ MEASURED, the reference accepts the flag alone and silently \
+                IGNORES it (exit 0, an ordinary single-family run), so what is refused is a command line that \
+                would do NOTHING — the issue-#159 silent-drop posture, the same shape as \
+                `--bmtr-defer-pendant` without `--weight-batch-reattach`."),
         },
         Row {
             file: "commands/mcmc.rs",
@@ -1383,15 +1384,48 @@ pub(crate) mod register {
         Row {
             file: "commands/mcmc.rs",
             message: "--shared-topology-moves / --shared-topology-beta / --shared-topology-mtm configure the \
-                MULTI-FAMILY SHARED-TREE topology sampler (--shared-tree), which is not ported — deferred-by-name. \
-                They have no effect on the ported --families cuts, where each family samples its own tree.",
+                SHARED-TOPOLOGY half of --shared-tree (reference increment 6c): one NNI applied to the \
+                shared tree, EVERY family realigned, accepted over the pooled Sum_f. That half is not \
+                ported — deferred-by-name. The shared-tree sampler ITSELF is supported (--shared-tree \
+                with --families): it samples each family's alignment, the per-family rate multipliers \
+                and the shared branch lengths, with the shared TOPOLOGY held fixed — which is exactly \
+                what the reference does at the default --shared-topology-moves 0.",
             cls: C::Port,
-            w6b: Some("W6.B table row — `--shared-tree` / mode-B (these three are its tuning knobs)"),
-            size: Some(PortSize::L),
-            why: Some("⛔ RE-WORDED 2026-12-20. The old parenthetical read \"(it is single-family, like --families)\", \
-                which is now false TWICE OVER: the binary runs multi-family, and `--families` is the proof. These \
-                three are tuning knobs ON `--shared-tree`, so they carry that row's disposition and size — they do \
-                not add a gap of their own."),
+            w6b: Some("W6.B table row — `--shared-tree` increment 6c (the SHARED-TOPOLOGY half only)"),
+            size: Some(PortSize::M),
+            why: Some("★ RE-SCOPED 2026-12-20, L → M: `--shared-tree` ITSELF shipped, so what remains is the 6c \
+                half alone — `proposeSharedTopologyStep` / `proposeSharedTopologyMTM` / `drawSharedAttachment` / \
+                `pooledCarriedEdgeScores`. ⚠ The reference DEFAULTS `--shared-topology-moves` to 0, so the shipped \
+                sampler is what a plain `--shared-tree` run does on BOTH tiers; this is an opt-in extension, not \
+                the feature. ⛔ The refusal names which HALF is missing and says the other half works, because a \
+                message that reads \"--shared-tree is not ported\" would now send a reader away from a capability \
+                that shipped."),
+        },
+        Row {
+            file: "sharedtree.rs",
+            message: "--shared-tree: family {f}'s tree differs from family 0's — mode-b requires ONE shared \
+                tree (identical topology AND node↔leaf labelling; give every family the same #=GF NH \
+                Newick with the same leaf order). The shared branch lengths b_e are keyed by node \
+                pair, so a differing labelling would apply them to the WRONG branches — a plausible output \
+                file under the wrong model.",
+            cls: C::MirroredRefusal,
+            w6b: Some("W6.B table row — `--shared-tree` / mode-B (shipped 2026-12-20; this is its ingest \
+                precondition)"),
+            size: None,
+            why: Some("MIRRORED: ✔ the reference refuses the same input by name (`buildSharedTreeCollection: \
+                family N's tree differs ... identical topology AND node↔leaf labelling`). ⛔⛔ AND THE EDGE SET \
+                ALONE IS NOT ENOUGH, which is MEASURED: node ids follow Newick TOKEN ORDER, so `((A,B),(C,D),E)` \
+                and `((A,C),(B,D),E)` have the IDENTICAL id-keyed edge set and differ only in which TAXON sits \
+                at each id — an id-only check PASSED that pair and ran the collection, applying each shared b_e \
+                entry to a different taxon pair per family at exit 0."),
+        },
+        Row {
+            file: "sharedtree.rs",
+            message: "--shared-tree: write {p}: {e}",
+            cls: C::ErrorPropagation,
+            w6b: None,
+            size: None,
+            why: None,
         },
         Row {
             file: "commands/mcmc.rs",
@@ -1805,15 +1839,30 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--bmtr-defer-pendant: the deferred-pendant Rao-Blackwellised BMTR variant is not yet ported to the \
-                native engine (deferred-by-name; doc/plans/rust-port-bmtr-port-spec.md Part 4). Drop the flag for \
-                the standard sampled-pendant BMTR (--weight-batch-reattach).",
-            cls: C::Port,
-            w6b: Some("W6.B table row — `--bmtr-defer-pendant`"),
-            size: Some(PortSize::M),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            message: "--bmtr-defer-pendant has no effect without --weight-batch-reattach > 0: it is a variant of \
+                the batched multiple-try reattachment move, not a move of its own.",
+            cls: C::Precondition,
+            w6b: None,
+            size: None,
+            why: Some("★ THE PORT ROW THIS REPLACES IS CLOSED: `--bmtr-defer-pendant` USED to be a `Port` refusal (the \
+                M3b Rao-Blackwellised variant was unported); it ships 2026-12-20 and what survives is a \
+                PRECONDITION. ⛔ It is a VARIANT of batchReattach, so with the move at weight 0 the flag would be \
+                parsed and silently ignored — the issue-#159 silent-drop class."),
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--bmtr-defer-pendant requires the REALIGNING forward and so cannot be combined with \
+                --bmtr-no-realign (the reference refuses the same pair: \"batch.deferPendant requires \
+                realign:true\"). The deferred weight is the marginal over the pendant ALIGNMENT; with the \
+                alignment carried through there is nothing to marginalise.",
+            cls: C::MirroredRefusal,
+            w6b: Some("W6.B table row — `--bmtr-defer-pendant` (CLOSED 2026-12-20)"),
+            size: None,
+            why: Some("MIRRORED: ✔ the reference throws on exactly this pair (`mcmc-runner.ts`: \"reattachMTM: \
+                batch.deferPendant requires realign:true\"), so refusing it is faithfulness, not a narrowing. \
+                ★ The reason is substantive rather than bookkeeping: the deferred weight IS the marginal over \
+                the pendant alignment, and `--bmtr-no-realign` carries that alignment through unchanged, so \
+                there is no distribution left to sum over."),
         },
         Row {
             file: "commands/mcmc.rs",

@@ -379,6 +379,8 @@ pub(crate) struct X5Cfg {
     #[serde(default)] pub(crate) w_batch_reattach: f64,
     /// tkfdpTopology (MT=118), the CAT variant.  0 ⇒ absent ⇒ byte-identical.
     #[serde(default)] pub(crate) w_tkfdp_topology: f64,
+    /// M3b deferred-pendant BMTR.  false ⇒ byte-identical.
+    #[serde(default)] pub(crate) bmtr_defer_pendant: bool,
     #[serde(default = "x5_bmtr_n")] pub(crate) bmtr_candidates: usize,
     #[serde(default = "x5_bmtr_ext")] pub(crate) bmtr_external: String,
     #[serde(default = "x5_inf")] pub(crate) bmtr_reach: f64,
@@ -431,6 +433,7 @@ impl Default for X5Cfg {
             ess_also_compute_alignment: false,
             w_batch_reattach: 0.0,
             w_tkfdp_topology: 0.0,
+            bmtr_defer_pendant: false,
             bmtr_candidates: 32,
             bmtr_external: "carried".to_string(),
             bmtr_reach: f64::INFINITY,

@@ -960,16 +960,18 @@ acceptance condition **D11**, whose wording is now "every capability reachable f
 reachable NATIVELY" rather than "…or carries an approved loss entry".
 
 ⛔ **AND THE PLAIN CONSEQUENCE, stated loudly because it reorders the programme: `--families` /
-`--family-workers` / `--shared-tree` / `--shared-topology-{moves,beta,mtm}` is XL at 0% ported and is now
+`--family-workers` / `--shared-tree` / `--shared-topology-{moves,beta,mtm}` was XL at 0% ported — ★ `--families`
+SHIPPED 2026-12-19/20 and `--shared-tree` 2026-12-21, so what remains is `--family-workers` (S) and the
+shared-TOPOLOGY half (M).  The original framing was
 ON THE CRITICAL PATH. Phase E slips by the length of this table.** The pre-decision draft could have
 shipped the retirement with the whole table silently refused; it cannot now. The XL/L items the decision
 funds, named so the size is not re-discovered later:
 
 | Funded, by size | Items |
 |---|---|
-| **XL** | `--families` / `--family-workers` / `--shared-tree` (+ the three `--shared-topology-*`) — F2.8, 0% ported; **and** `owner-fixed-alignment-narrowings`, the largest item in the ~28-row tail below |
+| **XL** | ~~`--families` / `--shared-tree`~~ (BOTH SHIPPED; what remains is `--family-workers` at S and the shared-TOPOLOGY half at M) — **and** `owner-fixed-alignment-narrowings`, the largest item in the ~28-row tail below |
 | **L** | `--auto` / `--chains` / `--asdsf`; `--rung-concurrency > 1`; the 9 missing native RESUME models; the 6 missing native `--replica` models |
-| **M** | `--adapt-ladder`; `--s-coup` / `--ladder-coup`; `--replica` × readouts; `--replica` × `--checkpoint`/`--resume`; periodic `--snapshot-interval`; `--bmtr-defer-pendant`; finite `--forward-memory-budget`; `--weight-cat-topology` + TKF-DP co-sampling; ★ **and the four S rows RE-SIZED here on 2026-12-07** — `--subst-model` (the fixed-matrix branch), `--nn-log-trajectories`, `--diagnostics-json`, `--manifest`; each row below carries the measurement that moved it |
+| **M** | `--adapt-ladder`; `--s-coup` / `--ladder-coup`; `--replica` × readouts; `--replica` × `--checkpoint`/`--resume`; periodic `--snapshot-interval`; ~~`--bmtr-defer-pendant`~~ (SHIPPED 2026-12-20); finite `--forward-memory-budget`; `--weight-cat-topology` + TKF-DP co-sampling; ★ **and the four S rows RE-SIZED here on 2026-12-07** — `--subst-model` (the fixed-matrix branch), `--nn-log-trajectories`, `--diagnostics-json`, `--manifest`; each row below carries the measurement that moved it |
 | **S** | TS-exact `manifestDigest`; ★ **`mcmc --output`'s ARITY** — native REQUIRES it, the reference's is optional, so `evolmoves launch` cannot run an `import`-produced manifest at all (MEASURED 2026-11-24, found by W1-5).  Needs the reference's no-`-o` behaviour measured for three sinks: the history, `--samples`, and `--rate4site`'s report prefix |
 
 ★ **The three-disposition register (W10-5) SURVIVES THE DECISION but its job changes.** It is still the
@@ -1100,7 +1102,7 @@ reading allowed), `adapt-weights` with an untracked move, `slice-branch × owner
 
 | Item | Size | Evidence |
 |---|---|---|
-| `--families` / `--family-workers` / `--shared-tree` / `--shared-topology-{moves,beta,mtm}` (F2.8 multi-family multi-locus) | **XL** | refusals at `commands/mcmc.rs:111/114/117/161`; TS impl = `ts/multifamily-mcmc.ts` + `multifamily-sharedtree.ts` + `family-worker-pool.ts` + `family-worker.ts`. ⚠ `roadmap.md:78` reads F2.8 as `~` with only "hierarchical/global SBC" remaining — because it IS shipped **in TS**. The Rust side is 0% |
+| ~~`--families`~~ **SHIPPED 2026-12-19/20** / `--family-workers` (**S** — parallelism only) / ~~`--shared-tree`~~ **SHIPPED 2026-12-21** (mode B: one tree, per-family rate multipliers; byte-identical on 6 configs, gate `native-cli-shared-tree.test.ts` 10 cells) / `--shared-topology-{moves,beta,mtm}` (**M** — reference increment 6c, the shared-NNI half ALONE; the reference defaults it to 0) | ~~XL~~ → **M + S** | refusals at `commands/mcmc.rs:111/114/117/161`; TS impl = `ts/multifamily-mcmc.ts` + `multifamily-sharedtree.ts` + `family-worker-pool.ts` + `family-worker.ts`. ⚠ `roadmap.md:78` reads F2.8 as `~` with only "hierarchical/global SBC" remaining — because it IS shipped **in TS**. The Rust side is 0% |
 | `--auto` / `--chains` / `--asdsf` (multi-chain ASDSF) | L | `commands/mcmc.rs:120/123/126`; TS impl `ts/multichain-mcmc.ts`. The ported single-chain pieces are `--auto-burn-in` and `--target-ess` |
 | `--rung-concurrency > 1` (the PARALLEL replica rung path) | L | `commands/mcmc.rs:167`; TS has it fully (`ts/replica-worker.ts` + the leafAnnotations channel, task #69) |
 | `--adapt-ladder` | M | `commands/mcmc.rs:170` |
@@ -1111,7 +1113,7 @@ reading allowed), `adapt-weights` with an untracked move, `slice-branch × owner
 | `--replica` × `--checkpoint`/`--resume` | M | `commands/mcmc.rs:2705` |
 | periodic mid-run `--snapshot-interval` write (needs an engine callback; end-of-run only today) | M | `commands/mcmc.rs:2897`, note at `:2904` gated on `> 0` — ⚠ which never fires at the TS default, because of W6.A-7 |
 | TS-exact `manifestDigest` (sha256) | S | `commands/mcmc.rs:3019`. Matters only for cross-tier TS↔native checkpoint interop — ★ which is exactly what cross-ENGINE resume (W9) needs |
-| `--bmtr-defer-pendant` (Rao-Blackwellised deferred pendant) | M | `commands/mcmc.rs:914`; spec `doc/plans/rust-port-bmtr-port-spec.md` Part 4 |
+| ~~`--bmtr-defer-pendant` (Rao-Blackwellised deferred pendant)~~ — **SHIPPED 2026-12-20**, byte-identical to the reference on 6 configurations (exhaustive + subsampled regimes, carried + uniform externals, DNA + protein, 3 seeds), gate `ts/__tests__/native-cli-bmtr-defer-pendant.test.ts` (9) | ~~M~~ — actual **M** | — |
 | `--forward-memory-budget <finite>` (linear-strip realign traceback; the RNG order is not reproduced) | M | `commands/mcmc.rs:2211`; `Infinity` (the default) is byte-identical |
 | `--weight-cat-topology` (the CAT `tkfdpTopology` move) — **SHIPPED 2026-12-20** · TKF-DP co-sampling still owed | M → **S for the CAT half, M for the TKF-DP half** | ★★ **THE TWO HALVES SHARE ONE MOVE AND ARE NOT ONE ROW.**  ✔ MEASURED: the CAT half's ingredients ALL existed (`cat_column_changing_repair`, `cat_realign_fold`, `enumerate_nni_moves`, `propose_nni_point`, `prune_graft_align_forward`) and only the COMPOSITE was missing, whereas the TKF-DP half additionally needs `repair_bookkeeping`/`annealed_repair`, ✔ measured ABSENT.  The CAT half is now `engine/topology/moves.rs::tkfdp_topology_move_cat` (MT = 118), gated by `native-cli-cat-topology.test.ts`.  ⛔ Two things the port had to carry that the sizing did not name: `PgaBreakdown` gained `log_prob_split`/`log_prob_split_prime` because the move is specified over the STANDALONE `PruneGraftAlign` ratio rather than `reattach_weight`'s decomposed halves (different float expressions over the same quantities), and `isValidHistory` is called with `requireBinaryTree: FALSE` — passing `true` would reject every proposal on a trifurcating-root fixture, which is exactly the shape the move needs |
 | `--subst-model` — the FIXED-MATRIX branch only | **M** (re-sized S → M, 2026-12-07) | ★ **BRANCH (a), the STRUCTURE FAMILIES, IS PORTED** (`commands/mcmc.rs`, gate `native-cli-front-door-flags.test.ts`): all eight of `gtr`/`cat`/`cat-gtr`/`cmixture`/`mutsel`/`m0`/`raser`/`fubar` resolve to EXACTLY their explicit flags natively, and the three that run on a protein fixture are byte-identical to the TS CLI and non-vacuous.  ⛔ **Branch (b), a FIXED matrix name, is REFUSED and the obvious implementation is MEASURED WRONG:** the reference does not take the `-m` path at all — it calls `buildModellessParams(alphabetSpec, substModel)`, keeping the MODELLESS indel defaults and the user's alphabet and swapping only the generator — and shadowing `-m` with the name gives native ≠ TS on **wag, jc69 AND jtt**.  ⇒ the remaining work is a by-name selector in `model.rs build_modelless_params` (which today auto-picks by ALPHABET KIND), plus an empirical π for `k80`/`hky85`/`f81` |
@@ -2127,7 +2129,7 @@ delete the token.**
 | ≈ **shipped, no open work** (grouped so every label still LOOKS UP, without a row that says only "shipped") | T1.2 `--samples` · T2.1 `--calibrate-correction` · T2.2 `--final-target` (dense single-class) · T2.8 `--rate4site` under a rate mixture | ⚠ all four `≈` INHERITED-UNVERIFIED |
 | T1.3 small flags | **W6.A-5/-6** + **W6.C** | ⚠ `--strict-input` is SHIPPED for `mcmc` (`commands/mcmc.rs:339`) but MISSING on `init`; the modelless-init trio is CLOSED |
 | T2.3 `--weight-cat-profile-informed` (#146) | **DROPPED — SHIPPED** | ⚠ listed open at `:497` AND unported at R7 `:1058`. Wired at `commands/mcmc.rs:1201`, gated by `native-cli-cat-profile-informed.test.ts` |
-| T2.4 `--bmtr-defer-pendant` | **W6.B** | — |
+| T2.4 `--bmtr-defer-pendant` | **W6.B — CLOSED 2026-12-20** | — |
 | T2.5 `--forward-memory-budget <finite>` | **W6.B** | — |
 | T2.6 RASER-global × topology | **DROPPED — STALE-DONE** | ⚠ `raser` row is `TopoSet::ALL`, `msg: NO_MSG` (`move_classes.rs:464-469`) |
 | T2.7 electric-monk × rate mixture (+I+Γ deferred) | **DROPPED — STALE-DONE** | ⚠ no +I+Γ guard survives in `mcmc.rs` |
@@ -2135,7 +2137,7 @@ delete the token.**
 | T2.9-rest CAT topology + TKF-DP co-sampling | **W6.B** | — |
 | T3.1 native resume model coverage (#141) | **W6.B** | 11 families done |
 | T3.2 native `--replica` model coverage | **W6.B** | — |
-| T3.3 `--families` / `--shared-tree` (F2.8) | **W6.B** | XL, 0% ported. ⚠ `roadmap.md:78` reads F2.8 as nearly done because it is shipped in TS |
+| T3.3 `--families` / `--shared-tree` (F2.8) | **W6.B — BOTH SHIPPED** (`--families` 2026-12-19/20, `--shared-tree` 2026-12-21) | what remains is `--family-workers` (S, parallelism) and the shared-TOPOLOGY half (M) |
 | T3.4 `--auto` / `--chains` / `--asdsf` | **W6.B** | L, 0% ported |
 | T4.1 Rust-native stat tier (#47) | **W5** | ⚠ its one "already shipped" instrument is TS-kernel-hosted (`_stat_db_engine_reattach.test.ts:31-38`) ⇒ **W5-2**. Its GPU half needs **W5-3** (the fixture EXISTS — `syfa-0.before.fasta`, 22×913) |
 | T4.2 golden fixtures | **W3** + **W4** | the harness it built is the foundation; W1 completes it |

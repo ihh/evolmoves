@@ -161,6 +161,49 @@ pub(crate) fn assert_global_movers_suppressed(c: &NativeRunConfig) {
     );
 }
 
+/// The per-family DATA likelihood, `logSub + logIndel`, under a given parameter set.
+///
+/// ★ ONE evaluator for BOTH multi-family drivers.  Mode (a) (`run_families_coupled`) differences it
+/// over the shared PARAMETERS; mode (b) (`sharedtree.rs`) differences it over the shared TREE and the
+/// per-family rate multipliers.  They ask the same question of the same engine, so a second copy
+/// would be the duplicated-derivation class — and the two would drift at exactly the ULP level that
+/// makes a cross-tier byte gate fail for a reason nobody can localise.
+///
+/// ⛔ It is the FULL likelihood, never the part a move changes: the reference caches
+/// `familyDataLogLik` whole and differences the cache, so a "just the moved factor" shortcut would
+/// drop a term that cancels analytically but NOT in f64 (the Class-E pattern).
+pub(crate) struct FamilyLikelihood {
+    table: evolmoves::engine::ObsTable,
+    mix: bool,
+    gk: usize,
+}
+
+impl FamilyLikelihood {
+    pub(crate) fn new(cfg: &NativeRunConfig) -> Self {
+        Self {
+            table: if cfg.gaps_as_missing || cfg.extended_obs {
+                evolmoves::engine::ObsTable::iupac(&cfg.alphabet)
+            } else {
+                evolmoves::engine::ObsTable::legacy()
+            },
+            mix: cfg.has_gamma || cfg.has_invariable,
+            gk: if cfg.has_gamma { cfg.gamma_k.max(1) } else { 1 },
+        }
+    }
+
+    /// `sub_mix` is the family's `[p_inv, gamma_alpha]` pair, in `MoveChainOut::final_sub_mix` order.
+    pub(crate) fn of(
+        &self, h: &HistoryData, sub_mix: [f64; 2], q: &[f64], pi: &[f64], lam: f64, mu: f64, r: f64,
+    ) -> f64 {
+        let ls = if self.mix {
+            evolmoves::engine::engine_log_sub_gamma(h, q, pi, sub_mix[1], self.gk, sub_mix[0], &self.table)
+        } else {
+            evolmoves::engine::engine_log_sub(h, q, pi, &self.table)
+        };
+        ls + evolmoves::engine::engine_log_indel(h, lam, mu, r)
+    }
+}
+
 /// TS `options.rounds ?? 8` — the number of (per-family block, global sweep) alternations.
 pub(crate) const DEFAULT_ROUNDS: usize = 8;
 
@@ -527,27 +570,11 @@ pub(crate) fn run_families_coupled(
     let block_iters = (cfg.n / rounds).max(1);
 
     // The engine's own obs-table rule, not a guess.
-    let table = if cfg.gaps_as_missing || cfg.extended_obs {
-        evolmoves::engine::ObsTable::iupac(&cfg.alphabet)
-    } else {
-        evolmoves::engine::ObsTable::legacy()
-    };
-    let mix = cfg.has_gamma || cfg.has_invariable;
-    let gk = if cfg.has_gamma { cfg.gamma_k.max(1) } else { 1 };
     // ⚠ The per-family mixture values are PER-FAMILY state (the reference merges the global slots
     //    over each family's own extra), so they travel with the histories.
+    let fl = FamilyLikelihood::new(cfg);
     let family_ll = |hs: &[HistoryData], sm: &[[f64; 2]], q: &[f64], p: &[f64], lam: f64, mu: f64, r: f64| -> Vec<f64> {
-        hs.iter()
-            .zip(sm.iter())
-            .map(|(h, m)| {
-                let ls = if mix {
-                    evolmoves::engine::engine_log_sub_gamma(h, q, p, m[1], gk, m[0], &table)
-                } else {
-                    evolmoves::engine::engine_log_sub(h, q, p, &table)
-                };
-                ls + evolmoves::engine::engine_log_indel(h, lam, mu, r)
-            })
-            .collect()
+        hs.iter().zip(sm.iter()).map(|(h, m)| fl.of(h, *m, q, p, lam, mu, r)).collect()
     };
     // ⛔⛔ The SHARED prior is differenced WHOLE, not per-moved-parameter.  The reference is
     //    `globalLogPrior(proposed) − globalLogPrior(current)`, a sum over EVERY global term, so an

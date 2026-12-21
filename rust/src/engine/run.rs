@@ -138,7 +138,7 @@ pub fn run_mcmc_minimal(
         band_width: f64::INFINITY, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
         scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
         pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
-        w_batch_reattach: 0.0, w_tkfdp_topology: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
+        w_batch_reattach: 0.0, w_tkfdp_topology: 0.0, bmtr_defer_pendant: false, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
         bmtr_realign: true, bmtr_beta: 0.1,
         site_nu: None, // S34 RASER per-site — base-TKF92 shim ⇒ off
         tkfdp_json: None, // S32 cap-2 TKF-DP — base-TKF92 shim ⇒ off
@@ -271,6 +271,9 @@ pub struct NativeRunConfig {
     /// With no CAT resident the move cannot run and the CLI refuses the flag by name.
     /// 0.0 ⇒ absent ⇒ byte-identical.
     #[serde(default)] pub w_tkfdp_topology: f64,
+    /// M3b `--bmtr-defer-pendant` (`\secref{deferredpendant}`): the Rao-Blackwellised deferred-pendant
+    /// BMTR variant.  `false` (the default) ⇒ the sampled-pendant path ⇒ byte-identical.
+    #[serde(default)] pub bmtr_defer_pendant: bool,
     #[serde(default = "x5_bmtr_n")] pub bmtr_candidates: usize,
     #[serde(default = "x5_bmtr_ext")] pub bmtr_external: String,
     #[serde(skip_serializing_if = "skip_positive_infinity", default = "x5_inf")] pub bmtr_reach: f64,
@@ -780,6 +783,10 @@ pub fn run_mcmc_native_with_stop(
     if cfg.w_tkfdp_topology != 0.0 {
         x5_parts.push(format!(r#""w_tkfdp_topology":{}"#, cfg.w_tkfdp_topology));
     }
+    // M3b deferred pendant: pushed ONLY when true, so an omitting caller is byte-identical.
+    if cfg.bmtr_defer_pendant {
+        x5_parts.push(r#""bmtr_defer_pendant":true"#.to_string());
+    }
     if cfg.w_batch_reattach != 0.0 {
         let reach = if cfg.bmtr_reach.is_finite() { format!(r#","bmtr_reach":{}"#, cfg.bmtr_reach) } else { String::new() };
         x5_parts.push(format!(
@@ -1165,7 +1172,7 @@ pub fn run_mcmc_minimal_mix(
         band_width: f64::INFINITY, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
         scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
         pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
-        w_batch_reattach: 0.0, w_tkfdp_topology: 0.0, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
+        w_batch_reattach: 0.0, w_tkfdp_topology: 0.0, bmtr_defer_pendant: false, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
         bmtr_realign: true, bmtr_beta: 0.1,
         site_nu: None, // S34 RASER per-site — base-TKF92 shim ⇒ off
         tkfdp_json: None, // S32 cap-2 TKF-DP — base-TKF92 shim ⇒ off
@@ -1720,7 +1727,10 @@ mod dump_engine_config_contract {
     // comparison failed for a reason that had nothing to do with the kernel.
     // ⚠ The x5 WIRE key is still omitted at 0.0 (so an off run's engine-facing bytes are unchanged);
     // what this literal counts is the CONFIG dump, which always carries it.
-    const SERIALISED_FIELD_COUNT: usize = 107;
+    // ⚠ 107 -> 108 on 2026-12-20: `bmtr_defer_pendant` (M3b, `\secref{deferredpendant}`).  Its x5 WIRE
+    // key is omitted at `false`, so an off run's engine-facing bytes are unchanged; the CONFIG dump always
+    // carries it, which is what this literal counts.
+    const SERIALISED_FIELD_COUNT: usize = 108;
 
     /// The JSON-in-a-string channels. They are compared BYTE-WISE rather than parsed, because their
     /// contents are what the engine literally receives; a re-serialisation that changed key order inside

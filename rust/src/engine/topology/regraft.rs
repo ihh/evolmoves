@@ -138,18 +138,194 @@ pub(crate) struct PgaBreakdown {
     pub(crate) src_lift_sum: f64,       // srcLiftSum  = logProbSampledPaths      − L_jx  (= logProbSampledPaths for PG)
 }
 
+/// M3b deferred-pendant SCORING forward (`\secref{deferredpendant}` Phase A) — port of
+/// `ts/mcmc.ts pruneGraftDeferredForward`.
+///
+/// ⛔⛔ **IT IS NEITHER OF THE TWO EXISTING FORWARDS WITH A FLAG, AND THE DIFFERENCE IS IN THE RNG
+/// STREAM, NOT JUST THE ARITHMETIC.**  It keeps `prune_graft_align_forward`'s FOUR-branch
+/// `temp_tree` — `{(i,j),(j,k),(j,x),(l,n)}`, so the pendant path IS sampled and consumes draws —
+/// and then strips `L_jx` from `src_lift_sum`.  `prune_graft_forward` OMITS `(j,x)` from its
+/// `temp_tree` entirely ("nothing to strip"), so it draws a different number of paths.  A flag on
+/// either one would desynchronise the chain from the reference at the first proposal.
+///
+/// What it does NOT do, relative to `prune_graft_align_forward`:
+/// 1. `sample_midpoint_core` in place of `split_and_align` — **no per-candidate pendant AlignNodes
+///    traceback and no `logLHPrime` Felsenstein**, which is the whole point: the caller scores the
+///    candidate by the pendant MARGINAL and samples the pendant for the WINNER alone.
+/// 2. a PLACEHOLDER no-match pendant, so `h_prime` is a valid full history for the branch-length
+///    prior; it is REPLACED by the winner's sampled pendant after selection.
+/// 3. the lifts EXCLUDE the pendant path (`dest_lift_sum` = `L_lm + L_mn + L_ik`, with no `L_mx` to
+///    strip — the proposed tree never carries an `(m,x)` path here).
+/// 4. `log_lh_prime` / `log_lh_history` / `log_prob_align_*` are UNUSED (the deferred weight is
+///    pendant-marginal), so they are `NaN` / `0.0` exactly as TS leaves them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prune_graft_deferred_forward(
+    rng: &mut MersenneTwister,
+    i: Node, j: Node, x: Node, l: Node, n: Node,
+    history: &History, l_lm: f64, l_mx: f64,
+    lambda: f64, mu: f64, r_frag: f64, caps: CapCfg,
+    spaces: PeelSpaces,
+    mode2: Option<(f64, f64)>,
+) -> PgaBreakdown {
+    let tsp = spaces.target();
+    let mix = tsp.mix();
+    let m = j;
+    let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
+        Some(&k) => k,
+        None => {
+            return PgaBreakdown {
+                h_prime: history.clone(), log_prob_sampled_paths: NEG_INF,
+                log_prob_sampled_paths_prime: NEG_INF, log_prob_mid_fwd: NEG_INF,
+                log_prob_mid_rev: NEG_INF, log_prob_split: NEG_INF, log_prob_split_prime: NEG_INF,
+                log_lh_prime: f64::NAN, log_lh_history: f64::NAN,
+                valid: false, len_ln: f64::NAN, len_ik: f64::NAN, log_prob_align_fwd: 0.0,
+                log_prob_align_rev: 0.0, dest_lift_sum: NEG_INF, src_lift_sum: NEG_INF,
+            };
+        }
+    };
+    // ⛔ The FOUR-branch temp tree — the pendant `(j,x)` is sampled here and stripped from the lift
+    //    below.  See the header: this is the rng-stream difference from `prune_graft_forward`.
+    let temp_tree = [
+        make_branch_key(i, j),
+        make_branch_key(j, k),
+        make_branch_key(j, x),
+        make_branch_key(l, n),
+    ];
+    let (sampled_vec, log_prob_sampled_paths) =
+        sample_paths(&mut || rng.random(), &temp_tree, i, history, lambda, mu, r_frag, mix.t_indel);
+    let sampled: FxHashMap<BranchKey, Vec<u8>> = sampled_vec.into_iter().collect();
+
+    let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
+    let len_ik = match mode2 {
+        Some((_, l_ik)) => l_ik,
+        None => *history.branch_length.get(&make_branch_key(i, j)).unwrap()
+            + *history.branch_length.get(&make_branch_key(j, k)).unwrap(),
+    };
+    let invalid = |lps: f64| PgaBreakdown {
+        h_prime: history.clone(), log_prob_sampled_paths: lps,
+        log_prob_sampled_paths_prime: NEG_INF, log_prob_mid_fwd: NEG_INF, log_prob_mid_rev: NEG_INF,
+        log_prob_split: NEG_INF, log_prob_split_prime: NEG_INF,
+        log_lh_prime: f64::NAN, log_lh_history: f64::NAN, valid: false, len_ln: f64::NAN,
+        len_ik: f64::NAN, log_prob_align_fwd: 0.0, log_prob_align_rev: 0.0,
+        dest_lift_sum: NEG_INF, src_lift_sum: NEG_INF,
+    };
+    // Forward over-length guard (ts/mcmc.ts:2743): reject BEFORE the surgery + SampleMidpoint.
+    if caps.proposal_seq_cap.is_finite()
+        && max_proposed_node_len(sampled.values().map(|p| p.as_slice())) as f64 > caps.proposal_seq_cap
+    {
+        return invalid(log_prob_sampled_paths);
+    }
+    let (history_j, history_x, _l_jx_len) = delete_branch(history, j, x);
+    let mut history_ik = merge_branches(i, j, k, &history_j);
+    if let Some((_, l_ik)) = mode2 {
+        history_ik.branch_length.insert(make_branch_key(i, k), l_ik);
+    }
+
+    // (1) the MIDPOINT ONLY — no AlignNodes.
+    let t_ln = *history_ik.branch_length.get(&make_branch_key(l, n)).unwrap();
+    let phi_ln = sampled.get(&make_branch_key(l, n)).unwrap();
+    let (phi_lm, phi_mn, seq_len_m, log_prob_mid_fwd) = sample_midpoint_core(
+        lambda, mu, r_frag, t_ln, l_lm, phi_ln, mode2.map(|(l_mn, _)| l_mn), mix.t_indel,
+        &mut || rng.random(),
+    );
+    let a_lm = state_path_to_pair_align(&phi_lm);
+    let a_mn = state_path_to_pair_align(&phi_mn);
+    let t_mn = match mode2 { Some((l_mn, _)) => l_mn, None => t_ln - l_lm };
+    let h_m = split_branch(l, m, n, &history_ik, l_lm, t_mn, seq_len_m, a_lm, a_mn);
+
+    // (2) the PLACEHOLDER no-match pendant: h' is a valid full history for the branch-length prior,
+    //     and is REPLACED by the winner's sampled pendant after selection.
+    let h_prime = add_branch(m, x, &h_m, &history_x, l_mx, Vec::new());
+
+    // Reverse: the midpoint density of the (i,j,k) split (no AlignNodes reverse either).
+    let psi_ij = sampled.get(&make_branch_key(i, j)).unwrap();
+    let psi_jk = sampled.get(&make_branch_key(j, k)).unwrap();
+    let phi_ik = compose_smide_state_paths(psi_ij, psi_jk);
+    let t_ij = *history.branch_length.get(&make_branch_key(i, j)).unwrap();
+    let t_jk = *history.branch_length.get(&make_branch_key(j, k)).unwrap();
+    let log_prob_mid_rev =
+        log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_ij, t_jk, psi_ij, psi_jk, mix.t_indel);
+
+    // (3) the lifts EXCLUDE the pendant: temp_prime has no (m,x), so dest_lift_sum IS the raw
+    //     reverse SamplePaths density; src_lift_sum still strips L_jx, which WAS sampled.
+    let dir_l = directed_topology(&h_prime.tree, l);
+    let orient = |bk: BranchKey, src_anc: Node, path: &[u8]| -> (BranchKey, Vec<u8>) {
+        let (lo, hi) = parse_branch(bk);
+        if anc(lo, hi, &dir_l) == src_anc { (bk, path.to_vec()) } else { (bk, transpose_smide_state_path(path)) }
+    };
+    let temp_prime = [make_branch_key(l, m), make_branch_key(m, n), make_branch_key(i, k)];
+    let proposed = vec![
+        orient(make_branch_key(l, m), l, &phi_lm),
+        orient(make_branch_key(m, n), m, &phi_mn),
+        orient(make_branch_key(i, k), i, &phi_ik),
+    ];
+    let log_prob_sampled_paths_prime =
+        log_sampled_paths_prob(&temp_prime, l, &h_prime, &proposed, lambda, mu, r_frag, mix.t_indel);
+    let jx_bk = make_branch_key(j, x);
+    let psi_jx = sampled.get(&jx_bk).unwrap();
+    let jx_oriented = vec![(jx_bk, psi_jx.clone())]; // rooted i, anc(j,x)=j ⇒ (j→x) as-is
+    let l_jx_lift =
+        log_sampled_paths_prob(&[jx_bk], i, history, &jx_oriented, lambda, mu, r_frag, mix.t_indel);
+
+    let valid = log_prob_mid_fwd.is_finite() && log_prob_sampled_paths.is_finite();
+    PgaBreakdown {
+        h_prime,
+        log_prob_sampled_paths,
+        log_prob_sampled_paths_prime,
+        log_prob_mid_fwd,
+        log_prob_mid_rev,
+        // TS pruneGraftDeferredForward: `logProbSplit: logProbMidFwd`, `logProbSplitPrime: logProbMidRev`.
+        log_prob_split: log_prob_mid_fwd,
+        log_prob_split_prime: log_prob_mid_rev,
+        // UNUSED by the deferred weight (which is pendant-marginal) — TS leaves them NaN.
+        log_lh_prime: f64::NAN,
+        log_lh_history: f64::NAN,
+        valid,
+        len_ln,
+        len_ik,
+        log_prob_align_fwd: 0.0,
+        log_prob_align_rev: 0.0,
+        dest_lift_sum: log_prob_sampled_paths_prime,
+        src_lift_sum: log_prob_sampled_paths - l_jx_lift,
+    }
+}
+
 /// Port of `ts/mcmc-runner.ts reattachWeight`: the coordinate-blind per-candidate MTM weight (fwd W
 /// + home W̃) shared by pruneGraft (PG, align=0) and reattachMtm (PGA, w_z).  `prior_prime`/
 /// `prior_hist` are the branch-length/tree prior at h′/h.  Returns `(logW, logWHome)`, `−∞` if invalid.
 pub(crate) fn reattach_weight(
     bd: &PgaBreakdown, prior_prime: f64, prior_hist: f64, log_q: f64, log_q_tilde: f64,
 ) -> (f64, f64) {
+    reattach_weight_with_targets(
+        bd,
+        bd.log_lh_prime - bd.log_prob_align_fwd,
+        bd.log_lh_history - bd.log_prob_align_rev,
+        prior_prime, prior_hist, log_q, log_q_tilde,
+    )
+}
+
+/// The same weight with the TARGET TERM supplied by the caller — the seam the M3b deferred-pendant
+/// variant needs.
+///
+/// ★ `--bmtr-defer-pendant` is a SWAP OF ONE TERM, not a new weight: TS (`mcmc-runner.ts`) replaces
+/// `logLHPrime − logProbAlignFwd` (a state-PATH estimate over the SAMPLED pendant) with the pendant
+/// MARGINAL `deferredWeight = log Σ_φ target`, and leaves the lifts, the midpoint densities, `q` and
+/// the prior UNTOUCHED — that is the exact Rao-Blackwellisation.  Parameterising here rather than
+/// branching inside keeps ONE expression for both variants.
+///
+/// ⚠ BYTE-NEUTRAL by construction: `reattach_weight` passes the two expressions it used to inline, in
+/// the same order, so every existing caller computes the identical f64.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reattach_weight_with_targets(
+    bd: &PgaBreakdown, tgt_fwd: f64, tgt_home: f64,
+    prior_prime: f64, prior_hist: f64, log_q: f64, log_q_tilde: f64,
+) -> (f64, f64) {
     if !bd.valid {
         return (NEG_INF, NEG_INF);
     }
-    let w = (bd.log_lh_prime - bd.log_prob_align_fwd) + prior_prime + bd.dest_lift_sum
+    let w = tgt_fwd + prior_prime + bd.dest_lift_sum
         - bd.log_prob_mid_fwd - log_q;
-    let w_home = (bd.log_lh_history - bd.log_prob_align_rev) + prior_hist + bd.src_lift_sum
+    let w_home = tgt_home + prior_hist + bd.src_lift_sum
         - bd.log_prob_mid_rev - log_q_tilde;
     (
         if w.is_finite() { w } else { NEG_INF },

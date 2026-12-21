@@ -312,6 +312,73 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★★ `--shared-tree` (F2.8 mode B) — a D-C gap CLOSED, and a 1-ULP BRANCH LENGTH caught a chain running 4/3 of the reference's work (2026-12-21)
+The partitioned-analysis / IQ-TREE `-p` sampler: ONE topology and ONE set of branch lengths `b_e`
+across the collection, each family keeping its own alignment and carrying a scalar RATE MULTIPLIER
+`r_f`.  The reference runs it; the native refused it by name.  Now
+`rust/src/bin/evolmoves/sharedtree.rs`, **byte-identical to the reference on 6 configurations** (DNA
+2-family, 3 seeds, a 3-FAMILY collection, 120 iterations, protein), with the reported rate
+multipliers and acceptance tallies EQUAL cell by cell.  Gate
+`ts/__tests__/native-cli-shared-tree.test.ts` (**10**).
+- **⛔⛔ THE FINDING: THE ALIGNMENTS MATCHED BYTE-FOR-BYTE WHILE THE CHAIN RAN 4/3 OF THE REFERENCE'S
+  MOVES.**  The per-family block length is `floor(n/rounds)`; I wrote `div_ceil`, so at `-n 30` over
+  8 rounds each block ran **4** iterations against the reference's **3** — ONE EXTRA alignment move
+  per family per round.  ✔ Every family's MSA was still byte-identical.  What exposed it was a
+  **1-ULP branch length** (`0.43543988137253803` vs `0.4354398813725381`, `…07d` vs `…07e`), because
+  the align moves re-split and re-merge edges as `(l_a + l_b) − l_a`.  ⇒ a gate comparing only the
+  aligned columns would have been green against a sampler doing a third more work, and the
+  acceptance tally + the rate multiplier are asserted for exactly that reason.
+- **★ AND THE LOCALISATION IS THE REUSABLE PART: I DIFFED THE STREAMS, NOT THE CODE.**  Instrumenting
+  BOTH tiers showed the proposal `log_alpha` and `exp(log_alpha)` streams **bit-identical** (8 of 8),
+  then the accept decisions identical, then the whole `b_e` vector identical at every global move —
+  which eliminated the sampler entirely and left the per-family BLOCK.  ⚠ Two intermediate
+  "explanations" were wrong before that: I blamed the det-math seam (converted to `dexp`/`dln`
+  anyway — correct, but not the cause) and a final-write convention.
+- **⛔ A SECOND, INDEPENDENT DEFECT THE SAME MEASUREMENT CAUGHT: `globalMovesPerRound` is the NUMBER
+  OF GLOBAL MOVERS, not the round count.**  With no shared parameter op there is exactly ONE global
+  mover, so one proposal per round; I ran `rounds` of them.  ✔ Visible ONLY in the acceptance tally
+  — **64/72 against the reference's 13/16** — and invisible in the output shape, which is why the
+  gate asserts the tally cross-tier rather than merely that it is non-zero.
+- **⛔⛔ AND MY INGEST CHECK WAS TOO WEAK IN A WAY THE OBVIOUS FIXTURE CANNOT SHOW.**  Node ids follow
+  Newick TOKEN ORDER, so `((A,B),(C,D),E)` and `((A,C),(B,D),E)` have the **IDENTICAL id-keyed edge
+  set** and differ only in which TAXON sits at each id.  ✔ An edge-set-only check PASSED that pair
+  and RAN the collection, applying each shared `b_e` entry to a different taxon pair per family at
+  exit 0.  The reference refuses it by name (*"identical topology AND node↔leaf labelling"*), so the
+  native now compares the name vector as a SEQUENCE too — and the cargo guard holds the edge sets
+  EQUAL on purpose, so it can fail for exactly one reason.
+- **★ `r_0 ≡ 1` IS THE IDENTIFIABILITY ANCHOR, not a convenience.**  `r_f` and the overall scale of
+  `b_e` form an exact ridge (`(r_f, b_e) ≡ (c·r_f, b_e/c)`), so without an anchor the shared-`b_e`
+  scaling and the rate moves walk it forever and neither is estimable.  Pinned BITWISE: a multiplier
+  merely close to 1 would drift family 0's tree away from the `b_e` it defines.
+- **⚠ THE SHARED PRIOR IS COUNTED ONCE**, the property `families.rs` already carries for the shared
+  PARAMETER prior: `b_e` is ONE object, so its prior enters as a single difference while the DATA
+  term sums over families.  Counting it `F` times targets `blPrior^F` — a different law, not a
+  slower chain.
+- **⚠ TWO HALVES, and the refusal says WHICH is missing.**  The shared-TOPOLOGY half (reference
+  increment 6c — one NNI on the shared tree, every family realigned, accepted over the pooled `Σ_f`)
+  is NOT ported.  ⛔ But the reference DEFAULTS `--shared-topology-moves` to **0**, so what shipped is
+  exactly what a plain `--shared-tree` run does on both tiers; the refusal says so, and the gate pins
+  that it does, because a message reading *"--shared-tree is not ported"* would now send a reader
+  away from a capability that works.  W6.B re-sized **XL → M + S**.
+- **⚠ ONE DECLARED PRECONDITION, and it is NOT a capability loss.**  `--shared-tree` without
+  `--families` is refused; ✔ MEASURED, the reference accepts it and silently IGNORES it (exit 0, an
+  ordinary single-family run).  What is refused is a command line that would do NOTHING — the
+  issue-#159 silent-drop posture.  Classed `precondition`, not a narrowing: ⛔ the register has no
+  `PermanentNarrowing` variant BY CONSTRUCTION (D-C), and reaching for one is the tell that the
+  classification is wrong.
+- **⚠ AND A SELF-INFLICTED HAZARD WORTH RECORDING: an over-wide REGEX deleted the driver's entire
+  tail.**  Stripping debug `eprintln!`s with a multi-line pattern spliced two functions together;
+  the compiler caught the syntax but NOT the two dropped assignments (`sub_mix[f]`, `last[f]`), which
+  surfaced as a panic. ⇒ [[never-edit-by-string-index]] applies to PATTERNS, not just indices —
+  fourth instance in this estate.
+- **GATES:** `native-cli-shared-tree` **10/10** · the bin-crate shared-tree guards **5/5** · the
+  refusal census green after `sites 353→355`, `rows 310→312`, **`port 41→39`** (the two rows this
+  CLOSES), `precondition 58→59`, `mirrored-refusal 28→29`, `error-propagation 78→79` ·
+  `native-cli-families` **23/23** (the mode-a driver shares the new `FamilyLikelihood` evaluator, so
+  its byte-identity is the proof that extraction was neutral).  ⛔ **NO engine production source
+  moved** — the diff is `[[bin]]`-only — so no wasm rebuild and no backstop are owed, which is a
+  property of the change surface rather than a skipped step.
+
 ### ★★ THE COUPLED `--families` INVARIANT WAS FIVE HAND-WRITTEN ZEROINGS, and `resolve_scope` had NO production consumer (2026-12-20)
 Increment 2 of `doc/proposals/rust-slot-scope-for-families.md` — ⛔ **the condition the owner
 attached to approving the design that SHIPPED YESTERDAY.**  Ian approved duplicated global residents
@@ -364,6 +431,73 @@ declaration makes it checkable"*.  ✔ MEASURED: nothing checked it.
   production source moved** — the diff is `[[bin]]`-only plus one `#[cfg(test)]` test — so no wasm
   rebuild and no backstop are owed, which is a property of the change surface rather than a skipped
   step.
+
+### ★★ `\secref{deferredpendant}` `--bmtr-defer-pendant` — a D-C gap CLOSED, and a MEASURED non-bite that reshapes how this weight can be gated (2026-12-20)
+The M3b Rao-Blackwellised deferred-pendant BMTR variant: score each candidate by the pendant MARGINAL
+instead of one sampled state path, then draw the pendant for the WINNER alone, after selection and
+OUTSIDE the acceptance.  The reference runs it; the native refused it BY NAME.  Now
+`engine/topology/reattach_marginal.rs` + `prune_graft_deferred_forward`, **byte-identical to the
+reference on 6 configurations** with the move highly non-vacuous and the two tiers' acceptance counts
+**EQUAL** (9/17 · 6/17 · 9/17 · 5/16 · 10/16 · 19/30).  Gate
+`ts/__tests__/native-cli-bmtr-defer-pendant.test.ts` (**9**).
+- **⛔⛔ THE FINDING: A UNIFORM PERTURBATION OF THIS WEIGHT PROVES NOTHING, AND IT TOOK FOUR
+  MEASUREMENTS TO ESTABLISH.**  The deferred weight enters BOTH sides of `log_a = log_zf − log_zr`, so
+  a term scaled the same way everywhere is very nearly COMMON-MODE.  ✔ MEASURED against a pre-change
+  binary (sha `651062ca…` → `f6e6eccb…`, so the perturbation was demonstrably live): scaling
+  `get_log_forward` by **1.05** — a ~1.25-nat shift per candidate — leaves BOTH `-o` and the full
+  `--trace --thinning 1` **BYTE-IDENTICAL**, as does DROPPING the `tkf92_root_length_log_prob(Lm)`
+  correction outright, even on a gapped `--sample-indel` fixture where `Lm` demonstrably VARIES
+  (instrumented: 0 / 11 / 14 / 15 / 16).  ★ What DOES bite is an ASYMMETRIC defect: swapping
+  `tgt_fwd` and `tgt_home` moves the output, the trace, and the acceptance **9/17 → 13/17** —
+  over-accepting, exactly the signature.  ⇒ the gate here must be the CROSS-TIER byte comparison,
+  which is sensitive to the weight's ABSOLUTE value; a self-perturbation of a shared term is not a
+  test.  [[perturbation-must-be-verified-and-bounds-carry-statistics]]
+- **⚠ AND I NEARLY FILED THE FIRST NON-BITE AS A WIRING BUG.**  Two perturbations in a row read as
+  *"the deferred weight never reaches the acceptance"*.  ✔ The control that settled it is the one this
+  estate already records: does the FLAG change the chain?  It does — on BOTH tiers — and the sampled
+  path stays cross-tier identical, so the deferred path is live and materially different.  Only after
+  that did instrumenting `Lm`/`fwd`/`corr` show the components genuinely varying, which is what made
+  "common-mode" the remaining explanation rather than a guess.  [[check-the-move-actually-fired]]
+- **⛔ IT IS A THIRD FORWARD, NOT A FLAG ON EITHER EXISTING ONE, and the difference is the RNG
+  STREAM.**  `prune_graft_deferred_forward` keeps `prune_graft_align_forward`'s FOUR-branch
+  `temp_tree` `{(i,j),(j,k),(j,x),(l,n)}` — so the pendant path IS still sampled and still consumes
+  draws — then strips `L_jx` from `src_lift_sum`, runs `sample_midpoint_core` ALONE (no per-candidate
+  AlignNodes traceback, no `log_lh_prime` Felsenstein), and installs a PLACEHOLDER empty pendant.  A
+  boolean on the existing forward would have had to change what is drawn, which is a different chain.
+- **★ THE SWAP IS ONE TERM.**  `reattach_weight` is now a delegation to
+  `reattach_weight_with_targets(bd, tgt_fwd, tgt_home, …)`; the deferred arm substitutes the pendant
+  marginal for the two target terms and leaves the lifts, the midpoint densities, `q` and the prior
+  UNTOUCHED.  That is the whole of the Rao-Blackwellisation, and keeping it to one parameter is what
+  made the sampled path provably unmoved.
+- **✔ BYTE-NEUTRAL ON THE SAMPLED PATH, MEASURED NOT ARGUED: 8 of 8 configurations** (default,
+  BMTR, `--bmtr-no-realign`, uniform-external N=2, protein, `--gtr`, reattachMtm-only, `--gamma 4`)
+  native == TS byte-for-byte, every one non-vacuous.  That covers the `reattach_weight`
+  parameterisation AND a NEW `is_valid_history` check on the winner, which the reference performs on
+  both paths and the port was missing.
+- **⛔ TWO PRECONDITIONS, both pinned on the MESSAGE.**  The flag without `--weight-batch-reattach > 0`
+  is a parsed-and-ignored no-op (the issue-#159 silent-drop class), and `--bmtr-no-realign` is refused
+  because the deferred weight IS the marginal over the pendant ALIGNMENT — carry that alignment
+  through and there is nothing left to sum over.  ✔ The reference refuses the second pair identically
+  (*"batch.deferPendant requires realign:true"*), so it is faithfulness, not a narrowing.
+- **★ AND IT UNBLOCKED A W5 ROW WHOSE SECOND BLOCKER WAS ALREADY STALE.**
+  `_stat_db_deferred_reattach` cited (1) this port and (2) *"W5-2 — multiLeafMatchKey has NO Rust peer,
+  grep returns nothing"*.  ✔ That grep returns a HIT: `analysis/state_lumping.rs:409`, ported by W5-52,
+  alongside `topology_key`/`alignment_key`/`state_key`.  ⇒ `portableAndOwed` **0 → 1**, the first
+  non-empty W5 queue since the reachability wall.
+- **GATES:** cargo **962 passed / 0 failed / 72 ignored** across 32 binaries (`--no-fail-fast`; +3 =
+  the deferred-weight unit guards) · `native-cli-bmtr-defer-pendant` **9/9** · the 2 BMTR
+  `native-cli` suites **18/18** and the 8 TS-side BMTR/deferred suites **17/17** · `golden verify`
+  exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · the cargo refusal census green after `sites 352→353`,
+  `rows 309→310`, **`port 41→40`** (the row this CLOSES), `precondition 57→58`,
+  `mirrored-refusal 27→28` — ★ it FIRED ON ITS OWN twice, first on the undispositioned new rows
+  and then demanding the `w6b` a `mirrored-refusal` owes · `stat-successor-register` 12/12 ·
+  `unit-census` 13/13 · both clippy seam-gates 0 · typecheck 0 · W2-1's `SERIALISED_FIELD_COUNT`
+  fired on its own (107 → 108) and was bumped deliberately.  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm
+  rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing
+  **4 of 4** FROZEN trajectory digests (`be5ea7ef…`, both targets) ⇒ the artifact moved and NO BIT
+  did.  ★ The ~90-min `engine-logsub-parity` backstop is OWED and was RUN, not reasoned about: its
+  predicate is *"does the change move EITHER leg?"*, and `reattach_weight`'s SHAPE changed on a path
+  TypeScript reaches over wasm — **RUN: 1025/1025, every one of its `maxHRΔ` readings exactly `0.00e+0`**.
 
 ### ★★★ `\secref{cat-topology}` tkfdpTopology — a D-C capability gap CLOSED, and the defect was in the SELECTION WEIGHT (2026-12-20)
 The reference accepts `--sample-cat --weight-cat-topology`, registers the move and co-samples the TREE

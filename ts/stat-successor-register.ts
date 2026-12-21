@@ -467,7 +467,7 @@ export const STAT_STATED_COUNTS = {
   /// their only blocker.  A blocker nobody re-measures is how available work stays invisible: the
   /// "portable today" figure had been understating the ready queue by a third since that increment
   /// landed.  ⇒ re-derive this from the rows after ANY workstream completes, never inherit it.
-  portableToday: 79,
+  portableToday: 80,
   /**
    * …and the figure that actually describes the QUEUE: rows that are portable today AND still
    * owed (not ported, not dropped).
@@ -477,7 +477,7 @@ export const STAT_STATED_COUNTS = {
    * there to pick up?".  Reading it as a work queue overstates the queue by both populations at
    * once, which is how a register starts lying without any row being wrong.
    */
-  portableAndOwed: 0,
+  portableAndOwed: 1,
 } as const;
 
 export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
@@ -934,7 +934,7 @@ export const STAT_SUCCESSOR_REGISTER: readonly StatSuccessorRow[] = [
     reference: 'NO external reference — accepted-flux reversibility on the lumped (topology ⊕ alignment) state. topologyKey = sorted leaf bipartitions via a DFS over parseBranch; alignmentKey = BuildMSA + a per-leaf cursor fed into multiLeafMatchKey (experiments/oracle/boss-dp.ts:395). Two cells: exhaustive-uniform (N=1000, inherited pendant, flat prior) and subsampled-carried (N=2, β=0.1, σ=1.0 resampled pendant, Exp prior); gate maxDev = max|log(N_ij/N_ji)| < 0.5 over pairs with ≥30 transitions each way. Header notes the fixture is deliberately chosen so deferredWeight ≠ logLHPrime − logProbAlignFwd (multi-state-path pendants), i.e. non-trivial.',
     successor: 'needs the deferred-pendant weight ported (doc/plans/rust-port-bmtr-port-spec.md Part 4, the refusal message\'s own pointer) + W5-2 for the lumping; then a cargo #[ignore]d heavy lane. Rust already has the BMTR scaffolding (batch_reattach_move) and the pendant-marginal Forward (align/kernels.rs), so the port is the Rao-Blackwellised weight + winner-pendant Gibbs, not the whole move.',
     size: 'L',
-    blockers: '(1) the deferred-pendant BMTR engine port — natively refused at commands/mcmc.rs:913; (2) W5-2 (multiLeafMatchKey has NO Rust peer — grep for multi_leaf_match_key over rust/src/ returns nothing).',
+    blockers: 'nothing. ★ BOTH blockers are CLOSED, and the second was already stale when it was written. (1) The deferred-pendant BMTR engine port SHIPPED 2026-12-20 (`--bmtr-defer-pendant`, byte-identical to the reference on 6 configurations covering both the exhaustive and subsampled regimes, both externals, two alphabets) — the refusal that row cited is gone. (2) ⚠ `multiLeafMatchKey` DOES have a Rust peer and has since W5-52: `analysis/state_lumping.rs:409 multi_leaf_match_key`, alongside `topology_key` (:55), `alignment_key` (:187) and `state_key` (:484). ⇒ the whole lumping this suite needs is present. ⛔ Re-measure a `blockers` field before quoting it: this one asserted a grep result that returns a hit.',
     ported: 'no',
   },
   {

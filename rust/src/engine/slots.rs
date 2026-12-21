@@ -1143,7 +1143,7 @@ mod slot_census {
         // inverse half of the trait; on to 13 with the round trip and the configuration-slot
         // refusal; 15 with the JS object key order and its no-op proof; 18 with the CHANNEL
         // (`serialize_extra`/`deserialize_extra`) and its live-reference pin.
-        const EXPECTED: usize = 18;
+        const EXPECTED: usize = 19;
         let src = include_str!("slots.rs");
         // ⛔ The needle is ASSEMBLED, not written literally.  ✔ MEASURED: a literal `"#[test]"` here
         // matches ITSELF in the harvested source, so the first run reported 7 for 6 tests — the

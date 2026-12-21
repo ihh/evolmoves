@@ -270,6 +270,7 @@ pub struct EngineState {
     /// = realign:true; `bmtr_beta` = carried β.  Phase-1 Mode-1 sampled-pendant (dated/deferred DEFERRED).
     pub(crate) w_batch_reattach: f64,
     pub(crate) w_tkfdp_topology: f64,
+    pub(crate) bmtr_defer_pendant: bool,
     pub(crate) bmtr_candidates: usize,
     pub(crate) bmtr_external_carried: bool,
     pub(crate) bmtr_reach: f64,
@@ -1097,6 +1098,7 @@ impl EngineState {
             attach_likelihood,
             w_batch_reattach: x5.w_batch_reattach,
             w_tkfdp_topology: x5.w_tkfdp_topology,
+            bmtr_defer_pendant: x5.bmtr_defer_pendant,
             bmtr_candidates: x5.bmtr_candidates.max(1),
             bmtr_external_carried: x5.bmtr_external != "uniform",
             bmtr_reach: x5.bmtr_reach,
@@ -2351,7 +2353,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     pub(crate) fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            branch_pick, history, rng, q, pi, scorer_q, scorer_pi, final_target, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, w_tkfdp_topology, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_state_keys: _, state_key_branch_bin_edges: _, record_proposals: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, t_sub: _, t_indel, base_memo,
+            branch_pick, history, rng, q, pi, scorer_q, scorer_pi, final_target, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, w_tkfdp_topology, bmtr_defer_pendant, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_state_keys: _, state_key_branch_bin_edges: _, record_proposals: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, t_sub: _, t_indel, base_memo,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -2360,6 +2362,7 @@ impl EngineState {
         let (w_batch_reattach, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta) =
             (*w_batch_reattach, *bmtr_candidates, *bmtr_external_carried, *bmtr_reach, *bmtr_realign, *bmtr_beta);
         let w_tkfdp_topology = *w_tkfdp_topology;
+        let bmtr_defer_pendant = *bmtr_defer_pendant;
         let (w_nni, w_nnia) = (*w_nni, *w_nnia);
         let realign_only_when_necessary = *realign_only_when_necessary;
         let band_width = *band_width;
@@ -3215,7 +3218,7 @@ impl EngineState {
         acc_w += w_batch_reattach;
         if sel < acc_w {
             let mut child = rng.fork();
-            return batch_reattach_move(history, cur_ll, &mut child, &ctx, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, pendant_sigma, bmtr_beta, mutsel.as_ref(), raser.as_ref());
+            return batch_reattach_move(history, cur_ll, &mut child, &ctx, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, pendant_sigma, bmtr_beta, bmtr_defer_pendant, mutsel.as_ref(), raser.as_ref());
         }
         // Dated-topology moves (Mode-2, UCLN): timeValidSlideMtm (wTVSM, MT=54, K=pendant_tries, reach=slide_reach)
         // then timeValidSlide (wTVS, MT=55, K=1, reach=∞) — the DATED branch of reattachMTMProposal.  selectMove
