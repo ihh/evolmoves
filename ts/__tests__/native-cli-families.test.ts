@@ -211,12 +211,23 @@ const runReference = (a: string[]) =>
       const r = runNative(['-i', f0, '--families', f1, '-m', LG, '--seed', '42',
                            '--iterations', '10', '--gtr', '--gamma', '4', '-o', p('f5-mix.sto')]);
       expect(r.status).not.toBe(0);
-      // The refusal must give the REAL reason: the pooled E-step needs ONE shared substitution model
-      // while the mixture values are per-family state, so pooling would score each family's statistic
-      // at another family's mixture.  A reader told only "not ported" would try to approximate it.
-      expect(r.stderr).toContain('POOLED Holmes-Rubin E-step');
-      expect(r.stderr).toContain('per-family state');
-      expect(r.stderr).toContain('deferred-by-name');
+      // ⛔⛔ RE-BASED 2026-12-21, and STRICTLY STRONGER rather than loosened — the designed signal of a
+      //    refusal pin going red when its refusal is deliberately replaced.  The old cell pinned a
+      //    `--gtr`-SPECIFIC message, and that guard was keyed `gtr && (gamma || invariable)`.
+      //    ✔ MEASURED: the owner is the RATE MIXTURE itself — a `--families --gamma 4` run with NO
+      //    `--gtr` fell straight through that guard and ran N INDEPENDENT families, each sampling its
+      //    OWN `rates.gammaAlpha`, i.e. targeting `prior^F` instead of `prior`.  The reference POOLS
+      //    `rates.gammaAlpha` + `rates.gammaK` (its own "Shared (global) parameters" line).  So the
+      //    broader guard now fires FIRST here, and this cell asserts the stronger fact: the refusal
+      //    must NAME the pooled slots and the CONSEQUENCE, not merely decline.
+      expect(r.stderr).toContain('--families with a rate mixture is not ported');
+      expect(r.stderr).toContain('rates.gammaAlpha');
+      expect(r.stderr).toContain('prior^F');
+      // ...and the mixture-free coupled --gtr cut must STILL run, so the broader guard did not eat a
+      // shipped capability — the anti-over-refusal control this estate requires beside every widening.
+      const ok = runNative(['-i', f0, '--families', f1, '-m', LG, '--seed', '42',
+                            '--iterations', '10', '--gtr', '-o', p('f5-nomix.sto')]);
+      expect(ok.status).toBe(0);
     });
   });
 

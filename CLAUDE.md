@@ -314,6 +314,37 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ `--families` × A RATE MIXTURE WAS A LIVE SILENT WRONG ANSWER — the FIFTH and SIXTH owner (2026-12-21)
+`--families --gamma 4` printed *"No shared sampling terms"* and ran **N INDEPENDENT families**, each
+sampling its OWN `rates.gammaAlpha` — targeting `prior^F` instead of `prior`, a **DIFFERENT
+STATIONARY LAW** rather than a slower chain, at exit 0 with a plausible output file.  ✔ MEASURED on
+the reference, which POOLS them BY NAME in its own `Shared (global) parameters` line:
+```text
+  --gamma 4               -> rates.gammaAlpha, rates.gammaK
+  --invariable            -> rates.invariantFraction
+  --gtr --gamma 4         -> gtr.{exchangeabilities,frequencies,normalize} + both rate slots
+```
+- **⛔ THE PRE-EXISTING GUARD COULD NOT REACH IT** — it was `gtr && (gamma || invariable)`, so a
+  mixture WITHOUT `--gtr` fell straight through.  **The owner is the RATE MIXTURE itself**, not its
+  combination with `--gtr`.  ★ Same class as the `--gtr --families` defect F-5 fixed and the two F-7
+  found; the tell was the same each time — **read the reference's own pooling line rather than the
+  native's refusal**.
+- **REFUSED BY NAME** (the standing posture), naming the pooled slots AND the consequence.
+  ★ SIZED **M** on evidence: the movers are SCALAR slides (`alphaSlide`/`pInvSlide`), and the engine
+  already pools Holmes-Rubin stats ACROSS RATE CLASSES (`engine_holmes_rubin_estep_gtrmix`).
+  ⚠ The TERM ORDER is load-bearing — gtr :650, gamma :656, invariable :661, indel :685 — so the two
+  new movers sit BETWEEN gtr and indel.
+- **★ AND TWO MORE ROWS WERE RE-CLASSED, each on a measurement:** `--families × --sample-cmixture` and
+  `--replica × --checkpoint` are **MIRRORED**, not capability gaps — the reference refuses both by
+  name.  `--families × --time-tree` was already correctly mirrored.  ⇒ `port` 40 → 37 across the
+  night, and three rows of work that did not exist were taken off the board.
+- **⚠ `--s-coup` / `--ladder-coup` are MEASURED INERT without `--sample-tkfdp`** (byte-identical at
+  `-n 200`), so porting them alone would be a declaration nothing reads.
+- **GATES:** cargo **994 / 0 / 73** · both clippy seam-gates 0 · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · the new suite **5/5** · `native-cli-families` **36/36** after one
+  cell was RE-BASED strictly stronger · `unit-census` 13/13 · typecheck 0 · refusal census green
+  (`sites 359→360`, `rows 314→315`).  ⛔ `[[bin]]`-only ⇒ no wasm rebuild, no backstop.
+
 ### ⛔⛔ `--sample-tkfdp` × `--replica`: a SOURCE GUARD caught what FIVE byte-identical cuts did not (2026-12-21)
 The replica ADAPT CARRY ships (`RungCarry.adapt` — phase 3's per-resident `adapt` channel given its
 SECOND consumer, the sibling of `RungCarry.extra`), but **tkfdp stays OUT of replica**, and the reason

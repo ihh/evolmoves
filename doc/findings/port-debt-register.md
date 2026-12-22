@@ -429,6 +429,32 @@ which is how **E-9** sat stale for four days.  The deferral half is the mechanic
 
 ## E. Capability gaps and cross-tier divergences
 
+**E-0d · ⛔⛔ `--families` × A RATE MIXTURE WAS A LIVE SILENT WRONG ANSWER (found + refused
+2026-12-21).**  `--families --gamma 4` printed *"No shared sampling terms"* and ran **N INDEPENDENT
+families**, each sampling its OWN `rates.gammaAlpha` — targeting `prior^F` instead of `prior`, a
+DIFFERENT STATIONARY LAW rather than a slower chain, at exit 0 with a plausible output file.
+✔ MEASURED on the reference, which POOLS them BY NAME in its own `Shared (global) parameters` line:
+`--gamma 4` → `rates.gammaAlpha, rates.gammaK`; `--invariable` → `rates.invariantFraction`;
+`--gtr --gamma 4` → the GTR trio PLUS both rate slots.
+- **⛔ THE PRE-EXISTING GUARD COULD NOT REACH IT:** it was `gtr && (gamma || invariable)`, so a mixture
+  WITHOUT `--gtr` fell straight through.  **The owner is the RATE MIXTURE itself**, not its
+  combination with `--gtr`.  ★ Same class as the `--gtr --families` defect F-5 fixed (*"the dispatch
+  keyed on `sample_indel` alone"*) and the two F-7 found — a FIFTH and SIXTH owner, and the third time
+  this exact shape has been caught by reading the reference's own pooling line.
+- **REFUSED BY NAME**, the standing posture: a declared, countable narrowing beats a plausible-looking
+  mis-targeted chain.  The message names the pooled slots AND the consequence (`prior^F`).
+- **★ SIZED M, and the sizing is on evidence:** the two movers are SCALAR slides
+  (`alphaSlide` / `pInvSlide`) — far simpler than mixfrag's mixture or mixdom's five slot families —
+  and the engine ALREADY pools Holmes-Rubin statistics ACROSS RATE CLASSES
+  (`engine_holmes_rubin_estep_gtrmix`).  ⚠ The TERM ORDER is measured and load-bearing:
+  `run-analysis.ts` pushes gtr at :650, `gammaIidRateMixture` at :656, `invariableSites` at :661 and
+  `indelRates` at :685, so the two new movers sit BETWEEN gtr and indel.
+- **GATE** `native-cli-families-rate-mixture.test.ts` (5) pins the MEASUREMENT, not the refusal: each
+  cell ALSO requires the REFERENCE to pool that owner by name, so the gate goes red the day the
+  coupled sampler lands.  Plus a CONTROL that `--families` with NO mixture still runs — without it a
+  blanket refusal would satisfy every cell while deleting a shipped capability.
+
+
 **E-0c · ★★ `--sample-tkfdp` × `--replica`: THE BLOCKER IS NAMED, and a SOURCE GUARD caught what
 FIVE byte-identical cross-tier cuts did not (2026-12-21).**  Phase 6's sizing said the first two
 constraints were the `--replica` refusal and the T_coup axis.  ✔ The carry half is now built and

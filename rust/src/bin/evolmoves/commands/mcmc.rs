@@ -277,6 +277,29 @@ pub(crate) fn run(cmd: Cmd) {
         if sample_mixdom {
             die("--families with --sample-mixdom is the COUPLED path: the reference POOLS five MixDom slots across families (mixdom.sub.frequencies, mixdom.sub.exchangeabilities, mixdom.indel, mixdom.top.kappa, mixdom.top.nu). The native driver carries the whole coupled wiring for it but is NOT yet byte-identical to the reference, and running it would give a DIFFERENT CHAIN rather than a slower one. Use --mixdom (FIXED per-domain parameters, which families legitimately share), drop --families, or use the TypeScript CLI — deferred-by-name.".to_string());
         }
+        // ⛔⛔ A MEASURED SILENT WRONG ANSWER (2026-12-21), and the refusal below was NOT reaching it.
+        //    The old guard was `gtr && (gamma || invariable)`, so a `--families --gamma 4` run with NO
+        //    `--gtr` fell straight through and printed "No shared sampling terms" — N INDEPENDENT
+        //    families, each sampling its OWN alpha, i.e. targeting `prior^F` instead of `prior`: a
+        //    DIFFERENT STATIONARY LAW rather than a slower chain, at exit 0 with a plausible file.
+        //    ✔ MEASURED on the reference, which POOLS them BY NAME:
+        //      --gamma 4              -> rates.gammaAlpha, rates.gammaK
+        //      --invariable           -> rates.invariantFraction
+        //      --gamma 4 --invariable -> all three
+        //    ⇒ the owner is the RATE MIXTURE itself, not its combination with --gtr.  Same class as
+        //    the `--gtr --families` defect F-5 fixed (the dispatch keyed on the wrong flag) and the
+        //    two F-7 found — a fifth and sixth owner.
+        if gamma.is_some() || invariable {
+            let mut shared: Vec<&str> = Vec::new();
+            if gamma.is_some() { shared.push("rates.gammaAlpha"); shared.push("rates.gammaK"); }
+            if invariable { shared.push("rates.invariantFraction"); }
+            die(format!("--families with a rate mixture is not ported: the reference POOLS {} across \
+                families (its own \"Shared (global) parameters\" line names them), and a shared-parameter \
+                move is accepted over the SUM of the per-family data likelihoods. Running them uncoupled \
+                would give each family its OWN copy, targeting prior^F instead of prior — a DIFFERENT \
+                STATIONARY LAW, not a slower chain. Run each family separately, or drop the mixture.",
+                shared.join(", ")));
+        }
         if gtr && (gamma.is_some() || invariable) {
             die("--families with --gtr and a rate mixture (--gamma / --invariable) is not ported: the POOLED Holmes-Rubin E-step needs ONE shared substitution model, but the mixture values are per-family state here, so pooling under a mixture would score each family's statistic at another family's mixture. Run --gtr --families without the mixture, or use the TypeScript CLI — deferred-by-name.".to_string());
         }
