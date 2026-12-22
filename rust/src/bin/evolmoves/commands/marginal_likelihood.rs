@@ -32,8 +32,24 @@ pub(crate) fn run(cmd: Cmd) {
     if ml_weight_timevalid_slide != 0.0 || ml_weight_timevalid_slide_mtm != 0.0 {
         refuse_unwired("--weight-timevalid-slide[-mtm]", "NativeRunConfig has no dated-mover weights");
     }
+    // ⛔⛔ `--bmtr-defer-pendant` STAYS REFUSED — but for a COMPLETELY DIFFERENT, MEASURED reason than
+    //    the one that stood here.  The old text said "NativeRunConfig has no bmtr_defer_pendant";
+    //    ✔ that became FALSE on 2026-12-20 when the M3b deferred-pendant variant shipped and added
+    //    the field.  I WIRED it, and the measurement said to put it back:
+    //      reference, --weight-batch-reattach 2, with and without the flag:  -72.92024808735172 BOTH
+    //      native   , same, WIRED:                                           -64.72578190898832
+    //    ⇒ **the REFERENCE SILENTLY DROPS IT in this subcommand.**  ✔ Root-caused: the option spec
+    //    declares `bmtrDeferPendant` for BOTH `mcmc` and `marginal-likelihood`, and
+    //    `ts/run-analysis.ts:1668` plumbs it — but that is the `mcmc` path; the `marginal-likelihood`
+    //    action never reads the key.  ⚠ Its `manifestRole` is **"binding"**, so a posted manifest
+    //    records it as part of the run's IDENTITY while it changes nothing — the issue-#159 class,
+    //    with the identity claim making it worse.
+    // ★ So wiring it makes the native DIVERGE from the reference, and matching the reference means
+    //   propagating a silent drop.  The estate's posture settles it: REFUSE by name.  ✔ Without the
+    //   flag the two tiers are BIT-IDENTICAL (-72.92024808735172), which is what makes this a
+    //   refusal on one flag rather than a divergence in the subcommand.
     if ml_bmtr_defer_pendant {
-        refuse_unwired("--bmtr-defer-pendant", "NativeRunConfig has no bmtr_defer_pendant");
+        die("marginal-likelihood: --bmtr-defer-pendant is refused. The REFERENCE declares it in the option spec for this subcommand (manifestRole \"binding\") and then SILENTLY DROPS it — ✔ MEASURED, its log p(D) is bit-identical with and without the flag, while the native engine does honour it. Matching the reference would mean propagating a silent drop; wiring it would diverge. Omit the flag: without it the two tiers agree bit-for-bit.".to_string());
     }
     if ml_reattach_attach != "likelihood" {
         refuse_unwired("--reattach-attach <non-likelihood>", "the config carries only reattach_attach_beta");

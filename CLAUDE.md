@@ -314,6 +314,38 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ A REFERENCE DEFECT FOUND BY FIXING A STALE REASON — `marginal-likelihood` drops `--bmtr-defer-pendant` (issue #72, 2026-12-21)
+The refusal here said *"NativeRunConfig has no bmtr_defer_pendant"*.  ✔ That became FALSE on
+2026-12-20, when the M3b deferred-pendant variant shipped and added the field — so I WIRED it.  The
+measurement said to put it back:
+```text
+  reference, --weight-batch-reattach 2, WITHOUT the flag   -72.92024808735172
+  reference, same, WITH the flag                           -72.92024808735172   ← identical
+  native   , same, WITH the flag, wired                    -64.72578190898832
+```
+⇒ **the REFERENCE SILENTLY DROPS IT in this subcommand.**  ✔ Root-caused: the option spec declares
+`bmtrDeferPendant` for BOTH `mcmc` and `marginal-likelihood` and `ts/run-analysis.ts:1668` plumbs it
+— but that is the `mcmc` path; the `marginal-likelihood` action never reads the key.
+- **⚠ ITS `manifestRole` IS `"binding"`**, i.e. declared to be part of the run's IDENTITY: a posted
+  manifest and the checkpoint fingerprint record it while it changes nothing, so two runs recorded as
+  different runs are the same run.  The issue-#159 silent-drop class, with the identity claim making
+  it worse.  **Filed as GitHub issue #72.**
+- **★ WHY REFUSE RATHER THAN MATCH:** wiring it makes the native DIVERGE; matching the reference
+  PROPAGATES a silent drop.  Refusing names the defect and keeps the subcommand honest.  ✔ WITHOUT the
+  flag the two tiers are **BIT-IDENTICAL**, which is the load-bearing control — it is what makes this
+  a refusal on ONE FLAG rather than a divergence in the subcommand.
+- **★ THE REUSABLE LESSON, third time this session:** *a refusal whose stated reason has expired is
+  worse than none* — it sends the reader to a gap that no longer exists.  Fixing the reason is what
+  found the real defect.  ⚠ And the fix is NOT always to lift: twice tonight the expired reason hid a
+  DIFFERENT, still-valid one (here; and `--sample-tkfdp × --replica`, where the guard caught it).
+- **⚠ A stale PIN came with it:** `native-cli-marginal-likelihood-chain` matched all three unwired
+  flags against ONE needle, so a reworded refusal could pass on a sibling's message.  Each row now
+  carries its OWN needle.
+- **GATES:** cargo **994 / 0 / 73** · both clippy seam-gates 0 · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · the new `native-cli-ml-defer-pendant` **3/3** ·
+  `native-cli-marginal-likelihood-chain` **37/37** · `unit-census` 13/13 · typecheck 0 · the refusal
+  census green.  ⛔ `[[bin]]`-only ⇒ no wasm rebuild, no backstop.
+
 ### ★★ `--family-workers` — a D-C gap CLOSED by MEASUREMENT rather than by implementation (2026-12-21)
 The flag sizes the reference's multi-family WORKER POOL; the native maps families SERIALLY, and the
 refusal concluded there was *"no pool to size"*.  ✔ MEASURED: the reference's per-family output is

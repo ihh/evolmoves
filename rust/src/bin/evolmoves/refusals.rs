@@ -780,10 +780,10 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 361;
-        pub(crate) const STATED_ROWS: usize = 316;
+        pub(crate) const STATED_SITES: usize = 362;
+        pub(crate) const STATED_ROWS: usize = 317;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 37),
+        (C::Port, 38),
         (C::MirroredRefusal, 31),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
@@ -1151,6 +1151,32 @@ pub(crate) mod register {
             w6b: None,
             size: None,
             why: None,
+        },
+        Row {
+            file: "commands/marginal_likelihood.rs",
+            message: "marginal-likelihood: --bmtr-defer-pendant is refused. The REFERENCE declares it in \
+                the option spec for this subcommand (manifestRole \"binding\") and then SILENTLY DROPS \
+                it — ✔ MEASURED, its log p(D) is bit-identical with and without the flag, while the \
+                native engine does honour it. Matching the reference would mean propagating a silent \
+                drop; wiring it would diverge. Omit the flag: without it the two tiers agree \
+                bit-for-bit.",
+            cls: C::Port,
+            w6b: Some("not a W6.B item - a REFERENCE defect, GitHub issue #72"),
+            size: Some(PortSize::S),
+            why: Some("RE-REASONED 2026-12-21, after the stale one was found and the fix was MEASURED \
+                back out. The old text said \"NativeRunConfig has no bmtr_defer_pendant\"; that became \
+                FALSE on 2026-12-20 when the M3b deferred-pendant variant shipped and added the field. I \
+                wired it, and the measurement said to put it back: the REFERENCE gives \
+                -72.92024808735172 with AND without the flag, while the wired native gives \
+                -64.72578190898832. The reference SILENTLY DROPS it in this subcommand - the option spec \
+                declares bmtrDeferPendant for both mcmc and marginal-likelihood and run-analysis.ts:1668 \
+                plumbs it, but that is the mcmc path and the marginal-likelihood action never reads the \
+                key. Its manifestRole is \"binding\", so a posted manifest records it as part of the run \
+                IDENTITY while it changes nothing: the issue-#159 class with the identity claim making \
+                it worse. Filed as GitHub issue #72. Wiring it makes the native diverge; matching the \
+                reference propagates a silent drop; so it is REFUSED by name. Without the flag the two \
+                tiers are BIT-IDENTICAL, which is what makes this a refusal on one flag rather than a \
+                divergence in the subcommand. LIFTS when #72 is fixed."),
         },
         Row {
             file: "commands/marginal_likelihood.rs",

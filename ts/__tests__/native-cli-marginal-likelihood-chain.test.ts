@@ -50,11 +50,17 @@ const WIRED = [
   ['--bmtr-reach', '3'], ['--reattach-attach-beta', '0.2'],
 ];
 /** No `NativeRunConfig` field exists — default accepted, non-default REFUSED BY NAME. */
-const UNWIRED: ReadonlyArray<readonly [string, string, string]> = [
-  ['--weight-timevalid-slide', '0', '1'],
-  ['--weight-timevalid-slide-mtm', '0', '1'],
-  ['--bmtr-defer-pendant', '', ''],      // boolean: absent ok, present refused
-  ['--reattach-attach', 'likelihood', 'uniform'],
+/** ⚠ The fourth element is the REFUSAL'S OWN NEEDLE, because the three rows no longer share one
+ *  message.  ⛔ `--bmtr-defer-pendant` was RE-REASONED 2026-12-21: it used to say "not wired on the
+ *  native tier", and the field it named arrived on 2026-12-20 with the M3b deferred-pendant port.
+ *  ✔ Wiring it then MEASURED the REFERENCE to SILENTLY DROP the flag in this subcommand (identical
+ *  log p(D) with and without, while `manifestRole` is "binding"), so the native refuses rather than
+ *  diverging or propagating the drop — GitHub issue #72.  A shared needle would have hidden that. */
+const UNWIRED: ReadonlyArray<readonly [string, string, string, RegExp]> = [
+  ['--weight-timevalid-slide', '0', '1', /is not wired on the native tier/],
+  ['--weight-timevalid-slide-mtm', '0', '1', /is not wired on the native tier/],
+  ['--bmtr-defer-pendant', '', '', /SILENTLY DROPS/],   // boolean: absent ok, present refused
+  ['--reattach-attach', 'likelihood', 'uniform', /is not wired on the native tier/],
 ];
 
 describe('marginal-likelihood accepts the reference chain-tuning surface', () => {
@@ -66,15 +72,17 @@ describe('marginal-likelihood accepts the reference chain-tuning surface', () =>
     }, 120000);
   }
 
-  for (const [flag, dflt, bad] of UNWIRED) {
+  for (const [flag, dflt, bad, needle] of UNWIRED) {
     (ready ? it : it.skip)(`${flag} is accepted at its default and refused BY NAME otherwise`, () => {
       const ok = dflt === '' ? ml([]) : ml([flag, dflt]);
       expect(`${flag} default :: exit ${ok.status}`).toBe(`${flag} default :: exit 0`);
       const no = bad === '' ? ml([flag]) : ml([flag, bad]);
       expect(no.status).toBe(1);
-      // ⛔ The message must say PORT GAP, not imply the flag is disallowed on the merits.
-      expect(no.stderr ?? '').toMatch(/is not wired on the native tier/);
-      expect(no.stderr ?? '').toMatch(/PORT GAP/);
+      // ⛔ The message must explain itself, not merely decline — either "a port gap, not a refusal on
+      //    the merits", or (for #72) that the REFERENCE drops the flag and why matching would be
+      //    worse.  Each row carries its own needle so a reworded refusal cannot pass on a sibling's.
+      expect(no.stderr ?? '').toMatch(needle);
+      if (needle.source.includes('not wired')) expect(no.stderr ?? '').toMatch(/PORT GAP/);
     }, 120000);
   }
 
