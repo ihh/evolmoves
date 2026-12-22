@@ -466,30 +466,13 @@ pub(crate) fn tkfdp_log_prior(
     if h.tree.is_empty() {
         return 0.0;
     }
-    let root = canonical_root(&h.tree);
-    let dir = directed_topology(&h.tree, root);
-    let post = crate::tree::postorder_from_dir(&dir, root);
-    let msa = build_msa(&h, root, &dir, &post);
-    let canon = canonicalize_tree(&h.tree, root, leaf_names);
-    let col_key: Vec<String> = msa.iter().map(|col| column_coords_key(col, &canon)).collect();
-    let key_set: FxHashSet<&str> = col_key.iter().map(|s| s.as_str()).collect();
-    // blockSizesFromSlot: msa-first-encounter, each distinct block once; member-present throw (L15).
-    let mut block_sizes: Vec<usize> = Vec::new();
-    let mut done: FxHashSet<&str> = FxHashSet::default();
-    for key in &col_key {
-        if done.contains(key.as_str()) {
-            continue;
-        }
-        let cid = partition.get(key).map(|s| s.as_str()).unwrap_or(key.as_str());
-        let members = tkfdp_block_members(cid);
-        for mh in &members {
-            if !key_set.contains(mh) {
-                panic!("tkfdp_log_prior: block member {mh} (block {cid}) absent from the current MSA");
-            }
-            done.insert(mh);
-        }
-        block_sizes.push(members.len());
-    }
+    // ★ PORT-DEBT **A-2 CLOSED (2026-12-21)**: this was a verbatim inline copy of
+    // `tkfdp_block_sizes`, so the PRIOR scored block sizes that function never produced — ✔ MEASURED
+    // in W12-45, where the first perturbation hit the copy and left the real one green.
+    // ★ Merging also moves the panic message TOWARD the reference rather than away: TS raises it as
+    // `blockSizesFromSlot: …`, naming the shared derivation, where the retired copy said
+    // `tkfdp_log_prior:`, naming the caller.  ✔ No test pins either spelling.
+    let block_sizes = tkfdp_block_sizes(h, partition, leaf_names);
     let crp = crp_log_density(&block_sizes, alpha_z);
     let mut potts = 0.0f64;
     let ln_2pi = (2.0 * std::f64::consts::PI).dln();

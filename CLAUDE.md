@@ -312,6 +312,35 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ PORT-DEBT A-1 + A-2 MERGED — and the hot-path objection did not survive measurement (2026-12-21)
+Two DUPLICATED DERIVATIONS, both found by perturbing and both deferred on the same stated reason
+(*"collapsing them touches the hot per-column path … a behaviour-risk refactor"*).  The row named the
+unblocker — **a byte-neutrality A/B over the standard config sweep** — and once run, both merged.
+- **A-1** — `log_sub_history` carried a verbatim inline copy of `column_peel_inputs`.  ✔ The
+  duplication was MEASURED to bite (W12-86): perturbing the SHARED helper to drop observed INTERNAL
+  nodes left the sampled-ancestor factorisation test GREEN, because the production loop never called
+  it.  ✔ **14 configurations byte-identical** (`-o` AND the full `--trace --thinning 1`) — and the
+  instruction counter reports an **IMPROVEMENT**: **−2.833 % Ir on protein8, −14.342 % on dna4**.
+  `instr-baseline.json` re-baselined with that reason, so the gain is what a future regression is
+  measured against rather than slack a later change can quietly spend.
+- **A-2** — `tkfdp_log_prior` carried a verbatim copy of `tkfdp_block_sizes`, so the PRIOR scored
+  block sizes that function never produced.  ✔ 3 `--sample-tkfdp` cuts byte-identical, 18 cargo tkfdp
+  tests green, perf *"no regression"*.  ★ **And it moves the panic message TOWARD the reference**: TS
+  raises it from the shared derivation (`blockSizesFromSlot: …`) where the copy named the CALLER.
+- **★ THE PIN TESTS SURVIVE, with their prose corrected — Pattern 8, a comment whose fact stopped being
+  true.**  Each loop is now a TRANSCRIPTION of the retired spelling, i.e. an INDEPENDENT second
+  derivation rather than a copy of live code.  ⚠ That distinction is load-bearing: a census comparing a
+  function to ITSELF passes whatever it computes.
+- **⚠ THE THREE OTHER `let present: FxHashSet<Node>` SITES ARE NOT THIS DUPLICATION** and stay inline,
+  each measured: `summed_out.rs:295` builds TWO residue vectors (pinned + free), `likelihood.rs:1401`
+  fills a one-hot f32 tensor for the GPU offload, and `indel.rs:583` is the pin test itself.
+- **GATES:** cargo **991 passed / 0 failed / 73 ignored** · both clippy seam-gates 0 · `golden verify`
+  exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · typecheck 0 · `npm run test:perf` *"no regression"*.
+  ⛔ ENGINE SOURCE MOVED ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit,
+  `test:wasm-tier` reproducing **4 of 4** FROZEN trajectory digests.  The ~90-min backstop is NOT owed:
+  no float operation changed — each helper's body IS the retired loop verbatim — and the A/Bs plus the
+  frozen digests are the direct measurement that no bit moved.
+
 ### ★★ D-9 — THE DEFERRAL CENSUS: the port's backlog is COUNTED, and the walk had a blind spot (2026-12-21)
 The debt register's own row D-9 asked for this (*"this register is not CHECKED … a census over the
 `DEFERRED-BY-NAME` (54 sites) … would stop it going stale"*).

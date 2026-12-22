@@ -53,11 +53,19 @@ comparing a function to ITSELF would pass whatever it computed.
 measured: `summed_out.rs:295` builds TWO residue vectors (pinned + free), `likelihood.rs:1401` fills a
 one-hot f32 tensor for the GPU offload, and `indel.rs:583` is the pin test itself.
 
-**A-2 · `tkfdp_log_prior` does not call `tkfdp_block_sizes`.**
-✔ MEASURED (W12-45): it carries its own verbatim copy of the same loop, so the prior scores sizes
+**A-2 · `tkfdp_log_prior` did not call `tkfdp_block_sizes`** — ✔ **MERGED 2026-12-21.**
+✔ MEASURED (W12-45): it carried its own verbatim copy of the same loop, so the prior scored sizes
 that function never produced.  The first perturbation hit the copy and left the real one green.
-⛔ NOT MERGED, same reason as A-1.
-→ PINNED as a checked fact (`Δprior == Δcrp_log_density`).
+★ The row deferred it *"same reason as A-1"* — the hot-path/behaviour-risk argument — and that reason
+did not survive measurement for A-1, so it does not stand here either.  ✔ **3 `--sample-tkfdp`
+configurations byte-identical** against the pre-change binary on `-o` AND the full trace (n=6/s=3,
+n=12/s=7, n=6/s=11; 5-9 distinct logL), cargo's 18 tkfdp tests green, and `npm run test:perf`
+*"no regression"*.
+★ **And the merge moves the panic message TOWARD the reference rather than away.**  TS raises it from
+the shared derivation (`blockSizesFromSlot: block member … absent from the current MSA`); the retired
+inline copy said `tkfdp_log_prior:`, naming the CALLER.  ✔ No test pinned either spelling, so this is
+a faithfulness gain and not a re-baseline.
+→ The `Δprior == Δcrp_log_density` checked fact survives as the independent pin.
 
 **A-3 · `log_gamma_pdf` and `log_gamma_density` are two spellings that MUST NOT be unified.**
 ✔ MEASURED (W12-15): the TypeScript reference carries TWO disagreeing copies — `block-gibbs.ts`
