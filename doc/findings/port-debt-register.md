@@ -449,6 +449,27 @@ DIFFERENT STATIONARY LAW rather than a slower chain, at exit 0 with a plausible 
   (`engine_holmes_rubin_estep_gtrmix`).  ⚠ The TERM ORDER is measured and load-bearing:
   `run-analysis.ts` pushes gtr at :650, `gammaIidRateMixture` at :656, `invariableSites` at :661 and
   `indelRates` at :685, so the two new movers sit BETWEEN gtr and indel.
+- **★★ WHAT THE PORT ACTUALLY NEEDS, derived by starting it and reading the driver (2026-12-21).**
+  The sizing above said *"the movers are scalar slides"*, which is true and INCOMPLETE — the slides
+  are the easy half.  ✔ MEASURED in `run_families_coupled`: **`sub_mix` is `Vec<[f64; 2]>`, one entry
+  PER FAMILY** (`sub_mix[f] = out.final_sub_mix`), which is the defect's mechanism seen from inside.
+  Coupling it is four changes, not one:
+  (a) `sub_mix` becomes ONE shared `[f64; 2]` threaded like `cur_q`/`cur_pi`, and `family_ll`'s
+      signature changes with it;
+  (b) the per-family block config must SUPPRESS `w_gamma_alpha` / `w_pinv` (the `weight_fields`
+      mechanism `GLOBAL_SLOTS_*` already has), or each family keeps walking its own copy under a
+      driver that thinks it is shared — the invariant the coupled-families census exists to check;
+  (c) the Exp(α) and Beta(p_inv) PRIORS must enter `global_log_prior` ONCE, not once per family — the
+      property `families.rs` already carries for the other shared parameters (counting them `F` times
+      targets `prior^F`, which is the very bug being fixed);
+  (d) two propose arms transcribing the engine's own slides — ⚠ and their Jacobians DIFFER
+      (α is a MULTIPLICATIVE log-space RW with `ln(α'/α)`; p_inv is a LOGIT-space RW with
+      `ln[p'(1−p')/(p(1−p))]`), so a copy-paste between them biases one axis.
+  ⛔ A half-built version was started and REVERTED rather than landed: the declarations alone would
+  be a declaration nothing reads, and a coupled sampler that is subtly wrong is worse than a refusal.
+  ⚠ Validating it needs the F-4/F-5 discipline — byte-identity AND the shared-parameter ACCEPTANCE
+  TALLY cross-tier, at a chain long enough for the shared values to propagate (F-5 measured the
+  mover-order defect byte-identical at n=40 and divergent at n=400).
 - **GATE** `native-cli-families-rate-mixture.test.ts` (5) pins the MEASUREMENT, not the refusal: each
   cell ALSO requires the REFERENCE to pool that owner by name, so the gate goes red the day the
   coupled sampler lands.  Plus a CONTROL that `--families` with NO mixture still runs — without it a
