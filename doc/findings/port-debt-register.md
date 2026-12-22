@@ -294,12 +294,12 @@ native⇔wasm bit-identity).  Owner call (2026-11-19): *easy win only*.
 
 ## C. Guards that are narrower than their subject
 
-**C-1 · The refusal register sees only the `die()` idiom — ~73 % of the refusal surface.**
-✔ MEASURED (W5-1): there are **94** `eprintln!(…); exit(1)` refusals in
-`bin/evolmoves/commands/` that the extractor cannot see, and that set contains at least one DECLARED
-CAPABILITY NARROWING (`init`'s codon/multi-char-alphabet deferral).
-⛔ NOT fixed as a rider: widening an extractor is a behaviour change for every existing row (T-15).
-→ OPENED AS: plan row **W10-5b**.
+**C-1 · The refusal register saw only the `die()` idiom** — ✔ **CLOSED BY I10 (2026-12-19); the row
+was stale.**  ✔ MEASURED (W5-1): **94** `eprintln!(…); exit(1)` refusals were invisible, and that set
+held at least one DECLARED CAPABILITY NARROWING (`init`'s codon deferral).
+★ I10's Rust register scans BOTH idioms — ✔ verified at `refusals.rs:471` (`exit(1)`) and `:515`
+(`eprintln!(`) — and the missing 27.4 % turned out to hold **TWO** measured capability gaps, not one.
+Population today: **357 sites / 314 rows**.
 
 **C-2 · The `ObsTable` "table WIDER than the spec" direction is unasserted by necessity.**
 Batch C ⑧.  Closing it needs `ObsTable` to carry its own `block_count` through 17 construction
@@ -311,9 +311,20 @@ Safe ONLY while the strict-clock all-equal invariant holds.  → PINNED by
 `tree.rs::the_strict_clock_rates_are_all_equal_which_is_what_makes_the_pick_safe`, which asserts the
 INVARIANT and states plainly that the pick itself is arbitrary once it breaks.
 
-**C-4 · The positional-pick lint covers `rust/src/engine/` and `tree.rs` only.**
-Not repo-wide (W12-90).  `fsa/` and the `[[bin]]` are outside it; their two `.next()` sites are
-measured benign.
+**C-4 · The positional-pick lint covered `engine/` and `tree.rs` only** — ✔ **CLOSED 2026-12-21.**
+Now the SHARED crate walk (`crate_sources()`), so `fsa/`, `kernels/`, `models/`, `io/`, `analysis/`,
+`numerics/` and the whole `[[bin]]` are inside a lint whose entire subject is *a pick somebody writes
+LATER* — the blind-population shape I9 removed one directory down, left one directory up.
+✔ **Proven to bite on the NEW population**: a `.values().next()` planted in `fsa/amap.rs` fails it by
+name.  ⚠ My FIRST probe was invalid — it anchored on `pub(crate) fn`, which occurs **ZERO** times in
+that file, so it never landed and the green run said nothing.  Verify the perturbation IS live before
+reading a null.
+⛔ **It found ONE undeclared site, and it is a FALSE POSITIVE now DECLARED:**
+`replica.rs::run_replica_native`'s `chains.into_iter().next()` — `chains` is a `Vec<HistoryData>`
+indexed by RUNG, so element 0 is rung 0, the COLD (β = 1) chain.  The lint keys on the PATTERN and
+cannot see the type.  ★ The declaration buys the load-bearing fact nothing else stated: returning the
+cold rung is REQUIRED, not incidental — a hot rung samples a tempered law, so any other element would
+hand back a chain from the wrong target.
 
 ---
 

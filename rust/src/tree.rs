@@ -328,16 +328,32 @@ mod positional_selection_guards {
     /// one declared `common_clock_rate` pick the list found.
     fn scanned() -> Vec<(String, &'static str)> {
         use crate::engine::source_census::census as census;
-        let mut v: Vec<(String, &'static str)> =
-            vec![("tree.rs".to_string(), census::sibling_source("tree.rs"))];
-        v.extend(census::engine_sources().iter().map(|(f, s)| (format!("engine/{f}"), s.as_str())));
-        v
+        // ★ PORT-DEBT **C-4 CLOSED (2026-12-21)**: this read `engine_sources()` + `tree.rs`, so
+        // `fsa/`, `kernels/`, `models/`, `io/`, `analysis/`, `numerics/` and the whole `[[bin]]` were
+        // OUTSIDE a lint whose entire subject is a pick somebody writes LATER — the same
+        // blind-population shape I9 removed one directory down, left one directory up.
+        // ⚠ NON-NARROWING AND INERT TODAY, measured: the crate walk finds exactly the one declared
+        // `common_clock_rate` pick the narrower population found.  It fixes nothing now; it removes
+        // the next instance of a class this estate has already paid for twice.
+        census::crate_sources().iter().map(|(f, s)| (f.clone(), s.as_str())).collect()
     }
 
     /// Enclosing functions permitted a positional pick off a hash collection, each with the reason
     /// that makes it order-FREE.  ⛔ An allow-list keyed by FUNCTION NAME, not a pattern: a new site
     /// written the old way is in a new function and therefore still fails.
-    const ALLOWED: &[(&str, &str)] = &[(
+    const ALLOWED: &[(&str, &str)] = &[
+        (
+            "run_replica_native",
+            "⛔ NOT a hash collection — `chains` is a `Vec<HistoryData>` indexed by RUNG, so \
+             `.into_iter().next()` is element 0, which is rung 0: the COLD (β = 1) chain.  The lint \
+             keys on the PATTERN and cannot see the type, so this is a declared false positive.  \
+             ★ What the declaration buys is the load-bearing fact nothing else states: returning the \
+             cold rung is REQUIRED, not incidental — the hot rungs sample a tempered law, so handing \
+             back any other element would return a chain from the wrong target.  `chains.swap(c, c+1)` \
+             above keeps rung 0 the cold one across accepted swaps, which is why the index is the \
+             right thing to read.",
+        ),
+        (
         "common_clock_rate",
         "STRICT clock: every entry is the SAME shared rate by construction (the strict moves never \
          break that), so 'the first' and 'all of them' are the same number.  ⚠ The exemption rests \
