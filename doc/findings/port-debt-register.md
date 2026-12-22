@@ -429,6 +429,20 @@ which is how **E-9** sat stale for four days.  The deferral half is the mechanic
 
 ## E. Capability gaps and cross-tier divergences
 
+**E-0 · ★ A PORT ROW THAT WAS NOT A GAP — `--replica` × `--checkpoint`/`--resume`, re-classed
+2026-12-21.**  The refusal register carried it in the **Port** class, i.e. counted as a capability the
+reference HAS and the port LACKS, because the native message read *"C2b v1; deferred-by-name"* — which
+sounds like a native-only limitation.  ✔ MEASURED: the reference refuses the SAME pairing by name
+(*"--checkpoint / --resume is single-chain only (not --replica)"*), so there is no capability to lose
+and nothing is owed under D-C.  ⇒ `port` **40 → 39**, `mirrored-refusal` **29 → 30**, and the native
+message now SAYS the reference agrees — which is what stops the next reader opening a port row for
+work that does not exist.  ★ This register's job is as much to stop unnecessary work as to find
+necessary work, and that is the second time this week it has done so (the first was
+`fbd-sampled-ancestor-move`).  Gated by `native-cli-replica-checkpoint-mirrored.test.ts` (3), which
+pins BOTH tiers' messages plus a CONTROL that the same run without `--checkpoint` succeeds and agrees.
+
+
+
 **E-1 · `mcmc --output` ARITY** — an imported manifest cannot `launch`, because `import` writes
 `outputAbsPath: null` and the native `mcmc` declares `--output` REQUIRED (W1-5).  Three sinks need
 the reference measured.  → W6.B PORT row.

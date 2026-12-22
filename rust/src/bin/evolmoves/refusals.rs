@@ -783,8 +783,8 @@ pub(crate) mod register {
         pub(crate) const STATED_SITES: usize = 359;
         pub(crate) const STATED_ROWS: usize = 314;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 40),
-        (C::MirroredRefusal, 29),
+        (C::Port, 39),
+        (C::MirroredRefusal, 30),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
         (C::Precondition, 59),
@@ -3003,13 +3003,23 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--replica does not support --checkpoint/--resume (C2b v1; deferred-by-name)",
-            cls: C::Port,
-            w6b: Some("W6.B table row — `--replica` × `--checkpoint`/`--resume`"),
-            size: Some(PortSize::M),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            message: "--checkpoint / --resume is single-chain only (not --replica). The reference refuses the \
+                same pairing; a replica checkpoint would have to carry EVERY rung's state plus the swap rng, \
+                which neither tier does.",
+            cls: C::MirroredRefusal,
+            w6b: Some("not a W6.B item — MIRRORED, re-classed from `port` 2026-12-21"),
+            size: None,
+            why: Some("⛔ RE-CLASSED `port` → `mirrored-refusal` 2026-12-21, on a measurement rather than a \
+                reading.  The row sat in the Port class — i.e. counted as a CAPABILITY THE REFERENCE HAS AND \
+                THE PORT LACKS — because the native message said 'C2b v1; deferred-by-name', which reads as a \
+                native-only limitation.  ✔ MEASURED: the reference refuses the SAME pairing by name \
+                ('--checkpoint / --resume is single-chain only (not --replica)'), so there is no capability \
+                to lose and nothing is owed under D-C.  ★ The message now says so, which is what stops the \
+                next reader opening a port row for work that does not exist — this register's job is as much \
+                to stop unnecessary work as to find necessary work.  ⚠ The underlying reason is real on BOTH \
+                tiers and worth keeping: a replica checkpoint has to carry EVERY rung's history and param \
+                carry PLUS the swap rng position, not just the cold rung's, or a resume would restart the \
+                ladder from a state the swaps never produced."),
         },
         Row {
             file: "commands/mcmc.rs",

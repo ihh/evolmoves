@@ -3470,7 +3470,11 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     if replica {
         if rungs == 0 { die("--rungs must be ≥ 1".into()); }
         if checkpoint.is_some() || resume.is_some() {
-            die("--replica does not support --checkpoint/--resume (C2b v1; deferred-by-name)".into());
+            // ⛔ MIRRORED, not a narrowing — ✔ MEASURED 2026-12-21: the reference refuses the SAME
+            //    pairing ("--checkpoint / --resume is single-chain only (not --replica)"), so this is
+            //    faithfulness rather than a port gap.  The old wording ("C2b v1; deferred-by-name")
+            //    read as a native-only limitation and had the row classed `port`.
+            die("--checkpoint / --resume is single-chain only (not --replica). The reference refuses the same pairing; a replica checkpoint would have to carry EVERY rung's state plus the swap rng, which neither tier does.".into());
         }
         // ★ W6.B `--replica` × READOUTS (2026-12-21): `--trace` is PORTED — `run_replica_native` now
         //   surfaces the COLD rung's accumulated thinned series.  ⚠ `--target-ess` is NOT: it has to
