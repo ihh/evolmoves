@@ -265,10 +265,24 @@ belongs in a jest cell that pins both tiers.
 concentration) have no tie in their fixtures and no pin. Whoever re-mints one with a
 power-of-two-shaped fixture must expect a byte to move and re-baseline it DELIBERATELY.
 
-**B-5 · `Math.max` NaN propagation differs from the port's `if x > max` scan.**
-✔ MEASURED (W11-1/O5): an ALL-NaN input gives `−∞` natively and `NaN` in the reference.
-⛔ A FAITHFULNESS question, not an ORDER one — recorded because `−∞` is a silently-plausible
-log-probability where NaN is loud, i.e. the port is the WORSE tier here.
+**B-5 · `Math.max` NaN propagation vs the port's `if x > max` scan** — ✔ **FIXED 2026-12-21.**
+✔ MEASURED (W11-1/O5): an ALL-NaN input gave `−∞` natively and `NaN` in the reference, because
+`Math.max` PROPAGATES NaN and the `>` scan SKIPS it (`NaN > −∞` is false).
+★ Fixed on the DEGENERATE path, not in the scan: only the all-NaN input reaches the `max == −∞`
+early return without touching the accumulator, so the hot loop is untouched and a no-NaN array is
+bit-identical BY CONSTRUCTION.  ✔ Confirmed: **8 configurations byte-identical** against the
+pre-change binary — with a CONTROL that the two binaries actually differ, because an earlier A/B ran
+`cargo build` from the wrong directory, never rebuilt, and compared the old binary to ITSELF.
+✔ The row's *"the mixed case agrees"* was RIGHT and worth re-checking: `Math.max(1,NaN,3)` is NaN, so
+the reference is NaN either way — but the port's accumulator already propagated it, so only the
+all-NaN corner differed.
+★ **A DECLARATION WAS RETIRED ON ITS OWN INSTRUCTION.**
+`audit_order::the_all_nan_max_scan_diverges_from_the_reference_and_this_is_declared` pinned the
+divergence and its failure message said *"if this now returns NaN … this declaration must be RETIRED,
+not re-baselined"*.  It failed; it is retired, with a correction note in its place, and the opposite
+behaviour is pinned by `numerics::math::tests::log_sum_exp_propagates_nan_like_math_max` — which also
+pins the two degenerate NON-NaN cases (empty, all `−∞`) UNCHANGED so the fix cannot widen past its
+subject.
 
 **B-6 · The A=61 ECM eigensolve is ~1e-6 relative-wrong at ordinary π and ordinary `t`.**
 Task #191.  ✔ Re-measured and DOWNGRADED the same day: the worst ABSOLUTE error is 1.198e-11 and the

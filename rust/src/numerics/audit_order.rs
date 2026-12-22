@@ -158,33 +158,24 @@ mod tests {
         }
     }
 
-    /// ⚠ **A MEASURED DIVERGENCE FROM THE REFERENCE, pinned and DECLARED rather than quietly fixed.**
-    ///
-    /// TS `logSumExp` takes its max with `Math.max(...arr)`, which **propagates NaN**. The Rust port scans
-    /// with `if x > max` from a `−∞` seed, and `NaN > −∞` is FALSE — so NaN is SKIPPED. For an input that
-    /// is ALL NaN the two tiers therefore disagree: the reference returns NaN, the port returns `−∞`.
-    ///
-    /// ✔ MEASURED 2026-11-27 against the live reference: `logSumExp([NaN, NaN])` = `0x7ff8000000000000`
-    /// (NaN); `logSumExp([NaN, 0.0])` = NaN on BOTH tiers (the port's max is then 0.0 and the NaN flows
-    /// through the accumulator), so only the all-NaN case differs.
-    ///
-    /// ⛔ Not fixed here, deliberately, and the reason is scope rather than merit: this is a FAITHFULNESS
-    /// question, not an ORDER one, and O5 is about the fold order. It is recorded because `−∞` is a
-    /// silently-plausible log-probability where NaN is loud — i.e. the port's behaviour is the WORSE of
-    /// the two, which is the direction that usually argues for fixing. An all-NaN log-probability array
-    /// means an upstream defect either way, so nothing reachable depends on it today.
-    #[test]
-    fn the_all_nan_max_scan_diverges_from_the_reference_and_this_is_declared() {
-        assert!(
-            log_sum_exp(&[f64::NAN, f64::NAN]).is_infinite(),
-            "the port's max scan skips NaN, so an all-NaN input yields -inf; if this now returns NaN the \
-             divergence has been FIXED and this declaration must be retired, not re-baselined"
-        );
-        assert!(log_sum_exp(&[f64::NAN, f64::NAN]) < 0.0);
-        // The mixed case agrees with the reference (both NaN) — so the divergence is exactly the
-        // all-NaN corner, not NaN handling in general.
-        assert!(log_sum_exp(&[f64::NAN, 0.0]).is_nan());
-    }
+    // ✔ **RETIRED 2026-12-21 (port-debt B-5) — ON THE DECLARATION'S OWN INSTRUCTION.**
+    //
+    // A test stood here, `the_all_nan_max_scan_diverges_from_the_reference_and_this_is_declared`,
+    // pinning that an ALL-NaN input gives `-inf` natively where TS `logSumExp` gives NaN — because
+    // `Math.max` PROPAGATES NaN while the port's `if x > max` scan SKIPS it (`NaN > -inf` is false).
+    // It declared the divergence rather than fixing it, on the ground that O5's subject was the fold
+    // ORDER and this is a FAITHFULNESS question.
+    //
+    // ★ Its own failure message named the remedy: *"if this now returns NaN the divergence has been
+    // FIXED and this declaration must be RETIRED, not re-baselined."*  `log_sum_exp` now propagates
+    // NaN on that path, so it is retired here — and the behaviour it used to assert the OPPOSITE of
+    // is pinned by `numerics::math::tests::log_sum_exp_propagates_nan_like_math_max`, which also pins
+    // the two degenerate NON-NaN cases (empty, all `-inf`) as UNCHANGED so the fix cannot widen past
+    // its subject.
+    //
+    // ⚠ The declaration was right that nothing reachable depended on it — an all-NaN log-probability
+    // array means an upstream defect either way.  What made it worth closing is the DIRECTION: `-inf`
+    // is a silently-plausible log-probability where NaN is loud, so the port was the worse tier.
 
     /// **N5 — FMA-absence is a CHECKED PRECONDITION of the Audit tier, not a provenance field.**
     ///

@@ -23,7 +23,15 @@ pub fn log_sum_exp(arr: &[Real]) -> Real {
         }
     }
     if max == NEG_INF {
-        return NEG_INF;
+        // ★ PORT-DEBT **B-5 CLOSED (2026-12-21)**: `Math.max` PROPAGATES NaN; the `>` scan above
+        // SKIPS it (`NaN > x` is false), so an ALL-NaN input used to leave `max = -inf` and return
+        // `-inf` — a silently-plausible log-probability where the reference returns a loud NaN.
+        // ⚠ The MIXED case already agreed and the row was right about that: a surviving finite `max`
+        // means the ACCUMULATOR below sees the NaN and propagates it.  Only the all-NaN input reaches
+        // this early return without ever touching the accumulator, which is why the repair belongs
+        // HERE rather than in the scan — this path is already degenerate, so the hot loop is untouched
+        // and a no-NaN array is bit-identical by construction.
+        return if arr.iter().any(|x| x.is_nan()) { f64::NAN } else { NEG_INF };
     }
     let mut acc = 0.0;
     for &x in arr {
@@ -251,6 +259,24 @@ mod tests {
     /// re-association that made it merely *close* would re-baseline every chain that folds a forced
     /// transition.
     #[test]
+    /// ★ PORT-DEBT **B-5** — `Math.max` propagates NaN and the port's `>` scan does not.
+    /// ✔ MEASURED against the live reference: `logSumExp([1,NaN,3])` and `logSumExp([NaN,NaN])` BOTH
+    /// return NaN there.  The mixed case already agreed here (the accumulator sees the NaN); the
+    /// ALL-NaN case did not — it returned `-inf`, a silently-plausible log-probability where the
+    /// reference is loud.  ⛔ That made the port the WORSE tier, which is why it is a faithfulness
+    /// fix and not a tidy-up.
+    #[test]
+    fn log_sum_exp_propagates_nan_like_math_max() {
+        assert!(log_sum_exp(&[f64::NAN, f64::NAN]).is_nan(), "all-NaN must be NaN, not -inf");
+        assert!(log_sum_exp(&[1.0, f64::NAN, 3.0]).is_nan(), "mixed must be NaN");
+        assert!(log_sum_exp(&[f64::NAN]).is_nan(), "singleton NaN must be NaN");
+        // ⛔ The two degenerate NON-NaN cases must be UNCHANGED, or the fix has widened past its subject.
+        assert_eq!(log_sum_exp(&[]), NEG_INF, "empty is still -inf (Math.max() of nothing is -Infinity)");
+        assert_eq!(log_sum_exp(&[NEG_INF, NEG_INF]), NEG_INF, "all -inf is still -inf");
+        // Non-vacuity: an ordinary array is untouched.
+        assert!((log_sum_exp(&[0.0, 0.0]) - 2.0f64.ln()).abs() < 1e-15);
+    }
+
     fn log_sum_exp_handles_the_empty_and_singleton_folds() {
         assert_eq!(log_sum_exp(&[]), NEG_INF, "an empty log-sum is not −∞");
         for &x in &[0.0_f64, -3.25, 1e3, -1e3] {
