@@ -151,13 +151,24 @@ fails) with a non-vacuity floor on the size of the live set.  ✔ Both proven to
 
 ## B. Float-order and numerics items deliberately left in place
 
-**B-1 · The four K=1 reattach weight-prior sites fold in a non-canonical order.**
-✔ MEASURED (W6.A-9, `engine/topology/moves.rs`): they fold `E(bl folded IN) + (T + O)` where the
-canonical accept-path order is `E(no bl) + O + bl + T`; **8.5 %** of randomised f64 trials differ,
-worst `|Δ| = 4.55e-13`.
-⛔ NOT a regression — the ordering PRE-DATES the fix and `reattach_mtm_move` already carried a
-DEFERRED-BY-NAME note.  Re-ordering would re-baseline all six sites at once.
-→ OPENED AS: plan row **W6.A-9b / §A5g** (the gate that would see it).
+**B-1 · The K=1 reattach weight-prior fold order** — ✔ **CLOSED BY I8b (2026-12-18); the ROW was
+stale, and so was a doc comment.**
+✔ MEASURED (W6.A-9): they folded `E(bl folded IN) + (T + O)` where the canonical accept-path order is
+`E(no bl) + O + bl + T`; **8.5 %** of randomised f64 trials differ, worst `|Δ| = 4.55e-13`.
+★ **I8b moved all fifteen reattach-family weight sites onto `full_prior_from_param`**, so the engine
+has ONE prior fold and the ordering question cannot be asked twice.  ✔ VERIFIED here by measurement
+rather than by reading: of the EIGHT `engine_prior` mentions left in `topology/moves.rs`, **seven are
+comments and the ONE live call is `slice_branch_move`'s `gtilde`** — exactly the declared SUBSET
+consumer, not a sixteenth weight site.
+⛔⛔ **AND TWO DOC COMMENTS CONTRADICTED EACH OTHER FOR THREE DAYS.**  `timetree/dispatch.rs` said
+§A5g is CLOSED; `engine/target.rs` still listed *"the reattach-family WEIGHT prior (16 sites) …
+DEFERRED-BY-NAME as plan row W6.A-9b / §A5g"* as a surviving caller.  I8b moved the code and not that
+doc — Pattern 8.  ✔ Corrected 2026-12-21; the guard
+`the_prior_fold_is_written_in_exactly_two_declared_places` was already right (it declares
+`dispatch.rs` and `target.rs`, and `slice_branch` reaches `log_bl_prior` only INDIRECTLY, so it is
+not a direct fold site).
+⚠ ⇒ a side finding about the D-9 deferral census: it counts deferral MENTIONS, and ✔ 2 of 127 are
+historical QUOTATIONS inside correction notes.  Recorded in that module rather than hidden.
 
 **B-2 · `fsa/amap.rs:99-101,162-170`, the crate's last uncanonicalised float-over-hash-map sum**
 — ⛔ **DISPOSITION CORRECTED 2026-12-21: do NOT canonicalise it as a tidy-up.**

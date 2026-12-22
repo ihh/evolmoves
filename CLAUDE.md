@@ -312,6 +312,38 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ B-1 — CLOSED BY I8b THREE DAYS EARLIER, AND TWO DOC COMMENTS CONTRADICTED EACH OTHER (2026-12-21)
+The register still carried the K=1 reattach weight-prior fold order as open, with a plan row
+(**W6.A-9b / §A5g**) for the gate that would see it.  ✔ I8b closed it on 2026-12-18 by moving all
+fifteen reattach-family weight sites onto `full_prior_from_param`.
+- **✔ VERIFIED BY MEASUREMENT, NOT BY READING** — which mattered, because the source disagreed with
+  itself: of the EIGHT `engine_prior` mentions left in `topology/moves.rs`, **seven are comments and
+  the ONE live call is `slice_branch_move`'s `gtilde`** — exactly the declared SUBSET consumer, not a
+  sixteenth weight site.
+- **⛔⛔ THE TWO COMMENTS.**  `timetree/dispatch.rs` said §A5g is CLOSED and even flagged itself as a
+  Pattern-8 correction; `engine/target.rs` still listed *"the reattach-family WEIGHT prior (16 sites)
+  … DEFERRED-BY-NAME as plan row W6.A-9b / §A5g"* as a surviving caller.  I8b moved the code and not
+  that doc.  ★ The GUARD was already right —
+  `the_prior_fold_is_written_in_exactly_two_declared_places` declares `dispatch.rs` and `target.rs`,
+  and `slice_branch` reaches `log_bl_prior` only INDIRECTLY so it is not a direct fold site — i.e.
+  the checked artifact survived while the prose rotted, which is the argument for checked artifacts.
+- **⚠ A SIDE FINDING ABOUT MY OWN D-9 CENSUS, measured rather than assumed: it counts deferral
+  MENTIONS, and 2 of the 127 are historical QUOTATIONS** inside correction notes (*"the deferral that
+  stood here said … It is now the SAME fold"*).  That is the I-10 prose-scraping shape at a measured
+  **1.6 %**.  Recorded in the module rather than hidden: narrowing the extractor to exclude quotations
+  cannot be done reliably, and a correction note that quotes what it retired is exactly the writing
+  this estate wants.  ⚠ It also follows that CLOSING a deferral need not lower the count — B-1's
+  correction replaced a live marker with a quoted one and 127 stayed 127.
+- **⚠ AND A SELF-INFLICTED FALSE ALARM WORTH RECORDING: clippy reported `1 error` on BOTH gates, and
+  it was CONTENTION.**  I had launched `npm run build:wasm` in the background and then ran cargo
+  clippy against the SAME target dir; re-run after the build finished, both are **0**.  ⇒ do not run
+  cargo concurrently with `build:wasm` — the failure looks like a real lint error.
+- **GATES:** cargo **994 passed / 0 failed / 73 ignored** · both clippy seam-gates 0 (re-run
+  uncontended) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · wasm rebuilt +
+  `WASM-PROVENANCE.json` regenerated, `test:wasm-tier` **4 of 4**.  ⚠ The only `rust/src/` change is
+  DOC COMMENTS — but the I6 correction stands (a doc edit moves the artifact hash), so the rebuild is
+  owed and was done.
+
 ### ⛔⛔ B-2 — THE DISPOSITION WAS WRONG, AND THE GATE WAS VACUOUS FOR THE ALIGNER IT NAMES (2026-12-21)
 The register read: *"`fsa/amap.rs` is the crate's last uncanonicalised float-over-hash-map sum …
 UNBLOCKED BY: nothing; it is a small, self-contained canonicalisation."*  ✔ Re-measured, that is

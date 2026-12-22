@@ -828,13 +828,19 @@ pub(crate) type GtrPriorArgs<'a> = Option<(&'a [f64], &'a [f64], f64, f64, f64)>
 /// in eight places with five of them disagreeing.  Two surviving callers, both DECLARED in
 /// `prior_fold_guards::the_prior_fold_is_written_in_exactly_two_declared_places`:
 ///
-/// 1. **The reattach-family WEIGHT prior** (`topology/moves.rs`, 16 sites) — the SECOND fold, whose shape is
-///    `E(bl folded IN) + (T + O)` with no `mixfragSampling` and no `mixdom` slot at all.  ✔ MEASURED to
-///    differ from the accept path's grouping (8.5 % of randomised f64 trials, worst 4.55e-13).
-///    DEFERRED-BY-NAME as plan row **W6.A-9b / §A5g**: moving it onto the registry re-baselines every
-///    reattach-family chain carrying an owner, a trait or a sampled mixfrag mixture.
-/// 2. **`EngineState::current_log_target`** — a documented SUBSET readout that deliberately omits the
+/// 1. **`EngineState::current_log_target`** — a documented SUBSET readout that deliberately omits the
 ///    owner/Mode-2 families; it is not a `sumPrior` and does not claim to be.
+/// 2. **`slice_branch_move`'s `gtilde` slice density** (`topology/moves.rs`) — likewise a SUBSET, and the
+///    reference's counterpart is not the full prior either.
+///
+/// ⛔⛔ **THIS LIST USED TO NAME A THIRD, AND IT WAS STALE — corrected 2026-12-21 (port-debt B-1).**  It
+/// read: *"1. The reattach-family WEIGHT prior (`topology/moves.rs`, 16 sites) — the SECOND fold, whose
+/// shape is `E(bl folded IN) + (T + O)` … DEFERRED-BY-NAME as plan row W6.A-9b / §A5g."*  **I8b moved all
+/// fifteen of those sites onto `full_prior_from_param` and §A5g is CLOSED** — `timetree/dispatch.rs`
+/// says so in as many words — but this doc was not moved with the code.  Pattern 8, and the two comments
+/// contradicted each other for three days.  ✔ VERIFIED by measurement rather than by reading: of the
+/// eight `engine_prior` mentions left in `topology/moves.rs`, SEVEN are comments and the ONE live call is
+/// `slice_branch_move`'s `gtilde` — i.e. exactly the declared subset above, not a sixteenth weight site.
 ///
 /// What it computes: the substitution/indel/branch-length subtotal in the CLI `priorTerms` order
 /// gtr → gamma(α) → invariable(β) → indel-rates → gy94 → branch-length.  f64 addition is non-associative,

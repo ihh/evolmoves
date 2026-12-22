@@ -25,6 +25,17 @@
 //! is to weaken it.  ⇒ what is checked is the shape that cannot drift silently AND cannot be
 //! re-baselined by accident: how many deferrals each file carries.
 //!
+//! ## ⚠ It counts MENTIONS, not OPEN work — measured, not assumed
+//! ✔ MEASURED 2026-12-21 (port-debt B-1): **2 of the 127 blocks also carry a closure marker**, i.e.
+//! they QUOTE a retired deferral inside a correction note (*"the deferral that stood here said … It is
+//! now the SAME fold"*).  That is the I-10 shape — a scraper reading PROSE — at a measured **1.6 %**
+//! rather than systemically, and it is recorded rather than hidden because the alternative is worse:
+//! narrowing the extractor to exclude quotations cannot be done reliably, and a correction note that
+//! quotes what it retired is exactly the writing this estate wants.  ⇒ read the number as *"deferral
+//! MENTIONS in production comments"*, and expect a small handful to be historical.
+//! ⚠ It also follows that CLOSING a deferral does not necessarily lower the count: replacing a live
+//! marker with a quoted one in a correction note leaves it unchanged, which is what happened to B-1.
+//!
 //! ## What this catches, stated honestly
 //! ✔ A deferral ADDED with no decision (the count rises).  ✔ One REMOVED — whether the work was done
 //! or the marker merely deleted — (the count falls).  ✔ The register's stated total going stale
