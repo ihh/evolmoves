@@ -314,6 +314,43 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ W6.B `--replica` × READOUTS — a D-C gap CLOSED, and only the MISALIGNED cuts could see the defect (2026-12-21)
+`run_replica_native` returned the cold rung's FINAL HISTORY and nothing else, so every readout flag was
+refused BY NAME.  ✔ MEASURED against the reference, which HONOURS them under `--replica` — `--trace`
+writes 20 records at `-n 40 --thinning 2`, `--samples` 20 — so this was a capability LOSS, not a native
+extension.  Now `ReplicaOut` carries the cold rung's accumulated thinned series + sampled histories;
+**byte-identical to the reference on 6 cuts** (trace, samples AND `-o`).  Gate
+`ts/__tests__/native-cli-replica-readouts.test.ts` (**7**).
+- **★ WHICH RUNG IS NOT A CHOICE:** `tsub[0] = hot^0 = 1.0` (β = 1) and an accepted swap does
+  `chains.swap(c, c+1)`, so rung 0 always HOLDS the β = 1 chain even though the chain's identity
+  migrates.  That is the standard MC³ reading and what the reference reports.
+- **⛔⛔ THE DEFECT, and why half the sweep is blind to it.**  The reference assembles the cold records
+  at the END (its own words: *"a per-rung hook would mix the ladder"*) and numbers them SEQUENTIALLY,
+  so record `i` IS iteration `(i+1)·thinning`.  A driver that accumulates per block and offsets by the
+  block start gives a numbering that looks MORE truthful and is WRONG: ✔ at `--swap-interval 5
+  --thinning 2` the reference writes 2,4,6,…,32 and the offset form gives 2,4,7,9,12,… — with the VALUE
+  columns byte-identical in both.  ⇒ the two agree whenever `swap_interval` is a MULTIPLE of
+  `thinning`, so **a gate trying only aligned intervals would have certified the wrong numbering**.
+  ✔ Proven: reverting fails exactly the two MISALIGNED cells and NOT the four aligned ones.
+- **⚠⚠ AND MY FIRST CROSS-TIER COMPARISON WAS INVALID — the recorded trap, again.**  The reference run
+  omitted `--thinning`, so it used the DEFAULT 10 and wrote 4 records against the native's 20.  I read
+  that as a port defect for several minutes.  ✔ Re-run with matched flags: byte-identical.
+- **⚠ TWO OF MY OWN ASSERTIONS WERE WRONG ABOUT ARITHMETIC, not about the port.**  The record count is
+  NOT `n / thinning`: thinning restarts inside each swap BLOCK, so a block yields
+  `floor(si / thinning)` and the remainder is LOST (si=5, thin=2 ⇒ **16**, not 20, on BOTH tiers) —
+  and the LAST block is SHORT when `si` does not divide `n` (si=7, n=40 ⇒ blocks 7,7,7,7,7,**5** ⇒
+  5×2 + 1×1 = **11**, not 12).  The byte comparisons passed throughout; the gate was wrong about its
+  own arithmetic, which is the easier of the two to mistake for a regression.
+- **⬜ STILL REFUSED, each with its reason:** `--target-ess` (the ESS stop must interrupt mid-flight,
+  but the driver advances in blocks, so stopping inside one leaves the rungs un-swapped);
+  `--sample-histories`/`--move-stats`/`--trajectory-hash` (NATIVE-ONLY flags with no reference behaviour
+  under `--replica`, so porting them would ADD capability — and a per-move running digest over N blocks
+  is not the digest of one N-iteration chain).
+- **GATES:** cargo **994 / 0 / 73** · both clippy seam-gates 0 · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · the 2 `native-cli-replica*` suites **24/24** · `unit-census`
+  13/13 · typecheck 0 · the refusal census green after two rows were reworded and `STATED_SITES`
+  357 → 359.  ⛔ `[[bin]]`-only ⇒ no wasm rebuild, no backstop.
+
 ### ⛔⛔ B-1 — CLOSED BY I8b THREE DAYS EARLIER, AND TWO DOC COMMENTS CONTRADICTED EACH OTHER (2026-12-21)
 The register still carried the K=1 reattach weight-prior fold order as open, with a plan row
 (**W6.A-9b / §A5g**) for the gate that would see it.  ✔ I8b closed it on 2026-12-18 by moving all

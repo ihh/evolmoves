@@ -780,7 +780,7 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 357;
+        pub(crate) const STATED_SITES: usize = 359;
         pub(crate) const STATED_ROWS: usize = 314;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
         (C::Port, 40),
@@ -3013,8 +3013,9 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--replica does not support --trace/--target-ess (C2b v1 outputs the cold-rung final history; \
-                deferred-by-name)",
+            message: "--replica does not support --target-ess: the ESS stop has to interrupt a run \
+                mid-flight, but the replica driver advances in --swap-interval blocks, so stopping inside \
+                one leaves the rungs un-swapped — deferred-by-name. --trace IS supported.",
             cls: C::Port,
             w6b: Some("W6.B table row — `--replica` × readouts"),
             size: Some(PortSize::M),
@@ -3024,9 +3025,10 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--replica does not support {} (C2b v1 outputs the cold-rung FINAL HISTORY only — run_replica_native \
-                does not surface a per-rung thinned trace, so these readouts have no data to render; \
-                deferred-by-name). They were previously accepted and silently produced no output. /",
+            message: "--replica does not support {} (these are NATIVE-ONLY readouts with no reference \
+                behaviour under --replica, and --trajectory-hash additionally cannot be concatenated \
+                across swap blocks — a per-move running digest over N blocks is not the digest of one \
+                N-iteration chain; deferred-by-name). --trace and --samples ARE supported. /",
             cls: C::Port,
             w6b: Some("W6.B table row — `--replica` × readouts"),
             size: Some(PortSize::M),

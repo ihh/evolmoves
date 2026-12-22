@@ -3472,8 +3472,14 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         if checkpoint.is_some() || resume.is_some() {
             die("--replica does not support --checkpoint/--resume (C2b v1; deferred-by-name)".into());
         }
-        if trace.is_some() || target_ess.is_some() {
-            die("--replica does not support --trace/--target-ess (C2b v1 outputs the cold-rung final history; deferred-by-name)".into());
+        // ★ W6.B `--replica` × READOUTS (2026-12-21): `--trace` is PORTED — `run_replica_native` now
+        //   surfaces the COLD rung's accumulated thinned series.  ⚠ `--target-ess` is NOT: it has to
+        //   STOP the run mid-flight on an ESS check, and the replica driver's loop is blocked out by
+        //   `swap_interval`, so an ESS stop would have to interrupt a block and then decide what the
+        //   half-finished rungs mean for the next swap.  That is a different increment, so it stays
+        //   refused BY NAME rather than silently ignored.
+        if target_ess.is_some() {
+            die("--replica does not support --target-ess: the ESS stop has to interrupt a run mid-flight, but the replica driver advances in --swap-interval blocks, so stopping inside one leaves the rungs un-swapped — deferred-by-name. --trace IS supported.".into());
         }
         // ★ 2026-11-01 — THE REST OF THE READOUT FLAGS, which were SILENTLY DROPPED.  The `--replica`
         // branch writes `-o` and `return`s BEFORE every readout writer, so `--samples` (a TS flag TS DOES
@@ -3484,15 +3490,20 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // trace, so emitting them needs the replica driver to surface a per-rung trace — a real increment.
         // Until then they are refused BY NAME rather than ignored.  (`--rate4site` writes nothing under
         // `--replica` on EITHER tier, so it is deliberately not in this list.)
+        // ★ `--samples` is PORTED (2026-12-21) — the cold rung's `sampled_histories` now survive the
+        //   driver, and ✔ the reference HONOURS it under `--replica` (measured: 40 lines at -n 40),
+        //   so it was a D-C gap.  The rest stay refused: all three are NATIVE-ONLY flags with no
+        //   reference behaviour to match, so porting them would be adding capability rather than
+        //   restoring it — and `--trajectory-hash` additionally cannot just be concatenated, since a
+        //   per-move running digest over N blocks is not the digest of one N-iteration chain.
         let dropped_readouts: Vec<&str> = [
-            ("--samples", samples.is_some()),
             ("--sample-histories", sample_histories.is_some()),
             ("--move-stats", move_stats.is_some()),
             ("--trajectory-hash", trajectory_hash.is_some()),
             ("--auto-burn-in", auto_burn_in),
         ].iter().filter(|(_, on)| *on).map(|(f, _)| *f).collect();
         if !dropped_readouts.is_empty() {
-            die(format!("--replica does not support {} (C2b v1 outputs the cold-rung FINAL HISTORY only — run_replica_native does not surface a per-rung thinned trace, so these readouts have no data to render; deferred-by-name). They were previously accepted and silently produced no output.",
+            die(format!("--replica does not support {} (these are NATIVE-ONLY readouts with no reference behaviour under --replica, and --trajectory-hash additionally cannot be concatenated across swap blocks — a per-move running digest over N blocks is not the digest of one N-iteration chain; deferred-by-name). --trace and --samples ARE supported.",
                 dropped_readouts.join("/")));
         }
         // Base-TKF92-only gate: no sampled params / mixture / owner model / Mode-2 / trait / electric-monk
@@ -3547,8 +3558,53 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         let cold = run_replica_native(
             &parsed.history, &q, &pi, &cfg, rungs, hot_temp, swap_interval, indel_temper_fraction, iterations, seed,
         );
-        let sto = render(&cold, &[]);
+        let sto = render(&cold.final_history, &[]);
         fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));
+        // ★ W6.B `--replica` × READOUTS — the cold rung's trace and samples, written through the SAME
+        //   renderers the single-chain path uses, so a divergence can only come from the DATA and not
+        //   from a second copy of the formatting.
+        if let Some(trace_path) = &trace {
+            let mut t = String::new();
+            t.push_str("iteration\tlog_likelihood\ttree_height\ttotal_tree_length\talignment_length\ttree_distance\talignment_distance\twall_clock_ms\n");
+            for i in 0..cold.thinned_iters.len() {
+                t.push_str(&format!(
+                    "{}\t{}\t{}\t{}\t{}\t0\t0\t0\n",
+                    // ⛔⛔ THE REFERENCE RE-NUMBERS ON A GLOBAL GRID, and the per-block offsets are
+                    //    WRONG even though they look more truthful.  ✔ MEASURED at
+                    //    `--swap-interval 5 --thinning 2`: TS writes iterations 2,4,6,8,…,32 while the
+                    //    per-block offsets give 2,4,7,9,12,… — the VALUE columns are byte-identical in
+                    //    both, so only the numbering differs.  TS assembles the cold chain's records at
+                    //    the END (its own comment: *"the cold chain's records are only assembled at the
+                    //    end"*) and numbers them sequentially, so record i IS iteration (i+1)·thinning.
+                    //    ⚠ The two agree whenever `swap_interval` is a multiple of `thinning`, which is
+                    //    why `--swap-interval 10` and `20` matched while `5` did not — a gate that only
+                    //    tried the aligned case would have passed on the wrong numbering.
+                    (i + 1) * thinning,
+                    cold.log_likelihood_thinned[i],
+                    cold.thinned_tree_height[i],
+                    cold.thinned_total_tree_length[i],
+                    cold.thinned_alignment_length[i],
+                ));
+            }
+            fs::write(trace_path, t).unwrap_or_else(|e| die(format!("write {trace_path}: {e}")));
+        }
+        if let Some(s_path) = &samples {
+            let unsimulable_payload =
+                evolmoves::cli::plugin_descriptors::unsimulable_factor_flags(&active_factor_flags).join(",");
+            let mut blob = String::new();
+            for (i, rec) in cold.sampled_histories.iter().enumerate() {
+                let data = rec.to_history_data();
+                let ll = cold.log_likelihood_thinned.get(i).copied().unwrap_or(f64::NAN);
+                let mut gf: Vec<(String, String)> =
+                    vec![("logL".to_string(), evolmoves::io::newick::js_number_to_string(ll))];
+                if !unsimulable_payload.is_empty() {
+                    gf.push(("param.unsimulable".to_string(), unsimulable_payload.clone()));
+                }
+                blob.push_str(&render(&data, &gf));
+                if !blob.ends_with('\n') { blob.push('\n'); }
+            }
+            fs::write(s_path, &blob).unwrap_or_else(|e| die(format!("write {s_path}: {e}")));
+        }
         return;
     }
     // ★ W2-1 — dump the RESOLVED engine question (endgame Phase B, track B-1).

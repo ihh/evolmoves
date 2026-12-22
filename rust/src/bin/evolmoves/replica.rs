@@ -5,6 +5,32 @@
 #[allow(unused_imports)]
 use crate::*;
 
+/// ★ **W6.B `--replica` × READOUTS (2026-12-21)** — what the COLD rung produced, not just where it
+/// ended.
+///
+/// ⛔ `run_replica_native` used to return `HistoryData` alone, so every readout flag was REFUSED BY
+/// NAME: *"C2b v1 outputs the cold-rung FINAL HISTORY only — run_replica_native does not surface a
+/// per-rung thinned trace, so these readouts have no data to render."*  ✔ MEASURED against the
+/// reference, which HONOURS them under `--replica`: `--trace` writes 20 records at `-n 40 --thinning
+/// 2`, `--samples` writes 40 lines.  So this was a real D-C capability gap, not a native extension.
+///
+/// ★ WHICH RUNG, and why it is not a choice: rung 0 has `tsub[0] = hot^0 = 1.0`, i.e. β = 1, and an
+/// accepted swap does `chains.swap(c, c+1)` — so rung 0 always HOLDS the β = 1 chain's current state
+/// even though the identity moves between rungs.  That is the standard MC³ reading and it is what the
+/// reference reports.
+pub(crate) struct ReplicaOut {
+    pub(crate) final_history: HistoryData,
+    /// Thinned records accumulated across blocks, with each block's iteration indices OFFSET by the
+    /// block start — otherwise every block would restart at 0 and the trace would report the same
+    /// handful of iteration numbers `num_iterations / swap_interval` times.
+    pub(crate) thinned_iters: Vec<usize>,
+    pub(crate) log_likelihood_thinned: Vec<f64>,
+    pub(crate) thinned_tree_height: Vec<f64>,
+    pub(crate) thinned_total_tree_length: Vec<f64>,
+    pub(crate) thinned_alignment_length: Vec<usize>,
+    pub(crate) sampled_histories: Vec<evolmoves::engine::HistoryRecord>,
+}
+
 /// C2b replica MC³ serial swap loop (base-TKF92; fixed geometric ladder) — port of the SERIAL path of
 /// `ts/replica-mcmc.ts runReplicaMCMC`.  K rungs at `Tsub[c] = hot^(c/(K-1))` (cold rung c=0 ⇒ 1),
 /// `Tind[c] = dampIndel(Tsub[c])` (= Tsub[c] when `indel_temper_fraction == 1`).  Each inter-swap block is a
@@ -52,7 +78,16 @@ pub(crate) fn run_replica_native(
     init: &HistoryData, q: &[f64], pi: &[f64], template: &NativeRunConfig,
     k: usize, hot: f64, swap_interval: usize, indel_temper_fraction: f64,
     num_iterations: usize, seed: u32,
-) -> HistoryData {
+) -> ReplicaOut {
+    let mut cold = ReplicaOut {
+        final_history: init.clone(),
+        thinned_iters: Vec::new(),
+        log_likelihood_thinned: Vec::new(),
+        thinned_tree_height: Vec::new(),
+        thinned_total_tree_length: Vec::new(),
+        thinned_alignment_length: Vec::new(),
+        sampled_histories: Vec::new(),
+    };
     let carry_indel = template.indel_prior_h != 0.0; // --sample-indel ⇒ the drifted rates must carry
     let carry_sub_mix = template.has_gamma || template.has_invariable; // +Γ/+I ⇒ carry [p_inv, gamma_alpha]
     let tsub: Vec<f64> = (0..k)
@@ -96,7 +131,20 @@ pub(crate) fn run_replica_native(
             cfg.resume_sub_mix = cc.sub_mix; // +Γ/+I: present ⇒ the sampleInitial α/p_inv draw is skipped (TS parity)
             cfg.resume_gtr = cc.gtr.clone();
             cfg.resume_extra = cc.extra.clone();
-            let out = run_mcmc_native(&chains[c], q, pi, cfg);
+            let mut out = run_mcmc_native(&chains[c], q, pi, cfg);
+            // ★ The COLD rung's readouts, accumulated across blocks.  `total` is this block's first
+            //   iteration, so the per-block thinned indices are shifted into run coordinates.
+            if c == 0 {
+                cold.thinned_iters.extend(out.thinned_iters.iter().map(|i| i + total));
+                cold.log_likelihood_thinned.extend_from_slice(&out.log_likelihood_thinned);
+                cold.thinned_tree_height.extend_from_slice(&out.thinned_tree_height);
+                cold.thinned_total_tree_length.extend_from_slice(&out.thinned_total_tree_length);
+                cold.thinned_alignment_length.extend_from_slice(&out.thinned_alignment_length);
+                // ⛔ MOVED, not cloned: `HistoryRecord` is deliberately not `Clone` (it owns the
+                //   per-record pairwise blocks), and this block is the only consumer of the cold
+                //   rung's samples, so appending leaves nothing behind to go stale.
+                cold.sampled_histories.append(&mut out.sampled_histories);
+            }
             chains[c] = out.final_history.to_history_data();
             f_sub[c] = out.final_log_sub_untempered;
             f_ind[c] = out.final_log_indel_untempered;
@@ -122,7 +170,8 @@ pub(crate) fn run_replica_native(
             }
         }
     }
-    chains.into_iter().next().expect("replica: at least one rung")
+    cold.final_history = chains.into_iter().next().expect("replica: at least one rung");
+    cold
 }
 
 /// CO-10 re-port of origin/main #38 (ts/fsa/pipeline.ts `relabelTreeToInputOrder`): renumber a parsed Newick
