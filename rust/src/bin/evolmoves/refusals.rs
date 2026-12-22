@@ -780,15 +780,15 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 360;
-        pub(crate) const STATED_ROWS: usize = 315;
+        pub(crate) const STATED_SITES: usize = 361;
+        pub(crate) const STATED_ROWS: usize = 316;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 38),
+        (C::Port, 37),
         (C::MirroredRefusal, 31),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
-        (C::Precondition, 60),
-        (C::ArgumentValidation, 60),
+        (C::Precondition, 61),
+        (C::ArgumentValidation, 61),
         (C::ErrorPropagation, 79),
         (C::NativeOnlyTooling, 33),
         (C::InternalInvariant, 3),
@@ -1276,20 +1276,19 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--family-workers sizes the reference's multi-family WORKER POOL; the native --families driver \
-                runs its families SERIALLY, so there is no pool to size — deferred-by-name. Drop the flag: --families \
-                itself IS supported, and a serial run samples the same chains.",
-            cls: C::Port,
-            w6b: Some("W6.B table row — `--family-workers` (the PARALLELISM half of F2.8)"),
-            size: Some(PortSize::S),
-            why: Some("⛔ RE-SIZED XL → S, 2026-12-20, because the message it replaces had gone STALE: it said \
-                `--families` itself was unsupported, which stopped being true the day the families driver landed. \
-                The remaining gap is PARALLELISM ALONE — `run_families_uncoupled` maps the families serially, so \
-                there is no worker pool for this flag to size. ★ It is not chain-defining: a serial run samples \
-                the SAME per-family chains (`family_seed` fixes each family's stream from the base seed, \
-                independent of scheduling), so this is a throughput knob, not a capability. Refused rather than \
-                silently ignored, because accepting a flag and not honouring it is this port's own no-silent-\
-                fallback rule."),
+            message: "--family-workers must be >= 1.",
+            cls: C::ArgumentValidation,
+            w6b: None,
+            size: None,
+            why: None,
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--family-workers sizes the multi-family worker pool and has no meaning without --families.",
+            cls: C::Precondition,
+            w6b: None,
+            size: None,
+            why: None,
         },
         Row {
             file: "commands/mcmc.rs",

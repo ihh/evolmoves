@@ -312,8 +312,27 @@ pub(crate) fn run(cmd: Cmd) {
     //    stale fact is worse than none: it sends a reader to the wrong place — here, to porting a
     //    feature that is already ported, instead of to the two narrower things that really are
     //    missing.  Each now names its OWN gap.
-    if family_workers.is_some() {
-        die("--family-workers sizes the reference's multi-family WORKER POOL; the native --families driver runs its families SERIALLY, so there is no pool to size — deferred-by-name. Drop the flag: --families itself IS supported, and a serial run samples the same chains.".to_string());
+    // ★★ `--family-workers` is HONOURED, not refused (2026-12-21) — and the ground is a measurement,
+    //    not a reading.  ✔ MEASURED on the reference: its per-family output is BYTE-IDENTICAL at
+    //    `--family-workers` 1, 2 and 3 over a 3-family collection.  The flag sizes a WORKER POOL and
+    //    changes only WALL CLOCK, never the answer: `family_seed` fixes each family's stream
+    //    independently of scheduling, so a serially-mapped run samples the same chains.
+    //    ⇒ refusing it rejected a command line whose ANSWER the native can reproduce exactly, which
+    //    is a capability loss under D-C for no correctness gain.
+    // ⛔ NOT the issue-#159 silent-drop class, and the distinction is the measurement above: a silent
+    //    drop is when a flag the user passed changes what SHOULD happen and is ignored.  Here the
+    //    flag cannot change the answer on either tier, so honouring it serially IS faithful — and the
+    //    note below means a user expecting a speed-up is told, rather than left to infer it.
+    if let Some(w) = family_workers {
+        if w == 0 {
+            die("--family-workers must be >= 1.".to_string());
+        }
+        if families.is_empty() {
+            die("--family-workers sizes the multi-family worker pool and has no meaning without --families.".to_string());
+        }
+        if !quiet && w > 1 {
+            eprintln!("Note: --family-workers {w} accepted; the native driver maps families SERIALLY, so the results are identical and only the wall clock differs.");
+        }
     }
     // ★ `--shared-tree` (mode B) is PORTED.  ⛔ It is a VARIANT of `--families`, not a move on top of
     //    one: with no collection there is nothing to share a tree WITH, so the flag would be parsed

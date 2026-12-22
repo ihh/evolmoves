@@ -314,6 +314,39 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ `--family-workers` — a D-C gap CLOSED by MEASUREMENT rather than by implementation (2026-12-21)
+The flag sizes the reference's multi-family WORKER POOL; the native maps families SERIALLY, and the
+refusal concluded there was *"no pool to size"*.  ✔ MEASURED: the reference's per-family output is
+**BYTE-IDENTICAL at `--family-workers` 1, 2 and 3** over a 3-family collection — `family_seed` fixes
+each family's stream independently of scheduling, so the flag changes WALL CLOCK and never the
+answer.  ⇒ refusing it rejected a command line whose ANSWER the native reproduces exactly.  Now
+HONOURED serially: **3 worker counts byte-identical to the reference, family by family.**  Gate
+`ts/__tests__/native-cli-family-workers.test.ts` (**6**).
+- **⛔ NOT the issue-#159 SILENT-DROP class, and the measurement is what separates them.**  A silent
+  drop is a flag that SHOULD change what happens and is ignored.  Here it cannot change the answer on
+  either tier, so honouring it serially IS faithful — and a stderr note tells a user expecting a
+  speed-up, rather than leaving them to infer it from a stopwatch.  The note, its `-q` suppression,
+  and its ABSENCE at `--family-workers 1` are all pinned.
+- **★ The gate's FIRST cell is the PREMISE** — that the reference is worker-count invariant — with a
+  non-vacuity leg that the three families are not writing identical bytes.  Without it the other
+  cells would be comparing two things that agree for an unrelated reason.
+- **⛔⛔ AND IT FOUND THREE PRE-EXISTING RED CELLS in `native-cli-flag-surface`, attributed by
+  measurement** (`git stash` + re-run: 3 failed at HEAD, before my change).  They pinned `--families`,
+  `--family-workers` and `--shared-tree` as REFUSED; the first two shipped days ago and those commits
+  did not re-run this tier — *a commit that lifts a refusal owes the tier that pins it*, paid again.
+  ⚠ Two were ALSO probing with a NONEXISTENT path (`other.sto`), so once the flag was ported the
+  refusal they saw was `read other.sto: No such file` — a message about the FIXTURE, not the flag.
+  **A refusal pin must name a guard that can still fire.**
+- **★ The repair added a DISTINCTION the suite lacked:** it blanket-asserted every refusal says
+  `deferred-by-name`, but a PRECONDITION is not a DEFERRAL — conflating them is how a ported flag
+  keeps being described as missing.  Precondition rows now assert the message does **NOT** claim
+  something is unported.
+- **GATES:** cargo **994 / 0 / 73** · both clippy seam-gates 0 · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · the new suite 6/6 · `native-cli-flag-surface` **18/18** ·
+  `native-cli-families` 36/36 · `unit-census` 13/13 · typecheck 0 · the refusal census green after
+  the Port row became one `argument-validation` + one `precondition` (`port` 38 → 37) · the deferral
+  census fired on its own and `STATED_TOTAL` moved 126 → 125.  ⛔ `[[bin]]`-only ⇒ no wasm rebuild.
+
 ### ⛔⛔ `--families` × A RATE MIXTURE WAS A LIVE SILENT WRONG ANSWER — the FIFTH and SIXTH owner (2026-12-21)
 `--families --gamma 4` printed *"No shared sampling terms"* and ran **N INDEPENDENT families**, each
 sampling its OWN `rates.gammaAlpha` — targeting `prior^F` instead of `prior`, a **DIFFERENT

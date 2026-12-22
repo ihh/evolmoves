@@ -9,8 +9,10 @@
  *    chain and the `-o` output are byte-identical with and without it), and the TS BOOLEAN spelling of
  *    `--gpu` (TS's is a boolean `mcmc` flag; the native's is a 3-valued global, so a valueless `--gpu`
  *    now means `both` while `--gpu neither|felsenstein|both` keeps working).
- *  • PARSED-BUT-REFUSED BY NAME (exit 1, each naming what is missing): `--families`, `--family-workers`,
- *    `--shared-tree`, `--auto`, `--chains`, `--asdsf`, `--subst-model`, `--nn-log-trajectories`.
+ *  • PARSED-BUT-REFUSED BY NAME (exit 1, each naming what is missing): `--auto`, `--chains`, `--asdsf`,
+ *    `--nn-log-trajectories`.  ⚠ `--families`, `--family-workers`, `--shared-tree` and
+ *    `--subst-model` have since been PORTED and are no longer in this list; what is pinned for the
+ *    first three is now only their PRECONDITION (each is meaningless without `--families`).
  *
  * `--json` is deliberately absent from both lists: TS `mcmc` has no `--json` option either, so
  * "unknown/unexpected argument" on both tiers is already the faithful answer — pinned below so a future
@@ -33,15 +35,24 @@ const NWK = '((A:0.35,B:0.4)P:0.25,(C:0.5,D:0.6)Q:0.2)R;';
 const ROWS = ['A TTTGGGAAACCCGAT', 'B TTCGGAAAGCCCGAC', 'C TTAGGGAATCCGGAT', 'D CTTGGGAAACCAGAA'].join('\n');
 
 // Each refused flag: its argv form and a distinctive fragment of the message it must produce.
-const REFUSED: Array<{ argv: string[]; needle: string }> = [
+const REFUSED: Array<{ argv: string[]; needle: string; precondition?: boolean }> = [
   // ★ RE-BASELINED (F-1): `--families` is no longer refused outright — its UNCOUPLED cut (no shared
   //   sampling terms) is PORTED and byte-identical to the reference.  The pin therefore moves to the
   //   COUPLED composition, which IS still unported.  ⛔ Keeping a bare `--families` probe here would
   //   have been a pin on a refusal that no longer exists; narrowing it is the re-baseline, and this
   //   cell retires when F-4 lands.
-  { argv: ['--families', 'other.sto', '--sample-indel'], needle: 'is the COUPLED path' },
-  { argv: ['--family-workers', '2'], needle: '--family-workers only applies to --families' },
-  { argv: ['--shared-tree'], needle: '--shared-tree only applies to --families' },
+  // ⛔⛔ ALL THREE RE-POINTED 2026-12-21, and they had been RED AT HEAD — pre-existing, not caused by
+  //    the change that found them.  They went stale when `--families` (F-1…F-5) and `--shared-tree`
+  //    shipped and those commits did not re-run this tier: the recorded lesson, *a commit that lifts
+  //    a refusal owes the tier that pins it*, paid again.
+  //    ⚠ Two of the three were ALSO probing with a NONEXISTENT path (`other.sto`), so once the flag
+  //    was ported the refusal they saw was `read other.sto: No such file` — a message about the
+  //    FIXTURE, not about the flag.  A refusal pin must name a guard that can still fire.
+  //    ✔ MEASURED: `--sample-indel --families` is now the SHIPPED coupled path (it prints
+  //    "Shared (global) parameters: indel.rates"), so the only thing left to pin for these flags is
+  //    the PRECONDITION — each is meaningless without `--families`, and says so.
+  { argv: ['--family-workers', '2'], needle: 'has no meaning without --families', precondition: true },
+  { argv: ['--shared-tree'], needle: 'no effect without --families', precondition: true },
   { argv: ['--auto'], needle: '--auto (hands-free mode' },
   { argv: ['--chains', '4'], needle: '--chains sets the number of independent chains' },
   { argv: ['--asdsf', '0.01'], needle: '--asdsf sets the threshold' },
@@ -78,14 +89,19 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(ECM);
     fs.writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${NWK}\n${ROWS}\n//\n`);
   });
 
-  for (const { argv, needle } of REFUSED) {
+  for (const { argv, needle, precondition } of REFUSED) {
     test(`${argv[0]}: named refusal (exit 1), not a clap "unexpected argument" abort`, () => {
       const r = runNative([...base(), '-o', path.join(dir, `r${argv[0]}.sto`), ...argv]);
       expect(r.status).toBe(1);                                 // a clap abort is exit 2
       expect(r.stderr).not.toContain('unexpected argument');
       expect(r.stderr).not.toContain('panicked at');
       expect(r.stderr).toContain(needle);
-      expect(r.stderr).toContain('deferred-by-name');
+      // ⛔ A PRECONDITION is not a DEFERRAL, and conflating them is how a ported flag keeps being
+      //    described as missing.  `--family-workers` / `--shared-tree` are PORTED; what is refused is
+      //    a command line that would do NOTHING (the flag without `--families`), so the message must
+      //    NOT claim something is unported — and this cell asserts that it does not.
+      if (precondition) expect(r.stderr).not.toContain('deferred-by-name');
+      else expect(r.stderr).toContain('deferred-by-name');
     });
   }
 

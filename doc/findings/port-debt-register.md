@@ -393,7 +393,7 @@ immediately afterwards and `build-info` re-checked to report `cargo_features: ["
 `STATED_PER_FILE` table re-derived exactly.
 
 ⛔⛔ **THIS ROW'S OWN NUMBER WAS STALE BY 2.4× — the register failing in the way it warns about, inside
-the sentence proposing the fix.**  It said **54**.  ✔ MEASURED: **126 blocks across 23 files** (127 when D-9 was written; `--adapt-ladder` was ported 2026-12-21) (174 raw
+the sentence proposing the fix.**  It said **54**.  ✔ MEASURED: **125 blocks across 23 files** (127 when D-9 was written; `--adapt-ladder` was ported 2026-12-21) (174 raw
 line matches, of which 42 sit in test modules and 5 are continuation lines of a block already counted).
 
 ★ **The unit is a BLOCK and the key is a per-file COUNT, both on evidence.**  ✔ Keyed by LINE the
