@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-12-19)
+## Current state (last updated 2026-12-22)
 
 ★★ **WHERE THE WORK LIVES, ONE PLACE: `doc/plans/TODO.md`.**  The answer to *"what is
 outstanding"* had fragmented across a roadmap, forty plan files, twenty-two proposals, six GitHub
@@ -200,6 +200,19 @@ over 100 is probably a task.  ★ TS-side REFERENCE DEFECTS now go to GitHub (#6
 table is archived when the endgame completes, and a defect pinned by a gate still needs a durable record
 to ACT on.  ⇒ pinning stops a regression; an issue is what lets someone fix it.
 
+★★ **THE POST-RETIREMENT REFORM SWEEP — `doc/plans/post-retirement-reform-sweep.md` (owner
+directive, Ian 2026-12-22).**  Matching reference behaviour we have MEASURED to be wrong or
+suboptimal is ALLOWED — *"ok as long as we queue an audit and reform sweep for immediately after TS
+is retired"* — but every instance must be TAGGED in the source with the greppable marker
+**`FAITHFUL-NOT-OPTIMAL`** and queued there.  ⛔ It is a THIRD register, distinct from the two that
+exist: `refusals.rs` tracks capabilities the native NARROWS and `deferral_census.rs` tracks work NOT
+YET DONE, while this tracks **shipped, working, gated code that is deliberately WORSE because the
+reference is**.  ⚠ Most members are DB-correct either way (a proposal choice, a float association, a
+readout order), so no statistical gate will ever find them — the register IS the instrument.  And the
+byte gates that certify the port are what will PROTECT each wart once TS is gone: they go red on the
+fix.  ★ Its first task is **R-0**, a checked census over the marker (the `deferral_census.rs` shape);
+until that lands the table is hand-maintained and a row is *true when written*.
+
 ★ **THE PORT-DEBT REGISTER — `doc/findings/port-debt-register.md` (opened 2026-12-02, Ian's ask).**
 Everything MEASURED but deliberately NOT fixed now has ONE home: duplicated derivations, float-order
 items left in place to avoid a re-baseline, guards narrower than their subject, instrument gaps,
@@ -313,6 +326,86 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ★★★ F-7 COUPLED MIXDOM SHIPPED — and the refusal's recorded root cause was FALSE (2026-12-22)
+`--families --sample-mixdom` is the fifth `GLOBAL_SLOTS_*` family: the reference pools five slots
+(`mixdom.{sub.frequencies,sub.exchangeabilities,indel,top.kappa,top.nu}`) while each family keeps its
+own tree, alignment and within-gap ordering ψ.  The native carried the whole coupled wiring and
+REFUSED it as not byte-identical.  ✔ Now **byte-identical on 10 cuts** (2 and 3 families, DIFFERENT
+tree shapes and lengths, n = 24…400, six seeds) on every family's `-o` AND the shared-parameter
+acceptance tally cell by cell.
+- **⛔⛔ THE REFUSAL'S ROOT CAUSE WAS FALSE, AND ITS "RECIPE" WOULD HAVE BROKEN WORKING CODE.**  It
+  said ψ (`indel.ordering`) is a GLOBAL override slot, seeded once from family 0 and frozen, and
+  prescribed reproducing that.  ✔ `ts/multifamily-override-sharing.ts:250-257` SPLITS the MixDom term
+  before `--families` ever sees it — `splitOverrideTerm` routes the five PARAMETER slots (+ their six
+  movers) to a global term and `indel.ordering` (+ every `effectClass:'ordering'` op, i.e.
+  `resampleOrdering`) to a **PER-FAMILY LATENT term**.  ✔ `ts/linkage.ts:80-88` makes the un-split
+  term unreachable here: a term whose slots resolve to MIXED scopes THROWS (*"author it as two
+  terms"*).  ✔ And a 2-family corpus with DIFFERENT TREE SHAPES runs at exit 0 — which a borrowed ψ
+  could not survive, since `mixdomColumnOrder` THROWS on a branch ψ lacks.  The earlier reading came
+  from `mixdomTrainTarget.stateSchema`, which DOES list ψ — but that term is never registered whole.
+  ★ Fourth time this session that a refusal's stated reason was wrong; here it would have had the
+  next reader DELETE a correct behaviour.
+- **★ DIVERGENCE 1 — ψ SEEDING, and it is CO-7's rule never applied to ψ.**  The reference seeds every
+  family's ψ UP FRONT on one dedicated stream `MT((seed ^ 0x1234567) >>> 0)` before any block, after
+  ONE THROWAWAY draw (the split's `globalTerm.sampleInitial` calls the FULL `sampleInitial` and only
+  THEN deletes the latent slots from the map it returns), so each block finds ψ already in its
+  `resumeExtra` and never seeds it.  The native seeded ψ INSIDE every block from that block's own rng
+  — different ψ values AND a re-phased move stream.  ⚠ `run.rs` already carried the identical rule for
+  the rate mixture (*"SKIP the (rng-DRAWING) α/p_inv sampleInitial when the folded mixture is being
+  RESUMED … so a resume consumes NO rng for it"*); ψ was the one resident left out of it.
+  ★ The blocker the refusal recorded — *"not yet established how to reproduce `sampleInitial`'s rng
+  consumption from the `[[bin]]` crate"* — was that `sample_paths` is `pub(crate)` in the LIB.  The fix
+  is an EXTRACTION: `seed_mixdom_psi` + `mixdom_seed_psi_from_data`, one derivation, two callers.
+- **★ DIVERGENCE 2 — THE PROPOSAL'S COLUMN ORDER, and `-o` is blind to it.**  The sweep proposes from
+  `{history: families[0].history, extra: currentGlobal}` (`multifamily-mcmc.ts:451`) — `currentGlobal`
+  ALONE, which carries the five parameter slots and NOT ψ — so the data-informed E-step reads no
+  ordering and `makeTrainEStepCache` takes its `BuildMSA(h)` branch while the TARGET keeps the ψ order.
+  ✔ Passing ψ to the proposal diverged at the first sweep move of ROUND 3 (`dPrior`/`logHR` off by
+  ~1.7e-3 and nearly cancelling — a different PROPOSAL, not a different target) with moves 1-18
+  agreeing to the BIT; the onset is late because ψ only separates from the plain order once
+  `resampleOrdering` has drifted it.  ⚠ **DB-correct EITHER WAY** (the reverse-E-step firewall makes
+  any occupancy statistic valid) ⇒ it reaches mixing and never the stationary law, the same class as
+  the measured *"the reference does not POOL its proposals"* finding — and again the reason only a byte
+  comparison could separate them.  ⇒ we deliberately match the LESS well-informed proposal.
+- **⛔⛔ BOTH DIVERGENCES WERE FIRST SEEN AS A TALLY, WITH EVERY OUTPUT FILE BYTE-IDENTICAL** — native
+  40/48 against the reference's 38/48 while all three families' alignments matched.  A shared-parameter
+  accept flips without moving any output, so `-o` cannot see it; the gate asserts the tally.
+- **⛔⛔ THE TALLY IS LOAD-BEARING AND THE BYTES ARE THE CHEAP HALF — measured, not assumed.**  ✔ Under
+  this owner the final alignment COINCIDES WITH THE INPUT on every fixture tried, at n up to 200,
+  while the sampler works hard: a single-family `--sample-mixdom` run reports `alignBranch 30/30`,
+  `alignNode 19/27`, `alignSubtree 6/36` accepted.  alignBranch is a full-envelope GIBBS move, so
+  accepting it 30 of 30 times and landing back on the same alignment is ordinary.  ⇒ a byte
+  comparison here largely compares two files that both equal the input.
+  **⚠ AND `--move-stats` WRITES NO FILE UNDER `--families`** (port-debt I-10), with the reference's
+  stderr carrying only the one `Shared-parameter moves:` line ⇒ **neither tier reports any per-family
+  move acceptance in a multi-family run**, so the block's liveness must be pinned in a SINGLE-family
+  cell, which is what the gate does.
+  **⚠⚠ AND MY FIRST NON-VACUITY LEG WAS ITSELF VACUOUS, in two stacked ways.**  It asserted *"the
+  output alignment differs from its input"* — (a) spelled as a whole-FILE comparison, which is TRUE
+  ALWAYS because a written history carries the INTERNAL-node rows (`P ****…`) the input lacks; and
+  (b) even spelled correctly over leaf rows it is the WRONG PROPERTY, since it fails on a
+  demonstrably live sampler.  Version (a) passed on every cut, including ones later measured to leave
+  every family unmoved — so the widened sweep's *"all alignments moved"* readings were an artifact of
+  the check, not a property of the runs.  The BYTE and TALLY results are unaffected; only that leg was.
+- **⛔⛔ AND THE GATE'S FIRST FIXTURES COULD NOT EXPRESS EITHER DEFECT — caught by PERTURBING, after
+  the cells were already green.**  ✔ MEASURED: on the suite's pre-existing `F0`/`F1` (4 taxa, 8
+  residues, GAPLESS) reverting EITHER fix leaves the shared-parameter tally IDENTICAL on all four
+  cuts.  ψ is a WITHIN-GAP ordering, so a gapless alignment gives it no freedom and both the seeding
+  stream and the proposal's column order become unobservable.  ⇒ the gate now runs on GAPPED
+  fixtures (`MD_QUAD`/`MD_TRIAD`/`MD_SIX`) at cuts where each perturbation is measured to bite, and
+  every cell NAMES the one it catches: `psi-seed` on the two n=120 cuts and the n=32 one,
+  `psi-proposal` on the n=24 and n=32 ones (n=32 catches BOTH).  ★ *A green cell on a fixture that
+  cannot express the defect is the failure mode this estate keeps recording — and it is only ever
+  found by reverting the fix, never by reading the test.*
+- **GATES:** `native-cli-families` **41/41** — 4 tally+byte cells on biting cuts, a ψ-is-per-family
+  precondition cell (a DIFFERENT-tree-shape collection completing on BOTH tiers — the cell that
+  refutes the old root cause), and a single-family premise cell pinning that the blocks really
+  sample; the `--sample-mixdom` refusal row RETIRED (the designed signal its own header promised).
+  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit.
+  ⚠ The ~90-min backstop is NOT owed, as a property of the change surface: the `seed_mixdom_psi`
+  extraction is verbatim code motion, and the `psi.is_empty()` fallback's new branch is reachable only
+  from the coupled driver — every existing caller passes a NON-EMPTY ψ and takes the unchanged arm.
 
 ### ⛔⛔ A REFERENCE DEFECT FOUND BY FIXING A STALE REASON — `marginal-likelihood` drops `--bmtr-defer-pendant` (issue #72, 2026-12-21)
 The refusal here said *"NativeRunConfig has no bmtr_defer_pendant"*.  ✔ That became FALSE on
@@ -767,7 +860,9 @@ cell by cell (14/16 · 15/16 · 16/16 · 37/40 · 28/32, against an indel-only c
   assertion turns into a panic rather than a quiet wrong answer.  Pinned both ways.
 - **★ THE REFUSAL GATE WENT RED AND WAS RE-BASED, NOT LOOSENED** — the signal its own comment promised:
   the cell that required the reference to pool `mixfrag.mixture` AND the native to refuse now requires
-  byte identity plus an equal tally.  `--sample-mixdom` keeps its refusal (L: five slot families across
+  byte identity plus an equal tally.  ⚠ **STALE as of 2026-12-22: `--sample-mixdom`'s refusal is
+  LIFTED (F-7, landmark above) — its recorded root cause was measured FALSE.**  As written then, it
+  kept its refusal (L: five slot families across
   BOTH likelihood factors, with a MixDom-specific pooled E-step).
 - **GATES:** cargo **983 passed / 0 failed / 73 ignored** (+3 = the order census) ·
   `native-cli-families` **31/31** · tier-1 **372 suites / 3288 tests** (⚠ the first run showed ONE red,
@@ -791,7 +886,7 @@ collection:
   --sample-indel    -> indel.rates                                     ported (F-4)
   --gtr             -> gtr.{exchangeabilities,frequencies,normalize}   ported (F-5)
   --sample-mixfrag  -> mixfrag.mixture                                 ⛔ NOT ported
-  --sample-mixdom   -> mixdom.{sub.frequencies,sub.exchangeabilities,indel,top.kappa,top.nu}  ⛔
+  --sample-mixdom   -> mixdom.{sub.frequencies,sub.exchangeabilities,indel,top.kappa,top.nu}  ⛔  ⚠ PORTED 2026-12-22 (F-7)
   --sample-raser / --sample-cat -> NOTHING (genuinely per-family)
 ```
 The native printed **`No shared sampling terms`** for all four and ran **N INDEPENDENT families at

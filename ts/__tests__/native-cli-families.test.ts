@@ -43,6 +43,25 @@ const F1 = ['# STOCKHOLM 1.0', '#=GF NH ((W:0.25,X:0.35)P:0.15,(Y:0.45,Z:0.55)Q:
 const F1_DEGENERATE = ['# STOCKHOLM 1.0', '#=GF NH ((W:0.25,X:0.35)P:0.15,(Y:0.45,Z:0.55)Q:0.25)R;',
   'W GQCDNRAE', 'X GQCDNRAE', 'Y GQCENRAE', 'Z GQCDNRAX', '//'].join('\n') + '\n';
 
+/**
+ * ★★ THE MIXDOM (F-7) FIXTURES — and they are SEPARATE from `F0`/`F1` for a MEASURED reason, not for
+ * tidiness.  ψ is the WITHIN-GAP indel ordering, so a GAPLESS alignment gives it no freedom at all:
+ * ✔ on `F0`/`F1` BOTH of the defects the F-7 port fixed are INVISIBLE — reverting either one leaves
+ * the shared-parameter tally identical on all four cuts tried.  These three carry real gap structure,
+ * and each perturbation is measured to bite on a named cell below.
+ * ⚠ `MD_TRIAD` additionally has a DIFFERENT TREE SHAPE (3 taxa, one cherry + a leaf), so its branch
+ * set is not a subset of `MD_QUAD`'s — which is what lets a collection distinguish a PER-FAMILY ψ
+ * from a borrowed one (`mixdomColumnOrder` THROWS on a branch ψ lacks).
+ */
+const MD_QUAD = ['# STOCKHOLM 1.0', '#=GF NH ((A:0.3,B:0.4)P:0.2,(C:0.5,D:0.6)Q:0.2)R;',
+  'A ARNDCQEGHI', 'B ARND--EGHI', 'C ARNECQEGHL', 'D ARNDCQ-GHI', '//'].join('\n') + '\n';
+const MD_TRIAD = ['# STOCKHOLM 1.0', '#=GF NH ((W:0.25,X:0.35)P:0.15,Y:0.45)R;',
+  'W GQCDNRAEKL', 'X GQ--NRAEKL', 'Y GQCDNRAEKM', '//'].join('\n') + '\n';
+const MD_SIX = ['# STOCKHOLM 1.0',
+  '#=GF NH (((M:0.2,N:0.3)P:0.1,(O:0.4,Q:0.2)S:0.2)T:0.15,(U:0.3,V:0.25)W:0.3)R;',
+  'M MKWVTFISLLFLFSSAYS', 'N MKWVT--SLLFLFSSAYS', 'O MKWVTFISLLFL-SSAYS',
+  'Q MKWVTFISLLFLFSSAYT', 'U MRWVTFISLLFLFSSAYS', 'V MKWVTFIS--FLFSSAYS', '//'].join('\n') + '\n';
+
 const runNative = (a: string[]) =>
   spawnSync(NATIVE, ['--reproducible', 'mcmc', ...a], { encoding: 'utf-8', timeout: 300000, cwd: REPO });
 
@@ -375,24 +394,12 @@ const runReference = (a: string[]) =>
   const argv = (flag: string, out: string) =>
     ['-i', f0, '--families', f1, '-m', LG, '-n', '16', '-s', '3', '-o', path.join(dir, out), flag];
 
-  test.each([
-    ['--sample-mixdom', 'mixdom.sub.frequencies', 'DIFFERENT CHAIN'],
-  ])('%s: the reference POOLS %s, so the native refuses rather than running it uncoupled', (flag, slot, law) => {
-    // (1) The REFERENCE pools it — the fact the refusal rests on.
-    const ref = runReference(argv(flag, `ref${flag}.sto`));
-    expect(ref.status).toBe(0);
-    const pooled = /Shared \(global\) parameters: ([^\n;]*)/.exec(ref.stderr ?? '');
-    expect(pooled).not.toBeNull();
-    expect(pooled![1]).toContain(slot);
-
-    // (2) The NATIVE refuses BY NAME, naming the owner and the law a silent run would target.
-    const nat = runNative(argv(flag, `nat${flag}.sto`));
-    expect(nat.status).toBe(1);
-    expect(nat.stderr).toContain('COUPLED path');
-    expect(nat.stderr).toContain(law);
-    // ⛔ And NOT the stale `No shared sampling terms` note, which is what it used to print.
-    expect(nat.stderr).not.toContain('No shared sampling terms');
-  }, 900000);
+  /**
+   * ★ THE `--sample-mixdom` ROW IS GONE because the sampler LANDED (F-7) — re-based onto byte
+   * identity in the describe below, not loosened.  That is the signal this gate was built to give:
+   * its own header says *"when the coupled samplers are ported, this goes red at the refusal leg and
+   * the row is lifted deliberately"*.  It did, and it was.
+   */
 
   /**
    * ★ THE CONTROL, and it is what keeps the two refusals narrow.  `--sample-raser` pools NOTHING on
@@ -480,4 +487,125 @@ const runReference = (a: string[]) =>
     expect(r.status).toBe(0);
     expect(r.stderr).toContain('No shared sampling terms');
   }, 600000);
+});
+
+/**
+ * ★★ `--sample-mixdom` IS PORTED (F-7) — the fifth `GLOBAL_SLOTS_*` family, and the cell its refusal
+ * row became.  The reference pools five slots (`mixdom.{sub.frequencies,sub.exchangeabilities,indel,
+ * top.kappa,top.nu}`) while each family keeps its own tree, alignment and within-gap ordering ψ.
+ *
+ * ⛔⛔ THE SHARED-PARAMETER TALLY IS THE LOAD-BEARING ASSERTION AND THE BYTES ARE NOT — measured.
+ * ✔ Under this owner the final alignment COINCIDES WITH THE INPUT on every fixture tried, at n up to
+ * 200, while the sampler works hard: a single-family run reports `alignBranch 30/30`,
+ * `alignNode 19/27`, `alignSubtree 6/36` accepted (the premise cell below).  alignBranch is a
+ * full-envelope GIBBS move, so accepting it every time and landing back on the same alignment is
+ * ordinary.  ⇒ a byte comparison here largely compares two files that both equal the input, and
+ * would stay green against a dead sweep.  ✔ BOTH divergences this port closed were in fact first
+ * seen as a TALLY with every output file byte-identical (native 40/48 vs the reference's 38/48).
+ * ⚠ The tally is also the ONLY acceptance instrument either tier exposes under `--families`:
+ * `--move-stats` writes no file there and the reference prints one line (port-debt I-10).
+ *
+ * ★ EACH CELL NAMES THE PERTURBATION IT IS MEASURED TO CATCH, so none can be "simplified" away:
+ *   · `psi-seed`     — revert the up-front ψ seeding (every block seeds its own ψ from its own rng)
+ *   · `psi-proposal` — hand ψ to the data-informed proposals instead of the plain column order
+ * ⛔⛔ AND THE FIXTURES ARE `MD_*`, NOT `F0`/`F1`, FOR EXACTLY THIS REASON: ✔ on the gapless `F0`/`F1`
+ * BOTH perturbations leave the tally IDENTICAL on all four cuts — ψ is a WITHIN-GAP ordering, so a
+ * gapless fixture cannot express either defect.  A gate written on them would have been vacuous.
+ */
+(ready ? describe : describe.skip)('--families, the COUPLED MixDom cut (F-7)', () => {
+  let dir!: string;
+  let quad!: string;
+  let triad!: string;
+  let six!: string;
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fam-mixdom-'));
+    quad = path.join(dir, 'quad.stk'); fs.writeFileSync(quad, MD_QUAD);
+    triad = path.join(dir, 'triad.stk'); fs.writeFileSync(triad, MD_TRIAD);
+    six = path.join(dir, 'six.stk'); fs.writeFileSync(six, MD_SIX);
+  });
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const tally = (x: string) => /Shared-parameter moves: (\d+)\/(\d+)/.exec(x ?? '');
+
+  test.each([
+    // label                        primary   extra                 n      seed   catches
+    ['3 families, n=32 (BOTH)',     () => six,   () => ['quad', 'triad'], '32',  '23'],
+    ['3 families, n=24 (proposal)', () => six,   () => ['quad', 'triad'], '24',  '23'],
+    ['2 families, n=120 (seed)',    () => quad,  () => ['triad'],         '120', '3'],
+    ['3 families, n=120 (seed)',    () => six,   () => ['quad', 'triad'], '120', '5'],
+  ])('%s: same shared-parameter tally, byte-identical families', (_lbl, prim, extraNames, n, seed) => {
+    const byName: Record<string, string> = { quad, triad, six };
+    const extra = extraNames().map((k) => byName[k]);
+    const out = (tag: string) => path.join(dir, `${tag}-${n}-${seed}.sto`);
+    const argv = (tag: string) =>
+      ['-i', prim(), '--families', ...extra, '-m', LG, '-n', n, '-s', seed,
+        '-o', out(tag), '--sample-mixdom'];
+
+    const nat = runNative(argv('nat'));
+    const ref = runReference(argv('ref'));
+    expect(nat.status).toBe(0);
+    expect(ref.status).toBe(0);
+
+    // (1) THE LOAD-BEARING ONE.
+    const t = tally(nat.stderr);
+    expect(t).not.toBeNull();
+    expect(t![0]).toBe(tally(ref.stderr)?.[0]);
+    // …and NON-VACUOUS: all six movers ran every round, and the sweep neither rejected nor
+    // accepted everything (a dead sweep and a degenerate one both look like agreement otherwise).
+    expect(Number(t![2])).toBe(48);
+    expect(Number(t![1])).toBeGreaterThan(0);
+    expect(Number(t![1])).toBeLessThan(48);
+
+    // (2) …pooling the five slots the reference names, on BOTH tiers.
+    for (const slot of ['mixdom.sub.frequencies', 'mixdom.sub.exchangeabilities', 'mixdom.indel',
+      'mixdom.top.kappa', 'mixdom.top.nu']) {
+      expect(nat.stderr).toContain(slot);
+      expect(ref.stderr).toContain(slot);
+    }
+
+    // (3) …and every family byte-identical cross-tier (the cheap half — see the header).
+    for (let f = 0; f < 1 + extra.length; f++) {
+      expect(fs.readFileSync(out('nat').replace(/\.sto$/, `.fam${f}.sto`), 'utf-8'))
+        .toBe(fs.readFileSync(out('ref').replace(/\.sto$/, `.fam${f}.sto`), 'utf-8'));
+    }
+  }, 1800000);
+
+  /**
+   * ★ THE PREMISE the byte half rests on: the per-family block genuinely SAMPLES, not frozen.
+   * ⛔ Measured in a SINGLE-family run because `--move-stats` writes no file under `--families`
+   * (port-debt I-10) — the one configuration where the instrument exists.  Without it, "the families
+   * came back byte-identical" is satisfied by a sweep that does nothing.
+   */
+  test('the per-family block really samples under this owner (align moves fire and accept)', () => {
+    const stats = path.join(dir, 'solo-stats.tsv');
+    const r = runNative(['-i', quad, '-m', LG, '-n', '200', '-s', '3',
+      '-o', path.join(dir, 'solo-md.sto'), '--sample-mixdom', '--move-stats', stats]);
+    expect(r.status).toBe(0);
+    const rows = new Map(fs.readFileSync(stats, 'utf-8').split('\n').slice(1)
+      .filter(Boolean).map((l) => { const [m, a, p] = l.split('\t'); return [m, [Number(a), Number(p)]] as const; }));
+    for (const mv of ['alignBranch', 'alignNode', 'alignSubtree']) {
+      const row = rows.get(mv);
+      expect(row).toBeDefined();
+      expect(row![1]).toBeGreaterThan(0);   // proposed
+      expect(row![0]).toBeGreaterThan(0);   // …and accepted
+    }
+  }, 900000);
+
+  /**
+   * ★ ψ IS PER-FAMILY, pinned as a precondition rather than inferred.  `mixdomColumnOrder` THROWS
+   * when ψ lacks a path for a branch, so a collection of DIFFERENT TREE SHAPES completing at exit 0
+   * is positive evidence that each family seeds its own ψ — on BOTH tiers.  ⛔ This is the cell that
+   * refutes the F-7 refusal's recorded root cause (*"ψ is a global slot frozen at family 0's draw"*),
+   * so it asserts the REFERENCE's behaviour too: if the reference ever did freeze ψ, it goes red there.
+   */
+  test('a collection of different tree shapes runs on BOTH tiers (ψ is per-family)', () => {
+    const argv = (tag: string) => ['-i', quad, '--families', triad, '-m', LG, '-n', '24', '-s', '13',
+      '-o', path.join(dir, `${tag}-shape.sto`), '--sample-mixdom'];
+    const nat = runNative(argv('nat'));
+    const ref = runReference(argv('ref'));
+    expect(ref.status).toBe(0);
+    expect(nat.status).toBe(0);
+    expect(nat.stderr).not.toContain('has no path for branch');
+    expect(ref.stderr).not.toContain('has no path for branch');
+  }, 900000);
 });

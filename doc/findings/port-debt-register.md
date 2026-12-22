@@ -393,7 +393,7 @@ immediately afterwards and `build-info` re-checked to report `cargo_features: ["
 `STATED_PER_FILE` table re-derived exactly.
 
 ⛔⛔ **THIS ROW'S OWN NUMBER WAS STALE BY 2.4× — the register failing in the way it warns about, inside
-the sentence proposing the fix.**  It said **54**.  ✔ MEASURED: **125 blocks across 23 files** (127 when D-9 was written; `--adapt-ladder` was ported 2026-12-21) (174 raw
+the sentence proposing the fix.**  It said **54**.  ✔ MEASURED: **124 blocks across 23 files** (127 when D-9 was written; `--adapt-ladder` ported 2026-12-21, the coupled `--sample-mixdom` refusal LIFTED 2026-12-22) (174 raw
 line matches, of which 42 sit in test modules and 5 are continuation lines of a block already counted).
 
 ★ **The unit is a BLOCK and the key is a per-file COUNT, both on evidence.**  ✔ Keyed by LINE the
@@ -1772,3 +1772,85 @@ deliberately ships the per-candidate form first because it is the reference's ow
 function and so the one the byte gate certifies directly. ⚠ `tgt_home` hoisting is bit-identical
 (deterministic, consumes no rng) and is the cheap half; the batched Forward is the real one, and it
 is the `\secref{deferredpendant}` performance claim that currently has no native expression.
+
+## I-9 — the coupled `--sample-mixdom` refusal rested on a FALSE root cause (2026-12-22)
+
+⛔⛔ The refusal at `commands/mcmc.rs` recorded that ψ (`indel.ordering`) is a GLOBAL override slot in
+the reference, seeded ONCE from family 0 on `MT(seed ^ 0x1234567)` and never moved — and prescribed a
+"recipe" to reproduce that.  ✔ **MEASURED FALSE.  Following the recipe would have INTRODUCED a
+divergence**, replacing a behaviour the native already got right.
+
+★ WHAT IS ACTUALLY TRUE, read from the reference's own source:
+  · `ts/multifamily-override-sharing.ts:250-257` SPLITS the MixDom term before `--families` ever sees
+    it — `splitOverrideTerm(term, MIXDOM_PARAM_SLOTS, MIXDOM_LATENT_SLOTS, …)` routes the five
+    parameter slots (+ their movers) to a GLOBAL term and `indel.ordering` (+ every
+    `effectClass: 'ordering'` op, i.e. `resampleOrdering`) to a PER-FAMILY LATENT term;
+  · so `globalOverrideSlots` holds the five PARAMETER slots only — ψ is never filtered out of
+    `localExtra` and IS carried forward per family;
+  · `ts/linkage.ts:80-88` makes the un-split term UNREACHABLE on this path: a term whose slots resolve
+    to MIXED scopes THROWS (*"author it as two terms"*), which is exactly what the split does.
+  · The user-visible note *"each family keeps its own within-gap ordering ψ"* is therefore CORRECT.
+    The earlier analysis read `mixdomTrainTarget.stateSchema` — which DOES list ψ — without noticing
+    that term is never registered whole.
+
+★ AND AN INDEPENDENT CHECK, because reading a split is not running it: a 2-family corpus whose trees
+have DIFFERENT SHAPES (4 taxa vs 3) runs at exit 0.  `mixdomColumnOrder` THROWS when ψ lacks a path
+for a branch, and family 1's branch (2,3) does not exist in family 0 — so a borrowed ψ could not have
+survived.  ⇒ ψ is per-family.
+
+★★ THE REAL CAUSE, and it is CO-7's rule never applied to ψ.  The reference seeds ψ for EVERY family
+UP FRONT on one dedicated stream `MT((seed ^ 0x1234567) >>> 0)` before any block — with ONE THROWAWAY
+draw first, because `splitOverrideTerm`'s `globalTerm.sampleInitial` calls the FULL `sampleInitial`
+(which seeds ψ via `withIndelOrdering`) and only THEN deletes the latent slots from the map it
+returns.  So each block finds ψ already in its `resumeExtra` and `runMCMC` never seeds it.  The native
+instead seeded ψ INSIDE every block from that block's own rng (`engine/state.rs`), which picks
+different ψ values AND re-phases the block's entire move stream.
+  ⚠ `run.rs` already had the identical rule for the rate mixture (CO-7: *"SKIP the (rng-DRAWING)
+  α/p_inv sampleInitial when the folded mixture is being RESUMED … so a resume consumes NO rng for
+  it"*).  ψ was the one resident left out of it.
+
+⚠ THE REUSABLE LESSON, fourth time this session: **a refusal whose stated reason is wrong is worse
+than no refusal** — it sends the reader to a gap that does not exist, and here it would have had them
+break working code.  Fixing the reason is what found the real cause.
+
+★★ CLOSED the same day: both divergences are fixed and `--families --sample-mixdom` is byte-identical
+on 10 cuts.  See the F-7 landmark in `CLAUDE.md` for the two causes (ψ seeding stream/phase, and the
+proposal's column order) and the gates.
+
+## I-10 — the native emits NONE of the five per-plugin `--families` pooling notes (2026-12-22)
+
+✔ MEASURED on a coupled `--sample-mixdom` run, native vs reference stderr.  Both print the generic
+`Shared (global) parameters: …` line; only the reference also prints the PER-PLUGIN note that
+`ts/multifamily-override-sharing.ts` pushes — here
+*"MixDom parameters pooled across families (global per-domain π/S/λ/μ, ν, κ_main); each family keeps
+its own within-gap ordering ψ + alignment (topology fixed per family)."*
+
+⚠ **PRE-EXISTING and GENERAL, not introduced by the F-7 port**: `grep` finds no native counterpart
+for ANY of the five (`notes.push` at `:232` mixfrag-sampled, `:239` mixfrag-fixed, `:247`
+mixdom-fixed, `:256` mixdom-trained, `:264` tkfdp).  So every coupled owner is missing its note.
+
+⛔ Not cosmetic for the MixDom one specifically: that note is where a user learns **ψ stays
+per-family**, and it is the exact fact whose misreading produced the F-7 refusal's false root cause
+(the native's own source comment cited the note, then concluded the opposite).  A user reading only
+the native's stderr cannot tell which latents are pooled and which are not.
+
+⬜ **NOT fixed here** — the F-7 commit is a chain-behaviour change and this is a readout across five
+owners, so it wants its own increment and its own measurement (no gate byte-compares `--families`
+stderr today, which is why the absence was invisible).  ⚠ The note text is already in the reference
+verbatim; the derivation should read `global_slots(cfg)` rather than add a sixth hand-written flag
+ladder — the drift class `families.rs`'s registry exists to close.
+
+⚠ **A SECOND `--families` readout gap, measured the same day and in the same place:**
+`--move-stats` writes **NO FILE AT ALL** under `--families` (exit 0, no file created), and the
+reference's stderr carries only the single `Shared-parameter moves:` line.  ⇒ in a multi-family run
+**neither tier reports any PER-FAMILY move acceptance**, so the one acceptance instrument available
+is the shared-parameter tally.  ⛔ That is why the F-7 gate's non-vacuity leg has to pin the block's
+liveness in a SINGLE-family run: ✔ MEASURED there, `--sample-mixdom` accepts `alignBranch 30/30`,
+`alignNode 19/27`, `alignSubtree 6/36` at n=200 — the blocks are working hard — while the final
+alignment still COINCIDES WITH THE INPUT (0 of 4 leaf rows moved).  alignBranch is a full-envelope
+Gibbs move, so accepting it every time and landing back on the same alignment is ordinary.
+★ The trap this closes: *"the output alignment differs from the input"* reads like a non-vacuity
+check and is **not one** for this owner — it fails on a perfectly live sampler.  ⚠ And its naive
+spelling (compare the whole output file to the input) is worse still: a written history carries the
+INTERNAL-node rows the input lacks, so it is TRUE ALWAYS.  I shipped that spelling first and it
+passed on every cut, including ones measured to leave every family unmoved.

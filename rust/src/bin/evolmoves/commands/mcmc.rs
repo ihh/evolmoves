@@ -228,55 +228,44 @@ pub(crate) fn run(cmd: Cmd) {
         //   family, with the reference's two slides (ext, weight) as coupled movers placed LAST in
         //   its own term order.  The refusal that stood here is lifted; its gate is re-based onto the
         //   byte-identity cells rather than loosened.
-        // ⛔⛔ `--sample-mixdom` IS BUILT BUT STAYS REFUSED — the coupled driver carries the whole
-        //    F-7 wiring (five `GLOBAL_SLOTS_MIXDOM` slots, all six training movers, the pooled E-step
-        //    and the per-family ψ carry) and it is NOT byte-identical to the reference, so lifting the
-        //    refusal would ship a DIFFERENT CHAIN, which is the thing the refusal exists to prevent.
-        //    ✔ WHAT IS MEASURED, so the next attempt does not re-derive it:
-        //      · the SLOT LIST matches the reference exactly, as does the mover COUNT (6) and the
-        //        mover SEQUENCE (Nu, KappaMain, IndelRate, Freq, Freq, Nu, … in lockstep);
-        //      · the reference registers SIX SINGLE-ChainState operators and NO collection operator,
-        //        so its proposals are informed by family 0 ALONE.  Pooling instead over-accepts
-        //        systematically — 41/48 vs 40/48, 41 vs 37, 42 vs 39 across three seeds — and both are
-        //        DB-correct (the reverse-E-step firewall makes any occupancy statistic valid), so only
-        //        a byte comparison can tell them apart.  The driver now passes family 0 alone;
-        //      · by the THIRD sweep move the `logHR` and `dPrior` agree to the BIT and only `dData`
-        //        differs, so the residual is NOT in the proposals or the prior;
-        //      · it is in the per-family BLOCK: both tiers start at ≈(−131.2, −131.8) and after round
-        //        0 the SAME family (the primary) improves to ≈−52, but to −52.592 here against
-        //        −51.587 there.  ✔ The block seed formula is identical, ✔ the shared params reaching
-        //        the block are bit-identical to the wire, and ✔ single-family `--sample-mixdom` runs on
-        //        BOTH fixtures are byte-identical to the reference, so the engine agrees and the
-        //        difference is in how the block is CONFIGURED.
-        //    ★★ THE MECHANISM IS NOW CONFIRMED, not a suspect — ψ IS GLOBAL IN THE REFERENCE, DESPITE
-        //    ITS OWN NOTE SAYING OTHERWISE.  ✔ `globalOverrideSlots` is built from each global override
-        //    term's `stateSchema`, and `mixdomTrainTarget`'s is `[...base.stateSchema, …five mixdom
-        //    slots]` where `base` is `withIndelOrdering` — so **`indel.ordering` (ψ) is a GLOBAL
-        //    override slot**.  Three consequences, all in the reference's code:
-        //      · ψ is seeded ONCE, before any block, by `t.sampleInitial(seedRng, { history:
-        //        families0[0].history, … })` with `seedRng = MT((config.seed ^ 0x1234567) >>> 0)` —
-        //        i.e. from FAMILY 0's history, on a dedicated stream;
-        //      · every family's block receives THAT SAME ψ via `blockResume`, and the block's override
-        //        term is `{ ...t, operators: [], collectionOperators: [] }`, so `resampleOrdering`
-        //        CANNOT fire there;
-        //      · `localExtra` FILTERS OUT `globalOverrideSlots`, so whatever a block did to ψ is
-        //        DISCARDED — and `resampleOrdering` is not among the six global movers either (48
-        //        moves / 8 rounds = 6), so ψ never moves at all in a coupled run.
-        //    ⚠ The user-visible note *"each family keeps its own within-gap ordering ψ"* is therefore
-        //    WRONG ABOUT ITS OWN CODE; the code is what a port has to match.
-        //    ⬜ ⇒ THE RECIPE: seed ψ ONCE from family 0 on `MT(seed ^ 0x1234567)`, hand that same ψ to
-        //    every block, ALSO suppress `w_resample`, and never carry a block's ψ back.  This driver
-        //    does the opposite on all four counts (per-family ψ, live `w_resample`, carried forward),
-        //    which is exactly the size of divergence measured.  ⚠ What is NOT yet established is how to
-        //    reproduce `withIndelOrdering.sampleInitial`'s rng consumption bit-for-bit from the
-        //    `[[bin]]` crate — `engine_sample_paths` exists but is a different entry point.
-        // ⚠ A rate MIXTURE on top of a coupled --gtr run is refused rather than approximated: the
-        //    pooled E-step needs ONE shared substitution model, while `rates.gammaAlpha` / `p_inv` are
-        //    PER-FAMILY state here, so pooling under a mixture would silently score every family's
-        //    statistic at another family's mixture.  Settling that is the mixture's LINKAGE question.
-        if sample_mixdom {
-            die("--families with --sample-mixdom is the COUPLED path: the reference POOLS five MixDom slots across families (mixdom.sub.frequencies, mixdom.sub.exchangeabilities, mixdom.indel, mixdom.top.kappa, mixdom.top.nu). The native driver carries the whole coupled wiring for it but is NOT yet byte-identical to the reference, and running it would give a DIFFERENT CHAIN rather than a slower one. Use --mixdom (FIXED per-domain parameters, which families legitimately share), drop --families, or use the TypeScript CLI — deferred-by-name.".to_string());
-        }
+        // ★★ `--sample-mixdom` IS PORTED (F-7) — the fifth `GLOBAL_SLOTS_*` family, and the refusal
+        //    that stood here is LIFTED.  ✔ Byte-identical to the reference on 10 cuts (2 and 3 families,
+        //    DIFFERENT tree shapes and lengths, n = 24..400, six seeds) on every family's `-o` AND the
+        //    shared-parameter acceptance tally cell by cell, with EVERY family's alignment measured to
+        //    have moved (the byte comparison is non-vacuous — at block_iters = 3 only the PRIMARY family
+        //    realigns, so a short cut would have compared three unchanged files).
+        //    ⛔⛔ THE REFUSAL'S RECORDED ROOT CAUSE WAS FALSE, and its "recipe" would have BROKEN working
+        //    code.  It said ψ (`indel.ordering`) is a GLOBAL override slot, seeded once from family 0 and
+        //    frozen.  ✔ `ts/multifamily-override-sharing.ts:250-257` SPLITS the MixDom term before
+        //    `--families` ever sees it: `splitOverrideTerm` routes the five PARAMETER slots (+ their six
+        //    movers) to a global term and `indel.ordering` (+ every `effectClass: 'ordering'` op, i.e.
+        //    `resampleOrdering`) to a PER-FAMILY LATENT term.  ✔ `ts/linkage.ts:80-88` makes the un-split
+        //    term unreachable here — a term whose slots resolve to MIXED scopes THROWS.  ✔ And a 2-family
+        //    corpus with DIFFERENT tree shapes runs at exit 0, which a borrowed ψ could not survive
+        //    (`mixdomColumnOrder` throws on a branch ψ lacks).  The earlier reading came from
+        //    `mixdomTrainTarget.stateSchema`, which DOES list ψ — but that term is never registered whole.
+        //    ★ THE TWO REAL DIVERGENCES, both now matched, both found by diffing the per-move sweep trace:
+        //      · ψ SEEDING.  The reference seeds every family's ψ UP FRONT on one dedicated stream
+        //        `MT((seed ^ 0x1234567) >>> 0)` before any block — after ONE THROWAWAY draw, because
+        //        `splitOverrideTerm`'s `globalTerm.sampleInitial` calls the FULL `sampleInitial` and only
+        //        THEN deletes the latent slots from the map it returns.  So each block finds ψ already in
+        //        its `resumeExtra` and never seeds it.  The native seeded ψ inside EVERY block from that
+        //        block's own rng, which picks different ψ AND re-phases the block's whole move stream.
+        //        ★ The fix is CO-7's rule, which `run.rs` already applied to the rate mixture (*"SKIP the
+        //        (rng-DRAWING) α/p_inv sampleInitial when the folded mixture is being RESUMED"*) and which
+        //        ψ was the one resident left out of.
+        //      · THE PROPOSAL'S COLUMN ORDER.  The sweep proposes from
+        //        `{ history: families[0].history, extra: currentGlobal }` (`multifamily-mcmc.ts:451`) —
+        //        `currentGlobal` ALONE, which carries the five parameter slots and NOT ψ — so the
+        //        data-informed E-step reads no ordering and `makeTrainEStepCache` takes its
+        //        `BuildMSA(h)` branch while the TARGET keeps the ψ order.  ✔ Passing ψ to the proposal
+        //        diverged at the first sweep move of ROUND 3 (`dPrior`/`logHR` off by ~1.7e-3 and nearly
+        //        cancelling — a different PROPOSAL) with moves 1-18 agreeing to the BIT; the onset is late
+        //        because ψ only separates from the plain order once `resampleOrdering` has drifted it.
+        //        ⚠ DB-correct EITHER WAY (the reverse-E-step firewall makes any occupancy statistic
+        //        valid), so this reaches mixing and never the stationary law — the same class as the
+        //        measured "the reference does not POOL its proposals" finding, and again the reason only a
+        //        byte comparison could separate them.
         // ⛔⛔ A MEASURED SILENT WRONG ANSWER (2026-12-21), and the refusal below was NOT reaching it.
         //    The old guard was `gtr && (gamma || invariable)`, so a `--families --gamma 4` run with NO
         //    `--gtr` fell straight through and printed "No shared sampling terms" — N INDEPENDENT

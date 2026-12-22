@@ -781,6 +781,34 @@ pub(crate) fn run_families_coupled(
         None
     };
     let mut md_resume: Vec<Option<evolmoves::engine::MixDomResumeState>> = (0..n).map(|_| None).collect();
+    // ★★ ψ IS SEEDED UP FRONT, ON A DEDICATED STREAM, BEFORE ANY BLOCK — the reference's order.
+    //    `runMultiFamilyMCMC` seeds every GLOBAL term's slots from `MT((seed ^ 0x1234567) >>> 0)` and
+    //    then every family's LOCAL slots from the SAME stream, in family order.  So by the time a
+    //    block runs, ψ is already in its `extra` and `runMCMC` never seeds it — whereas a block that
+    //    seeds its own ψ picks DIFFERENT values *and* re-phases its entire move stream.
+    //    ⛔⛔ THE THROWAWAY DRAW IS REAL, not a safety margin.  `splitOverrideTerm`'s `globalTerm`
+    //       keeps the term's `sampleInitial` whole and only DELETES the latent slots from the map it
+    //       returns — so seeding the five shared parameter slots still runs `withIndelOrdering`'s
+    //       `sampleOrdering` against FAMILY 0's history first, consuming draws whose result is
+    //       discarded.  Dropping it shifts every family's ψ.
+    //    ⚠ ψ is PER-FAMILY here, against each family's OWN history: `splitOverrideTerm` routes
+    //      `indel.ordering` (and every `effectClass: 'ordering'` op) to a per-family LATENT term, so
+    //      the five parameter slots are the only GLOBAL ones.  A previous note here claimed ψ was a
+    //      global override slot frozen at family 0's draw; it is not, and seeding it that way would
+    //      hand family f an ordering keyed by another family's branches.
+    if shares_mixdom(cfg) {
+        let base = cfg.mixdom_term.clone().and_then(|w| w.to_resident())
+            .expect("shares_mixdom implies a MixDom resident");
+        let mut seed_rng = MersenneTwister::new(cfg.seed ^ 0x0123_4567);
+        let _discarded = evolmoves::engine::mixdom_seed_psi_from_data(
+            &histories[0], cfg.lambda, cfg.mu, cfg.r, &mut seed_rng);
+        for f in 0..n {
+            let mut rs = evolmoves::engine::MixDomResumeState::from_resident(&base);
+            rs.psi = evolmoves::engine::mixdom_seed_psi_from_data(
+                &histories[f], cfg.lambda, cfg.mu, cfg.r, &mut seed_rng);
+            md_resume[f] = Some(rs);
+        }
+    }
     // Per-family leaf names in the shape the ordered forward wants.
     let leaf_names: Vec<Vec<(evolmoves::tree::Node, String)>> = names.iter()
         .map(|v| v.iter().enumerate().map(|(i, s)| (i as evolmoves::tree::Node, s.clone())).collect())
@@ -898,8 +926,9 @@ pub(crate) fn run_families_coupled(
                     rs.kappa_main = p.kappa_main;
                     c.resume_mixdom = Some(rs);
                 }
-                // Round 0 has no prior block, so the term seeds ψ itself from the wire's params —
-                // which ARE `cur_md` at that point, so the two agree by construction.
+                // ★ Round 0 is NOT a special case any more: ψ is pre-seeded above, so `md_resume[f]`
+                //   is `Some` from the start and every block — round 0 included — receives its ψ
+                //   through this same channel rather than drawing one from its own rng.
             }
             // ★ DERIVED, then RE-READ: the suppression and the check are separate so a later edit
             //   that re-enables a shared mover AFTER this line still aborts.
@@ -1007,8 +1036,29 @@ pub(crate) fn run_families_coupled(
                     //    ⇒ the SEAM still pools — the slice is the knob — and the coupled driver simply
                     //    passes one history, which is what the reference does.
                     let hs: Vec<&HistoryData> = vec![&histories[0]];
+                    // FAITHFUL-NOT-OPTIMAL (R-1): the reference's proposal is worse-informed than ours
+                    //   was, and we match it because byte-identity is the port's correctness instrument
+                    //   while TypeScript is the executable spec.  Queued for the post-retirement reform
+                    //   sweep — `doc/plans/post-retirement-reform-sweep.md`.
+                    // ⛔⛔ ψ IS DELIBERATELY NOT PASSED, and this is MEASURED rather than assumed.
+                    //    The reference proposes from `{ history: families[0].history, extra: currentGlobal }`
+                    //    (`ts/multifamily-mcmc.ts:451`) — `currentGlobal` holds the five SHARED parameter
+                    //    slots and NOT ψ, which `splitOverrideTerm` routes to a per-family LATENT term and
+                    //    `localExtra` therefore keeps in `families[f].extra`.  So the proposal's E-step reads
+                    //    no ordering and `makeTrainEStepCache` takes its `BuildMSA(h)` branch.
+                    //    ✔ Passing `md_resume[0].psi` here instead diverged from the reference at the first
+                    //    sweep move of ROUND 3 — `dPrior` and `logHR` off by ~1.7e-3 and nearly cancelling,
+                    //    i.e. a different PROPOSAL — while rounds 0-2 agreed to the BIT and every family's
+                    //    alignment stayed byte-identical.  The onset is late because ψ only separates from
+                    //    the plain column order once `resampleOrdering` has drifted it in the blocks.
+                    //    ⚠ The TARGET keeps the ψ order (`family_ll` above passes it); only the PROPOSAL
+                    //    does not.  DB-correct either way — the reverse-E-step firewall — so it is a mixing
+                    //    choice, and only a byte comparison can tell the two apart.
+                    //    ★ FAITHFUL-NOT-OPTIMAL (R-2): the POOLED proposal is the better-informed one
+                    //      (it over-accepts systematically — 41/48 vs 40/48 across three seeds); we take
+                    //      family 0 for faithfulness.  Queued in the same sweep.
                     let psi_rows: Vec<&[(evolmoves::tree::Node, evolmoves::tree::Node, Vec<u8>)]> =
-                        vec![md_resume[0].as_ref().map(|r| r.psi.as_slice()).unwrap_or(empty_psi.as_slice())];
+                        vec![empty_psi.as_slice()];
                     let name_rows: Vec<&[(evolmoves::tree::Node, String)]> = vec![leaf_names[0].as_slice()];
                     let mut pmd = cur.clone();
                     let hr_op = match movers[mi].0 {

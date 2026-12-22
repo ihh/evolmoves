@@ -87,6 +87,23 @@ avoid a re-baseline, guards narrower than their subject, instrument gaps, capabi
 we decide not to do, and why?"* ⚠ HAND-MAINTAINED, so a row is true when written; re-measure before
 acting. Making it a CHECKED census is row **D-9**.
 
+## 4b. The POST-RETIREMENT REFORM SWEEP (`doc/plans/post-retirement-reform-sweep.md`) — 6 seeded rows
+
+★ **Owner directive (Ian, 2026-12-22):** matching reference behaviour we have MEASURED to be wrong
+or suboptimal is ALLOWED, *"as long as we queue an audit and reform sweep for immediately after TS is
+retired"*.  Every instance is TAGGED in the source with the greppable marker **`FAITHFUL-NOT-OPTIMAL`**.
+
+⛔ A THIRD register, distinct from the two that exist: `refusals.rs` tracks what the native NARROWS,
+`deferral_census.rs` tracks what is NOT YET DONE — this tracks **shipped, working, gated code that is
+deliberately WORSE because the reference is**.  ⚠ Most members are DB-correct either way, so no
+statistical gate will find them; and the byte gates that certify the port are what PROTECT each wart
+once TS is gone — they go red on the fix.  ★ First task **R-0**: a checked census over the marker, so
+the population is derived rather than remembered.
+
+⛔ **Nothing here is actionable while TypeScript is the executable spec.**  It runs after W10-8.
+
+---
+
 ## 5. The roadmap (`doc/plans/roadmap.md`) — 19 features still `✗` or `~`
 
 The product-level feature matrix. Unchanged by the port; it is what the port is clearing the way

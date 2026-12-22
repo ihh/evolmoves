@@ -687,7 +687,18 @@ pub fn run_mcmc_native_with_stop(
         None => (None, None),
     };
     // MixDom: wire → resident via the shared conversion (ψ left empty; EngineState::new seeds it by SamplePaths).
-    let mixdom_term = cfg.mixdom_term.and_then(|w| w.to_resident());
+    let mut mixdom_term = cfg.mixdom_term.and_then(|w| w.to_resident());
+    // ★ A SUPPLIED ψ is installed BEFORE construction so `EngineState::new` skips its seed draws
+    //   entirely (CO-7's rule — see the comment at that seed).  The full `apply_to` restore still runs
+    //   below; this only moves ψ earlier, so the resident ends up identical either way.
+    //   ⚠ The ORDER matters, not the value: installing ψ after construction (as the restore alone did)
+    //   leaves the seed draws already burned, which re-phases the chain for any caller with no
+    //   `resume_rng_hex` to overwrite the stream — i.e. every coupled `--families` block.
+    if let (Some(md), Some(ms)) = (mixdom_term.as_mut(), cfg.resume_mixdom.as_ref()) {
+        md.sampled.psi = ms.psi.iter()
+            .map(|(lo, hi, p)| (crate::tree::make_branch_key(*lo, *hi), p.clone()))
+            .collect();
+    }
     let site_nu = cfg.site_nu.map(|w| w.to_resident()); // S34 RASER per-site
     // Mode-2 (dated time-tree): parse the Mode2Wire JSON → Mode2State ("" ⇒ None ⇒ Mode-1 byte-identical).
     let mode2 = parse_mode2_json(&cfg.mode2_json);

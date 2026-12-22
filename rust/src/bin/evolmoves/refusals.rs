@@ -780,10 +780,10 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 362;
-        pub(crate) const STATED_ROWS: usize = 317;
+        pub(crate) const STATED_SITES: usize = 361;
+        pub(crate) const STATED_ROWS: usize = 316;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 38),
+        (C::Port, 37),
         (C::MirroredRefusal, 31),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
@@ -1286,19 +1286,6 @@ pub(crate) mod register {
                 {wag,jc69,jtt}` runs on the reference and the obvious native implementation (shadow `-m` with the \
                 name) produces a DIFFERENT chain on all three. Refused rather than routed through a path measured to \
                 disagree. The eight structure families are ported and are byte-identical to their explicit flags."),
-        },
-        Row {
-            file: "commands/mcmc.rs",
-            message: "--families with --sample-mixdom is the COUPLED path: the reference POOLS five MixDom \
-                slots across families (mixdom.sub.frequencies, mixdom.sub.exchangeabilities, mixdom.indel, \
-                mixdom.top.kappa, mixdom.top.nu). The native driver carries the whole coupled wiring for it \
-                but is NOT yet byte-identical to the reference, and running it would give a DIFFERENT CHAIN \
-                rather than a slower one. Use --mixdom (FIXED per-domain parameters, which families \
-                legitimately share), drop --families, or use the TypeScript CLI — deferred-by-name.",
-            cls: C::Port,
-            w6b: Some("W6.B table row — the COUPLED `--families` path for the MixDom owner (F2.8 Seam-1)"),
-            size: Some(PortSize::L),
-            why: Some("⛔ MOSTLY BUILT, STILL REFUSED (2026-12-21) — the driver carries five                 GLOBAL_SLOTS_MIXDOM slots, all six training movers, a pooled E-step and the per-family psi                 carry, and it is NOT byte-identical, so lifting it would ship a DIFFERENT CHAIN. ✔ MEASURED,                 so the next attempt does not re-derive it: the slot list, the mover COUNT (6) and the mover                 SEQUENCE all match; the reference registers SIX SINGLE-ChainState operators and NO collection                 operator, so its proposals read family 0 ALONE (pooling over-accepts — 41/48 vs 40/48, 41 vs                 37, 42 vs 39 across three seeds, and both are DB-correct under the reverse-E-step firewall, so                 only a byte comparison separates them); by the THIRD sweep move logHR and dPrior agree to the                 BIT and only dData differs; both tiers start at approximately (-131.2, -131.8) and the SAME                 family improves, to -52.592 here against -51.587 there. The block seed formula is identical,                 the shared params reaching the block are bit-identical to the wire, and single-family                 --sample-mixdom is byte-identical on BOTH fixtures — so the engine agrees and the residual is                 in how the BLOCK is configured. ⬜ NEXT SUSPECT, named rather than guessed: the reference hands                 the block `resumeExtra = mergedExtra(overrideSlots, families[f].extra)`, so the shared slots                 travel as OVERRIDE slots rather than baked params, and `globalOverrideSlots` may include                 `indel.ordering` (psi) — which would change what SamplePaths seeds in the round-0 block.                 Check that membership first. ⚠ ORIGINAL NOTE: ✔ The                 reference reports five shared `mixdom.*` slots on a 2-family collection; the native printed `No                 shared sampling terms` and ran N independent families at exit 0. SIZE L rather than M because                 the shared state is FIVE slot families spanning both likelihood factors (MixDom owns the                 substitution AND the indel factor) and its pooled resample runs a MixDom-specific E-step                 (`holmes_rubin_mixdom_estep`) — a different object from the GTR pooled conditional, which is                 the same reason `--sample-cmixture` is refused beside it. ⚠ `multifamily-mixdom-sharing.test.ts`                 additionally names a DESIGN question this refusal does not settle: Rust's MixDom is ONE                 resident struct, so `split a term into a global half and a per-family latent half` has no                 counterpart shape. ★ CONTROL, measured the same day: `--sample-raser` and `--sample-cat` pool                 NOTHING on the reference, so the native's uncoupled handling of those is CORRECT and they are                 deliberately not refused."),
         },
         Row {
             file: "commands/mcmc.rs",

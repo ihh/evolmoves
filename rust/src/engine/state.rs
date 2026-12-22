@@ -992,17 +992,19 @@ impl EngineState {
         // order, which `serializeHistory` emits + TS `sampleOrdering` iterates).  The per-branch traceback
         // consumes a VARIABLE number of draws, so the branch ORDER — not just the final stream position —
         // must match TS, else the sampled ψ values diverge.  Stored CANONICAL (lo→hi), like TS BranchPaths.
+        // ★ CO-7's RULE, APPLIED TO ψ: a SUPPLIED ordering is not re-drawn, and the draws are not
+        //   consumed.  TS `runMCMC` skips a term's `sampleInitial` when its slot is already present in
+        //   `resumeExtra`, so a resume consumes NO rng for it; the α/p_inv seeds below already follow
+        //   this (`cfg.resume_sub_mix.is_none()`) and ψ was the one resident left out.
+        //   ⚠ Single-chain `--resume` stays byte-identical either way: `resume_rng_hex` sets the
+        //   ABSOLUTE stream position later, discarding whatever was consumed here.  What the skip is
+        //   LOAD-BEARING for is the coupled `--families` block, which has NO rng overwrite — there,
+        //   burning these draws re-phases the block's entire move stream.
         if let Some(md) = &mut mixdom_term {
-            let root = canonical_root(&history.tree);
-            let dir = directed_topology(&history.tree, root);
-            let order: Vec<BranchKey> = d.edges.iter().map(|e| make_branch_key(e[0], e[1])).collect();
-            let (drawn, _lp) = sample_paths(&mut || rng.random(), &order, root, &history, lambda, mu, r, sub.mix.t_indel);
-            let mut psi: FxHashMap<BranchKey, Vec<u8>> = FxHashMap::default();
-            for (bk, ad) in drawn {
-                let (lo, hi) = parse_branch(bk);
-                psi.insert(bk, orient_psi_path(&ad, lo, anc(lo, hi, &dir)));
+            if md.sampled.psi.is_empty() {
+                md.sampled.psi = seed_mixdom_psi(
+                    &mut || rng.random(), &history, &d.edges, lambda, mu, r, sub.mix.t_indel);
             }
-            md.sampled.psi = psi;
         }
         // CO-3 summed-out anc seed — `sampleInitial` draws the initial ancestral residues (consuming chain
         // rng in the SAME `sample_ancestral_sequences` order op-108 uses), right after the MixDom ψ seed point,

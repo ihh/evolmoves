@@ -698,6 +698,52 @@ pub fn mixdom_forward_logz_ordered_from_data(
     mixdom_forward_logz_ordered(&h, p, &psi, &names, &ObsTable::default())
 }
 
+/// ★★ THE ψ SEED — extracted so there is ONE derivation with TWO callers.
+///
+/// `EngineState::new` calls it for a chain that seeds its own ordering; the `[[bin]]` coupled
+/// `--families` driver calls {@link mixdom_seed_psi_from_data} to seed EVERY family's ψ up front, on
+/// the reference's dedicated stream, before any per-family block runs.
+///
+/// ⛔ The branch ORDER is `d.edges` ARRAY order (= TS `history.tree` Set order, which
+/// `serializeHistory` emits and TS `sampleOrdering` iterates).  The per-branch traceback consumes a
+/// VARIABLE number of draws, so the ORDER — not merely the final stream position — is load-bearing:
+/// re-ordering the branches changes the ψ values, not just the rng phase.
+pub(crate) fn seed_mixdom_psi<R: FnMut() -> f64>(
+    rng: &mut R, h: &History, edges: &[[Node; 2]], lambda: f64, mu: f64, r: f64, t_indel: f64,
+) -> FxHashMap<BranchKey, Vec<u8>> {
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let order: Vec<BranchKey> = edges.iter().map(|e| make_branch_key(e[0], e[1])).collect();
+    let (drawn, _lp) = sample_paths(rng, &order, root, h, lambda, mu, r, t_indel);
+    let mut psi: FxHashMap<BranchKey, Vec<u8>> = FxHashMap::default();
+    for (bk, ad) in drawn {
+        let (lo, hi) = parse_branch(bk);
+        psi.insert(bk, orient_psi_path(&ad, lo, anc(lo, hi, &dir)));
+    }
+    psi
+}
+
+/// The `[[bin]]`-facing ψ seeder: one `sampleOrdering` draw against `d`, on the supplied stream.
+///
+/// ★ This is what lets the coupled `--families` driver reproduce the reference's seeding ORDER.
+/// `runMultiFamilyMCMC` seeds ψ for every family on ONE dedicated stream
+/// (`MT((seed ^ 0x1234567) >>> 0)`) BEFORE any block, so each block starts with ψ already present and
+/// never consumes chain rng on it — whereas a chain that seeds its own ψ both picks different values
+/// and re-phases its whole move stream.  Rows are canonical `lo→hi`, sorted, matching
+/// `MixDomResumeState::psi`.
+///
+/// ⚠ `t_indel` is 1.0: the reference's `withIndelOrdering` captures the UNTEMPERED base params.
+pub fn mixdom_seed_psi_from_data(
+    d: &HistoryData, lambda: f64, mu: f64, r: f64, rng: &mut crate::numerics::rng::MersenneTwister,
+) -> Vec<(Node, Node, Vec<u8>)> {
+    let h = History::from_data(d);
+    let psi = seed_mixdom_psi(&mut || rng.random(), &h, &d.edges, lambda, mu, r, 1.0);
+    let mut rows: Vec<(Node, Node, Vec<u8>)> =
+        psi.into_iter().map(|(bk, p)| { let (lo, hi) = parse_branch(bk); (lo, hi, p) }).collect();
+    rows.sort_unstable_by_key(|&(a, b, _)| (a, b));
+    rows
+}
+
 /// Value-gate entry for the MixDom segmentation forward-backward over the ψ-ORDERED columns (the training
 /// E-step's γ/E[D]/E[n^dom]/logZ) — vs TS `mixdomSegmentPosteriors(mixdomPrecompute(mixdomColumnOrder(h,ψ)))`.
 pub fn mixdom_segment_posteriors_ordered_from_data(
@@ -733,7 +779,28 @@ pub(crate) fn mixdom_estep_core(
     let domain_pi: Vec<Vec<f64>> = p.domains.iter().map(|dom| dom.freq.clone()).collect();
     let root_c = canonical_root(&h.tree);
     let dir_c = directed_topology(&h.tree, root_c);
-    let cols = mixdom_column_order(h, root_c, &dir_c, psi, leaf_names);
+    // ★★ AN ABSENT ψ FALLS BACK TO `build_msa`, which is the REFERENCE'S OWN BRANCH:
+    //    `makeTrainEStepCache` reads `orderingFromExtra(e)` and takes
+    //    `ordering ? mixdomColumnOrder(h, ordering) : BuildMSA(h)`.
+    //    ⛔ It is REACHED, not defensive.  The coupled `--families` sweep hands its single-ChainState
+    //    operators `{ history: families[0].history, extra: currentGlobal }` — `currentGlobal` ALONE
+    //    (`ts/multifamily-mcmc.ts:451`), and ψ is a PER-FAMILY slot that lives in `families[f].extra`,
+    //    so the proposal's E-step genuinely sees no ordering and segments the PLAIN column order.
+    //    FAITHFUL-NOT-OPTIMAL (R-1): segmenting a DIFFERENT column order from the one the target
+    //    scores is strictly worse-matched ⇒ lower acceptance.  Matched for faithfulness; queued
+    //    in `doc/plans/post-retirement-reform-sweep.md`.
+    //    ⚠ The TARGET still uses the ψ order; only the PROPOSAL does not.  That is DB-correct either
+    //    way — the reverse-E-step firewall makes ANY occupancy statistic valid, so the choice reaches
+    //    mixing and never the stationary law — which is exactly why only a byte comparison separates
+    //    them.  Same class as the measured "the reference does not POOL its proposals" finding.
+    //    ⚠ Unreachable from a single-family chain: `EngineState::new` seeds ψ before the first
+    //    evaluation, so that path keeps the ordered branch and stays byte-identical.
+    let cols = if psi.is_empty() {
+        let post = crate::tree::postorder_from_dir(&dir_c, root_c);
+        build_msa(h, root_c, &dir_c, &post)
+    } else {
+        mixdom_column_order(h, root_c, &dir_c, psi, leaf_names)
+    };
     let sp = mixdom_segment_posteriors_for_columns(h, p, &cols, root_c, &dir_c, table);
     let nodes = get_tree_nodes(&h.tree);
     let n_nodes = (nodes.iter().copied().max().unwrap_or(0) as usize) + 1;
