@@ -455,13 +455,26 @@ run.  Swept on `protein-clean4.stk` / `lg.json` at `-n 20` unless noted:
   CLAUDE.md records the opposite measurement (shadowing `-m` with the name gives native ≠ TS on wag,
   jc69 AND jtt), so this fixture simply cannot see it.  Two measurements that disagree mean the
   FIXTURE differs, and the one with power wins.
-- **⬜ `--forward-memory-budget` is the most promising of the eight** and its refusal rests on an
-  UNMEASURED claim: *"the linear-strip traceback's RNG order is not reproduced"*.  ✔ The Rust kernel
-  EXISTS (`smide.rs::linspace_rec`) but its tests are SELF-CONSISTENT only
-  (`linspace_self_consistent_*`) — there is no cross-tier comparison anywhere, so the claim is neither
-  confirmed nor refuted.  Settling it needs the budget wired through `NativeRunConfig` into the align
-  path (engine work ⇒ a wasm rebuild, and the backstop if a float moves).  Either outcome is
-  informative: the refusal lifts, or its claim becomes CHECKED rather than asserted.
+- **⛔⛔ `--forward-memory-budget`: ITS REFUSAL'S REASON WAS FALSE, AND A SHIPPED TEST HAD BEEN
+  PROVING THE OPPOSITE (settled 2026-12-22).**  The refusal said *"the linear-strip traceback's RNG
+  order is not reproduced"*, and this row called the claim UNMEASURED on the ground that the Rust
+  kernel's tests are self-consistent only.  ⚠ Both were wrong: ✔
+  `ts/wasm/__test__/smide-linspace-wasm-parity.test.ts` is a CROSS-TIER suite (17/17 green) whose
+  own header says it checks *"a seeded WASM traceback produces the EXACT SAME path + logProb as the
+  TS `smideForwardTracebackLinearSpace`"*, drawing the two rngs IN LOCKSTEP — and its last cell is
+  end-to-end: `makeSmideForward(finite budget)` routes to the WASM linspace path and matches TS.
+  ⇒ **the rng order IS reproduced and was never the blocker.**  ★ Fourth refusal this session whose
+  stated reason did not survive being checked, and the second whose "no cross-tier test exists"
+  premise was refuted by grepping for one.
+- **★ THE REAL BLOCKER, now in the refusal:** under a finite budget the reference returns a
+  `LinearSpaceBackedForward` whose `getLogF` **THROWS on any interior (M/I/D) cell** — only the
+  absorbing-E normaliser and the S origin are available — while `engine/align/kernels.rs` builds the
+  full matrix and hands `matrix.get_log_f(i, j, s)` to the traceback.  ⇒ a finite budget is a
+  DIFFERENT FORWARD OBJECT, not a flag on the existing one, and the port is a second path through
+  the align kernel that never materialises the matrix.  **RE-SIZED M → S**: the kernel it needs
+  (`smide_forward_traceback_linear_space`) already exists and is cross-tier validated; what remains
+  is the align-path branch plus a `NativeRunConfig` field.  ⚠ Still ENGINE work on the hot align
+  path ⇒ a wasm rebuild, and the backstop if a float moves.
 
 
 **E-0d · ✅ PORTED 2026-12-22, EXCEPT WITH `--gtr` — and that exception is a MEASURED REFERENCE

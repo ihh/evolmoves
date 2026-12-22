@@ -2847,15 +2847,27 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--forward-memory-budget <finite>: the native engine's realign path is full-matrix only (the \
-                linear-strip traceback's RNG order is not reproduced) — deferred-by-name. Omit the flag (Infinity) \
-                for byte-identical behavior.",
+            message: "--forward-memory-budget <finite>: the native engine's realign path builds the FULL forward \
+                matrix and reads interior (M/I/D) cells from it, and a finite budget is a different forward \
+                OBJECT, not a different traceback - the reference's LinearSpaceBackedForward throws on any \
+                interior read and exposes only the absorbing-E normaliser and the S origin. Porting it means a \
+                second path through the align kernel that never materialises the matrix, not a flag on the \
+                existing one - deferred-by-name. Omit the flag (Infinity) for byte-identical behaviour.",
             cls: C::Port,
             w6b: Some("W6.B table row — finite `--forward-memory-budget`"),
-            size: Some(PortSize::M),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            size: Some(PortSize::S),
+            why: Some("REWORDED 2026-12-22, because its stated reason was FALSE and a shipped test had been \
+                proving the opposite. It read \"the linear-strip traceback's RNG order is not reproduced\"; \
+                ts/wasm/__test__/smide-linspace-wasm-parity.test.ts (17/17 green) asserts in as many words \
+                that a seeded WASM traceback produces the EXACT SAME path + logProb as the TS \
+                smideForwardTracebackLinearSpace, with the two rngs drawn IN LOCKSTEP, and its last cell is \
+                end-to-end (makeSmideForward at a finite budget routes to the WASM linspace path and matches \
+                TS). The rng order was never the blocker. THE REAL ONE: under a finite budget the reference \
+                returns a LinearSpaceBackedForward whose getLogF THROWS on any interior (M/I/D) cell, while \
+                engine/align/kernels.rs builds the full matrix and hands matrix.get_log_f to the traceback - \
+                so this is a second path through the align kernel, not a flag on the existing one. RE-SIZED \
+                M to S: the kernel it needs (smide_forward_traceback_linear_space) already exists and is \
+                cross-tier validated; what is left is the align-path branch plus a config field."),
         },
         Row {
             file: "commands/mcmc.rs",

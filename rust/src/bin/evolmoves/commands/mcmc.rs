@@ -3001,11 +3001,32 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // Electric-Monk (like reattachMtm).  bmtr_reach 0 ⇒ ∞ (TS convention, whole reduced tree).
     let eff_batch_reattach = c_topo * if fixed_topology || electric_monk || time_tree { 0.0 } else { weight_batch_reattach };
     let bmtr_reach_eff = if bmtr_reach > 0.0 { bmtr_reach } else { f64::INFINITY };
-    // S30 --forward-memory-budget: the native AlignNodes realign path is full-matrix only; a FINITE budget
-    // switches TS to the linear-strip traceback (smide.ts) whose RNG order the engine does not reproduce
-    // ⇒ refuse (deferred-by-name).  Infinity (default) ⇒ full matrix ⇒ byte-identical.
+    // S30 --forward-memory-budget.
+    //
+    // ⛔⛔ THE REASON THIS REFUSAL USED TO GIVE IS FALSE, and a shipped test has been proving the
+    //    opposite.  It said *"the linear-strip traceback's RNG order is not reproduced"*.
+    //    ✔ MEASURED 2026-12-22: `ts/wasm/__test__/smide-linspace-wasm-parity.test.ts` (17/17 green)
+    //    asserts in as many words that "a seeded WASM traceback produces the EXACT SAME path +
+    //    logProb as the TS `smideForwardTracebackLinearSpace`", drawing the two rngs IN LOCKSTEP —
+    //    and its last cell is end-to-end: `makeSmideForward(finite budget)` routes to the WASM
+    //    linspace path and matches TS.  ⇒ the rng order IS reproduced; it was never the blocker.
+    //
+    // ★ THE REAL BLOCKER, read off the reference: under a finite budget `makeSmideForward` returns a
+    //   `LinearSpaceBackedForward` whose `getLogF` THROWS on any interior (M/I/D) cell — only the
+    //   absorbing-E normaliser and the S origin are available.  The native align kernel
+    //   (`engine/align/kernels.rs`) builds the full matrix and hands `matrix.get_log_f(i, j, s)` to
+    //   the traceback, so a finite budget is a DIFFERENT FORWARD OBJECT, not a flag on this one.
+    //   ⇒ the port is a second path through the align kernel that never materialises the matrix,
+    //   which is engine work on the hot align path.  DEFERRED-BY-NAME, re-sized M → S: the kernel it
+    //   needs (`smide_forward_traceback_linear_space`) already exists and is cross-tier validated, so
+    //   what remains is the align-path branch plus a `NativeRunConfig` field.
     if forward_memory_budget.is_finite() {
-        die("--forward-memory-budget <finite>: the native engine's realign path is full-matrix only (the linear-strip traceback's RNG order is not reproduced) — deferred-by-name. Omit the flag (Infinity) for byte-identical behavior.".to_string());
+        die("--forward-memory-budget <finite>: the native engine's realign path builds the FULL forward \
+            matrix and reads interior (M/I/D) cells from it, and a finite budget is a different forward \
+            OBJECT, not a different traceback - the reference's LinearSpaceBackedForward throws on any \
+            interior read and exposes only the absorbing-E normaliser and the S origin. Porting it means a \
+            second path through the align kernel that never materialises the matrix, not a flag on the \
+            existing one - deferred-by-name. Omit the flag (Infinity) for byte-identical behaviour.".to_string());
     }
     let eff_tree_scale = c_bl * if time_tree { 0.0 } else { weight_scale };
     let eff_branch_slide = c_bl * if time_tree { 0.0 } else { weight_slide };
