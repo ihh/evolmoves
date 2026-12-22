@@ -429,6 +429,41 @@ which is how **E-9** sat stale for four days.  The deferral half is the mechanic
 
 ## E. Capability gaps and cross-tier divergences
 
+**E-0e · ★★ A REFERENCE-SIDE INERTNESS MAP for the remaining Port rows (swept 2026-12-21).**
+Three increments this session were nearly certified by gates that could not express their subject
+(`--adapt-ladder` inert below `-n 100`; `--sample-tkfdp × --replica` blind because `-n 6` is shorter
+than one swap block; `--s-coup` inert without `--sample-tkfdp`).  ⇒ before writing a gate for ANY
+remaining row, MEASURE whether the flag changes the REFERENCE's output at the scale the gate will
+run.  Swept on `protein-clean4.stk` / `lg.json` at `-n 20` unless noted:
+
+| flag | reference | changes output? |
+|---|---|---|
+| `--forward-memory-budget 1000000` | exit 0 | **INERT** — the budget is larger than the matrix |
+| `--forward-memory-budget 100` / `0` | exit 0 | CHANGES — forces the linear-strip path |
+| `--reattach-attach uniform` / `nn` | exit 0 | **INERT** on this fixture |
+| `--tabulate-time-grid 10` | exit 1 | malformed — the format is `cMin:ratio:K` |
+| `--tabulate-time-grid 1:2:5` | exit 0 | CHANGES |
+| `--adapt-weights` | exit 0 | **INERT** at `-n 20` (adaptation fires at the hundred-boundary) |
+| `--subst-model wag` | exit 0 | **INERT**, with AND without `-m` on this fixture |
+| `--nn-log-trajectories <f>` | exit 0 | output INERT; the effect is the SINK (3 rows written) |
+
+- **★ THE REUSABLE POINT:** five of the eight are inert at the scale every `native-cli` cell uses, so
+  a cross-tier byte comparison would be GREEN against an unimplemented flag.  For each, the gate must
+  either run past the feature's own threshold (`--adapt-weights`: >100 iterations; a swap block for
+  anything replica-side) or assert the SINK/readout rather than the chain.
+- **⚠ `--subst-model wag` being inert even WITHOUT `-m` is NOT a licence to call that half ported** —
+  CLAUDE.md records the opposite measurement (shadowing `-m` with the name gives native ≠ TS on wag,
+  jc69 AND jtt), so this fixture simply cannot see it.  Two measurements that disagree mean the
+  FIXTURE differs, and the one with power wins.
+- **⬜ `--forward-memory-budget` is the most promising of the eight** and its refusal rests on an
+  UNMEASURED claim: *"the linear-strip traceback's RNG order is not reproduced"*.  ✔ The Rust kernel
+  EXISTS (`smide.rs::linspace_rec`) but its tests are SELF-CONSISTENT only
+  (`linspace_self_consistent_*`) — there is no cross-tier comparison anywhere, so the claim is neither
+  confirmed nor refuted.  Settling it needs the budget wired through `NativeRunConfig` into the align
+  path (engine work ⇒ a wasm rebuild, and the backstop if a float moves).  Either outcome is
+  informative: the refusal lifts, or its claim becomes CHECKED rather than asserted.
+
+
 **E-0d · ⛔⛔ `--families` × A RATE MIXTURE WAS A LIVE SILENT WRONG ANSWER (found + refused
 2026-12-21).**  `--families --gamma 4` printed *"No shared sampling terms"* and ran **N INDEPENDENT
 families**, each sampling its OWN `rates.gammaAlpha` — targeting `prior^F` instead of `prior`, a
