@@ -327,6 +327,64 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ THE COUPLED SAMPLER GETS A REFERENCE-FREE GATE — and the stat half was ALREADY there (2026-12-22)
+Ian, on the just-shipped F-7 coupled MixDom: *"Is there a way to test that (eg a stat test) so we don't
+have an unvalidated sampler just sitting in the code?"*  ⇒ three `#[cfg(test)]` cells in
+`families.rs::coupled_target_assembly`, driving the REAL `run_families_coupled` through a probe that
+records the accept's two halves alongside everything needed to RE-DERIVE them independently.
+- **★ THE ANSWER IS NOT A STAT TEST, AND THAT IS THE FINDING.**  ✔ MEASURED rather than assumed: the
+  MOVERS already have reference-free Rust DB coverage —
+  `engine::mixdom::the_mixdom_training_operators_sample_their_own_posterior` (arms 89-94 vs an
+  independent importance sampler, the W5-34 port of `_stat_mixdom_train_db`) and
+  `…::the_mixdom_chain_samples_the_subtracted_target_not_the_double_counted_one` (W5-35) — and the
+  coupled sweep reaches the SAME code, since its `mixdom_*_step_data` entries are thin re-borrowing
+  wrappers over `mixdom_*_step`, which is what the engine arms call.  ⇒ the ONLY surface coupling
+  ADDS is the TARGET ASSEMBLY plus the TRANSPORT of θ to each block, and both are DETERMINISTIC, so
+  an exact identity is strictly stronger than a Monte-Carlo comparison of the same claim.
+- **THE CLAIM, gated directly:** `log π(θ) = log prior(θ) ONCE + Σ_f log L_f(θ) over EVERY family`.
+  Per shared-parameter move the gate recomputes both halves from the model — the prior as a SINGLE
+  difference, the data as a sum over all `n` families each scored under its OWN history, ψ and leaf
+  names — and requires the driver's `d_prior`/`d_data` to match TO THE BIT.
+- **★ SCOPE IS WIDER THAN MixDom:** `global_log_prior` is ONE closure summing a per-owner addend
+  (indel · gtr · mixfrag · mixdom) and `d_prior` is ONE difference of it, so the OUTER assembly these
+  cells gate is the SAME two lines every coupled owner runs through.  ⚠ They do NOT gate a defect
+  INSIDE one owner's addend; a MixDom collection is the vehicle that makes the outer shape observable.
+- **✔ PROVEN TO BITE — four perturbations, each restored byte-exact, and THE SEPARATION IS THE POINT:**
+```text
+  perturbation                            cell 1   cell 2   cell 3
+  P1  prior counted once per family        FAIL     FAIL      ok     d_prior 4.2446 vs ONE 1.4149
+  P2  data summed over family 0 alone      FAIL     FAIL*     ok     d_data  0.7838 vs Σ 1.5777
+  P3  every family handed family 0's ψ     FAIL     FAIL     FAIL
+  P4  only family 0 gets the shared κ       ok       ok      FAIL     (* cell 2 at its CONTROL)
+```
+  ⇒ P1 is the `prior^F` silent wrong answer the whole `GLOBAL_SLOTS_*` programme exists to prevent;
+  **P4 is what makes cell 3 worth having** — a transport slip is INVISIBLE to the two assembly cells,
+  because the sweep still scores every family under one θ while the blocks have drifted apart.
+- **★ THE FORMULA-FREE CELL needs no shared derivation at all.**  ✔ At ROUND 0 the block seed
+  `seed + (round·n + f + 1)·STRIDE` is `seed + STRIDE` for EVERY collection size, ψ's family-0 draw is
+  the second either way, the sweep's stream is `MT(seed ^ STRIDE)`, and the proposals read family 0
+  alone with no ψ ⇒ a 1-family and a 3-family run see the IDENTICAL (θ, θ′).  So `d_prior` must be
+  BIT-IDENTICAL across collection sizes and `d_data` must NOT be.  ⚠ BOUNDED BY ITS OWN PREMISE: the
+  two runs share (θ, θ′) only while their ACCEPTS agree, and the extra families' evidence is entitled
+  to change those — so it compares while the premise holds and stops at the first divergence, with a
+  floor so a run that diverged immediately cannot pass by comparing nothing.
+- **⛔⛔ AND MY OWN FIXTURE REPEATED THE BLINDNESS F-7 HAD JUST BEEN REBUILT AROUND.**  The first
+  version was UNGAPPED, and ψ is a WITHIN-GAP ordering ⇒ every family drew the only ordering there is
+  ⇒ cell 3's ψ control fired on the first run (*"3 of 3 families were handed the SAME ψ"*).  ★ The
+  control caught it, which is the control working — but the lesson is that *a fixture is not inherited
+  from the increment next door*: each family now carries its OWN gap pattern, so the ψ rows differ in
+  SHAPE and the control is deterministic rather than probabilistic.
+- **⚠ ONE HALF IS STILL OWED, named not implied:** `_stat_mixdom_train_sbc` — the GENERATIVE check
+  that the movers recover parameters a forward simulator drew — is NOT ported (it needs
+  `simulateMixDom`; `grep -rn "simulate_mixdom" rust/src` is empty).  ⇒ the movers have a
+  reference-free DB gate and NO reference-free SBC gate, coupled or otherwise.  Tracked where it
+  belongs, as its W5 register row, rather than as a second copy here.
+- **GATES:** cargo **997 passed / 0 failed / 73 ignored** (994 + the three new cells, the arithmetic
+  even) · both clippy seam-gates 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** ·
+  the 2 `native-cli-families*` suites **41/41**.  ⛔ `[[bin]]`-only, and every hunk is `#[cfg(test)]` with ZERO
+  deletions ⇒ production is byte-untouched, so no wasm rebuild and no backstop are owed — a property
+  of the change surface, not a skipped step.
+
 ### ★★★ F-7 COUPLED MIXDOM SHIPPED — and the refusal's recorded root cause was FALSE (2026-12-22)
 `--families --sample-mixdom` is the fifth `GLOBAL_SLOTS_*` family: the reference pools five slots
 (`mixdom.{sub.frequencies,sub.exchangeabilities,indel,top.kappa,top.nu}`) while each family keeps its

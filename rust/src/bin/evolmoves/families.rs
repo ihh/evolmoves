@@ -734,6 +734,75 @@ fn mixdom_param_prior_of(cfg: &NativeRunConfig, p: &evolmoves::engine::MixDomPar
 /// 3. **A collection operator draws from a FORK** of the global stream (one parent draw, then the
 ///    child), where a single operator draws from it directly.
 #[allow(clippy::too_many_arguments)]
+/// ★★ THE COUPLED-TARGET PROBE — `#[cfg(test)]` only, so production compiles it out entirely
+/// (the `LENGTH_CAP_REJ` shape).  It records, per shared-parameter move, the two halves of the
+/// accept assembly ALONGSIDE everything needed to re-derive them INDEPENDENTLY.
+///
+/// ⛔ It exists because the coupled target is the one claim byte-identity to the reference does NOT
+/// establish on its own merits: a port that reproduced the reference exactly would still be wrong if
+/// the REFERENCE counted the shared prior F times.  The gate below asserts the structure
+/// `Δ[prior ONCE] + Δ[Σ over ALL families]` directly, and it survives the reference's retirement.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct SweepProbe {
+    pub(crate) round: usize,
+    pub(crate) family_count: usize,
+    pub(crate) theta: evolmoves::engine::MixDomParamsR,
+    pub(crate) theta_prime: evolmoves::engine::MixDomParamsR,
+    pub(crate) d_data: f64,
+    pub(crate) d_prior: f64,
+    pub(crate) hist: Vec<HistoryData>,
+    pub(crate) psis: Vec<Vec<(evolmoves::tree::Node, evolmoves::tree::Node, Vec<u8>)>>,
+    pub(crate) names: Vec<Vec<(evolmoves::tree::Node, String)>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SWEEP_PROBE: std::cell::RefCell<Option<Vec<SweepProbe>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// What each family's BLOCK was handed — the transport half of coupling.  ⛔ The suppression census
+/// proves no block can MOVE a shared slot; it says nothing about every block RECEIVING the same
+/// value, and a wiring slip there would let the collection drift apart while the sweep went on
+/// pretending the parameters were shared.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct BlockTheta {
+    pub(crate) round: usize,
+    pub(crate) family: usize,
+    pub(crate) domains: Vec<(Vec<f64>, Vec<f64>, f64, f64)>,
+    pub(crate) dom_dist: Vec<f64>,
+    pub(crate) kappa_main: f64,
+    pub(crate) psi_len: usize,
+    pub(crate) psi_digest: u64,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BLOCK_THETA: std::cell::RefCell<Option<Vec<BlockTheta>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Arm the probe for the current thread and clear anything a previous run left.
+#[cfg(test)]
+pub(crate) fn arm_sweep_probe() {
+    SWEEP_PROBE.with(|p| *p.borrow_mut() = Some(Vec::new()));
+    BLOCK_THETA.with(|p| *p.borrow_mut() = Some(Vec::new()));
+}
+
+/// Disarm and take what was recorded.  ⚠ Disarms as well as drains, so a later production-shaped
+/// call in the same test thread cannot silently keep appending.
+#[cfg(test)]
+pub(crate) fn take_sweep_probe() -> Vec<SweepProbe> {
+    SWEEP_PROBE.with(|p| p.borrow_mut().take().unwrap_or_default())
+}
+
+#[cfg(test)]
+pub(crate) fn take_block_theta() -> Vec<BlockTheta> {
+    BLOCK_THETA.with(|p| p.borrow_mut().take().unwrap_or_default())
+}
+
 pub(crate) fn run_families_coupled(
     histories: &mut [HistoryData],
     names: &[Vec<String>],
@@ -924,6 +993,26 @@ pub(crate) fn run_families_coupled(
                     rs.domains = p.domains.iter().map(|dm| (dm.freq.clone(), dm.exch.clone(), dm.ins_rate, dm.del_rate)).collect();
                     rs.dom_dist = p.dom_dist.clone();
                     rs.kappa_main = p.kappa_main;
+                    #[cfg(test)]
+                    BLOCK_THETA.with(|bt| {
+                        if let Some(v) = bt.borrow_mut().as_mut() {
+                            let mut dg: u64 = 0xcbf2_9ce4_8422_2325;
+                            for (lo, hi, path) in &rs.psi {
+                                for b in lo.to_le_bytes().iter().chain(hi.to_le_bytes().iter()).chain(path.iter()) {
+                                    dg ^= *b as u64;
+                                    dg = dg.wrapping_mul(0x100_0000_01b3);
+                                }
+                            }
+                            v.push(BlockTheta {
+                                round, family: f,
+                                domains: rs.domains.clone(),
+                                dom_dist: rs.dom_dist.clone(),
+                                kappa_main: rs.kappa_main,
+                                psi_len: rs.psi.len(),
+                                psi_digest: dg,
+                            });
+                        }
+                    });
                     c.resume_mixdom = Some(rs);
                 }
                 // ★ Round 0 is NOT a special case any more: ψ is pre-seeded above, so `md_resume[f]`
@@ -1145,6 +1234,24 @@ pub(crate) fn run_families_coupled(
             for f in 0..n {
                 d_data += prop_ll[f] - cur_ll[f];
             }
+            #[cfg(test)]
+            SWEEP_PROBE.with(|p| {
+                if let Some(v) = p.borrow_mut().as_mut() {
+                    if let (Some(t), Some(tp)) = (cur_md.as_ref(), prop_md.as_ref()) {
+                        v.push(SweepProbe {
+                            round,
+                            family_count: n,
+                            theta: t.clone(),
+                            theta_prime: tp.clone(),
+                            d_data,
+                            d_prior,
+                            hist: histories.to_vec(),
+                            psis: (0..n).map(|f| md_resume[f].as_ref().map(|r| r.psi.clone()).unwrap_or_default()).collect(),
+                            names: leaf_names.clone(),
+                        });
+                    }
+                }
+            });
             let log_accept = d_data + d_prior + op_log_hr;
             // ⛔ The REFERENCE'S OWN behaviour, not an invention: `globalMetropolisStep` THROWS on a
             //    NaN logAccept.  Inline rather than via `kernel_accept` because a shared-parameter move
@@ -1680,5 +1787,360 @@ mod coupled_mover_order {
         assert_eq!((sm.ext_weight, sm.weight_weight), (0.0, 0.0), "a mixfrag mover survived into the block");
         // …and the invariant check agrees, which is what aborts a run that forgot one.
         assert_global_movers_suppressed(&block);
+    }
+}
+
+// ============================================================================
+// The COUPLED TARGET's assembly — the one claim byte-identity does not establish on its own merits.
+//
+// ⛔⛔ WHY THIS EXISTS.  The F-7 cross-tier gate proves the native reproduces the REFERENCE.  It says
+// nothing about whether the reference's coupled target is the RIGHT one — a port that matched a
+// reference which counted the shared prior F times would be green on every byte cell.  And when the
+// TypeScript is attic'd that comparison disappears entirely, leaving the coupled sampler with no
+// instrument at all.  ⇒ these cells assert the STRUCTURE of the target directly:
+//
+//     log π(θ) = log prior(θ) counted ONCE  +  Σ_f log L_f(θ) summed over EVERY family
+//
+// which is exactly what `--families` coupling exists to deliver, and exactly what the `prior^F`
+// silent wrong answer (the defect the whole GLOBAL_SLOTS_* programme was built to prevent) violates.
+//
+// ⚠ WHAT THESE CELLS ARE NOT.  They are DETERMINISTIC, not statistical: they check the accept
+// ASSEMBLY, not that a chain with that assembly equilibrates to it.  That second claim is the
+// MOVERS', and it is already carried reference-free — ✔ VERIFIED, not assumed:
+//
+//   • `engine::mixdom::the_mixdom_training_operators_sample_their_own_posterior`  (arms 89-94 vs an
+//     independent importance sampler on the same target — the W5-34 port of `_stat_mixdom_train_db`)
+//   • `engine::mixdom::the_mixdom_chain_samples_the_subtracted_target_not_the_double_counted_one`
+//     (which of two candidate laws the chain occupies — the W5-35 port of `_stat_mixdom_joint_db`)
+//
+// and the coupled sweep reaches the SAME code: its `mixdom_*_step_data` entries are thin wrappers
+// that re-borrow and call `mixdom_*_step`, which is what the engine arms call.  ⇒ the only surface
+// coupling ADDS over a single-family `--sample-mixdom` run is the target assembly plus the transport
+// of θ to each family's block — which is what these three cells gate.
+//
+// ★ SCOPE — WIDER THAN MixDom, and narrower than it looks.  `global_log_prior` is ONE closure
+// summing a per-owner addend (indel · gtr · mixfrag · mixdom) and `d_prior` is ONE difference of it,
+// so the OUTER assembly these cells gate — prior once, data summed over every family — is the SAME
+// two lines every coupled owner runs through.  ⚠ What they do NOT gate is a defect INSIDE one
+// owner's addend; a MixDom collection is simply the vehicle that makes the outer shape observable.
+//
+// ✔ PROVEN TO BITE, four perturbations, each restored byte-exact.  The separation is the point:
+//
+//   perturbation                            cell 1   cell 2   cell 3
+//   P1  prior counted once per family        FAIL     FAIL      ok     d_prior 4.2446 vs ONE 1.4149
+//   P2  data summed over family 0 alone      FAIL     FAIL*     ok     d_data  0.7838 vs Σ 1.5777
+//   P3  every family handed family 0's ψ     FAIL     FAIL     FAIL
+//   P4  only family 0 gets the shared κ       ok       ok      FAIL
+//                                                    (* cell 2 fails at its CONTROL, not its claim)
+//
+// ⇒ P4 is what makes cell 3 worth having: a transport slip is INVISIBLE to the two assembly cells,
+// because the sweep still scores every family under one θ while the blocks have drifted apart.
+//
+// ⚠ ONE HALF IS STILL OWED and is named rather than implied: `_stat_mixdom_train_sbc` — the
+// GENERATIVE check that the movers recover parameters a forward simulator drew — is NOT ported
+// (it needs `simulateMixDom`, and `grep -rn "simulate_mixdom" rust/src` is empty).  So the movers
+// have a reference-free DB gate and no reference-free SBC gate, coupled or otherwise.
+// ============================================================================
+#[cfg(test)]
+mod coupled_target_assembly {
+    use super::*;
+    use evolmoves::engine::PairwiseData;
+
+    const AA: usize = 20;
+
+    /// One 3-leaf protein family.
+    ///
+    /// ⛔⛔ GAPPED, AND THAT IS LOAD-BEARING.  ψ is a WITHIN-GAP ordering, so on a GAPLESS alignment
+    /// it has no freedom at all: every family draws the only ordering there is, every ψ coincides, and
+    /// the per-family-ψ control below passes or fails for a reason that has nothing to do with the
+    /// code.  ✔ MEASURED — the first version of this fixture was ungapped and the control fired
+    /// immediately ("3 of 3 families were handed the SAME ψ"), reproducing exactly the blindness the
+    /// F-7 cross-tier gate had to be rebuilt around.  ⇒ each family carries its OWN gap pattern, so
+    /// the ψ rows differ in SHAPE and the control is deterministic rather than probabilistic.
+    ///
+    /// ⚠ The residues differ too, so each family contributes its own likelihood surface — with
+    /// identical families `Π_f L_f ∝ L_0^F` and the "summed over every family" half would be
+    /// unfalsifiable.
+    fn family(anc_len: usize, skips: [&[usize]; 3], res: [&[u32]; 3], bl: [f64; 3]) -> HistoryData {
+        let mut pairwise = Vec::new();
+        let mut seq_len: Vec<(u32, usize)> = vec![(3u32, anc_len)];
+        let mut seqs = Vec::new();
+        for leaf in 0..3usize {
+            let kept: Vec<usize> = (0..anc_len).filter(|j| !skips[leaf].contains(j)).collect();
+            assert_eq!(kept.len(), res[leaf].len(), "family fixture: leaf {leaf} residue count");
+            pairwise.push(PairwiseData {
+                lo: leaf as u32,
+                hi: 3,
+                pairs: kept.iter().enumerate().map(|(k, j)| [k, *j]).collect(),
+            });
+            seq_len.push((leaf as u32, kept.len()));
+            seqs.push((leaf as u32, res[leaf].to_vec()));
+        }
+        seq_len.sort_by_key(|(n, _)| *n);
+        HistoryData {
+            edges: vec![[0, 3], [1, 3], [2, 3]],
+            branch_length: vec![(0, 3, bl[0]), (1, 3, bl[1]), (2, 3, bl[2])],
+            seq_len,
+            seqs,
+            pairwise,
+        }
+    }
+
+    /// Three families that differ in RESIDUES, in GAP PATTERN and in BRANCH LENGTHS.
+    fn collection() -> (Vec<HistoryData>, Vec<Vec<String>>) {
+        let h = vec![
+            family(7, [&[2], &[5], &[]],
+                   [&[0, 1, 3, 4, 5, 2], &[0, 1, 2, 3, 4, 6], &[0, 1, 7, 3, 4, 5, 2]],
+                   [0.31, 0.42, 0.53]),
+            family(7, [&[1, 4], &[3], &[6]],
+                   [&[8, 10, 11, 13, 9], &[8, 9, 10, 12, 13, 14], &[8, 15, 10, 11, 12, 13]],
+                   [0.27, 0.49, 0.38]),
+            family(8, [&[0], &[2, 6], &[4]],
+                   [&[16, 17, 18, 19, 0, 1, 3], &[16, 17, 19, 0, 1, 2], &[16, 17, 18, 19, 0, 1, 3]],
+                   [0.44, 0.35, 0.61]),
+        ];
+        let n: Vec<Vec<String>> = (0..3)
+            .map(|f| (0..3).map(|i| format!("f{f}t{i}")).collect())
+            .collect();
+        (h, n)
+    }
+
+    fn jc20() -> (Vec<f64>, Vec<f64>) {
+        let mut q = vec![0.0f64; AA * AA];
+        for (i, row) in q.chunks_mut(AA).enumerate() {
+            for (j, v) in row.iter_mut().enumerate() {
+                *v = if i == j { -1.0 } else { 1.0 / (AA as f64 - 1.0) };
+            }
+        }
+        (q, vec![1.0 / AA as f64; AA])
+    }
+
+    /// A `--sample-mixdom --families` config.  ⚠ NO other shared owner is switched on, deliberately:
+    /// `global_log_prior` then reduces to the MixDom parameter prior alone, so a `d_prior` mismatch
+    /// localises to the MixDom term rather than to one of three co-active addends.
+    fn cfg_for(names: &[Vec<String>], seed: u32, n_iter: usize) -> NativeRunConfig {
+        let wire = evolmoves::models::mixdom_d3f1::mixdom_d3f1_term_wire(
+            names[0].iter().enumerate().map(|(i, s)| (i as i64, s.clone())).collect(),
+            true,
+        );
+        let mut c: NativeRunConfig = serde_json::from_str("{}").expect("serde defaults");
+        c.lambda = 0.05;
+        c.mu = 0.06;
+        c.r = 0.4;
+        c.seed = seed;
+        c.n = n_iter;
+        c.w_align_branch = 1.0;
+        c.mixdom_term = Some(wire);
+        c
+    }
+
+    fn drive(hists: &mut Vec<HistoryData>, names: &[Vec<String>], seed: u32, rounds: usize)
+        -> Vec<SweepProbe>
+    {
+        drive_both(hists, names, seed, rounds).0
+    }
+
+    fn drive_both(hists: &mut Vec<HistoryData>, names: &[Vec<String>], seed: u32, rounds: usize)
+        -> (Vec<SweepProbe>, Vec<BlockTheta>)
+    {
+        let (q, pi) = jc20();
+        let cfg = cfg_for(names, seed, 24);
+        arm_sweep_probe();
+        let _ = run_families_coupled(hists, names, &q, &pi, &cfg, rounds);
+        (take_sweep_probe(), take_block_theta())
+    }
+
+    /// ★★ **THE TARGET IS `Δ[prior ONCE] + Δ[Σ over EVERY family]`, re-derived independently.**
+    ///
+    /// For every shared-parameter move the gate recomputes both halves from the MODEL — the prior as
+    /// a SINGLE difference, the data as a sum over ALL `n` families, each scored against its OWN
+    /// history, ψ and leaf names — and requires the driver's own `d_prior`/`d_data` to match TO THE
+    /// BIT.  ⚠ Bitwise, not a tolerance: the test accumulates in the same family order the driver
+    /// does, so any difference is a structural one rather than rounding, and a tolerance would let a
+    /// genuinely different composition hide inside it.
+    ///
+    /// ⛔ What makes this independent is not the FORMULA (shared, unavoidably) but the STRUCTURE:
+    /// a driver counting the prior F times fails the first assertion, and one summing the data over
+    /// family 0 alone fails the second, whatever the formula says.
+    #[test]
+    fn the_coupled_accept_is_the_prior_once_plus_the_data_over_every_family() {
+        let (mut hists, names) = collection();
+        let probes = drive(&mut hists, &names, 23, 4);
+        assert!(!probes.is_empty(), "the sweep recorded no shared-parameter move");
+
+        let cfg = cfg_for(&names, 23, 24);
+        let mut data_nonzero = 0usize;
+        for (i, p) in probes.iter().enumerate() {
+            assert_eq!(p.family_count, 3, "move {i} saw {} families", p.family_count);
+
+            // (1) THE PRIOR, as ONE difference — not n of them.
+            let want_prior = mixdom_param_prior_of(&cfg, &p.theta_prime)
+                - mixdom_param_prior_of(&cfg, &p.theta);
+            assert_eq!(
+                p.d_prior.to_bits(), want_prior.to_bits(),
+                "move {i} (round {}): the shared prior entered the accept as {} where ONE difference \
+                 is {want_prior} — a prior counted once per family targets prior^F, a DIFFERENT \
+                 stationary law rather than a slower chain",
+                p.round, p.d_prior
+            );
+
+            // (2) THE DATA, summed over EVERY family under its OWN history/ψ/names.
+            let mut want_data = 0.0f64;
+            for f in 0..p.family_count {
+                let lp = evolmoves::engine::mixdom_forward_logz_ordered_from_data(
+                    &p.hist[f], &p.theta_prime, &p.psis[f], &p.names[f]);
+                let lc = evolmoves::engine::mixdom_forward_logz_ordered_from_data(
+                    &p.hist[f], &p.theta, &p.psis[f], &p.names[f]);
+                want_data += lp - lc;
+            }
+            assert_eq!(
+                p.d_data.to_bits(), want_data.to_bits(),
+                "move {i} (round {}): the data term was {} where the sum over all {} families is \
+                 {want_data} — scoring a subset leaves the other families' evidence out of the \
+                 shared parameters' posterior",
+                p.round, p.d_data, p.family_count
+            );
+            if p.d_data != 0.0 { data_nonzero += 1; }
+        }
+
+        // ⛔ NON-VACUITY: an identity between two quantities that are both zero holds trivially.
+        assert!(
+            data_nonzero * 2 >= probes.len(),
+            "only {data_nonzero} of {} moves moved the data term — the fixture is not exercising \
+             the likelihood, so the sum-over-families half asserts nothing",
+            probes.len()
+        );
+    }
+
+    /// ★★ **THE FORMULA-FREE HALF: the prior does not grow with the collection, and the data does.**
+    ///
+    /// ⛔ The cell above shares the prior FORMULA with the driver.  This one needs no formula at all.
+    /// ✔ At ROUND 0 the block seed is `seed + (round·n + f + 1)·STRIDE`, which at `round = 0, f = 0`
+    /// is `seed + STRIDE` for EVERY collection size; ψ is seeded per family on a dedicated stream
+    /// whose family-0 draw is the second either way; the sweep's own stream is `MT(seed ^ STRIDE)`;
+    /// and the data-informed proposals read family 0 alone with no ψ.  ⇒ a 1-family and a 3-family
+    /// run see the IDENTICAL (θ, θ′) pairs for round 0's six moves.
+    ///
+    /// So `d_prior` must be BIT-IDENTICAL across collection sizes (it is one object's prior) while
+    /// `d_data` must NOT be (it sums over more families).  Together those two are the claim, stated
+    /// without reference to how either quantity is computed.
+    #[test]
+    fn the_shared_prior_does_not_scale_with_the_collection_but_the_data_does() {
+        let (all, names3) = collection();
+        let mut one = vec![all[0].clone()];
+        let names1 = vec![names3[0].clone()];
+        let p1 = drive(&mut one, &names1, 23, 1);
+
+        let (mut three, names3b) = collection();
+        let p3 = drive(&mut three, &names3b, 23, 1);
+
+        let r0_1: Vec<&SweepProbe> = p1.iter().filter(|p| p.round == 0).collect();
+        let r0_3: Vec<&SweepProbe> = p3.iter().filter(|p| p.round == 0).collect();
+        assert!(!r0_1.is_empty() && r0_1.len() == r0_3.len(),
+            "round 0 recorded {} moves at F=1 and {} at F=3 — the two runs are not comparable",
+            r0_1.len(), r0_3.len());
+
+        // ⚠ THE COMPARISON IS BOUNDED BY ITS OWN PREMISE, and that bound is not a convenience.
+        //    The two runs share (θ, θ′) only while their ACCEPTS agree — and the accepts are exactly
+        //    what the extra families' evidence is entitled to change, since `d_data` differs.  So the
+        //    cell compares moves while the premise holds and stops at the first divergence, with a
+        //    floor below so a run that diverged immediately cannot pass by comparing nothing.
+        //    ★ Move 0 is guaranteed: both runs enter it with the wire's θ and the same proposal.
+        let mut data_differed = 0usize;
+        let mut compared = 0usize;
+        for (i, (a, b)) in r0_1.iter().zip(r0_3.iter()).enumerate() {
+            if a.theta.kappa_main.to_bits() != b.theta.kappa_main.to_bits()
+                || a.theta_prime.kappa_main.to_bits() != b.theta_prime.kappa_main.to_bits()
+            {
+                break; // the accepts have diverged; past here the two runs are at different states
+            }
+            compared += 1;
+            assert_eq!(
+                a.d_prior.to_bits(), b.d_prior.to_bits(),
+                "round-0 move {i}: the shared prior contributed {} to a 1-family accept and {} to a \
+                 3-family one — it is ONE object and must enter ONCE however many families share it",
+                a.d_prior, b.d_prior
+            );
+            if a.d_data.to_bits() != b.d_data.to_bits() { data_differed += 1; }
+        }
+        assert!(compared > 0, "the two runs shared no move, so nothing was compared");
+
+        // ⛔ The CONTROL, and it is what stops the assertion above being satisfiable by a driver
+        //    that ignores the collection entirely: the DATA half must grow with it.
+        assert!(
+            data_differed > 0,
+            "none of the {compared} comparable round-0 moves scored differently at F=1 vs F=3 — a \
+             target insensitive to the collection would satisfy the prior assertion vacuously"
+        );
+    }
+
+    /// ★★ **COUPLING IS TRANSPORT, NOT ONLY SUPPRESSION: every family's block is handed the SAME θ.**
+    ///
+    /// ⛔ The `global_slots` suppression census proves no per-family block can MOVE a shared slot.
+    /// That is half the invariant.  The other half — that every block RECEIVES the shared value — is
+    /// what makes the five slots shared at all, and nothing asserted it: a family whose
+    /// `resume_mixdom` write was missed would run its block under STALE parameters, drifting away
+    /// from the collection while the sweep went on scoring it as though it had not.  Both halves
+    /// fail quietly (exit 0, a plausible output file), which is why both are now checked.
+    ///
+    /// Three legs, and the last two are what stop the first being satisfiable by a degenerate run:
+    ///  1. within a round, the θ handed to every family is EQUAL, field for field — and the RECORD
+    ///     COUNT is `rounds × n`, so a family that received nothing is caught by absence, not value;
+    ///  2. θ MOVES between rounds (a frozen θ makes "all equal" hold trivially);
+    ///  3. ψ DIFFERS between families — the control that distinguishes "θ is shared" from "everything
+    ///     is shared", which is exactly the world the retired refusal's false root cause described.
+    #[test]
+    fn every_family_block_is_handed_the_same_shared_theta_but_its_own_psi() {
+        let (mut hists, names) = collection();
+        let rounds = 4usize;
+        let (_sw, blocks) = drive_both(&mut hists, &names, 23, rounds);
+
+        assert_eq!(
+            blocks.len(), rounds * 3,
+            "the shared parameters reached {} of the {} (round, family) blocks — a family whose              transport is missed runs under stale parameters and silently leaves the collection",
+            blocks.len(), rounds * 3
+        );
+
+        let key = |b: &BlockTheta| {
+            let mut v: Vec<u64> = vec![b.kappa_main.to_bits()];
+            v.extend(b.dom_dist.iter().map(|x| x.to_bits()));
+            for (f, e, i, d) in &b.domains {
+                v.extend(f.iter().map(|x| x.to_bits()));
+                v.extend(e.iter().map(|x| x.to_bits()));
+                v.push(i.to_bits());
+                v.push(d.to_bits());
+            }
+            v
+        };
+
+        let mut per_round: Vec<Vec<u64>> = Vec::new();
+        for r in 0..rounds {
+            let got: Vec<&BlockTheta> = blocks.iter().filter(|b| b.round == r).collect();
+            assert_eq!(got.len(), 3, "round {r} recorded {} families", got.len());
+            let k0 = key(got[0]);
+            for b in &got[1..] {
+                assert_eq!(
+                    key(b), k0,
+                    "round {r}: family {} was handed different shared parameters from family {} —                      the five MixDom slots are ONE object across the collection",
+                    b.family, got[0].family
+                );
+            }
+            // LEG 3 — ψ is per-family and must NOT be shared.
+            let psis: std::collections::BTreeSet<(usize, u64)> =
+                got.iter().map(|b| (b.psi_len, b.psi_digest)).collect();
+            assert_eq!(
+                psis.len(), got.len(),
+                "round {r}: {} of {} families were handed the SAME ψ — the within-gap ordering is                  per-family latent state, and sharing it is the exact claim the lifted refusal's                  root cause got wrong",
+                got.len() - psis.len() + 1, got.len()
+            );
+            per_round.push(k0);
+        }
+
+        // LEG 2 — θ must actually move, or leg 1 is a statement about a constant.
+        let distinct: std::collections::BTreeSet<&Vec<u64>> = per_round.iter().collect();
+        assert!(
+            distinct.len() > 1,
+            "the shared parameters were identical in all {rounds} rounds — the sweep accepted              nothing, so 'every family got the same θ' is a statement about the wire's defaults"
+        );
     }
 }
