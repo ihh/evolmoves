@@ -733,6 +733,20 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
+        // ⛔⛔ STAYS FALSE — and the reason is now MEASURED rather than inherited (2026-12-21).
+        //    I flipped this to `true` after wiring `RungCarry.adapt` (phase 3's channel) and FIVE
+        //    cross-tier cuts came back byte-identical.  `sub_tempering_reachability` refused the
+        //    build: `--sample-tkfdp` takes the UNTEMPERED `SubFactor::TkfDp`, so a rung at
+        //    `temperature_sub != 1` would SILENTLY IGNORE the tempering the reference applies.
+        //    ✔ The cuts were blind because they ran `-n 6` against a `--swap-interval` of 10 — the
+        //    whole run is SHORTER THAN ONE SWAP BLOCK, so the carry is barely exercised and no hot
+        //    history reaches the cold rung.  ⇒ the byte gate was green against a configuration in
+        //    which the defect cannot express itself.
+        //    ★ The REAL blocker is therefore named: `SubFactor::TkfDp` must apply `t_sub` (the
+        //    reference's `temperSubLogL` on the subOverride) before this can flip.  The carry
+        //    plumbing itself (`RungCarry.adapt`) is correct and SHIPS — it is what the OTHER
+        //    adapt-carrying owners will need — but tkfdp stays out of replica until the arm is
+        //    tempered.
         carried_across_replica_blocks: false,
         captured_in_snapshot: true, // ADAPT CHANNEL: the `adapt` half now travels (Snapshot.adapt)
         composes_with_trait: true,

@@ -429,6 +429,43 @@ which is how **E-9** sat stale for four days.  The deferral half is the mechanic
 
 ## E. Capability gaps and cross-tier divergences
 
+**E-0c · ★★ `--sample-tkfdp` × `--replica`: THE BLOCKER IS NAMED, and a SOURCE GUARD caught what
+FIVE byte-identical cross-tier cuts did not (2026-12-21).**  Phase 6's sizing said the first two
+constraints were the `--replica` refusal and the T_coup axis.  ✔ The carry half is now built and
+SHIPS (`RungCarry.adapt`, phase 3's channel given its second consumer), and with it flipped on,
+`--sample-tkfdp --replica` ran and matched the reference BYTE-FOR-BYTE on five cuts.
+⛔⛔ It is still WRONG, and `move_classes::sub_tempering_reachability` refused the build by name:
+**`--sample-tkfdp` takes the UNTEMPERED `SubFactor::TkfDp`**, so a rung at `temperature_sub != 1`
+would silently ignore the tempering the reference applies (`ts/mcmc.ts temperSubLogL` on the
+subOverride) — a hot rung sampling a different law, at exit 0, with a plausible output file.
+- **✔ WHY THE FIVE CUTS WERE BLIND, measured not guessed:** they ran `-n 6` against the default
+  `--swap-interval 10`, so **the whole run is shorter than ONE swap block** — the reference's own swap
+  report reads `0↔1:100% 1↔2:0%` off a single sweep.  The carry is barely exercised and no hot
+  history reaches the cold rung, so the defect cannot express itself.  ⇒ the byte gate was green
+  against a configuration in which the bug is unreachable — the
+  [[a-byte-gate-can-be-green-against-a-dead-sampler]] class, with the SOURCE guard as the instrument
+  that saw it.
+- **★ THE REMAINING WORK IS NOW ONE NAMED ITEM**, not an open question: temper the `SubFactor::TkfDp`
+  arm (and its eight untempered OWNER siblings, which the same guard fences).  The replica adapt
+  plumbing is done and is what every other adapt-carrying owner will need.
+- **⚠ COST NOTE for whoever builds the gate:** TKF-DP under MC³ is slow and NOT uniformly so —
+  ✔ `--rungs 3` cuts take ~1.8 s each while `--rungs 4` takes **742 s**, the hot-rung length runaway.
+  A real gate must run past a swap block (`-n` well over `--swap-interval`), which is far more
+  expensive again; budget for it rather than reaching for the short cuts that look green.
+
+
+**E-0b · ★ `--s-coup` / `--ladder-coup` ARE INERT WITHOUT `--sample-tkfdp` — measured 2026-12-21.**
+They configure the replica COUPLING tempering axis `T_coup`, which only exists when a TKF-DP cluster
+coupling term is resident.  ✔ MEASURED: on a plain `--replica --rungs 3` protein run at `-n 200`,
+`--s-coup 1.5` leaves the reference's output BYTE-IDENTICAL to the no-flag run.  ⇒ porting the two
+flags on their own would be **a declaration nothing reads** — the `slot_names()` shape this estate
+keeps recording — and any gate written for them without `--sample-tkfdp` would be vacuous by
+construction.  ★ This independently CONFIRMS the Phase-6 sizing note (*"I14's premise is FALSE: the
+decomposition is the THIRD constraint, not the first"*), reached from the opposite direction: the
+binding prerequisite is `--sample-tkfdp` × `--replica`, not the coupling decomposition.
+⇒ the two flags stay refused, and their row now says WHY rather than naming the axis alone.
+
+
 **E-0 · ★ A PORT ROW THAT WAS NOT A GAP — `--replica` × `--checkpoint`/`--resume`, re-classed
 2026-12-21.**  The refusal register carried it in the **Port** class, i.e. counted as a capability the
 reference HAS and the port LACKS, because the native message read *"C2b v1; deferred-by-name"* — which

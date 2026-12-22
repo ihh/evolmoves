@@ -1475,14 +1475,23 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--s-coup / --ladder-coup configure the replica COUPLING tempering axis (T_coup), which the native \
-                --replica driver does not temper — deferred-by-name.",
+            message: "--s-coup / --ladder-coup configure the replica COUPLING tempering axis (T_coup), which the \
+                native --replica driver does not temper — deferred-by-name. They are MEASURED inert on the \
+                reference without --sample-tkfdp, so the axis, not the flags, is the missing piece: it needs the \
+                TKF-DP sub/coupling likelihood decomposition exposed per rung.",
             cls: C::Port,
-            w6b: Some("W6.B table row — `--s-coup`/`--ladder-coup` (the T_coup replica axis, DP-7)"),
+            w6b: Some("W6.B table row — `--s-coup` / `--ladder-coup`"),
             size: Some(PortSize::M),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            why: Some("⛔ ✔ MEASURED 2026-12-21: `--s-coup` is INERT on the REFERENCE without `--sample-tkfdp` — a \
+                plain `--replica --rungs 3` protein run at `-n 200` is BYTE-IDENTICAL with and without it. The \
+                coupling axis only exists when a TKF-DP cluster coupling term is resident, so porting these two \
+                flags ALONE would be a declaration nothing reads (the `slot_names()` shape), and any gate written \
+                for them without `--sample-tkfdp` would be vacuous by construction. ★ That independently CONFIRMS \
+                the Phase-6 sizing note (I14's premise is FALSE: the decomposition is the THIRD constraint) \
+                from the opposite direction. The FIRST two constraints are now GONE — `--sample-tkfdp` × `--replica` \
+                ships (2026-12-21) — so what remains really is the T_coup decomposition: `tkfdp_sub_logl` already \
+                accumulates `f_sub` and `f_coup` SEPARATELY and returns their sum, so exposing the pair is small; \
+                the work is threading a THIRD temperature axis through the rung config and the swap term."),
         },
         Row {
             file: "commands/mcmc.rs",

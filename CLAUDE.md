@@ -314,6 +314,43 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ `--sample-tkfdp` × `--replica`: a SOURCE GUARD caught what FIVE byte-identical cuts did not (2026-12-21)
+The replica ADAPT CARRY ships (`RungCarry.adapt` — phase 3's per-resident `adapt` channel given its
+SECOND consumer, the sibling of `RungCarry.extra`), but **tkfdp stays OUT of replica**, and the reason
+is now measured rather than inherited.
+- **✔ WHAT HAPPENED.**  With `carried_across_replica_blocks` flipped on, `--sample-tkfdp --replica` RAN
+  and matched the reference **byte-for-byte on five cuts**.  ⛔
+  `move_classes::sub_tempering_reachability` then refused the build BY NAME: `--sample-tkfdp` takes the
+  **UNTEMPERED `SubFactor::TkfDp`**, so a rung at `temperature_sub != 1` would SILENTLY IGNORE the
+  tempering the reference applies (`ts/mcmc.ts temperSubLogL` on the subOverride) — a hot rung sampling
+  a different law, at exit 0, with a plausible output file.
+- **⛔⛔ WHY THE FIVE CUTS WERE BLIND, MEASURED:** they ran `-n 6` against the default
+  `--swap-interval 10`, so **the whole run is SHORTER THAN ONE SWAP BLOCK** — the reference's own report
+  reads `0↔1:100% 1↔2:0%` off a single sweep.  The carry is barely exercised and no hot history reaches
+  the cold rung, so the defect cannot express itself.  ⇒ the byte gate was green against a
+  configuration in which the bug is UNREACHABLE.  ★ This is the
+  [[a-byte-gate-can-be-green-against-a-dead-sampler]] class with the roles reversed from the usual
+  telling: the SOURCE census was the instrument with power and the cross-tier byte comparison was the
+  blind one.
+- **★ THE REMAINING WORK IS ONE NAMED ITEM**, not an open question: temper the `SubFactor::TkfDp` arm
+  (and its eight untempered OWNER siblings, which the same guard fences).  CLAUDE.md already recorded
+  that fence as *"✔ UNREACHABLE: both routes to a non-1 `T_sub` refuse exactly those owners"* — this
+  increment is what would have made it reachable, which is exactly why the guard exists.
+- **⚠ AND A COST FINDING for whoever builds that gate:** TKF-DP under MC³ is slow and NOT uniformly so
+  — ✔ `--rungs 3` cuts take ~1.8 s each while `--rungs 4` takes **742 s**, the documented hot-rung
+  length runaway.  A real gate must run PAST a swap block, which is more expensive again.
+- **⚠ Separately, `--s-coup` / `--ladder-coup` are MEASURED INERT on the reference without
+  `--sample-tkfdp`** (byte-identical at `-n 200`), so porting those flags alone would be a declaration
+  nothing reads.  Their refusal now says so, and both the register row and `doc/findings/
+  port-debt-register.md` E-0b/E-0c carry the measurements.
+- **GATES:** cargo **994 / 0 / 73** · both clippy seam-gates 0 · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · `unit-census` 13/13 · typecheck 0 · the refusal census green.
+  ⛔ **ENGINE SOURCE MOVED** (`move_classes.rs`) ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in
+  the SAME commit, `test:wasm-tier` reproducing **4 of 4** FROZEN trajectory digests.  ⚠ The first
+  rebuild was taken BEFORE the revert and its provenance would have been stale; it was rebuilt again
+  from the reverted source — the I6 lesson (a comment-only engine edit moves the artifact hash) applied
+  to a revert.
+
 ### ★★ W6.B `--adapt-ladder` — the ADAPTIVE replica ladder, and a flag measured INERT at the usual scale (2026-12-21)
 Every `ladderAdaptInterval` swap blocks the INTERIOR temperatures are re-spaced so the adjacent-pair
 swap acceptances converge on a common value — a pair that swaps too often (rungs too close) gets its

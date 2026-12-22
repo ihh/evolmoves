@@ -71,6 +71,19 @@ pub(crate) struct RungCarry {
     /// slots.  `gtr` keeps its bespoke field above because its carry includes the K/S block-Gibbs
     /// ADAPTATION, which the slot channel does not reach.
     pub(crate) extra: Option<String>,
+    /// ★★ THE ADAPTATION channel, the sibling of `extra` above — the SECOND consumer of the generic
+    /// per-resident `adapt` groups phase 3 built for the checkpoint (`EngineState::capture_adapt_state`
+    /// / `restore_adapt_state`).
+    ///
+    /// ⛔ It is SEPARATE from `extra` for the reason phase 3 recorded at the `SampledSlots` impl: the
+    /// reference carries adaptation on its own channel (`Operator.serializeState()`), and conflating
+    /// the two is what would make a shared-parameter decision silently wrong.  Carrying the SAMPLED
+    /// half alone would reset every adapted step size at each swap-block boundary — a chain that
+    /// continues and looks plausible, which is strictly worse than refusing.
+    ///
+    /// ⚠ `gtr` keeps its bespoke field above: its K/S block-Gibbs adaptation is not in the generic
+    /// `adapt` groups, so this does not subsume it.
+    pub(crate) adapt: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -143,6 +156,7 @@ pub(crate) fn run_replica_native(
             cfg.resume_sub_mix = cc.sub_mix; // +Γ/+I: present ⇒ the sampleInitial α/p_inv draw is skipped (TS parity)
             cfg.resume_gtr = cc.gtr.clone();
             cfg.resume_extra = cc.extra.clone();
+            cfg.resume_adapt = cc.adapt.clone();
             let mut out = run_mcmc_native(&chains[c], q, pi, cfg);
             // ★ The COLD rung's readouts, accumulated across blocks.  `total` is this block's first
             //   iteration, so the per-block thinned indices are shifted into run coordinates.
@@ -166,6 +180,7 @@ pub(crate) fn run_replica_native(
                 sub_mix: if carry_sub_mix { Some(out.final_sub_mix) } else { None },
                 gtr: out.final_gtr_resume.clone(),
                 extra: out.final_extra.as_ref().map(|v| v.to_string()),
+                adapt: out.final_adapt.clone(),
             };
         }
         total += block;
