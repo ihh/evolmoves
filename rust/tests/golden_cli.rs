@@ -17,6 +17,25 @@
 //! `cli::golden::eval_content_check` on every verify.  `cli_cells_declare_a_content_instrument` makes
 //! that mandatory rather than conventional.
 //!
+//! **(1b) ⛔⛔ A FROZEN RENDERED FLOAT TABLE LIVES IN THIS FAMILY, and the tie convention is DECIDED.**
+//! `cli/model-finder` freezes `stdout.txt` — an IC table of rendered floats, `certified_by: "ts-cli"`.
+//! ✔ MEASURED 2026-12-21 (port-debt B-4): Rust's `{:.N}` rounds **half-to-EVEN** and JS `toFixed`
+//! **half-AWAY-from-zero**, so `4.0625` prints `4.062` here and `4.063` there.  The register called
+//! this *"invisible today (no golden cell freezes a rendered table)"* — ⛔ that is STALE: this cell
+//! freezes one, and it was MINTED by byte-equality against the reference.  It is green only because no
+//! value in THIS table currently lands on a tie.
+//!
+//! ★ **OWNER DECISION (2026-12-16): CANONICALIZE THE RUST VERSION.**  Rust's half-to-even IS the
+//! convention; the reference is the tier that differs on a tie.  ⇒ if this cell ever fails on a
+//! rendered float, **RE-BASELINE it** — do NOT re-implement JS rounding to make it match.  A shim
+//! would bend the port to a JS formatting accident and would have to live at every one of the
+//! user-facing sites.
+//! ✔ SCOPE, re-measured because the row's "30 sites" could not be reproduced under any scoping:
+//! **134 of the 199 `{:.N}` sites are TEST-ONLY**, 4 are panic/assert messages, 4 other production,
+//! and **~59 are USER-FACING** — concentrated in `cli/golden_probes.rs` (25, a developer-facing verify
+//! report), `analysis/model_finder.rs` (**18, THIS cell's table**) and the consensus renderers (7).
+//! ⇒ the decision's blast radius is the model-finder table plus the consensus reports, not 153 sites.
+//!
 //! **(2) ⛔ The ExecMode control is DELIBERATELY ABSENT, and the measured premise is PINNED instead.**
 //! `golden_mcmc.rs`'s `golden_fails_as_engine_changed_when_the_execution_mode_changes` drops
 //! `--reproducible` to engage the Throughput (reassociated / SIMD) kernels — a real, zero-edit

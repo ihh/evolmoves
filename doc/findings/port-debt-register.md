@@ -211,8 +211,20 @@ every model on BOTH tiers at once — a broad deliberate re-baseline.
 **153** repo-wide (197 counting scientific `{:.Ne}`).  ⇒ the SIZE of this decision is currently
 unknown, which matters because the cost of choosing a convention scales with the population.
 Re-scope it to the USER-FACING subset before W3.A freezes a table, not after.
-⛔ Invisible today (no golden cell freezes a rendered table) but becomes a false "ENGINE CHANGED"
-the moment one does.
+⛔⛔ **"INVISIBLE TODAY" IS STALE — re-measured 2026-12-21.**  `cli/model-finder` **already freezes
+`stdout.txt`**, an IC table of rendered floats, `certified_by: "ts-cli"` — i.e. a rendered float table
+is frozen AND was minted by byte-equality against the reference.  It is green only because no value in
+THAT table currently lands on a tie.  ⇒ the class is live in a frozen cross-tier artifact, not a
+future risk.
+✔ **AND THE SCOPE IS NOW MEASURED** (the row asked for this: *"re-scope to the USER-FACING subset
+before W3.A freezes a table, not after"* — too late, but now sized).  Of **199** `{:.N}` sites:
+**134 TEST-ONLY**, 4 panic/assert messages, 4 other production, and **~59 USER-FACING**, concentrated
+in `cli/golden_probes.rs` (25 — a developer-facing verify report), `analysis/model_finder.rs`
+(**18 — this cell's table**) and the consensus renderers (7).  ⇒ the decision's blast radius is the
+model-finder table plus the consensus reports, NOT 153 sites.
+✔ **APPLIED at the cell that is exposed**: `rust/tests/golden_cli.rs` now states the owner's direction
+where a reader of a FAILING `cli/model-finder` lands — re-baseline it, never re-implement JS rounding,
+because a shim would have to live at all ~59 user-facing sites.
 ★★ **DECIDED (owner, 2026-12-16): CANONICALIZE THE RUST VERSION.**  Rust's `{:.N}` half-to-EVEN is
 the convention; the reference's `toFixed` half-AWAY is the tier that differs on a tie.  ⇒ nothing in
 the port bends to JS, a frozen table freezes the RUST rendering, and a cross-tier byte comparison of
