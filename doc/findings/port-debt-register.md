@@ -75,10 +75,38 @@ routed all twenty through the unguarded form, giving a log-prior of **+∞** at 
 eleven.  Both behaviours are now pinned separately so a future "unification" fails loudly.
 → See `[[reference-may-have-two-disagreeing-copies]]`.
 
-**A-4 · Four `OWNER_CAPS`-adjacent descriptor keys are carried but their behaviour is hand-written
-per flag.**  `requiresLeafAnnotations`, `requiresBinaryTree`, `ingestGapsAsMissing`,
-`impliesTimeTreeMessage` (W8-7b).  ✔ Each measured to agree cross-tier today; each is a drift site.
-→ UNBLOCKED BY: plan row **W8-8** (derive the behaviour from the descriptor).
+**A-4 · Four descriptor keys carried with hand-written behaviour** — ✔ **RE-MEASURED AND LARGELY
+CLOSED 2026-12-21.**  ⚠ The row treated the four as ONE population; ✔ re-measured they are in THREE
+different states, which is why only one needed deriving:
+
+| key | state |
+|---|---|
+| `impliesTimeTreeMessage` | **already DERIVED** — 4 readers; W8-4 wired it, and the row did not say so |
+| `ingestGapsAsMissing` | ✔ **DERIVED 2026-12-21** — was `gaps_as_missing: electric_monk` |
+| `requiresLeafAnnotations` | still hand-written per flag; now **CENSUSED** |
+| `requiresBinaryTree` | ✔ **MEASURED INERT on BOTH tiers**; now pinned |
+
+★ **`ingestGapsAsMissing`** re-decided from the FLAG what the registry DECLARES, where the reference
+derives it (`ingestGapsAsMissingActive`, `ts/evolbrew/build-run.ts`) — so a SECOND declarer would be
+honoured there and silently ignored here.  ✔ Byte-neutral on 5 configs, and non-vacuously so
+(`--electric-monk` demonstrably changes the chain).  ⛔ Deriving it raised a question the hardcoding
+could not: a declarer with NO native flag binding now REFUSES BY NAME rather than defaulting to
+`false`, because a silently skipped gaps-as-missing ingest is a wrong likelihood, not a missing
+feature (issue-#159 class).
+
+⛔⛔ **`requiresBinaryTree` is NOT a drift site, and only measuring settled it.**  ✔ On a trifurcating
+fixture BOTH tiers refuse with the SAME sentence (*"input tree is not binary: node '*1' has degree
+4 > 3 (multifurcations are not supported)"*) and they refuse it **with no `--masco` present at all**
+⇒ the check is UNCONDITIONAL at ingest, not keyed on the declaration.  Deriving it would change
+nothing; what was owed was saying so.
+
+→ PINNED by `commands/mcmc.rs::descriptor_key_census` (3 tests): the `ingestGapsAsMissing` and
+`requiresLeafAnnotations` declarer sets must match their native bindings, each bound flag must
+actually appear in the file, and `requiresBinaryTree`'s inertness rests on the unconditional ingest
+check still being there.  ✔ Proven to bite — planting a second `ingestGapsAsMissing` declarer fails it
+by name.
+⬜ **STILL OPEN:** `requiresLeafAnnotations` is censused, not derived — the four sidecar requirements
+are still four hand-written `die()`s (plan row **W8-8**).
 
 ---
 

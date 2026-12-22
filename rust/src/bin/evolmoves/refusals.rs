@@ -780,8 +780,8 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 356;
-        pub(crate) const STATED_ROWS: usize = 313;
+        pub(crate) const STATED_SITES: usize = 357;
+        pub(crate) const STATED_ROWS: usize = 314;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
         (C::Port, 40),
         (C::MirroredRefusal, 29),
@@ -791,7 +791,7 @@ pub(crate) mod register {
         (C::ArgumentValidation, 60),
         (C::ErrorPropagation, 79),
         (C::NativeOnlyTooling, 33),
-        (C::InternalInvariant, 2),
+        (C::InternalInvariant, 3),
     ];
 
     pub(crate) const ROWS: &[Row] = &[
@@ -2953,6 +2953,25 @@ pub(crate) mod register {
             w6b: None,
             size: None,
             why: None,
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "plugin '{other}' declares ingestGapsAsMissing but the native CLI has no flag binding \
+                 for it — the gaps-as-missing ingest would be silently skipped. Bind it here.",
+            cls: C::InternalInvariant,
+            w6b: Some("not a W6.B item"),
+            size: None,
+            why: Some("★ PORT-DEBT A-4: `gaps_as_missing` used to read the `--electric-monk` flag directly, \
+                re-deciding from the FLAG what the plugin registry already DECLARES; the reference derives it \
+                (`ingestGapsAsMissingActive`, ts/evolbrew/build-run.ts).  Deriving it raises a new question the \
+                hardcoding could not: what if a plugin declares the key and the native has no flag for it?  \
+                ⛔ Defaulting to `false` there would SILENTLY SKIP the gaps-as-missing ingest — the issue-#159 \
+                silent-drop class, and a wrong likelihood rather than a missing feature — so it is a loud \
+                refusal naming the plugin.  ⚠ UNREACHABLE today and that is MEASURED: `electric-monk` is the \
+                ONLY declarer and it IS bound, which is also why the derivation was byte-neutral (5 configs).  \
+                It is a guard about a registry that does not exist yet, pinned by \
+                `descriptor_key_census::every_gaps_as_missing_declarer_has_a_native_flag_binding` (proven to \
+                bite: planting a second declarer fails it by name)."),
         },
         Row {
             file: "commands/mcmc.rs",

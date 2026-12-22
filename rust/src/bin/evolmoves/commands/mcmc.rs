@@ -592,6 +592,20 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 .and_then(|p| p.implies_time_tree_message)
         })
         .unwrap_or_default();
+    // ★ A-4: DERIVED from the registry, not re-decided from the flag — the `tree_prior_note` shape
+    //   directly above.  `ingest_gaps_as_missing` is declared by exactly one plugin today
+    //   (`electric-monk`); deriving it means a second declarer needs no edit here.
+    let gaps_as_missing_active: bool = evolmoves::cli::plugin_descriptors::all_plugins()
+        .into_iter()
+        .filter(|p| p.ingest_gaps_as_missing == Some(true))
+        .any(|p| match p.flag_key.as_str() {
+            "electricMonk" => electric_monk,
+            // ⛔ A declarer with no known flag binding is a SILENT DROP (the issue-#159 class), so it
+            //    is a loud refusal rather than a `false`.
+            other => die(format!(
+                "plugin '{other}' declares ingestGapsAsMissing but the native CLI has no flag binding                  for it — the gaps-as-missing ingest would be silently skipped. Bind it here."
+            )),
+        });
     // ⛔⛔ TREE-PRIOR OWNERSHIP: a dated run derives branch lengths as `B = ρ·duration`, so an iid
     //    exponential prior on them DOUBLE-COUNTS what the genealogy prior (over durations) and the
     //    clock prior (over rates) already score.  The reference refuses this by name
@@ -3210,8 +3224,15 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         ess_metric: ess_metric.clone(),
         ess_check_interval: eff_ess_check_interval,
         ess_min_samples: 50, // TS runMCMC essMinSamples ?? 50 (run-analysis exposes no flag)
-        // §A2 Electric-Monk gaps-as-missing ⇒ run_mcmc_native builds the IUPAC obs-table from `alphabet`.
-        gaps_as_missing: electric_monk,
+        // §A2 gaps-as-missing ⇒ run_mcmc_native builds the IUPAC obs-table from `alphabet`.
+        // ★ PORT-DEBT **A-4 (ingestGapsAsMissing) CLOSED (2026-12-21)**: this read `electric_monk`,
+        // re-deciding from the FLAG what the plugin registry already DECLARES.  The reference derives
+        // it (`ingestGapsAsMissingActive(opts)`, `ts/evolbrew/build-run.ts`), so the hardcoding was a
+        // native-only second source of truth: a SECOND plugin declaring `ingestGapsAsMissing` would be
+        // honoured there and silently ignored here.  ⚠ Byte-neutral TODAY by construction — ✔ MEASURED,
+        // `electric-monk` is the ONLY declarer, so the derived set is exactly `{electric_monk}` — which
+        // is precisely why it was safe to fix before a second declarer made it a wrong answer.
+        gaps_as_missing: gaps_as_missing_active,
         // ★ 2026-10-28 sweep — an IUPAC degenerate code (or a leniently-decoded unknown character) in the
         // input now decodes to an EXTENDED-alphabet index (it used to drop the whole row ⇒ a silent
         // zero-homology MSA), so the peel needs the matching CSR expansion table.  False for
@@ -4169,5 +4190,113 @@ mod rate_guard_census {
         for (f, _, why) in GUARDED_OUTSIDE_THE_TABLE {
             assert!(why.len() > 80, "the declaration for {f} is a placeholder, not a reason");
         }
+    }
+}
+
+#[cfg(test)]
+mod descriptor_key_census {
+    //! ★★ **PORT-DEBT A-4 — the four `OWNER_CAPS`-adjacent descriptor keys, now CHECKED.**
+    //!
+    //! The register's row: *"`requiresLeafAnnotations`, `requiresBinaryTree`, `ingestGapsAsMissing`,
+    //! `impliesTimeTreeMessage` — each measured to agree cross-tier today; each is a drift site."*
+    //! ⚠ That measurement was from W8-7b (2026-11-29).  ✔ RE-MEASURED 2026-12-21, and the four are
+    //! NOT one population — they are in three different states, which is why only one was derived:
+    //!
+    //! | key | state |
+    //! |---|---|
+    //! | `impliesTimeTreeMessage` | already DERIVED (4 readers; W8-4 wired it) |
+    //! | `ingestGapsAsMissing` | ✔ DERIVED here — was `gaps_as_missing: electric_monk` |
+    //! | `requiresLeafAnnotations` | still hand-written per flag; pinned below |
+    //! | `requiresBinaryTree` | ✔ MEASURED **INERT on BOTH tiers**; pinned below |
+    //!
+    //! ⛔ **`requiresBinaryTree` is not a drift site, and the measurement is what settles it.** On a
+    //! trifurcating fixture BOTH tiers refuse with the SAME sentence — *"input tree is not binary:
+    //! node '*1' has degree 4 > 3 (multifurcations are not supported)"* — and they refuse it with **no
+    //! `--masco` present at all**, so the check is UNCONDITIONAL and shared at ingest rather than
+    //! keyed on the declaration. ⇒ deriving it would change nothing; what is owed is saying so, here,
+    //! so the next reader does not re-derive it.
+    use evolmoves::cli::plugin_descriptors::all_plugins;
+
+    /// Every plugin declaring `ingestGapsAsMissing`, and the native flag that must drive it.
+    /// ⛔ The production derivation `die()`s on an UNBOUND declarer rather than defaulting to
+    /// `false` — a silently skipped gaps-as-missing ingest is the issue-#159 silent-drop class.
+    const GAPS_AS_MISSING_BINDINGS: &[(&str, &str)] = &[("electric-monk", "electricMonk")];
+
+    /// Every plugin declaring `requiresLeafAnnotations`, and the native sidecar flag that supplies
+    /// them.  ⚠ STILL HAND-WRITTEN per flag in the arms above; this census is the counterweight.
+    const LEAF_ANNOTATION_BINDINGS: &[(&str, &str)] = &[
+        ("seir-phydyn-tree-prior", "--seir-phydyn-deme-data"),
+        ("bdmm-tree-prior", "--bdmm-deme-data"),
+        ("masco-tree-prior", "--masco-deme-data"),
+        ("trait-ctmc", "--trait-data"),
+    ];
+
+    #[test]
+    fn every_gaps_as_missing_declarer_has_a_native_flag_binding() {
+        let declared: Vec<String> = all_plugins()
+            .into_iter()
+            .filter(|p| p.ingest_gaps_as_missing == Some(true))
+            .map(|p| p.name.clone())
+            .collect();
+        let bound: Vec<String> = GAPS_AS_MISSING_BINDINGS.iter().map(|(n, _)| (*n).to_string()).collect();
+        assert_eq!(
+            declared, bound,
+            "the ingestGapsAsMissing declarers moved.  The production derivation die()s on an unbound \
+             declarer, so add the flag binding there AND here in the same change."
+        );
+        // Non-vacuity: a census over an EMPTY declared set would pass trivially.
+        assert!(!declared.is_empty(), "no plugin declares ingestGapsAsMissing — the key has gone");
+    }
+
+    #[test]
+    fn every_leaf_annotation_declarer_has_a_sidecar_flag_the_cli_requires() {
+        let declared: Vec<String> = all_plugins()
+            .into_iter()
+            .filter(|p| p.requires_leaf_annotations.as_ref().is_some_and(|v| !v.is_empty()))
+            .map(|p| p.name.clone())
+            .collect();
+        let bound: Vec<String> = LEAF_ANNOTATION_BINDINGS.iter().map(|(n, _)| (*n).to_string()).collect();
+        assert_eq!(
+            declared, bound,
+            "the requiresLeafAnnotations declarers moved.  Each one needs a hand-written sidecar \
+             requirement in the arms above (it is NOT derived from the descriptor), so a new declarer \
+             without one would run with its per-leaf data silently absent."
+        );
+        // ⛔ The flag each is bound to must actually EXIST in this file's refusals, or the binding is
+        //    a claim about code that is not there.
+        let src = include_str!("mcmc.rs");
+        for (name, flag) in LEAF_ANNOTATION_BINDINGS {
+            assert!(
+                src.contains(flag),
+                "{name} declares requiresLeafAnnotations and is bound to {flag}, but that flag does \
+                 not appear in this file — the hand-written requirement is missing"
+            );
+        }
+    }
+
+    #[test]
+    fn requires_binary_tree_is_declared_but_inert_on_both_tiers() {
+        // ✔ MEASURED 2026-12-21: a trifurcating tree is refused by BOTH tiers with the same sentence
+        //   and with NO --masco present, so the ingest check is unconditional and the declaration
+        //   drives nothing.  This pins the premise, so the day the check becomes conditional — or a
+        //   declarer appears that the unconditional check would NOT catch — someone has to revisit it.
+        let declared: Vec<String> = all_plugins()
+            .into_iter()
+            .filter(|p| p.requires_binary_tree == Some(true))
+            .map(|p| p.name.clone())
+            .collect();
+        assert_eq!(
+            declared,
+            vec!["seir-phydyn-tree-prior", "bdmm-tree-prior", "masco-tree-prior"],
+            "the requiresBinaryTree declarers moved; re-measure whether the UNCONDITIONAL ingest check \
+             still covers every one of them before treating this key as inert"
+        );
+        // The unconditional check must still be the thing that enforces it.
+        let io_src = include_str!("../../../io/mod.rs");
+        assert!(
+            io_src.contains("multifurcations are not supported"),
+            "the unconditional ingest binary-tree check has moved or been reworded — requiresBinaryTree \
+             is only inert BECAUSE that check fires for every run"
+        );
     }
 }
