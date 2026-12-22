@@ -783,8 +783,8 @@ pub(crate) mod register {
         pub(crate) const STATED_SITES: usize = 361;
         pub(crate) const STATED_ROWS: usize = 316;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 37),
-        (C::MirroredRefusal, 31),
+        (C::Port, 36),
+        (C::MirroredRefusal, 32),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
         (C::Precondition, 61),
@@ -994,41 +994,54 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--families with a rate mixture is not ported: the reference POOLS {} across \
-                families (its own \"Shared (global) parameters\" line names them), and a shared-parameter \
-                move is accepted over the SUM of the per-family data likelihoods. Running them uncoupled \
-                would give each family its OWN copy, targeting prior^F instead of prior — a DIFFERENT \
-                STATIONARY LAW, not a slower chain. Run each family separately, or drop the mixture. ,",
+            message: "--families with --gtr AND a rate mixture (--gamma / --invariable) is refused: the reference's \
+                POOLED collection operator (ts/substmodels/gtr-pooled.ts) runs the SINGLE-CLASS Holmes-Rubin \
+                E-step over the mixture-FOLDED blocky generator and then reads it at base-alphabet indices, so \
+                its pooled conditional is built from rate class 0 alone - while its single-family sibling \
+                routes a mixture through the pooled-across-rate-classes E-step (issue #73). Matching that \
+                would propagate an incoherent E-step into the native tier; it is a MIXING defect (detailed \
+                balance is exact either way, by the reverse-E-step firewall), so the two tiers would sample \
+                the same law by different proposals and could not be byte-compared. --families with \
+                --gamma/--invariable and NO --gtr IS ported and byte-identical. Drop --gtr, or drop the \
+                mixture.",
             cls: C::Port,
-            w6b: Some("W6.B - `--families` coupled RATE MIXTURE (rates.gammaAlpha / gammaK / invariantFraction)"),
-            size: Some(PortSize::M),
-            why: Some("A MEASURED SILENT WRONG ANSWER, refused 2026-12-21. `--families --gamma 4` \
-                printed \"No shared sampling terms\"and ran N INDEPENDENT families, each sampling its \
-                OWN rates.gammaAlpha - targeting prior^F instead of prior, a DIFFERENT STATIONARY LAW \
-                rather than a slower chain, at exit 0 with a plausible file. MEASURED: the reference \
-                POOLS them by name - `--gamma 4` gives rates.gammaAlpha + rates.gammaK, `--invariable` \
-                gives rates.invariantFraction. The pre-existing guard was `gtr && (gamma || \
-                invariable)`, so a mixture WITHOUT --gtr fell straight through: the owner is the RATE \
-                MIXTURE itself, not its combination with --gtr. Same class as the --gtr --families \
-                defect F-5 fixed. SIZED M: the two movers are SCALAR slides (alphaSlide / pInvSlide), \
-                far simpler than the mixfrag mixture or the five mixdom slot families, and the engine \
-                already pools Holmes-Rubin stats ACROSS RATE CLASSES (engine_holmes_rubin_estep_gtrmix). \
-                The TERM ORDER is measured and load-bearing: run-analysis.ts pushes gtr at :650, \
-                gammaIidRateMixture at :656, invariableSites at :661 and indelRates at :685, so the two \
-                new movers sit BETWEEN gtr and indel."),
+            w6b: Some("W6.B - `--families` x `--gtr` x a rate mixture (BLOCKED on reference issue #73)"),
+            size: Some(PortSize::S),
+            why: Some("A CAPABILITY THE REFERENCE HAS, so it is a Port row under D-C and not a \
+                mirrored refusal - but the path to closing it runs through the REFERENCE, not through \
+                this binary. MEASURED 2026-12-22: the coupled rate mixture is byte-identical on 48 \
+                cuts WITHOUT --gtr; adding --gtr diverges on the shared-parameter tally alone, with \
+                every family's bytes still matching. Localised by diffing both tiers' per-move accept \
+                assembly: moves 1-6 bit-identical, first divergence at a POOLED move with `ll` and \
+                `dPrior` agreeing exactly and only the proposal differing. Root cause read off the \
+                reference: gtr-pooled.ts hands the mixture-FOLDED blocky generator to \
+                pooledHolmesRubinStats, which runs the single-class holmesRubinEStepAuto, then indexes \
+                it at base-alphabet positions - so the pooled conditional comes from rate class 0. The \
+                single-family sibling routes a mixture through the pooled-across-rate-classes E-step \
+                that \\secref{gtrmixgibbs} added; that fix never reached the collection operator. \
+                SIZED S on the native side - once issue #73 lands, the native already passes the \
+                shared mixture to both arms and the composition should follow."),
         },
         Row {
-            file: "commands/mcmc.rs",
-            message: "--families with --gtr and a rate mixture (--gamma / --invariable) is not ported: the POOLED Holmes-Rubin E-step needs ONE shared substitution model, but the mixture values are per-family state here, so pooling under a mixture would score each family's statistic at another family's mixture. Run --gtr --families without the mixture, or use the TypeScript CLI — deferred-by-name.",
-            cls: C::Port,
-            w6b: Some("W6.B — `--families` coupled --gtr under a rate mixture (`doc/plans/rust-families.md`)"),
-            size: Some(PortSize::M),
-            why: Some("The reference RUNS this.  ⛔ Refused rather than approximated because the pooled \
-                conditional needs ONE shared substitution model: `pooledHolmesRubinStats` sums each \
-                family's E-step under the SAME `sub`, while `rates.gammaAlpha` / `p_inv` are per-family \
-                state on this path, so pooling under a mixture would score one family's sufficient \
-                statistic at another family's mixture.  Lifting it is the mixture's LINKAGE question — \
-                whether the mixture parameters are themselves shared — not a transcription gap."),
+            file: "families.rs",
+            message: "--families: every global/collection operator has weight 0 — nothing to sample \
+            the shared parameters. The collection pools these slots but has no move that touches them; \
+            give one of the shared owners a positive weight, or drop --families and run each family \
+            separately.",
+            cls: C::MirroredRefusal,
+            w6b: Some("W6.B — none owed: the reference refuses the same command line, so there \
+                is no capability to port"),
+            size: None,
+            why: Some("The reference refuses this command line too, and in almost these words: \
+                `--families --gamma 4 --weight-gamma-alpha 0` still POOLS the slot (its own \
+                \"Shared (global) parameters\" line names rates.gammaAlpha) and then throws \
+                \"runMultiFamilyMCMC: every global/collection operator has weight 0 - nothing to \
+                sample the shared parameters.\"  MEASURED 2026-12-22, and it is what settled the \
+                sharing predicate: the reference decides scope by SLOT, not by mover weight, so a \
+                zero-weight mixture is still shared rather than becoming a per-family constant.  \
+                Natively this was a PANIC with a backtrace until the coupled rate-mixture port; it is \
+                reachable from the command line by zeroing every shared owner's weight, which is an \
+                ordinary argument mistake and deserves a named refusal."),
         },
         Row {
             file: "families.rs",

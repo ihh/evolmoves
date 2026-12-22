@@ -327,6 +327,63 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★★ THE COUPLED RATE MIXTURE SHIPPED — and the one composition it cannot take is a REFERENCE defect (2026-12-22)
+`--families --gamma K` / `--invariable` was a MEASURED SILENT WRONG ANSWER until 2026-12-21 (N
+independent families each sampling their own `rates.gammaAlpha`, targeting `prior^F`), refused that
+day and PORTED this one.  The folded rate mixture is the **FIFTH `GLOBAL_SLOTS_*` family**: seeded
+ONCE on the dedicated stream, threaded as one `[p_inv, gamma_alpha]`, suppressed in every per-family
+block, and moved by two coupled slides whose Jacobians DIFFER (α multiplicative-log, p_inv logit).
+✔ **Byte-identical to the reference on 48 cuts** — `--gamma 4` · `--invariable` · both · `--gamma 4
+--sample-indel`, over 2- and 3-family collections at n = 40/120/400 × 2 seeds — with the
+shared-parameter acceptance tally equal cell by cell, plus 16 confirmation cuts on the final binary.
+- **★ THE SHARING PREDICATE IS KEYED ON THE FLAG, NOT THE WEIGHT — MEASURED, and it is the OPPOSITE
+  of the mixfrag precedent I would otherwise have copied.**  ✔ `--families --gamma 4
+  --weight-gamma-alpha 0` still prints `Shared (global) parameters: rates.gammaAlpha, rates.gammaK`
+  on the reference and THEN throws *"every global/collection operator has weight 0"*.  ⇒ the
+  reference decides scope by SLOT and REFUSES a collection with no mover; it does not fall back to a
+  per-family fixed mixture.  `shares_mixfrag` reads the `sample` field precisely because there the
+  fixed mixture is a different OBJECT; here the slot exists either way and only its mover goes away.
+  ⇒ **neither owner's predicate could have been inferred from the other**, and the native's own
+  no-mover panic became a named refusal in the reference's own words.
+- **⛔⛔ `--gtr` × a rate mixture STAYS REFUSED, and the reason is a REFERENCE DEFECT (issue #73), not
+  an unported feature.**  ✔ MEASURED: with `--gtr` the tiers diverge on the shared-parameter TALLY
+  ALONE — every family's bytes still match — and diffing both tiers' per-move accept assembly
+  localised it exactly: **moves 1-6 bit-identical, first divergence at a POOLED move, with `ll` and
+  `dPrior` agreeing to the digit and only the PROPOSAL differing.**  ★ ROOT CAUSE, read off the
+  reference: `gtr-pooled.ts` hands the mixture-FOLDED blocky generator to `pooledHolmesRubinStats`,
+  which runs the SINGLE-CLASS `holmesRubinEStepAuto`, then indexes both the statistic and the matrix
+  at BASE alphabet positions ⇒ under +Γ/+I the pooled conditional is built from **RATE CLASS 0
+  alone**.  Its single-family sibling routes a mixture through the pooled-across-rate-classes E-step
+  `\secref{gtrmixgibbs}` added — **the mixture fix reached the single operator and never reached the
+  collection one.**  ⚠ A MIXING defect, not a wrong answer: the Hastings uses the same statistic
+  forward and reverse, so the reverse-E-step firewall keeps DB exact.  ⛔ But matching it means
+  reproducing an incoherent E-step in the tier that is about to BECOME the specification, so it is
+  refused by name with the cause in the message, and sized **S** once the reference is fixed.
+- **⚠⚠ TWO INVALID PROBES, both of which read as results, and one nearly became the finding.**
+  (1) `cmp ts.sto rs.sto` reported "different" for a driver that writes `<stem>.fam<N>.sto` — two
+  files that were never written.  (2) `diff` of the two instrumented traces reported ALL 24 moves
+  differing when every value was identical: Rust prints `e0`/`e2` where JS prints `e+0`/`e+2`, so
+  the comparison was of FORMATTING.  ⇒ the gate asserts file EXISTENCE before comparing bytes, and
+  the trace diff normalises exponents.
+- **⛔ AND A LATENT CENSUS HOLE IN CODE I SHIPPED THE DAY BEFORE.**  F-7's coupled-target probe is a
+  `#[cfg(test)]` item and I placed it ABOVE `run_families_coupled`; the source scrapers truncate each
+  file at its first `#[cfg(test)]`, so every refusal below it was invisible.  ✔ INERT when introduced
+  (`families.rs` had no `die()` below that point) and caught the moment this port added one — the
+  refusal census reporting `site count moved: 360 vs 361`.  **Third instance in this estate of the
+  production-only rule hiding exactly what the increment was adding.**  Fixed by moving the probe
+  below all production code, with the reason recorded at the site.
+- **⚠ A HYPOTHESIS THAT COST TWO ROUNDS BEFORE MEASUREMENT KILLED IT.**  I first blamed
+  `MixtureCfg::trivial()` in the GTR arm — whose comment said it was *"CORRECT … because a rate
+  mixture is refused in combination with a coupled --gtr run"*, true until the day the mixture was
+  coupled.  ✔ Fixing it was RIGHT (the single-family arm needs the shared mixture) and moved the
+  tally only 22/24 → 21/24.  ★ A stale reason in a comment is how a correct line becomes a wrong one
+  with nobody editing it — and a fix that moves the number a little is not the same as the cause.
+- **GATES:** cargo **997 passed / 0 failed / 73 ignored** (UNCHANGED — this increment adds no cargo test; its gates are cross-tier) · both clippy seam-gates 0 ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · the 2 `native-cli-families*` suites **42/42** ·
+  the three register censuses **25/25** · typecheck 0 · the refusal census green after `sites 361` / `rows 316` /
+  `port 37→36` / `mirrored-refusal 31→32`.  ⛔ **ENGINE SOURCE MOVED** — two draw extractions plus
+  two visibility keywords — ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing **4 of 4** FROZEN trajectory digests ⇒ the artifact moved and NO BIT did.  ★ The ~90-min backstop is NOT owed, and that is a property of the change surface rather than a skipped step: each extracted draw is the retired expression VERBATIM, so no float operation changed, and the four digests are the direct measurement.  ★ The D-9 deferral census FIRED ON ITS OWN when the lifted refusal's deferral text went away (`commands/mcmc.rs` 56 → 55, `STATED_TOTAL` 124 → 123) and was bumped in a deliberate, visible edit.
+
 ### ★★ THE COUPLED SAMPLER GETS A REFERENCE-FREE GATE — and the stat half was ALREADY there (2026-12-22)
 Ian, on the just-shipped F-7 coupled MixDom: *"Is there a way to test that (eg a stat test) so we don't
 have an unvalidated sampler just sitting in the code?"*  ⇒ three `#[cfg(test)]` cells in

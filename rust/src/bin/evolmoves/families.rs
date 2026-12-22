@@ -96,6 +96,23 @@ pub(crate) const GLOBAL_SLOTS_GTR: &[GlobalSlot] = &[
 /// families — each walking its own copy, i.e. targeting `mixfragPrior^F`.  ⚠ ONE slot carrying BOTH
 /// halves of the mixture `{(r_f, w_f)}`, because that is how the reference names it: a single
 /// `mixfrag.mixture` slot with two movers, not one slot per half.
+/// ★ The folded rate mixture's slots.  ⛔ TWO consts, not one, because the two axes are SEPARATE
+/// REFERENCE TERMS pushed at different positions — `gammaIidRateMixture` at `run-analysis.ts:656`,
+/// `invariableSites` at `:661` — and the weighted pick INDEXES the mover list, so collapsing them
+/// would put `--invariable`'s mover at `--gamma`'s index whenever only one is active.
+///
+/// ⚠ `rates.gammaK` is the CATEGORY COUNT: configuration that rides the slot channel because the
+/// reference puts it in the term's `stateSchema`, exactly as `gtr.normalize` does.  It therefore has
+/// NO mover, and the moverless-slot census below names both rather than one.
+pub(crate) const GLOBAL_SLOTS_GAMMA: &[GlobalSlot] = &[
+    GlobalSlot { slot: "rates.gammaAlpha", weight_fields: &["w_gamma_alpha"] },
+    GlobalSlot { slot: "rates.gammaK", weight_fields: &[] },
+];
+pub(crate) const GLOBAL_SLOTS_INVARIABLE: &[GlobalSlot] = &[GlobalSlot {
+    slot: "rates.invariantFraction",
+    weight_fields: &["w_pinv"],
+}];
+
 pub(crate) const GLOBAL_SLOTS_MIXFRAG: &[GlobalSlot] = &[GlobalSlot {
     slot: "mixfrag.mixture",
     weight_fields: &["mixfrag.sample.ext_weight", "mixfrag.sample.weight_weight"],
@@ -124,6 +141,12 @@ pub(crate) fn global_slots(cfg: &NativeRunConfig) -> Vec<&'static str> {
     if cfg.gtr.is_some() {
         v.extend(GLOBAL_SLOTS_GTR.iter().map(|g| g.slot));
     }
+    if shares_gamma(cfg) {
+        v.extend(GLOBAL_SLOTS_GAMMA.iter().map(|g| g.slot));
+    }
+    if shares_invariable(cfg) {
+        v.extend(GLOBAL_SLOTS_INVARIABLE.iter().map(|g| g.slot));
+    }
     if shares_mixfrag(cfg) {
         v.extend(GLOBAL_SLOTS_MIXFRAG.iter().map(|g| g.slot));
     }
@@ -137,6 +160,54 @@ pub(crate) fn global_slots(cfg: &NativeRunConfig) -> Vec<&'static str> {
 /// shared as CONFIGURATION — like the `-m` rates — which is the uncoupled case.  ✔ The predicate is
 /// the TRAIN weights, not the flag: `mixdom_d3f1_term_wire(.., train)` sets all six to 1.0 or all six
 /// to 0.0, so a zero `w_freq` IS "`--mixdom`, not `--sample-mixdom`".
+/// Is the +Γ shape a SHARED slot?
+///
+/// ★★ KEYED ON THE FLAG, NOT THE WEIGHT — and that is MEASURED, against the reference's own pooling
+/// line, not reasoned from the mixfrag precedent.  ✔ `--families --gamma 4 --weight-gamma-alpha 0`
+/// still prints `Shared (global) parameters: rates.gammaAlpha, rates.gammaK` and THEN THROWS
+/// *"every global/collection operator has weight 0 — nothing to sample the shared parameters"*.
+/// ⇒ the reference decides SCOPE by slot and REFUSES a collection with no mover; it does not fall
+/// back to a per-family fixed mixture.  ⚠ This is the OPPOSITE of `shares_mixfrag`, which reads the
+/// `sample` field — there the fixed mixture is a different OBJECT (a configuration constant), here
+/// the slot exists either way and only its mover goes away.
+pub(crate) fn shares_gamma(cfg: &NativeRunConfig) -> bool {
+    cfg.has_gamma
+}
+
+/// Is the +I invariant fraction a SHARED slot?  Same flag-not-weight rule, same measurement
+/// (`--invariable` adds `rates.invariantFraction` to the reference's pooling line).
+pub(crate) fn shares_invariable(cfg: &NativeRunConfig) -> bool {
+    cfg.has_invariable
+}
+
+/// Either axis of the folded rate mixture is present ⇒ the mixture VALUE is ONE object across the
+/// collection: seeded once, threaded as one, and suppressed in every per-family block.
+///
+/// ⛔ It is shared even when neither axis has a mover.  A fixed shared mixture is still SHARED — the
+/// families must score under the same α — and letting each family seed its own from its own rng is
+/// precisely the silent wrong answer this port exists to remove.
+/// The collection's SHARED rate mixture as a `MixtureCfg`, for the sites that need the whole struct
+/// rather than the `[p_inv, gamma_alpha]` pair.
+///
+/// ★ ONE expression covers both the shared and the absent case: with neither axis present the
+/// placeholders are `p_inv = 0`, `gamma_alpha = 1`, `gamma_k = 1`, which IS `MixtureCfg::trivial()`,
+/// so no branch is needed and there is no second spelling to drift.  ⚠ `gamma_k` follows `run.rs`'s
+/// own construction (`if has_gamma { cfg.gamma_k } else { 1 }`) rather than being re-decided here.
+/// ⚠ The two temperatures come from `trivial()`: `--families × --replica` is refused, so no rung
+/// temperature can reach this driver.
+pub(crate) fn shared_mixture_cfg(cfg: &NativeRunConfig, sm: [f64; 2]) -> evolmoves::engine::MixtureCfg {
+    evolmoves::engine::MixtureCfg {
+        p_inv: sm[0],
+        gamma_alpha: sm[1],
+        gamma_k: if cfg.has_gamma { cfg.gamma_k.max(1) } else { 1 },
+        ..evolmoves::engine::MixtureCfg::trivial()
+    }
+}
+
+pub(crate) fn shares_sub_mix(cfg: &NativeRunConfig) -> bool {
+    shares_gamma(cfg) || shares_invariable(cfg)
+}
+
 pub(crate) fn shares_mixdom(cfg: &NativeRunConfig) -> bool {
     cfg.mixdom_term.as_ref().is_some_and(|w| {
         w.w_freq > 0.0 || w.w_exch > 0.0 || w.w_indel_kappa > 0.0
@@ -177,6 +248,8 @@ pub(crate) fn suppress_global_movers(c: &mut NativeRunConfig) {
         g.w_freq = 0.0;
         g.w_exch = 0.0;
     }
+    c.w_gamma_alpha = 0.0;
+    c.w_pinv = 0.0;
     if let Some(sm) = c.mixfrag.as_mut().and_then(|m| m.sample.as_mut()) {
         sm.ext_weight = 0.0;
         sm.weight_weight = 0.0;
@@ -206,6 +279,8 @@ pub(crate) fn assert_global_movers_suppressed(c: &NativeRunConfig) {
     let declared: Vec<&'static str> = GLOBAL_SLOTS_INDEL
         .iter()
         .chain(GLOBAL_SLOTS_GTR.iter())
+        .chain(GLOBAL_SLOTS_GAMMA.iter())
+        .chain(GLOBAL_SLOTS_INVARIABLE.iter())
         .chain(GLOBAL_SLOTS_MIXFRAG.iter())
         .chain(GLOBAL_SLOTS_MIXDOM.iter())
         .flat_map(|g| g.weight_fields.iter().copied())
@@ -221,6 +296,10 @@ pub(crate) fn assert_global_movers_suppressed(c: &NativeRunConfig) {
     check("w_indel_kappa", c.w_indel_kappa);
     check("w_indel_rate", c.w_indel_rate);
     check("w_indel_r", c.w_indel_r);
+    // ⚠ Top-level like the indel weights, so the `present` predicate's `else { true }` arm covers
+    //   them; they are inspected unconditionally and simply read 0 when the mixture is absent.
+    check("w_gamma_alpha", c.w_gamma_alpha);
+    check("w_pinv", c.w_pinv);
     if let Some(g) = c.gtr.as_ref() {
         check("gtr.w_freq", g.w_freq);
         check("gtr.w_exch", g.w_exch);
@@ -623,6 +702,13 @@ pub(crate) enum Mover {
     MixdomIndelRate,
     MixdomNu,
     MixdomKappaMain,
+    /// `alphaSlide` — the discretised-Γ shape, a MULTIPLICATIVE log-space random walk.
+    /// ⚠ Its Jacobian is `ln(α'/α)`, which is NOT its sibling's: a copy-paste between the two
+    ///   biases one axis, so each arm transcribes its own engine arm (13 and 12 respectively).
+    SubMixAlpha,
+    /// `pInvSlide` — the invariant-site fraction, a LOGIT-space random walk with Jacobian
+    /// `ln[p'(1−p') / (p(1−p))]`.
+    SubMixPinv,
 }
 
 /// The coupled sweep's mover list, in the REFERENCE'S TERM ORDER.
@@ -657,6 +743,18 @@ pub(crate) fn coupled_movers(cfg: &NativeRunConfig) -> Vec<(Mover, f64)> {
     //    `IndelMoveCfg` (`if cfg.indel_prior_h > 0.0`).  Without that gate a `--gtr`-only run picked up
     //    indel movers whose prior `h` is 0 ⇒ `ln(0)` = −∞ on BOTH sides ⇒ `d_prior` = NaN.
     //    ✔ The NaN assertion below CAUGHT exactly that, which is what it is for.
+    // ⛔⛔ BETWEEN gtr AND indel, and the position is MEASURED not chosen: `ts/run-analysis.ts` pushes
+    //    `gtrBlockGibbs` at :650, `gammaIidRateMixture` at :656, `invariableSites` at :661 and
+    //    `indelRates` at :685.  ✔ Independently confirmed against the reference's own acceptance
+    //    tally at `-n 8` (= 8 rounds x one move per mover): `--gamma 4` reports 8 moves, adding
+    //    `--invariable` reports 16, and `--gtr --gamma 4` reports 24 — i.e. gtr contributes TWO
+    //    movers (the single-family freq + the pooled collection op) and γ one.
+    if shares_gamma(cfg) && cfg.w_gamma_alpha > 0.0 {
+        movers.push((Mover::SubMixAlpha, cfg.w_gamma_alpha));
+    }
+    if shares_invariable(cfg) && cfg.w_pinv > 0.0 {
+        movers.push((Mover::SubMixPinv, cfg.w_pinv));
+    }
     if cfg.indel_prior_h > 0.0 {
         for (axis, w) in [(2u8, cfg.w_indel_kappa), (3, cfg.w_indel_rate), (4, cfg.w_indel_r)] {
             if w > 0.0 { movers.push((Mover::IndelAxis(axis), w)); }
@@ -734,75 +832,6 @@ fn mixdom_param_prior_of(cfg: &NativeRunConfig, p: &evolmoves::engine::MixDomPar
 /// 3. **A collection operator draws from a FORK** of the global stream (one parent draw, then the
 ///    child), where a single operator draws from it directly.
 #[allow(clippy::too_many_arguments)]
-/// ★★ THE COUPLED-TARGET PROBE — `#[cfg(test)]` only, so production compiles it out entirely
-/// (the `LENGTH_CAP_REJ` shape).  It records, per shared-parameter move, the two halves of the
-/// accept assembly ALONGSIDE everything needed to re-derive them INDEPENDENTLY.
-///
-/// ⛔ It exists because the coupled target is the one claim byte-identity to the reference does NOT
-/// establish on its own merits: a port that reproduced the reference exactly would still be wrong if
-/// the REFERENCE counted the shared prior F times.  The gate below asserts the structure
-/// `Δ[prior ONCE] + Δ[Σ over ALL families]` directly, and it survives the reference's retirement.
-#[cfg(test)]
-#[derive(Clone)]
-pub(crate) struct SweepProbe {
-    pub(crate) round: usize,
-    pub(crate) family_count: usize,
-    pub(crate) theta: evolmoves::engine::MixDomParamsR,
-    pub(crate) theta_prime: evolmoves::engine::MixDomParamsR,
-    pub(crate) d_data: f64,
-    pub(crate) d_prior: f64,
-    pub(crate) hist: Vec<HistoryData>,
-    pub(crate) psis: Vec<Vec<(evolmoves::tree::Node, evolmoves::tree::Node, Vec<u8>)>>,
-    pub(crate) names: Vec<Vec<(evolmoves::tree::Node, String)>>,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static SWEEP_PROBE: std::cell::RefCell<Option<Vec<SweepProbe>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// What each family's BLOCK was handed — the transport half of coupling.  ⛔ The suppression census
-/// proves no block can MOVE a shared slot; it says nothing about every block RECEIVING the same
-/// value, and a wiring slip there would let the collection drift apart while the sweep went on
-/// pretending the parameters were shared.
-#[cfg(test)]
-#[derive(Clone)]
-pub(crate) struct BlockTheta {
-    pub(crate) round: usize,
-    pub(crate) family: usize,
-    pub(crate) domains: Vec<(Vec<f64>, Vec<f64>, f64, f64)>,
-    pub(crate) dom_dist: Vec<f64>,
-    pub(crate) kappa_main: f64,
-    pub(crate) psi_len: usize,
-    pub(crate) psi_digest: u64,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static BLOCK_THETA: std::cell::RefCell<Option<Vec<BlockTheta>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Arm the probe for the current thread and clear anything a previous run left.
-#[cfg(test)]
-pub(crate) fn arm_sweep_probe() {
-    SWEEP_PROBE.with(|p| *p.borrow_mut() = Some(Vec::new()));
-    BLOCK_THETA.with(|p| *p.borrow_mut() = Some(Vec::new()));
-}
-
-/// Disarm and take what was recorded.  ⚠ Disarms as well as drains, so a later production-shaped
-/// call in the same test thread cannot silently keep appending.
-#[cfg(test)]
-pub(crate) fn take_sweep_probe() -> Vec<SweepProbe> {
-    SWEEP_PROBE.with(|p| p.borrow_mut().take().unwrap_or_default())
-}
-
-#[cfg(test)]
-pub(crate) fn take_block_theta() -> Vec<BlockTheta> {
-    BLOCK_THETA.with(|p| p.borrow_mut().take().unwrap_or_default())
-}
-
 pub(crate) fn run_families_coupled(
     histories: &mut [HistoryData],
     names: &[Vec<String>],
@@ -897,7 +926,18 @@ pub(crate) fn run_families_coupled(
     //    weakly identified), so a DEFAULT `--gtr` run has TWO movers, not three.  ✔ MEASURED against
     //    the reference: `--gtr` reports 16 moves over 8 rounds (= 2), `--gtr --sample-indel` 40 (= 5).
     let movers = coupled_movers(cfg);
-    assert!(!movers.is_empty(), "run_families_coupled: no global movers to sample the shared parameters");
+    // ★ A NAMED REFUSAL, not a panic, and the wording is the REFERENCE'S — ✔ MEASURED:
+    //   `--families --gamma 4 --weight-gamma-alpha 0` still POOLS the slot on the reference and then
+    //   throws *"runMultiFamilyMCMC: every global/collection operator has weight 0 — nothing to
+    //   sample the shared parameters."*  ⛔ It is reachable from the command line (zero every shared
+    //   owner's weight), so a raw panic with a backtrace is the wrong tier of diagnosis for what is
+    //   an ordinary argument mistake.
+    if movers.is_empty() {
+        crate::util::die("--families: every global/collection operator has weight 0 — nothing to sample \
+            the shared parameters. The collection pools these slots but has no move that touches them; \
+            give one of the shared owners a positive weight, or drop --families and run each family \
+            separately.".to_string());
+    }
     let total_w: f64 = movers.iter().map(|&(_, w)| w).sum();
     let moves_per_round = movers.len();
     let block_iters = (cfg.n / rounds).max(1);
@@ -906,17 +946,17 @@ pub(crate) fn run_families_coupled(
     // ⚠ The per-family mixture values are PER-FAMILY state (the reference merges the global slots
     //    over each family's own extra), so they travel with the histories.
     let fl = FamilyLikelihood::new(cfg);
-    let family_ll = |hs: &[HistoryData], sm: &[[f64; 2]], q: &[f64], p: &[f64], lam: f64, mu: f64, r: f64,
+    let family_ll = |hs: &[HistoryData], sm: [f64; 2], q: &[f64], p: &[f64], lam: f64, mu: f64, r: f64,
                      mix: &Option<evolmoves::models::mixfrag::MixFragMixture>,
                      md: &Option<evolmoves::engine::MixDomParamsR>,
                      psis: &[Option<evolmoves::engine::MixDomResumeState>]| -> Vec<f64> {
-        hs.iter().enumerate().zip(sm.iter()).map(|((f, h), m)| {
+        hs.iter().enumerate().map(|(f, h)| {
             // ⚠ Per-family ψ, from THIS family's last block; the PARAMETERS are the shared ones.
             let mdc = md.as_ref().map(|p| {
                 let psi = psis[f].as_ref().map(|r| r.psi.as_slice()).unwrap_or(empty_psi.as_slice());
                 (p, psi, leaf_names[f].as_slice())
             });
-            fl.of(h, *m, q, p, lam, mu, r, mix.as_ref(), mdc)
+            fl.of(h, sm, q, p, lam, mu, r, mix.as_ref(), mdc)
         }).collect()
     };
     // ⛔⛔ The SHARED prior is differenced WHOLE, not per-moved-parameter.  The reference is
@@ -929,8 +969,19 @@ pub(crate) fn run_families_coupled(
         && (cfg.w_indel_kappa > 0.0 || cfg.w_indel_rate > 0.0 || cfg.w_indel_r > 0.0);
     let global_log_prior = |lam: f64, mu: f64, r: f64, exch: &[f64], p: &[f64],
                             mix: &Option<evolmoves::models::mixfrag::MixFragMixture>,
-                            md: &Option<evolmoves::engine::MixDomParamsR>| -> f64 {
+                            md: &Option<evolmoves::engine::MixDomParamsR>,
+                            sm: [f64; 2]| -> f64 {
         let mut lp = 0.0;
+        // ⛔⛔ ONCE, not once per family.  The folded rate mixture is ONE object across the
+        //    collection, so its Exp(α) and Beta(p_inv) priors enter the accept as a single
+        //    difference — counting them F times targets `prior^F`, which is the silent wrong answer
+        //    this whole coupled path exists to remove, reintroduced one level up.
+        if cfg.has_gamma {
+            lp += evolmoves::engine::log_alpha_prior_exp(sm[1], cfg.gamma_alpha_prior_rate);
+        }
+        if cfg.has_invariable {
+            lp += evolmoves::engine::log_beta_density(sm[0], cfg.beta_a, cfg.beta_b);
+        }
         if indel_shared {
             lp += log_indel_rates_prior(lam, mu, r, Some((h_prior, kappa_max)));
         }
@@ -951,7 +1002,32 @@ pub(crate) fn run_families_coupled(
         lp
     };
 
-    let mut sub_mix: Vec<[f64; 2]> = vec![[0.0, 1.0]; n];
+    // ★★ ONE SHARED `[p_inv, gamma_alpha]`, not one per family — this IS the coupling.
+    //
+    // ⛔⛔ The per-family `Vec` it replaces was the mechanism of a measured SILENT WRONG ANSWER:
+    //    `--families --gamma 4` ran N INDEPENDENT families, each sampling its own `rates.gammaAlpha`
+    //    from its own rng, which targets `prior^F` instead of `prior` — a DIFFERENT STATIONARY LAW
+    //    rather than a slower chain, at exit 0 with a plausible output file.
+    //
+    // ★ SEEDED ONCE, on the DEDICATED stream, exactly as ψ is.  The engine would otherwise draw α and
+    //   p_inv per block (`run.rs`: `if cfg.has_gamma && cfg.resume_sub_mix.is_none()`), giving every
+    //   family a different mixture AND re-phasing its move stream.  Handing the value down through
+    //   `resume_sub_mix` is CO-7's rule — a resume consumes NO rng for the mixture — which `run.rs`
+    //   already implements and which the coupled driver simply needs to USE.
+    // ⚠ ORDER: γ then +I, because the reference pushes `gammaIidRateMixture` at run-analysis.ts:656
+    //   and `invariableSites` at :661, and each term's `sampleInitial` draws on the SAME seed stream.
+    let mut cur_sub_mix: [f64; 2] = [0.0, 1.0];
+    if shares_sub_mix(cfg) {
+        let mut mix_seed_rng = MersenneTwister::new(cfg.seed ^ 0x0123_4567);
+        if cfg.has_gamma {
+            cur_sub_mix[1] =
+                evolmoves::engine::draw_initial_gamma_alpha(&mut mix_seed_rng, cfg.gamma_alpha_prior_rate);
+        }
+        if cfg.has_invariable {
+            cur_sub_mix[0] =
+                evolmoves::engine::draw_initial_pinv(&mut mix_seed_rng, cfg.beta_a, cfg.beta_b);
+        }
+    }
     let mut last: Vec<Option<MoveChainOut>> = (0..n).map(|_| None).collect();
     // The sweep's own acceptance, reported like the reference's — and the ONLY user-visible signal
     // that the shared-parameter moves ran at all, so a 0/0 here is a silently inert coupling.
@@ -1021,11 +1097,35 @@ pub(crate) fn run_families_coupled(
             }
             // ★ DERIVED, then RE-READ: the suppression and the check are separate so a later edit
             //   that re-enables a shared mover AFTER this line still aborts.
+            // ★ The shared mixture travels on `resume_sub_mix`, which ALSO suppresses the engine's own
+            //   per-block α/p_inv seeding draws (`run.rs` skips them when it is `Some`).  Without this
+            //   each family would both score under a different α and consume rng the sweep does not
+            //   expect — two defects, one channel.
+            if shares_sub_mix(cfg) {
+                c.resume_sub_mix = Some(cur_sub_mix);
+            }
             suppress_global_movers(&mut c);
             assert_global_movers_suppressed(&c);
             let out = evolmoves::engine::run_mcmc_native(&histories[f], &cur_q, &cur_pi, c);
             histories[f] = out.final_history.to_history_data();
-            sub_mix[f] = out.final_sub_mix;
+            // ⛔ CHECKED, not assumed: a shared mixture the block MOVED would be a family walking its
+            //   own copy of a pooled parameter — the very defect this driver exists to remove — and it
+            //   would be invisible in the output.  `suppress_global_movers` zeroes the two weights;
+            //   this is the read-back that proves it reached the engine.
+            if shares_sub_mix(cfg) {
+                assert_eq!(
+                    out.final_sub_mix[0].to_bits(), cur_sub_mix[0].to_bits(),
+                    "family {f}'s block moved the SHARED p_inv ({} -> {}) — the suppression did not reach it",
+                    cur_sub_mix[0], out.final_sub_mix[0]
+                );
+                assert_eq!(
+                    out.final_sub_mix[1].to_bits(), cur_sub_mix[1].to_bits(),
+                    "family {f}'s block moved the SHARED gamma_alpha ({} -> {}) — the suppression did not reach it",
+                    cur_sub_mix[1], out.final_sub_mix[1]
+                );
+            } else {
+                cur_sub_mix = out.final_sub_mix;
+            }
             md_resume[f] = out.final_mixdom_resume.clone();
             last[f] = Some(out);
         }
@@ -1035,7 +1135,7 @@ pub(crate) fn run_families_coupled(
         //    above always runs first and moves every history, so the seed was recomputed before any
         //    reader saw it.  Dropping it removes one whole N-family likelihood evaluation per run and
         //    is byte-neutral by construction — `family_ll` is pure and draws no rng.
-        let mut cur_ll = family_ll(histories, &sub_mix, &cur_q, &cur_pi, lam, mu, r, &cur_mix, &cur_md, &md_resume);
+        let mut cur_ll = family_ll(histories, cur_sub_mix, &cur_q, &cur_pi, lam, mu, r, &cur_mix, &cur_md, &md_resume);
 
         // (b) the global sweep, families FIXED.
         for _ in 0..moves_per_round {
@@ -1048,7 +1148,35 @@ pub(crate) fn run_families_coupled(
             }
             // Each arm yields the proposed shared state, the operator's own logHR, and the prior
             // delta for the parameter it moved.  Everything else is shared below.
+            // ★ The proposed mixture rides ALONGSIDE the tuple rather than inside it: only two movers
+            //   touch it, and widening a 8-wide tuple returned from ten arms to carry a value nine of
+            //   them pass through unchanged would be churn with its own transcription risk.
+            let mut prop_sub_mix = cur_sub_mix;
             let (prop_lam, prop_mu, prop_r, prop_q, prop_pi, prop_mix, prop_md, op_log_hr) = match movers[mi].0 {
+                // ★ TRANSCRIBED from engine arm 13 (`alphaSlide`): a MULTIPLICATIVE log-space random
+                //   walk, Jacobian `ln(α'/α)`.  ⚠ The engine adapts σ at iteration 99; the coupled sweep
+                //   does NOT, exactly as the other coupled movers do not — the reference's `op.adapt`
+                //   runs inside `runMCMC`, which the multi-family driver never calls for a global op.
+                Mover::SubMixAlpha => {
+                    let z = sample_normal(&mut g_rng);
+                    let cur_alpha = cur_sub_mix[1];
+                    let new_alpha = cur_alpha * (cfg.gamma_alpha_sigma * z).dexp();
+                    prop_sub_mix[1] = new_alpha;
+                    let hr = (new_alpha / cur_alpha).dln();
+                    (lam, mu, r, cur_q.clone(), cur_pi.clone(), cur_mix.clone(), cur_md.clone(), hr)
+                }
+                // ★ TRANSCRIBED from engine arm 12 (`pInvSlide`): a LOGIT-space random walk whose
+                //   Jacobian is `ln[p'(1−p')] − ln[p(1−p)]`.  ⛔ NOT the same as its sibling's — that
+                //   is why these are two arms and not one parameterised by a field.
+                Mover::SubMixPinv => {
+                    let z = sample_normal(&mut g_rng);
+                    let cur_p = cur_sub_mix[0];
+                    let u = (cur_p / (1.0 - cur_p)).dln() + cfg.p_inv_sigma * z;
+                    let new_p = 1.0 / (1.0 + (-u).dexp());
+                    prop_sub_mix[0] = new_p;
+                    let hr = new_p.dln() + (1.0 - new_p).dln() - cur_p.dln() - (1.0 - cur_p).dln();
+                    (lam, mu, r, cur_q.clone(), cur_pi.clone(), cur_mix.clone(), cur_md.clone(), hr)
+                }
                 Mover::IndelAxis(axis) => {
                     let z = sample_normal(&mut g_rng);
                     // ⛔ The INITIAL σ, not an adapted one — ✔ MEASURED: the reference's coupled loop
@@ -1078,13 +1206,19 @@ pub(crate) fn run_families_coupled(
                     } else {
                         vec![&histories[0]]
                     };
-                    // ⚠ `MixtureCfg::trivial()` is CORRECT here and not a shortcut: a rate mixture is
-                    //    refused in combination with a coupled `--gtr` run (the pooled E-step would need
-                    //    the mixture's own linkage settled, and its values are PER-FAMILY state), so a
-                    //    non-trivial mixture cannot reach this point.
+                    // ⛔⛔ THE SHARED MIXTURE, NOT `MixtureCfg::trivial()`.  The comment that stood here
+                    //    said trivial was CORRECT *"because a rate mixture is refused in combination
+                    //    with a coupled --gtr run"* — true until 2026-12-22 and FALSE the moment the
+                    //    mixture was coupled.  ✔ MEASURED: leaving it trivial made the native
+                    //    OVER-ACCEPT on every `--gtr × mixture` cut (e.g. 22/24 against the
+                    //    reference's 17/24, at an identical proposal count), because the block-Gibbs
+                    //    proposal is DATA-INFORMED — its E-step under a trivial mixture is a different
+                    //    conditional, so the Hastings ratio it returns is for a different move.
+                    //    ★ A stale reason in a comment is how a correct line becomes a wrong one
+                    //    without anybody editing it.
                     let (pi_new, q_new, hr) = freq_block_gibbs_step_data(
                         &hs, &cur_q, &cur_pi, &cur_exch, g.normalize,
-                        g.a_pi, g.freq_k, g.freq_s, &evolmoves::engine::MixtureCfg::trivial(), rng,
+                        g.a_pi, g.freq_k, g.freq_s, &shared_mixture_cfg(cfg, cur_sub_mix), rng,
                     );
                     (lam, mu, r, q_new, pi_new, cur_mix.clone(), cur_md.clone(), hr)
                 }
@@ -1227,9 +1361,9 @@ pub(crate) fn run_families_coupled(
                     (lam, mu, r, cur_q.clone(), cur_pi.clone(), Some(pm), cur_md.clone(), hr)
                 }
             };
-            let prop_ll = family_ll(histories, &sub_mix, &prop_q, &prop_pi, prop_lam, prop_mu, prop_r, &prop_mix, &prop_md, &md_resume);
-            let d_prior = global_log_prior(prop_lam, prop_mu, prop_r, &cur_exch, &prop_pi, &prop_mix, &prop_md)
-                - global_log_prior(lam, mu, r, &cur_exch, &cur_pi, &cur_mix, &cur_md);
+            let prop_ll = family_ll(histories, prop_sub_mix, &prop_q, &prop_pi, prop_lam, prop_mu, prop_r, &prop_mix, &prop_md, &md_resume);
+            let d_prior = global_log_prior(prop_lam, prop_mu, prop_r, &cur_exch, &prop_pi, &prop_mix, &prop_md, prop_sub_mix)
+                - global_log_prior(lam, mu, r, &cur_exch, &cur_pi, &cur_mix, &cur_md, cur_sub_mix);
             let mut d_data = 0.0f64;
             for f in 0..n {
                 d_data += prop_ll[f] - cur_ll[f];
@@ -1269,6 +1403,7 @@ pub(crate) fn run_families_coupled(
                 accepted += 1;
                 lam = prop_lam; mu = prop_mu; r = prop_r;
                 cur_q = prop_q; cur_pi = prop_pi; cur_mix = prop_mix; cur_md = prop_md;
+                cur_sub_mix = prop_sub_mix;
                 cur_ll = prop_ll;
             }
         }
@@ -1414,17 +1549,26 @@ mod global_slot_census {
     /// suppression, which is precisely the failure this registry exists to make impossible.
     #[test]
     fn the_only_moverless_global_slot_is_the_configuration_one() {
+        // ⚠ WIDENED 2026-12-22: this chained only INDEL and GTR, so its own message ("a global slot
+        //    with NO mover is …") was broader than its population — a moverless slot declared in the
+        //    MIXFRAG, MIXDOM, GAMMA or INVARIABLE family was simply not looked at.
         let empties: Vec<&str> = GLOBAL_SLOTS_INDEL
             .iter()
             .chain(GLOBAL_SLOTS_GTR.iter())
+            .chain(GLOBAL_SLOTS_GAMMA.iter())
+            .chain(GLOBAL_SLOTS_INVARIABLE.iter())
+            .chain(GLOBAL_SLOTS_MIXFRAG.iter())
+            .chain(GLOBAL_SLOTS_MIXDOM.iter())
             .filter(|g| g.weight_fields.is_empty())
             .map(|g| g.slot)
             .collect();
         assert_eq!(
             empties,
-            vec!["gtr.normalize"],
-            "a global slot with NO mover is either configuration (gtr.normalize) or a forgotten \
-             suppression; declare the mover, or say here why the slot has none"
+            vec!["gtr.normalize", "rates.gammaK"],
+            "a global slot with NO mover is either CONFIGURATION that rides the slot channel because \
+             the reference puts it in a term's stateSchema (gtr.normalize = whether to unit-rate \
+             normalise; rates.gammaK = the discretised-Γ category count) or a forgotten suppression; \
+             declare the mover, or say here why the slot has none"
         );
     }
 }
@@ -1788,6 +1932,83 @@ mod coupled_mover_order {
         // …and the invariant check agrees, which is what aborts a run that forgot one.
         assert_global_movers_suppressed(&block);
     }
+}
+
+// ⛔⛔ THE PROBE LIVES HERE, BELOW ALL PRODUCTION CODE, AND THAT PLACEMENT IS LOAD-BEARING.
+//    It was first written just above `run_families_coupled`, and ✔ MEASURED: the source scrapers
+//    truncate each file at its first `#[cfg(test)]` item, so a test-only item placed ABOVE
+//    production code hides everything below it — here, every `die()` inside the coupled driver.
+//    The refusal census caught it the moment a new refusal landed below the cut (`site count moved:
+//    360 vs 361`), which is the third time in this estate that the production-only rule has hidden
+//    exactly what the increment was adding.  ★ Rust does not care where a `#[cfg(test)]` item sits;
+//    a census does.
+/// ★★ THE COUPLED-TARGET PROBE — `#[cfg(test)]` only, so production compiles it out entirely
+/// (the `LENGTH_CAP_REJ` shape).  It records, per shared-parameter move, the two halves of the
+/// accept assembly ALONGSIDE everything needed to re-derive them INDEPENDENTLY.
+///
+/// ⛔ It exists because the coupled target is the one claim byte-identity to the reference does NOT
+/// establish on its own merits: a port that reproduced the reference exactly would still be wrong if
+/// the REFERENCE counted the shared prior F times.  The gate below asserts the structure
+/// `Δ[prior ONCE] + Δ[Σ over ALL families]` directly, and it survives the reference's retirement.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct SweepProbe {
+    pub(crate) round: usize,
+    pub(crate) family_count: usize,
+    pub(crate) theta: evolmoves::engine::MixDomParamsR,
+    pub(crate) theta_prime: evolmoves::engine::MixDomParamsR,
+    pub(crate) d_data: f64,
+    pub(crate) d_prior: f64,
+    pub(crate) hist: Vec<HistoryData>,
+    pub(crate) psis: Vec<Vec<(evolmoves::tree::Node, evolmoves::tree::Node, Vec<u8>)>>,
+    pub(crate) names: Vec<Vec<(evolmoves::tree::Node, String)>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SWEEP_PROBE: std::cell::RefCell<Option<Vec<SweepProbe>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// What each family's BLOCK was handed — the transport half of coupling.  ⛔ The suppression census
+/// proves no block can MOVE a shared slot; it says nothing about every block RECEIVING the same
+/// value, and a wiring slip there would let the collection drift apart while the sweep went on
+/// pretending the parameters were shared.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct BlockTheta {
+    pub(crate) round: usize,
+    pub(crate) family: usize,
+    pub(crate) domains: Vec<(Vec<f64>, Vec<f64>, f64, f64)>,
+    pub(crate) dom_dist: Vec<f64>,
+    pub(crate) kappa_main: f64,
+    pub(crate) psi_len: usize,
+    pub(crate) psi_digest: u64,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BLOCK_THETA: std::cell::RefCell<Option<Vec<BlockTheta>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Arm the probe for the current thread and clear anything a previous run left.
+#[cfg(test)]
+pub(crate) fn arm_sweep_probe() {
+    SWEEP_PROBE.with(|p| *p.borrow_mut() = Some(Vec::new()));
+    BLOCK_THETA.with(|p| *p.borrow_mut() = Some(Vec::new()));
+}
+
+/// Disarm and take what was recorded.  ⚠ Disarms as well as drains, so a later production-shaped
+/// call in the same test thread cannot silently keep appending.
+#[cfg(test)]
+pub(crate) fn take_sweep_probe() -> Vec<SweepProbe> {
+    SWEEP_PROBE.with(|p| p.borrow_mut().take().unwrap_or_default())
+}
+
+#[cfg(test)]
+pub(crate) fn take_block_theta() -> Vec<BlockTheta> {
+    BLOCK_THETA.with(|p| p.borrow_mut().take().unwrap_or_default())
 }
 
 // ============================================================================

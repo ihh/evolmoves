@@ -1210,9 +1210,7 @@ impl EngineState {
             && self.mutsel_sites.is_none() && self.cat.is_none() && self.partition.is_none()
             && self.cmixture.is_none() && self.tkfdp.is_none() && self.site_nu.is_none(),
             "sample_initial_gamma_alpha: folded +Γ precondition (no substitution owner)");
-        let u = self.rng.random().max(1e-300);          // TS: Math.max(1e-300, rng())
-        let alpha = -u.dln() / prior_rate;               // TS: -Util.log(u) / prior.rate
-        self.sub.mix.gamma_alpha = alpha;
+        self.sub.mix.gamma_alpha = crate::engine::draw_initial_gamma_alpha(&mut self.rng, prior_rate);
         self.recompute_cur_ll();
     }
 
@@ -1232,9 +1230,7 @@ impl EngineState {
             && self.mutsel_sites.is_none() && self.cat.is_none() && self.partition.is_none()
             && self.cmixture.is_none() && self.tkfdp.is_none() && self.site_nu.is_none(),
             "sample_initial_pinv: folded mixture precondition (no substitution owner)");
-        let x = crate::kernels::block_gibbs::sample_gamma_dirichlet(beta_a, &mut self.rng);
-        let y = crate::kernels::block_gibbs::sample_gamma_dirichlet(beta_b, &mut self.rng);
-        self.sub.mix.p_inv = x / (x + y);
+        self.sub.mix.p_inv = crate::engine::draw_initial_pinv(&mut self.rng, beta_a, beta_b);
         self.recompute_cur_ll();
     }
 

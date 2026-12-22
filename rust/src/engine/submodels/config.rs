@@ -85,7 +85,7 @@ pub fn parse_sub_model_json(s: &str) -> SubModel {
 
 /// Log density of `Beta(a,b)` at `x∈(0,1)` — port of `ts/substmodels/invariable.ts logBetaDensity`
 /// (boundary ⇒ −∞).  `Beta(1,1)` ⇒ 0 (uniform).
-pub(crate) fn log_beta_density(x: f64, a: f64, b: f64) -> f64 {
+pub fn log_beta_density(x: f64, a: f64, b: f64) -> f64 {
     if !(x > 0.0) || !(x < 1.0) {
         return NEG_INF;
     }
@@ -95,7 +95,7 @@ pub(crate) fn log_beta_density(x: f64, a: f64, b: f64) -> f64 {
 
 /// Log density of the Γ-shape α under the Exp(rate) prior — port of `ts/substmodels/gamma.ts
 /// logAlphaPrior` (`'exp'` kind): `ln(rate) − rate·α`; `α≤0` ⇒ −∞.  (The `lognormal` prior is DEFERRED.)
-pub(crate) fn log_alpha_prior_exp(alpha: f64, rate: f64) -> f64 {
+pub fn log_alpha_prior_exp(alpha: f64, rate: f64) -> f64 {
     if !(alpha > 0.0) {
         return NEG_INF;
     }
@@ -2496,3 +2496,23 @@ crate::impl_resident_state!(SiteNuResident, sampled);
 
 
 
+
+/// ★ The folded rate mixture's INITIAL α draw, extracted so the chain seeder and the coupled
+/// `--families` driver share ONE derivation rather than each spelling the inverse-CDF by hand.
+///
+/// ⛔ It is a SINGLE `rng.random()`, and the count is load-bearing: the reference draws α once per
+/// *term* on its seeding stream, so a second draw here would re-phase every later move.  The
+/// `max(1e-300)` floor is the reference's own (`Math.max(1e-300, rng())`), guarding `ln 0`.
+pub fn draw_initial_gamma_alpha(rng: &mut crate::numerics::rng::MersenneTwister, prior_rate: f64) -> f64 {
+    use crate::numerics::detm::DetMath;
+    let u = rng.random().max(1e-300);
+    -u.dln() / prior_rate
+}
+
+/// The folded rate mixture's INITIAL `p_inv` draw — `Beta(a, b)` as the ratio of two Gammas, which is
+/// how the reference draws it, so the TWO gamma draws (not one beta draw) are the rng signature.
+pub fn draw_initial_pinv(rng: &mut crate::numerics::rng::MersenneTwister, beta_a: f64, beta_b: f64) -> f64 {
+    let x = crate::kernels::block_gibbs::sample_gamma_dirichlet(beta_a, rng);
+    let y = crate::kernels::block_gibbs::sample_gamma_dirichlet(beta_b, rng);
+    x / (x + y)
+}

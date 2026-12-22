@@ -278,19 +278,51 @@ pub(crate) fn run(cmd: Cmd) {
         //    ⇒ the owner is the RATE MIXTURE itself, not its combination with --gtr.  Same class as
         //    the `--gtr --families` defect F-5 fixed (the dispatch keyed on the wrong flag) and the
         //    two F-7 found — a fifth and sixth owner.
-        if gamma.is_some() || invariable {
-            let mut shared: Vec<&str> = Vec::new();
-            if gamma.is_some() { shared.push("rates.gammaAlpha"); shared.push("rates.gammaK"); }
-            if invariable { shared.push("rates.invariantFraction"); }
-            die(format!("--families with a rate mixture is not ported: the reference POOLS {} across \
-                families (its own \"Shared (global) parameters\" line names them), and a shared-parameter \
-                move is accepted over the SUM of the per-family data likelihoods. Running them uncoupled \
-                would give each family its OWN copy, targeting prior^F instead of prior — a DIFFERENT \
-                STATIONARY LAW, not a slower chain. Run each family separately, or drop the mixture.",
-                shared.join(", ")));
-        }
+        // ★★ PORTED 2026-12-22 — the refusal that stood here (and its `--gtr` sibling) are LIFTED.
+        //    The folded rate mixture is now the FIFTH `GLOBAL_SLOTS_*` family: `rates.gammaAlpha` +
+        //    `rates.gammaK` (+ `rates.invariantFraction`) are ONE object across the collection,
+        //    seeded once on the dedicated stream, threaded as a single `[p_inv, gamma_alpha]`,
+        //    suppressed in every per-family block and moved by two coupled slides whose Jacobians
+        //    DIFFER (α multiplicative-log, p_inv logit).
+        //    ⚠ The `--gtr` sibling refusal is gone for a reason that EXPIRED rather than being
+        //    worked around: it said *"the mixture values are per-family state here, so pooling would
+        //    score each family's statistic at another family's mixture"*.  Once the mixture is
+        //    shared that sentence is false — and `pooled_holmes_rubin_stats` already takes a
+        //    `MixtureCfg` and routes through the mixture-aware `hr_estep_gated`, so the composition
+        //    needed no new pooling, only one shared value to pool at.
+        //
+        // ⛔⛔ EXCEPT WITH `--gtr`, AND THE REASON IS A MEASURED REFERENCE DEFECT (2026-12-22).
+        //    ✔ The coupled rate mixture is byte-identical to the reference on 48 cuts WITHOUT --gtr.
+        //    With --gtr it diverges on the shared-parameter TALLY alone (per-family bytes still
+        //    match) — localised, by diffing both tiers' per-move accept assembly, to the POOLED
+        //    collection operator and only to it: moves 1-6 were bit-identical and the first
+        //    divergence was the pooled move, with `ll` and `dPrior` agreeing exactly and only the
+        //    PROPOSAL differing.
+        //    ⇒ ROOT CAUSE, read off the reference: `gtr-pooled.ts` builds
+        //      `subCur = tkf92ParamsFromState(globalExtra, base).sub` — the mixture-FOLDED BLOCKY
+        //      matrix — and hands it to `pooledHolmesRubinStats`, which calls the SINGLE-CLASS
+        //      `holmesRubinEStepAuto`.  It then indexes both the statistic and `Mcur` at BASE
+        //      alphabet positions, so under +Γ/+I the pooled conditional is built from RATE CLASS 0
+        //      alone.  Its single-family sibling does NOT do this: `freqBlockGibbs` goes through
+        //      `foldedStats`, which routes a mixture to the pooled-across-rate-classes E-step that
+        //      `\secref{gtrmixgibbs}` added.  ⇒ the mixture fix reached the single operator and
+        //      never reached the collection one.
+        //    ⚠ It is a MIXING defect, not a wrong answer: the proposal's Hastings is computed with
+        //      the SAME statistic forward and reverse, so the reverse-E-step firewall keeps detailed
+        //      balance exact whatever the occupancy statistic is.  ⛔ But matching it would mean
+        //      reproducing an incoherent E-step — a single-class walk over a blocky generator — and
+        //      that is not a transcription, it is propagating the defect into the tier that is about
+        //      to become the specification.  Refused by name instead, with the defect filed.
         if gtr && (gamma.is_some() || invariable) {
-            die("--families with --gtr and a rate mixture (--gamma / --invariable) is not ported: the POOLED Holmes-Rubin E-step needs ONE shared substitution model, but the mixture values are per-family state here, so pooling under a mixture would score each family's statistic at another family's mixture. Run --gtr --families without the mixture, or use the TypeScript CLI — deferred-by-name.".to_string());
+            die("--families with --gtr AND a rate mixture (--gamma / --invariable) is refused: the reference's \
+                POOLED collection operator (ts/substmodels/gtr-pooled.ts) runs the SINGLE-CLASS Holmes-Rubin \
+                E-step over the mixture-FOLDED blocky generator and then reads it at base-alphabet indices, so \
+                its pooled conditional is built from rate class 0 alone - while its single-family sibling routes \
+                a mixture through the pooled-across-rate-classes E-step (issue #73). Matching that would \
+                propagate an incoherent E-step into the native tier; it is a MIXING defect (detailed balance is \
+                exact either way, by the reverse-E-step firewall), so the two tiers would sample the same law by \
+                different proposals and could not be byte-compared. --families with --gamma/--invariable and NO \
+                --gtr IS ported and byte-identical. Drop --gtr, or drop the mixture.".to_string());
         }
         if coupled {
             die("--families with --sample-cmixture is the COUPLED path: the families share those parameters and a shared-parameter move is accepted over the SUM of the per-family likelihood changes. Not yet ported for the C-mixture owner: its shared state is a per-class profile set, not a single generator, so the pooled conditional is a different object from the GTR one. --sample-indel and --gtr ARE ported. Drop the flag, or use the TypeScript CLI — deferred-by-name.".to_string());

@@ -393,7 +393,7 @@ immediately afterwards and `build-info` re-checked to report `cargo_features: ["
 `STATED_PER_FILE` table re-derived exactly.
 
 ⛔⛔ **THIS ROW'S OWN NUMBER WAS STALE BY 2.4× — the register failing in the way it warns about, inside
-the sentence proposing the fix.**  It said **54**.  ✔ MEASURED: **124 blocks across 23 files** (127 when D-9 was written; `--adapt-ladder` ported 2026-12-21, the coupled `--sample-mixdom` refusal LIFTED 2026-12-22) (174 raw
+the sentence proposing the fix.**  It said **54**.  ✔ MEASURED: **123 blocks across 23 files** (127 when D-9 was written; `--adapt-ladder` ported 2026-12-21, the coupled `--sample-mixdom` refusal LIFTED 2026-12-22) (174 raw
 line matches, of which 42 sit in test modules and 5 are continuation lines of a block already counted).
 
 ★ **The unit is a BLOCK and the key is a per-file COUNT, both on evidence.**  ✔ Keyed by LINE the
@@ -464,8 +464,46 @@ run.  Swept on `protein-clean4.stk` / `lg.json` at `-n 20` unless noted:
   informative: the refusal lifts, or its claim becomes CHECKED rather than asserted.
 
 
-**E-0d · ⛔⛔ `--families` × A RATE MIXTURE WAS A LIVE SILENT WRONG ANSWER (found + refused
-2026-12-21).**  `--families --gamma 4` printed *"No shared sampling terms"* and ran **N INDEPENDENT
+**E-0d · ✅ PORTED 2026-12-22, EXCEPT WITH `--gtr` — and that exception is a MEASURED REFERENCE
+DEFECT, filed as issue #73.**  The coupled rate mixture ships: `rates.gammaAlpha` + `rates.gammaK`
+(+ `rates.invariantFraction`) are the FIFTH `GLOBAL_SLOTS_*` family, seeded once on the dedicated
+stream, threaded as one `[p_inv, gamma_alpha]`, suppressed in every per-family block (read back and
+asserted) and moved by two coupled slides.  ✔ **Byte-identical to the reference on 48 cuts** —
+`--gamma 4`, `--invariable`, both together and `--gamma 4 --sample-indel`, over 2- and 3-family
+collections at n = 40/120/400 and two seeds — with the shared-parameter acceptance tally equal on
+every cut.
+- **★ THE SHARING PREDICATE IS KEYED ON THE FLAG, NOT THE WEIGHT, and that was MEASURED rather than
+  inherited from the mixfrag precedent.**  ✔ `--families --gamma 4 --weight-gamma-alpha 0` still
+  prints `Shared (global) parameters: rates.gammaAlpha, rates.gammaK` on the reference and THEN
+  throws *"every global/collection operator has weight 0"*.  ⇒ the reference decides scope by SLOT
+  and refuses a collection with no mover; it does not fall back to a per-family fixed mixture.
+  ⚠ That is the OPPOSITE of `shares_mixfrag`, which reads the `sample` field — so neither owner's
+  predicate could have been inferred from the other.
+- **⛔⛔ `--gtr` × a rate mixture stays REFUSED, on a NEW reason, not the old one.**  The reason that
+  stood here (*"the mixture values are per-family state"*) EXPIRED the moment they were shared.
+  ✔ MEASURED: with `--gtr` the two tiers diverge on the shared-parameter tally alone — every family's
+  bytes still match — and diffing both tiers' per-move accept assembly localised it exactly: moves
+  1-6 bit-identical, first divergence at a POOLED move, with `ll` and `dPrior` agreeing to the digit
+  and only the PROPOSAL differing.  ★ ROOT CAUSE, read off the reference: `gtr-pooled.ts` hands the
+  mixture-FOLDED blocky generator to `pooledHolmesRubinStats`, which runs the SINGLE-CLASS
+  `holmesRubinEStepAuto`, then indexes both the statistic and the matrix at BASE alphabet positions
+  ⇒ under +Γ/+I the pooled conditional is built from RATE CLASS 0 alone.  Its single-family sibling
+  routes a mixture through the pooled-across-rate-classes E-step that `\secref{gtrmixgibbs}` added;
+  that fix never reached the collection operator.  ⚠ It is a MIXING defect, not a wrong answer — the
+  Hastings uses the same statistic forward and reverse, so the reverse-E-step firewall keeps DB
+  exact — but matching it would mean reproducing an incoherent E-step in the tier that is about to
+  become the specification.  Refused by name, defect filed as **issue #73**, native sized **S** once
+  the reference is fixed (the driver already passes the shared mixture to both arms).
+- **⚠ A LATENT CENSUS HOLE THE PORT EXPOSED, in code I had shipped the day before.**  The F-7
+  coupled-target probe was a `#[cfg(test)]` item placed ABOVE `run_families_coupled`, and the source
+  scrapers truncate each file at its first `#[cfg(test)]` ⇒ every refusal below it was invisible.
+  ✔ INERT when introduced (`families.rs` had no `die()` below that point) and caught the moment this
+  port added one, by the refusal census reporting `site count moved: 360 vs 361`.  Third instance in
+  this estate of the production-only rule hiding exactly what the increment was adding.  Fixed by
+  moving the probe below all production code, with the reason recorded at the site.
+
+**E-0d (ORIGINAL ENTRY, kept for the measurement trail) · ⛔⛔ `--families` × A RATE MIXTURE WAS A
+LIVE SILENT WRONG ANSWER (found + refused 2026-12-21).**  `--families --gamma 4` printed *"No shared sampling terms"* and ran **N INDEPENDENT
 families**, each sampling its OWN `rates.gammaAlpha` — targeting `prior^F` instead of `prior`, a
 DIFFERENT STATIONARY LAW rather than a slower chain, at exit 0 with a plausible output file.
 ✔ MEASURED on the reference, which POOLS them BY NAME in its own `Shared (global) parameters` line:

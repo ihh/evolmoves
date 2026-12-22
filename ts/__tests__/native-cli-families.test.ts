@@ -226,7 +226,7 @@ const runReference = (a: string[]) =>
       }
     }, 600_000);
 
-    test('a rate mixture on a coupled --gtr run is refused BY NAME, not approximated', () => {
+    test('a rate mixture on a coupled --gtr run is refused BY NAME, naming the reference defect', () => {
       const r = runNative(['-i', f0, '--families', f1, '-m', LG, '--seed', '42',
                            '--iterations', '10', '--gtr', '--gamma', '4', '-o', p('f5-mix.sto')]);
       expect(r.status).not.toBe(0);
@@ -239,9 +239,20 @@ const runReference = (a: string[]) =>
       //    `rates.gammaAlpha` + `rates.gammaK` (its own "Shared (global) parameters" line).  So the
       //    broader guard now fires FIRST here, and this cell asserts the stronger fact: the refusal
       //    must NAME the pooled slots and the CONSEQUENCE, not merely decline.
-      expect(r.stderr).toContain('--families with a rate mixture is not ported');
-      expect(r.stderr).toContain('rates.gammaAlpha');
-      expect(r.stderr).toContain('prior^F');
+      // ⛔⛔ RE-BASED AGAIN 2026-12-22, and STRICTLY STRONGER for the SECOND time — the designed
+      //    signal firing on its own increment.  The coupled rate mixture is now PORTED (48 cuts
+      //    byte-identical with the tally equal), so the broad "not ported" refusal is GONE and what
+      //    survives is narrower AND better founded: `--gtr` × a mixture is refused because the
+      //    REFERENCE's pooled collection operator runs the SINGLE-CLASS Holmes-Rubin E-step over the
+      //    mixture-FOLDED blocky generator and reads it at base-alphabet indices, so its pooled
+      //    conditional comes from RATE CLASS 0 alone (issue #73).  ⇒ this cell now requires the
+      //    message to name the CAUSE, which a "not ported" wording could never do.
+      expect(r.stderr).toContain('POOLED collection operator');
+      expect(r.stderr).toContain('rate class 0 alone');
+      expect(r.stderr).toContain('issue #73');
+      // ...and it must point at the composition that DOES work, so a reader cannot mistake this for
+      // "the coupled mixture is unported".
+      expect(r.stderr).toContain('--gtr IS ported and byte-identical');
       // ...and the mixture-free coupled --gtr cut must STILL run, so the broader guard did not eat a
       // shipped capability — the anti-over-refusal control this estate requires beside every widening.
       const ok = runNative(['-i', f0, '--families', f1, '-m', LG, '--seed', '42',
