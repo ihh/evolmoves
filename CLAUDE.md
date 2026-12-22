@@ -312,6 +312,34 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ B-2 — THE DISPOSITION WAS WRONG, AND THE GATE WAS VACUOUS FOR THE ALIGNER IT NAMES (2026-12-21)
+The register read: *"`fsa/amap.rs` is the crate's last uncanonicalised float-over-hash-map sum …
+UNBLOCKED BY: nothing; it is a small, self-contained canonicalisation."*  ✔ Re-measured, that is
+wrong in its CONSEQUENCE — **canonicalising it would be a RE-BASELINE, not a cleanup.**
+- **✔ TWO FACTS THE ROW DID NOT STATE.**  The maps are **`FxHashMap`**, a DETERMINISTIC hasher — so
+  the order is arbitrary but STABLE per build, NOT a run-to-run reproducibility bug (which is what
+  "uncanonicalised float-over-hash-map sum" reads as).  And the native and the reference agree
+  **BYTE-FOR-BYTE** on the FSA warm start across four fixtures.  ⇒ sorting the sum changes its float
+  ASSOCIATION and could **break a measured cross-tier identity rather than fix anything**.
+- **⛔⛔ AND THE GATE THAT WOULD CATCH THAT BREAK WAS VACUOUS.**  `native-cli-init` loops
+  `--aligner {viterbi-sl, fsa, profile-nj}` cross-tier — but ✔ MEASURED, on its own fixture and two
+  others tried, **all three produce the IDENTICAL sha256**, so the `fsa` cell would pass with the FSA
+  aligner entirely broken.  ★ CLAUDE.md already recorded that convergence **for the GOLDEN cell**
+  (*"three cells would buy nothing"*); what nobody recorded is that the CROSS-TIER cell inherits the
+  blindness.  *A convergence noted for one gate is a blindness warning for every sibling that keys on
+  the same flag.*
+- **✔ FIXED:** `ts/__tests__/__data__/init-aligner-discriminating.fa` — a `simulate --seed 3` draw
+  along `((A:0.5,B:0.5):0.4,(C:0.5,D:0.5):0.4)` with gaps stripped, divergent enough that the
+  alignment is genuinely ambiguous — SEPARATES the three.  Four new cells: one asserting the three
+  answers DIFFER (so the rest cannot go vacuous) and three asserting native == TS byte-for-byte.
+  ✔ Proven to bite: pointing it at a converging draw fails with `Expected: 3, Received: 1`.
+- **★ THE METHOD, since it is the third row this session whose stated disposition did not survive
+  re-measurement** (after D-9's count and A-1/A-2's hot-path objection): read what the row CLAIMS,
+  then measure that claim before acting on it — twice now the register has prescribed work that would
+  have made things worse.
+- **GATES:** `native-cli-init` **16/16** (was 12) · `unit-census` 13/13 · typecheck 0.  ⛔ TEST-ONLY —
+  one committed fixture and four cells; no Rust source moved, so no wasm rebuild and no backstop.
+
 ### ★★ PORT-DEBT A-1 + A-2 MERGED — and the hot-path objection did not survive measurement (2026-12-21)
 Two DUPLICATED DERIVATIONS, both found by perturbing and both deferred on the same stated reason
 (*"collapsing them touches the hot per-column path … a behaviour-risk refactor"*).  The row named the

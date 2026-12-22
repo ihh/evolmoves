@@ -25,6 +25,7 @@
  */
 import { describe, test, expect } from '@jest/globals';
 import { spawnSync } from 'child_process';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -84,6 +85,59 @@ function tmp(name: string, body: string): string {
 }
 
 const maybe = fs.existsSync(NATIVE) ? describe : describe.skip;
+
+maybe('port-debt B-2: the aligners are DISCRIMINATED, and all three agree cross-tier', () => {
+  /**
+   * ⛔⛔ THE LOOP BELOW WAS VACUOUS FOR THE ALIGNER IT NAMES.  ✔ MEASURED 2026-12-21: on
+   * `FASTA_UNALIGNED` — and on two other fixtures tried — `viterbi-sl`, `fsa` and `profile-nj`
+   * produce the **IDENTICAL sha256**, so a cell that merely runs `--aligner fsa` cross-tier would
+   * pass with the FSA aligner entirely broken.  CLAUDE.md already records the same convergence for
+   * the golden cell (*"three cells would buy nothing"*); what it did not record is that the
+   * CROSS-TIER cell inherits the blindness.
+   *
+   * ★ This fixture SEPARATES them — three aligners, three different answers — so the cross-tier
+   * claim is about work the FSA path actually did.  It is a `simulate --seed 3` draw along
+   * `((A:0.5,B:0.5):0.4,(C:0.5,D:0.5):0.4)` with the gaps stripped: divergent enough that the
+   * alignment is genuinely ambiguous, which is what makes the decoders disagree.
+   *
+   * ⚠ WHY THIS CELL EXISTS AT ALL — it is the enforcement half of port-debt **B-2**, and it
+   * CORRECTS that row.  B-2 reads: *"`fsa/amap.rs` is the crate's last uncanonicalised
+   * float-over-hash-map sum … UNBLOCKED BY: nothing; it is a small, self-contained
+   * canonicalisation."*  ✔ MEASURED, that disposition is wrong in its consequence: the maps are
+   * `FxHashMap` (a DETERMINISTIC hasher, not randomly seeded), so the order is arbitrary but
+   * STABLE — and the native and the reference agree BYTE-FOR-BYTE on this fixture today.  Sorting
+   * the sum would change its float association and could therefore BREAK a measured cross-tier
+   * identity rather than fix anything.  ⇒ canonicalising `amap.rs` is a RE-BASELINE decision, not a
+   * tidy-up, and this cell is what would go red if someone took it for one.
+   */
+  const FIX = path.join(__dirname, '__data__', 'init-aligner-discriminating.fa');
+  const ALIGNERS = ['viterbi-sl', 'fsa', 'profile-nj'];
+
+  test('the three aligners produce DIFFERENT output (or every cell below is vacuous)', () => {
+    const model = path.join(__dirname, '__data__', 'lg.json');
+    const shas = ALIGNERS.map((a) => {
+      const o = tmp(`disc-${a}`, '');
+      const r = runNative(['-i', FIX, '-m', model, '--aligner', a, '-s', '42', '-o', o, '-q']);
+      expect(r.status).toBe(0);
+      return crypto.createHash('sha256').update(fs.readFileSync(o)).digest('hex');
+    });
+    expect(new Set(shas).size).toBe(ALIGNERS.length);
+  }, 300_000);
+
+  for (const aligner of ALIGNERS) {
+    test(`--aligner ${aligner}: native == TS byte-for-byte on the discriminating fixture`, () => {
+      const model = path.join(__dirname, '__data__', 'lg.json');
+      const on = tmp('disc-on', '');
+      const ot = tmp('disc-ot', '');
+      const args = (o: string) => ['-i', FIX, '-m', model, '--aligner', aligner, '-s', '42', '-o', o, '-q'];
+      const n = runNative(args(on));
+      const t = runTS(args(ot));
+      expect(n.status).toBe(0);
+      expect(t.status).toBe(0);
+      expect(fs.readFileSync(on)).toEqual(fs.readFileSync(ot));
+    }, 300_000);
+  }
+});
 
 maybe('native init == TS CLI (byte-for-byte)', () => {
   for (const aligner of ['viterbi-sl', 'fsa', 'profile-nj']) {

@@ -159,9 +159,30 @@ worst `|Δ| = 4.55e-13`.
 DEFERRED-BY-NAME note.  Re-ordering would re-baseline all six sites at once.
 → OPENED AS: plan row **W6.A-9b / §A5g** (the gate that would see it).
 
-**B-2 · `fsa/amap.rs:99-101,162-170` is the crate's last uncanonicalised float-over-hash-map sum.**
-Warm-start only, off the Audit target path (W11-1/O5).
-→ UNBLOCKED BY: nothing; it is a small, self-contained canonicalisation.
+**B-2 · `fsa/amap.rs:99-101,162-170`, the crate's last uncanonicalised float-over-hash-map sum**
+— ⛔ **DISPOSITION CORRECTED 2026-12-21: do NOT canonicalise it as a tidy-up.**
+The row read *"UNBLOCKED BY: nothing; it is a small, self-contained canonicalisation."*  ✔ Re-measured,
+that is wrong in its CONSEQUENCE, for two reasons the row did not state:
+· the maps are **`FxHashMap`** — a DETERMINISTIC hasher, not randomly seeded — so the order is
+  arbitrary but STABLE per build, not a run-to-run reproducibility bug;
+· ✔ the native and the reference agree **BYTE-FOR-BYTE** on the FSA warm start, on four fixtures
+  including one where the three aligners produce three DIFFERENT answers.
+⇒ sorting the sum would change its float ASSOCIATION and could therefore **break a measured cross-tier
+identity rather than fix anything**.  Canonicalising `amap.rs` is a RE-BASELINE decision needing both
+tiers moved together, not a self-contained cleanup.
+
+⛔⛔ **AND THE GATE THAT WOULD HAVE CAUGHT A BREAK WAS VACUOUS FOR THE ALIGNER IT NAMES.**
+`native-cli-init` loops `--aligner {viterbi-sl, fsa, profile-nj}` cross-tier — but ✔ MEASURED, on its
+own fixture (and two others tried) **all three produce the IDENTICAL sha256**, so the `fsa` cell would
+pass with the FSA aligner entirely broken.  CLAUDE.md already recorded that convergence for the GOLDEN
+cell (*"three cells would buy nothing"*); what nobody recorded is that the CROSS-TIER cell inherits the
+blindness.
+✔ FIXED: `ts/__tests__/__data__/init-aligner-discriminating.fa` (a `simulate --seed 3` draw along
+`((A:0.5,B:0.5):0.4,(C:0.5,D:0.5):0.4)`, gaps stripped — divergent enough that the alignment is
+genuinely ambiguous) SEPARATES the three, and four new cells pin it: one asserting the three answers
+DIFFER (so the rest cannot go vacuous) and three asserting native == TS byte-for-byte.
+✔ Proven to bite: pointing the fixture at a converging draw fails the non-vacuity cell `Expected: 3,
+Received: 1`.
 
 **B-3 · The lossy `√π` multiply-divide round-trip in `matexp.rs` is removable for EVERY generator.**
 ✔ MEASURED (the `+I` zero-generator finding): taking `p[(i,i)] = p_sym[(i,i)]` directly is
