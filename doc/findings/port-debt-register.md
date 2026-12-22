@@ -336,6 +336,13 @@ not yet independently oracled.
 
 **D-2 · `set_gpu_fels_min_cols` has no caller and no flag** (W6.A-3), so the GPU Felsenstein
 crossover cannot be lowered for a measurement.
+✔ RE-CHECKED 2026-12-21: still **ZERO** call sites outside its own definition.
+★ It is NOT unmanaged, though — `global_state.rs` DECLARES it with that measurement as the reason, so
+it is a declared dead setter rather than a `pub fn` nobody noticed.  ⇒ the open question is a
+DISPOSITION, not a discovery: wire a `--gpu-fels-min-cols` flag (which costs an option-spec row, a
+`manifest_role`, and an entry in the native-only-flag census) or delete it.  ⛔ NOT done as a rider:
+adding CLI surface to enable a measurement nobody is currently taking is speculative, and the GPU tier
+is D-1's subject.
 
 **D-3 · 29 owner-specific numeric wasm exports have a DECLARED but not PROVEN oracle** (W2-6).  They
 need a golden CELL that turns that owner on, not new machinery.
@@ -349,15 +356,36 @@ need a golden CELL that turns that owner on, not new machinery.
 suites are *classified, not yet briefed*.
 
 **D-6 · W12-0's review completeness critic was cut off by a usage limit.**  Four named, UNVERIFIED
-candidates remain (9 live tier-1 suites under `ts/wasm/__test__/` in neither register; the `_diag_`
-exclusion's count; the drop detector's scope; `d13UnblockedRows`'s prefix regex (renamed 2026-12-03 from `d13PortableToday`)).
+candidates remained.  ✔ **CANDIDATE 1 VERIFIED AND CLOSED 2026-12-21**; three still unverified (the
+`_diag_` exclusion's count; the drop detector's scope; `d13UnblockedRows`'s prefix regex).
+
+✔ **CANDIDATE 1 WAS REAL: all NINE live tier-1 suites under `ts/wasm/__test__/` were in NEITHER
+register.**  ⛔ And the mechanism is worse than an oversight — the census's population predicate
+`isCensusCandidate` annotates every exclusion it makes (`_stat_` → W5, `native-cli-` → W3, `_diag_`
+→ W2 …), but the walk read ONE DIRECTORY, so a whole directory was excluded by the `readdirSync`
+argument with no annotation at all.  That is exactly the failure the census's own design warns about
+(*"an UN-annotated exclusion is how a suite falls between two registers and is never ported by
+either"*), committed BY the census.
+✔ FIXED: the walk now reads `ts/wasm/__test__/` as well, and all nine are rowed as `wasm-parity` —
+population **338 → 347**, `wasm-parity` **15 → 24**.  Each row names its own kernel and what its
+successor must pin; ★ three are NOT simply "W2 work" and say so: `dynfield-wasm` is a **DROP** (the
+cap>2 family is omitted by standing directive, so there is no native subject),
+`submat-exp-wasm-parity`'s absolute half ALREADY exists in T4.ABS's `expm-*` cells, and `fsa-wasm`'s
+end-to-end half is now pinned natively by `native-cli-init` (B-2).
+✔ Proven to bite: deleting one row reports it MISSING by name.
 
 **D-7 · `web/node_modules` is absent in this environment**, so `cd web && npm run build` and the
 web vitest suite have never been run against the W8-2 / W8-4 work.
 
-**D-8 · The `--features "cli gpu"` cargo test count in CLAUDE.md is STALE and self-contradictory.**
-⛔ Re-measure before quoting; a gpu build overwrites the same binary the 73 `native-cli-*` suites
-spawn, so it cannot be measured casually.
+**D-8 · The `--features "cli gpu"` cargo test count** — ✔ **MEASURED 2026-12-21.**
+The row said the figure was stale AND self-contradictory: it read *"362"* against a then-current 359
+(i.e. **+3**) while the same sentence said *"the extra 14"*.
+✔ **MEASURED: `cli gpu` = 1008 passed / 0 failed / 75 ignored**, against `cli` = 994 / 0 / 73.
+⇒ **exactly +14 tests and +2 ignored** — so the *"extra 14"* half was RIGHT and the absolute *"+3"*
+was the wrong half.  The gpu tier is GREEN (0 failures).
+⚠ The row's operational warning STANDS and was honoured: a gpu build overwrites the same
+`rust/target/release/evolmoves` the `native-cli-*` suites spawn, so the cli-only binary was rebuilt
+immediately afterwards and `build-info` re-checked to report `cargo_features: ["cli"]`.
 
 **D-9 · This register is not CHECKED** — ✔ **the DEFERRAL half is now a CENSUS (2026-12-21).**
 `rust/src/engine/deferral_census.rs` (4 tests) walks the production-truncated crate, extracts every

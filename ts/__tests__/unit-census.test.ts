@@ -54,7 +54,14 @@ function isCensusCandidate(f: string): boolean {
 }
 
 function candidatesOnDisk(): string[] {
-  return fs.readdirSync(HERE).filter(isCensusCandidate).sort();
+  // ★ PORT-DEBT **D-6 candidate 1 CLOSED (2026-12-21)**: this read `HERE` alone, so the NINE live
+  // tier-1 suites under `ts/wasm/__test__/` were in NEITHER register — excluded by the DIRECTORY the
+  // walk happens to read, with no annotation.  ⛔ That is precisely the failure this census's own
+  // design warns about (*"an UN-annotated exclusion is how a suite falls between two registers and is
+  // never ported by either"*), committed by the census itself.
+  const WASM = path.join(HERE, '..', 'wasm', '__test__');
+  const extra = fs.existsSync(WASM) ? fs.readdirSync(WASM).filter(isCensusCandidate) : [];
+  return [...fs.readdirSync(HERE).filter(isCensusCandidate), ...extra].sort();
 }
 
 /**
