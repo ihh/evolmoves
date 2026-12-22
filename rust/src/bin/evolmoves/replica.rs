@@ -77,7 +77,7 @@ pub(crate) struct RungCarry {
 pub(crate) fn run_replica_native(
     init: &HistoryData, q: &[f64], pi: &[f64], template: &NativeRunConfig,
     k: usize, hot: f64, swap_interval: usize, indel_temper_fraction: f64,
-    num_iterations: usize, seed: u32,
+    num_iterations: usize, seed: u32, adapt_ladder: bool,
 ) -> ReplicaOut {
     let mut cold = ReplicaOut {
         final_history: init.clone(),
@@ -96,10 +96,22 @@ pub(crate) fn run_replica_native(
         // history lands on the cold rung (the ledger-reproduced output).  Matches TS `Util.pow`→`det_powf`.
         .map(|c| if k == 1 { 1.0 } else { evolmoves::numerics::detm::DetMath::dpowf(hot, c as f64 / (k as f64 - 1.0)) })
         .collect();
+    let mut tsub = tsub;
     let tind: Vec<f64> = tsub
         .iter()
         .map(|&t| if indel_temper_fraction == 1.0 { t } else { 1.0 + (t - 1.0) * indel_temper_fraction })
         .collect();
+    let mut tind = tind;
+    // ★ W6.B `--adapt-ladder` — the reference's windowed per-PAIR swap counts, reset at each adapt.
+    let mut win_acc = vec![0usize; k.saturating_sub(1)];
+    let mut win_prop = vec![0usize; k.saturating_sub(1)];
+    let mut blocks_since_adapt = 0usize;
+    let mut ladder_adapt_count = 0usize;
+    // TS `config.ladderAdaptInterval ?? 4` / `ladderAdaptGain ?? 1.2` / `ladderAdaptGainFloor ?? 0`.
+    const LADDER_ADAPT_INTERVAL: usize = 4;
+    const LADDER_ADAPT_GAIN0: f64 = 1.2;
+    const LADDER_ADAPT_GAIN_FLOOR: f64 = 0.0;
+    let damp_indel = |t: f64| 1.0 + (t - 1.0) * indel_temper_fraction;
     let mut chains: Vec<HistoryData> = (0..k).map(|_| init.clone()).collect();
     // CO-7: per-rung FOLDED sampled-param carry (TS chainExtras[c]).  Empty on block 0 ⇒ template init.
     let mut carries: Vec<RungCarry> = vec![RungCarry::default(); k];
@@ -162,11 +174,69 @@ pub(crate) fn run_replica_native(
                 + (1.0 / tsub[c] - 1.0 / tsub[c + 1]) * (f_sub[c + 1] - f_sub[c]);
             // det-math `dln` (libm/fdlibm), NOT std `f64::ln` (native glibc) — TS `Util.log(swapRng())` binds to
             // the SAME fdlibm; a ULP difference flips a boundary swap (DNA-4 K=4 n=60 caught exactly this).
+            win_prop[c] += 1;
             if evolmoves::numerics::detm::DetMath::dln(swap_rng.random()) < log_hr {
+                win_acc[c] += 1;
                 chains.swap(c, c + 1);
                 carries.swap(c, c + 1); // CO-7: the rung's FOLDED param state rides along on an accepted swap
                 f_sub.swap(c, c + 1);
                 f_ind.swap(c, c + 1);
+            }
+        }
+
+        // ★★ W6.B **`--adapt-ladder`** — re-space the INTERIOR temperatures every
+        // `LADDER_ADAPT_INTERVAL` blocks so the adjacent-pair swap acceptances converge on a common
+        // value: a pair that swaps too often (rungs too close) gets its spacing WIDENED, too rarely
+        // NARROWED.  Port of `ts/replica-mcmc.ts`'s block, term for term.
+        //
+        // ⛔ The ENDPOINTS ARE PINNED and the spacings renormalised to preserve `[1, T_hot]`, which is
+        //    what keeps the whole thing legitimate: `T_0 = 1` never moves, so the COLD chain's target
+        //    is unchanged and its samples stay valid throughout an adapting run.  Adapting a ladder
+        //    that moved the cold target would be sampling a drifting law.
+        // ⚠ The gain DECAYS (`g0 / (1 + 0.15·count)`) so the ladder settles — diminishing adaptation,
+        //    the same argument every adaptive operator here rests on — and each spacing is clamped to
+        //    ±40 % so one noisy window cannot run a spacing away into a degenerate ladder.
+        if adapt_ladder && k >= 3 {
+            blocks_since_adapt += 1;
+            if blocks_since_adapt >= LADDER_ADAPT_INTERVAL {
+                blocks_since_adapt = 0;
+                // −1 marks a pair with NO proposals in this window: it must not enter the mean, or an
+                // unvisited spacing would drag every other one toward it.
+                let a: Vec<f64> = (0..k - 1)
+                    .map(|i| if win_prop[i] > 0 { win_acc[i] as f64 / win_prop[i] as f64 } else { -1.0 })
+                    .collect();
+                let obs: Vec<f64> = a.iter().copied().filter(|&x| x >= 0.0).collect();
+                if !obs.is_empty() {
+                    let mean_a = obs.iter().sum::<f64>() / obs.len() as f64;
+                    let gain = LADDER_ADAPT_GAIN_FLOOR
+                        .max(LADDER_ADAPT_GAIN0 / (1.0 + 0.15 * ladder_adapt_count as f64));
+                    // det-math `dln`/`dexp`, NOT bare `ln`/`exp`: a ULP in a ladder temperature flips a
+                    // boundary swap, which is what decides WHICH history lands on the cold rung.
+                    let l: Vec<f64> = tsub.iter().map(|&t| evolmoves::numerics::detm::DetMath::dln(t)).collect();
+                    let mut sp: Vec<f64> = (0..k - 1).map(|i| l[i + 1] - l[i]).collect();
+                    for i in 0..k - 1 {
+                        if a[i] >= 0.0 {
+                            let f = evolmoves::numerics::detm::DetMath::dexp(gain * (a[i] - mean_a));
+                            sp[i] *= f.clamp(0.7, 1.4);
+                        }
+                        if !(sp[i] > 1e-9) { sp[i] = 1e-9; } // keep the ladder strictly increasing
+                    }
+                    let log_hot = evolmoves::numerics::detm::DetMath::dln(hot);
+                    let scale = log_hot / sp.iter().sum::<f64>();
+                    let mut acc_log = 0.0f64;
+                    for i in 1..k - 1 {
+                        acc_log += sp[i - 1] * scale;
+                        let t = evolmoves::numerics::detm::DetMath::dexp(acc_log);
+                        tsub[i] = t;
+                        tind[i] = damp_indel(t);
+                    }
+                    let hot_t = evolmoves::numerics::detm::DetMath::dexp(log_hot);
+                    tsub[k - 1] = hot_t;
+                    tind[k - 1] = damp_indel(hot_t); // pin the hot end
+                    ladder_adapt_count += 1;
+                }
+                win_acc.iter_mut().for_each(|x| *x = 0);
+                win_prop.iter_mut().for_each(|x| *x = 0);
             }
         }
     }

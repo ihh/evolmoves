@@ -314,6 +314,38 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ W6.B `--adapt-ladder` — the ADAPTIVE replica ladder, and a flag measured INERT at the usual scale (2026-12-21)
+Every `ladderAdaptInterval` swap blocks the INTERIOR temperatures are re-spaced so the adjacent-pair
+swap acceptances converge on a common value — a pair that swaps too often (rungs too close) gets its
+spacing WIDENED, too rarely NARROWED.  The reference runs it; the native refused it by name.  Ported
+term for term in `replica.rs`; **byte-identical to the reference on 4 cuts** (rungs 3/4/5, 200-300
+iterations, 3 seeds).  Gate `ts/__tests__/native-cli-adapt-ladder.test.ts` (**7**).
+- **★ WHY ADAPTING A LADDER IS LEGITIMATE, and what the port had to preserve:** the ENDPOINTS ARE
+  PINNED (`T_0 = 1`, `T_{k-1} = hot`) and the spacings renormalised to preserve `[1, T_hot]`, so the
+  COLD chain's target never moves and its samples stay valid throughout an adapting run.  A scheme
+  that let `T_0` drift would be sampling a law that changes under it.  The gain DECAYS
+  (`g0 / (1 + 0.15·count)`) — diminishing adaptation, the argument every adaptive operator here rests
+  on — and each spacing is clamped to ±40 % so one noisy window cannot run a spacing away.
+- **⛔⛔ IT IS MEASURED INERT AT THE SCALE EVERY OTHER CELL IN THIS ESTATE USES.**  ✔ At `-n 40` the
+  flag changes NOTHING on either tier (4 blocks of 10 never reach the adaptation interval); only at
+  `-n 200` does it move the chain.  ⇒ **a gate written at the usual 40-iteration scale would have been
+  green against a completely unimplemented flag**, so every parity cut here is `-n ≥ 200` and the
+  non-vacuity leg requires the flag to move BOTH tiers.
+- **⚠ AND INERT AT `--rungs 2` BY DESIGN** — the reference guards on `N >= 3`, since a two-rung ladder
+  has no INTERIOR temperature to move.  ✔ Confirmed inert on BOTH tiers and pinned cross-tier, so the
+  guard cannot quietly vanish on one tier — which would be a silent re-baseline of every two-rung run
+  rather than a visible failure.
+- **✔ PROVEN TO BITE:** inverting the adaptation direction (`mean_a - a[i]`) fails all four parity
+  cells; the source was restored byte-exact and they pass again.
+- **★ AND THE D-9 DEFERRAL CENSUS FIRED ON ITS OWN, on its first real occasion** — retiring the
+  `--adapt-ladder` deferral moved `commands/mcmc.rs` 59 → 58 and the test named the file and both
+  numbers.  `STATED_TOTAL` 127 → 126 in a deliberate, visible edit, with the register's D-9 row
+  updated in the same change.  That census was built hours earlier for exactly this.
+- **GATES:** cargo **994 / 0 / 73** · both clippy seam-gates 0 · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · the new suite **7/7** · `unit-census` 13/13 · typecheck 0 ·
+  the refusal census green after the row moved `port` → `precondition` (`port` 39 → 38).
+  ⛔ `[[bin]]`-only ⇒ no wasm rebuild, no backstop.
+
 ### ★★ W6.B `--replica` × READOUTS — a D-C gap CLOSED, and only the MISALIGNED cuts could see the defect (2026-12-21)
 `run_replica_native` returned the cold rung's FINAL HISTORY and nothing else, so every readout flag was
 refused BY NAME.  ✔ MEASURED against the reference, which HONOURS them under `--replica` — `--trace`

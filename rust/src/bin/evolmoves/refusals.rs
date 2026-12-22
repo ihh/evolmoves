@@ -783,11 +783,11 @@ pub(crate) mod register {
         pub(crate) const STATED_SITES: usize = 359;
         pub(crate) const STATED_ROWS: usize = 314;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 39),
+        (C::Port, 38),
         (C::MirroredRefusal, 30),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
-        (C::Precondition, 59),
+        (C::Precondition, 60),
         (C::ArgumentValidation, 60),
         (C::ErrorPropagation, 79),
         (C::NativeOnlyTooling, 33),
@@ -1467,14 +1467,11 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--adapt-ladder (adapt the replica temperature ladder during the run) is not ported — \
-                deferred-by-name. Pass an explicit ladder via --hot-temp / --rungs.",
-            cls: C::Port,
-            w6b: Some("W6.B table row — `--adapt-ladder`"),
-            size: Some(PortSize::M),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            message: "--adapt-ladder adapts the REPLICA temperature ladder and has no meaning without --replica.",
+            cls: C::Precondition,
+            w6b: None,
+            size: None,
+            why: None,
         },
         Row {
             file: "commands/mcmc.rs",

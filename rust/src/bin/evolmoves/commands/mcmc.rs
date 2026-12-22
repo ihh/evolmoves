@@ -385,8 +385,12 @@ pub(crate) fn run(cmd: Cmd) {
     if rung_concurrency.is_some() {
         die("--rung-concurrency runs replica rungs in PARALLEL worker threads; the native --replica driver is the SERIAL rung path (--rung-concurrency 1) only — deferred-by-name.".to_string());
     }
-    if adapt_ladder {
-        die("--adapt-ladder (adapt the replica temperature ladder during the run) is not ported — deferred-by-name. Pass an explicit ladder via --hot-temp / --rungs.".to_string());
+    // ★ W6.B `--adapt-ladder` is PORTED (2026-12-21) — the refusal that stood here is lifted.
+    //   ⛔ It is still refused in the ONE place the reference refuses it: `--rung-concurrency > 1`,
+    //   where the reference throws "adaptLadder requires serial rungs" — and the native refuses the
+    //   parallel rung path outright anyway, so that pairing cannot arise here.
+    if adapt_ladder && !replica {
+        die("--adapt-ladder adapts the REPLICA temperature ladder and has no meaning without --replica.".to_string());
     }
     if s_coup.is_some() || ladder_coup.is_some() {
         die("--s-coup / --ladder-coup configure the replica COUPLING tempering axis (T_coup), which the native --replica driver does not temper — deferred-by-name.".to_string());
@@ -3561,6 +3565,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         };
         let cold = run_replica_native(
             &parsed.history, &q, &pi, &cfg, rungs, hot_temp, swap_interval, indel_temper_fraction, iterations, seed,
+            adapt_ladder,
         );
         let sto = render(&cold.final_history, &[]);
         fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));
