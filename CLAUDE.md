@@ -327,6 +327,51 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ R-0 — THE REFORM CENSUS, AND THE SHARED SOURCE WALK WAS TRUNCATING 22 FILES (2026-12-22)
+The owner-directed reform sweep's first task (*"a checked census over that marker … until it exists
+this file is hand-maintained and a row is true when written"*).  `rust/src/engine/reform_census.rs`
+(4 tests, test-only) counts `FAITHFUL-NOT-OPTIMAL` comment BLOCKS over the production-truncated
+crate.  **It found a defect in the shared walk on its first run, and that is the bigger half.**
+- **⛔⛔ `production_src` CUT EACH FILE AT THE FIRST `#[cfg(test)]` ANYWHERE IN THE TEXT — INCLUDING
+  ONE QUOTED IN A DOC COMMENT.**  ✔ MEASURED: `engine/run.rs` was cut at line **641 of 2327** by its
+  own sentence *"contains no `Instant::now` outside `#[cfg(test)]`"*, and `bin/evolmoves/families.rs`
+  at **1072 of 2368** by an indented attribute on a test-only probe STATEMENT inside a function body.
+  Across the crate: **230 268 characters hidden in 22 files.**  ⇒ every source census — refusals,
+  deferrals, global state, residents — was reading a truncated crate.
+- **★ INERT FOR EVERY SHIPPED CENSUS, LIVE FOR THE ONE BEING ADDED, measured not assumed.**  The
+  hidden production region of `families.rs` holds **ZERO** `die(`/`eprintln!`/`exit(1)`, **ZERO**
+  `DEFERRED-BY-NAME` and **ZERO** `static`/`thread_local!` — so no shipped guard was biased — and
+  exactly **2** reform markers, so the first consumer it would bias reported it immediately.  ★ Third
+  instance in this estate of a census catching the hole on its own first run (after I9 and I10).
+  ⚠ `engine/run.rs` was NOT inert: fixing the cut moved the deferral census **1 → 4**, i.e. three real
+  engine deferrals nothing had been counting.
+- **★ THE FIX IS "CUT ONLY AT COLUMN 0", AND IT IS SAFE BY CONVENTION — SO THE CONVENTION IS
+  ASSERTED.**  An indented `#[cfg(test)] mod X { … }` would now be read as PRODUCTION, which is the
+  dangerous direction (every census would start counting test code).  ✔ MEASURED: this tree has
+  **zero** of them, and `no_test_module_is_declared_indented` fails the day one appears.
+- **⚠ MY OWN MEASUREMENT INSTRUMENT WAS WRONG FIRST, AND IT UNDER-REPORTED BY 21 FILES.**  My initial
+  scan used `line.strip().startswith("#[cfg(test)]")`, which cannot see an occurrence MID-LINE inside
+  a doc comment — so it reported ONE affected file (my own probe) and missed `engine/run.rs` entirely.
+  ⇒ the 22-file figure came from re-implementing BOTH cut rules and diffing them.  *When a scan
+  reports a suspiciously small population, check that it can express the case you are looking for.*
+- **⚠ AND THE CENSUS'S OWN EXTRACTOR WAS WRONG IN THE SAME SITTING:** a block may name SEVERAL rows —
+  ✔ `families.rs` carries R-1 and R-2 in ONE contiguous comment — and the first version took only the
+  first id, so R-2 was invisible while the count still looked plausible.  One site per DISTINCT id.
+- **★ THE REGISTER ALREADY DRIFTED BEFORE THE CENSUS EXISTED, which is the argument for building it:**
+  the plan's table carries **six** rows and the source carries **three** marker sites covering **two**
+  of them.  R-3…R-6 are SEEDED from CLAUDE.md landmarks and never tagged, so they are DECLARED in
+  `SEEDED_UNTAGGED` with a per-row reason over an 80-character bar — and a declared row that ACQUIRES
+  a marker FAILS as stale, so the list empties itself rather than becoming an excuse list.
+- **PROVEN TO BITE, each perturbation restored byte-exact:** reverting the column-0 rule fails the
+  census reporting `[("R-1", 1)]` against `[("R-1", 2), ("R-2", 1)]`; a marker naming no row id fails
+  by name; a marker on a `SEEDED_UNTAGGED` row fails as a stale declaration.
+- **GATES:** cargo **1002 passed / 0 failed / 73 ignored** (997 + 4 census + 1 column-zero guard, the
+  arithmetic even) · both clippy seam-gates 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved** · the deferral census's `engine/run.rs` row moved 1 → 4 and `STATED_TOTAL` 117 → 120 in
+  a deliberate, visible edit.  ⛔ **TEST-ONLY** — every hunk is inside a `#[cfg(test)]` module or is a
+  `#[cfg(test)] mod` declaration, so no wasm rebuild and no backstop are owed: a property of the
+  change surface, not a skipped step.
+
 ### ⛔⛔ A CONFIG FIELD'S DERIVE-DEFAULT SILENTLY RE-TARGETED TWO SUBCOMMANDS — and `--reattach-attach uniform` ported alongside (2026-12-22)
 Two findings from one chase.  The second is the one worth keeping.
 - **★ `marginal-likelihood --reattach-attach uniform` PORTED, and the refusal was wrong about WHICH

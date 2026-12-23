@@ -70,7 +70,21 @@ pub(crate) mod census {
                     let end = r.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(r.len());
                     r[end..].trim_start().starts_with(';')
                 });
-            if !is_decl {
+            // ⛔⛔ ONLY A TOP-LEVEL (column-0) `#[cfg(test)]` CUTS THE FILE — added 2026-12-22 after a
+            //    MEASURED blind spot.  An INDENTED one is an attribute on a STATEMENT INSIDE A
+            //    FUNCTION BODY (a test-only probe line), and treating that as the cut hid **1297
+            //    lines of `bin/evolmoves/families.rs`, 341 of them production**, from every consumer
+            //    of this walk.
+            //    ★ INERT when found, which is why it surfaced the way it did: ✔ that hidden region
+            //    holds ZERO `die(`/`eprintln!`/`exit(1)`, ZERO `DEFERRED-BY-NAME` and ZERO
+            //    `static`/`thread_local!`, so the refusal, deferral and global-state censuses were
+            //    all unbiased — and exactly 2 reform markers, so the FIRST consumer it would bias
+            //    reported it immediately.  Third instance in this estate of a census catching the
+            //    hole on its own first run.
+            //    ⚠ It is NOT a narrowing: a `#[cfg(test)] mod census { … }` block sits at column 0 and
+            //    still cuts, and the `#[cfg(test)] mod <ident>;` DECLARATION exemption is unchanged.
+            let at_line_start = at == 0 || src.as_bytes()[at - 1] == b'\n';
+            if !is_decl && at_line_start {
                 return &src[..at];
             }
             from = at + 1;
@@ -356,5 +370,46 @@ pub(crate) mod census {
         )
         .expect("read self");
         assert!(me.contains("fn production_src"), "the self-exclusion check is vacuous");
+    }
+}
+#[cfg(test)]
+mod column_zero_rule {
+    use super::census::crate_sources;
+
+    /// ⛔⛔ THE COLUMN-0 CUT IS SAFE BY CONVENTION, NOT BY CONSTRUCTION — so the convention is
+    ///    ASSERTED.  `production_src` cuts only at a `#[cfg(test)]` that starts a LINE, because an
+    ///    indented one is an attribute on a statement inside a function body (a test-only probe) and
+    ///    cutting there hid 230 268 characters across 22 files.  ✔ MEASURED: this tree has ZERO
+    ///    indented `#[cfg(test)] mod X { … }` blocks, so nothing test-only is read as production.
+    ///    ⚠ An indented test MODULE would break that, silently and in the dangerous direction — every
+    ///    census would start counting test code — so it fails here instead.
+    #[test]
+    fn no_test_module_is_declared_indented() {
+        let mut bad: Vec<String> = Vec::new();
+        for (rel, src) in crate_sources() {
+            let lines: Vec<&str> = src.split('\n').collect();
+            for (i, l) in lines.iter().enumerate() {
+                let t = l.trim_start();
+                if !t.starts_with("#[cfg(test)]") || l.len() == t.len() {
+                    continue; // absent, or at column 0 (which cuts correctly)
+                }
+                let next = lines.get(i + 1).map(|x| x.trim_start()).unwrap_or("");
+                let m = next
+                    .strip_prefix("pub(crate) ")
+                    .or_else(|| next.strip_prefix("pub "))
+                    .unwrap_or(next);
+                if let Some(r) = m.strip_prefix("mod ") {
+                    let end = r.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(r.len());
+                    if r[end..].trim_start().starts_with('{') {
+                        bad.push(format!("{rel}:{}", i + 1));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(),
+            "{} INDENTED `#[cfg(test)] mod X {{ … }}` block(s): {bad:?}.  `production_src` cuts only at \
+             COLUMN 0, so these would be read as PRODUCTION by every source census.  Move the module \
+             to the top level, or teach `production_src` to track brace depth.",
+            bad.len());
     }
 }

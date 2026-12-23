@@ -109,7 +109,7 @@ const STATED_PER_FILE: &[(&str, usize)] = &[
     ("engine/align/moves.rs", 3),
     ("engine/move_classes.rs", 16),
     ("engine/readouts.rs", 1),
-    ("engine/run.rs", 1),
+    ("engine/run.rs", 4),
     ("engine/state.rs", 8),
     ("engine/submodels/config.rs", 1),
     ("engine/submodels/tkfdp.rs", 2),
@@ -124,7 +124,7 @@ const STATED_PER_FILE: &[(&str, usize)] = &[
 
 /// ⛔ Likewise hand-written: the TOTAL and the FILE COUNT.  `doc/findings/port-debt-register.md`
 /// quotes these, so a change here is a change the register owes.
-const STATED_TOTAL: usize = 117;
+const STATED_TOTAL: usize = 120;
 const STATED_FILES: usize = 23;
 
 /// The shortest deferral block that still states a reason, measured: 29 characters.  A bare marker

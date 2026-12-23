@@ -96,6 +96,8 @@ mod run;
 pub(crate) mod source_census;
 #[cfg(test)]
 mod deferral_census;
+#[cfg(test)]
+mod reform_census;
 
 pub use self::history::*;
 pub use self::postproc::*;

@@ -30,7 +30,23 @@ reference does, what the better behaviour would be, and what re-baselines if it 
 // FAITHFUL-NOT-OPTIMAL: <what the reference does> — <why it is worse> — <what changes if we fix it>
 ```
 
-⬜ **TASK R-0 (do FIRST):** a checked census over that marker, modelled on
+✅ **TASK R-0 — DONE 2026-12-22**, `rust/src/engine/reform_census.rs` (4 tests, test-only).  It
+counts marker COMMENT BLOCKS over the production-truncated crate, compares a hand-written
+`STATED_PER_ROW` as SETS, requires every marker to NAME a row id, and declares R-3…R-6 in
+`SEEDED_UNTAGGED` — each failing the day it acquires a marker, so that list empties itself.
+⛔⛔ **AND IT FOUND A BLIND SPOT IN THE SHARED SOURCE WALK ON ITS FIRST RUN, far bigger than its own
+subject.**  `production_src` truncated each file at the first `#[cfg(test)]` ANYWHERE IN THE TEXT —
+including one quoted inside a DOC COMMENT.  ✔ MEASURED: that cut `engine/run.rs` at line **641 of
+2327** (a `/// … outside \`#[cfg(test)]\`` sentence) and, from my own F-7 probe, `families.rs` at
+**1072 of 2368**; across the crate it hid **230 268 characters in 22 files**.  Fixed by cutting only
+at a COLUMN-0 `#[cfg(test)]`; the deferral census immediately reported `engine/run.rs` 1 → **4**, i.e.
+three real engine deferrals nothing had been counting.  ⚠ The new rule is safe by CONVENTION, so the
+convention is now ASSERTED (`no_test_module_is_declared_indented`): an indented `#[cfg(test)] mod X {}`
+would be read as PRODUCTION, and this tree has zero.
+
+The original task statement, for the record:
+
+⬜ a checked census over that marker, modelled on
 `rust/src/engine/deferral_census.rs` (per-file counts + a hand-written `STATED_PER_FILE` the test
 re-derives exactly). Until it exists this file is hand-maintained and a row is *true when written* —
 the staleness mode `doc/findings/port-debt-register.md` warns about and row D-9 exists to fix.
