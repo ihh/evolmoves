@@ -13,6 +13,7 @@
  *    `--nn-log-trajectories`.  ⚠ `--families`, `--family-workers`, `--shared-tree` and
  *    `--subst-model` have since been PORTED and are no longer in this list; what is pinned for the
  *    first three is now only their PRECONDITION (each is meaningless without `--families`).
+ *    (`--subst-model`'s FIXED-MATRIX branch was the last half to land, 2026-12-22.)
  *
  * `--json` is deliberately absent from both lists: TS `mcmc` has no `--json` option either, so
  * "unknown/unexpected argument" on both tiers is already the faithful answer — pinned below so a future
@@ -56,13 +57,13 @@ const REFUSED: Array<{ argv: string[]; needle: string; precondition?: boolean }>
   { argv: ['--auto'], needle: '--auto (hands-free mode' },
   { argv: ['--chains', '4'], needle: '--chains sets the number of independent chains' },
   { argv: ['--asdsf', '0.01'], needle: '--asdsf sets the threshold' },
-  // ⚠ RE-POINTED 2026-12-07: `--subst-model <family>` is now PORTED (the eight structure families
-  // resolve to their explicit flags, byte-identical cross-tier — gate `native-cli-front-door-flags`).
-  // What is still refused is a FIXED MATRIX NAME, and the distinction is the whole point of that port:
-  // ✔ MEASURED, shadowing `-m` with the name — the obvious implementation — gives native ≠ TS on wag,
-  // jc69 AND jtt.  A probe that kept `gtr` here would go GREEN again the day someone "completes" the
-  // flag by routing the fixed names through `-m`, i.e. by reintroducing the measured divergence.
-  { argv: ['--subst-model', 'wag'], needle: 'names a FIXED built-in matrix' },
+  // ★★ RE-POINTED AGAIN 2026-12-22: `--subst-model <FIXED MATRIX>` is now PORTED TOO, so this row is
+  //    GONE rather than re-worded — both branches of the flag run.  Its departure is the designed
+  //    signal of a lifted refusal, and the COMPLETE-SURFACE probe below still asserts the flag is
+  //    DEFINED (the property that must not regress).  Parity is gated by `native-cli-subst-model`,
+  //    which compares the TRACE: ✔ MEASURED, three of four protein matrices leave `-o` byte-identical
+  //    while every trace differs, so an `-o`-only probe here would have been blind to the port.
+  //    ⚠ A TYPO is still refused, and `native-cli-subst-model` pins that message.
   { argv: ['--nn-log-trajectories', 'traj.jsonl'], needle: '--nn-log-trajectories' },
   // ★ 2026-10-28 owner-composition sweep — FIVE more TS `mcmc` flags were still UNDEFINED here, so a copied
   // TS command line died with clap's `unexpected argument` (exit 2; `--max-seconds` helpfully suggested

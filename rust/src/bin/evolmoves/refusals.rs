@@ -780,10 +780,10 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 360;
-        pub(crate) const STATED_ROWS: usize = 315;
+        pub(crate) const STATED_SITES: usize = 359;
+        pub(crate) const STATED_ROWS: usize = 314;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 35),
+        (C::Port, 34),
         (C::MirroredRefusal, 32),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
@@ -1269,36 +1269,14 @@ pub(crate) mod register {
             file: "commands/mcmc.rs",
             message: "--subst-model '{}' is not a known model. Structure families: cat, cat-gtr, cmixture, fubar, gtr, \
                 kaks, m0, mutsel, raser (+ aliases catgtr, c-mixture, covarion, fmutsel, gy-omega, site-omega). \
-                Fixed built-in matrices: jc69, k80, hky85, f81, lg, wag, jtt, dayhoff, mtrev, hivb, gy94 (+ aliases \
-                jc, k2p, hky, lg08, gy) — those are refused for now; see the next message.",
+                Fixed built-in matrices: jc69, k80, hky85, f81, lg, wag, jtt, dayhoff, gy94 (+ aliases jc, k2p, \
+                hky, lg08, gy). ('mtrev' and 'hivb' are known to the reference but their matrices are not carried \
+                natively — they refuse by name from the matrix loader.)",
             cls: C::ArgumentValidation,
             w6b: None,
             size: None,
             why: Some("an unknown selector name. The class disposes of it: a value outside the option's own vocabulary, \
                 refused with the vocabulary listed."),
-        },
-        Row {
-            file: "commands/mcmc.rs",
-            message: "--subst-model '{}' names a FIXED built-in matrix, which is not ported yet — deferred-by-name: the \
-                reference builds it through the MODELLESS path (alphabet + named matrix, modelless indel defaults), \
-                and the native `build_modelless_params` auto-picks the generator by alphabet kind with no by-name \
-                selector — routing it through `-m` instead is MEASURED to give a different chain. Use `-m \
-                <model.json|lg|wag|jtt|dayhoff|jc69>` to choose a fixed model. The STRUCTURE families are ported and \
-                available: gtr, cat, cat-gtr, cmixture, mutsel, m0 (gy-omega, kaks), raser (covarion), fubar \
-                (site-omega).",
-            cls: C::Port,
-            w6b: Some("W6.B RE-SIZED S → S+M (2026-12-07): --subst-model has TWO branches and only one was S. Branch (a), \
-                the STRUCTURE FAMILIES, is PORTED and byte-identical cross-tier (gate native-cli-front-door-flags). \
-                Branch (b), a FIXED matrix name, is this refusal: the reference routes it through \
-                buildModellessParams(alphabetSpec, substModel), NOT through -m, and ✔ MEASURED, shadowing -m gives \
-                native ≠ TS on wag, jc69 AND jtt. The remaining work is a by-name selector in model.rs \
-                build_modelless_params (plus empirical-pi for k80/hky85/f81) — i.e. in the MODEL BUILDER, not in \
-                this resolver."),
-            size: Some(PortSize::M),
-            why: Some("✔ MEASURED 2026-12-07 (fixture: 4-taxon protein, -m lg.json, -n 20, -s 42): `--subst-model \
-                {wag,jc69,jtt}` runs on the reference and the obvious native implementation (shadow `-m` with the \
-                name) produces a DIFFERENT chain on all three. Refused rather than routed through a path measured to \
-                disagree. The eight structure families are ported and are byte-identical to their explicit flags."),
         },
         Row {
             file: "commands/mcmc.rs",

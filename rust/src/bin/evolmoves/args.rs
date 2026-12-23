@@ -182,8 +182,8 @@ pub(crate) enum Cmd {
         /// modelless indel defaults (0.01/0.011/0.5), no model file needed.  A preset (dna | rna | protein)
         /// or a custom single-char set (e.g. ACGT).  The matrix is auto-picked by alphabet kind: dna/rna →
         /// HKY85(κ=2, uniform π), protein → LG08.  Wins over a built-in `-m` NAME (not over a `-m` FILE).
-        /// DEFERRED-BY-NAME: `codon`, custom non-standard ('other') alphabets, custom 20-char non-PAML protein,
-        /// and `--subst-model`.
+        /// `--subst-model` overrides the auto-pick.
+        /// DEFERRED-BY-NAME: `codon`, custom non-standard ('other') alphabets, custom 20-char non-PAML protein.
         #[arg(long = "alphabet")]
         alphabet_spec: Option<String>,
         /// Suppress the informational notes on stderr (warnings and errors still print).  Display only —
@@ -217,9 +217,13 @@ pub(crate) enum Cmd {
         /// --target-ess.
         #[arg(long = "asdsf", value_name = "THRESH")]
         asdsf: Option<f64>,
-        /// High-level substitution-model selector that would expand to the concrete model flags.  Not
-        /// available in this binary — pass the concrete flags instead (e.g. --gtr, --sample-cat,
-        /// --sample-mutsel, --sample-gy-omega) and/or `-m <matrix>`.
+        /// High-level substitution-model selector; explicit flags still override it.  Two kinds of
+        /// name: (1) a FIXED built-in matrix held constant — jc69, k80, hky85, f81 (DNA/RNA), lg, wag,
+        /// jtt, dayhoff (protein), gy94 (codon), plus the aliases jc, k2p, hky, lg08, gy; with
+        /// --alphabet and no -m FILE this picks the matrix, otherwise it is auto-picked by alphabet.
+        /// (2) a STRUCTURE FAMILY that turns on a sampler: gtr, cat, cat-gtr, cmixture, mutsel,
+        /// m0 (gy-omega, kaks), raser (covarion), fubar (site-omega).
+        /// `mtrev` and `hivb` are not carried in this binary.
         #[arg(long = "subst-model", value_name = "NAME")]
         subst_model: Option<String>,
         /// Write each prune-regraft move's attachment-selection trajectory as JSONL.  Not available in

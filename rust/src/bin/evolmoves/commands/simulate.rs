@@ -60,7 +60,7 @@ pub(crate) fn run(cmd: Cmd) {
             load_model_dense_json(&text).unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) })
         }
         None => {
-            let (a, q, pi, (l, mu_, r_)) = build_modelless_params(&alphabet_spec)
+            let (a, q, pi, (l, mu_, r_)) = build_modelless_params(&alphabet_spec, None)
                 .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
             if !quiet {
                 eprintln!(

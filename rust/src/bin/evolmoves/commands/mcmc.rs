@@ -109,15 +109,16 @@ pub(crate) fn run(cmd: Cmd) {
     //       fubar/site-omega) expands to concrete plugin flags.  An EXPLICIT flag always wins — the
     //       reference sets each target only where it is not already truthy — so these are `||`.
     //   (b) a FIXED built-in MATRIX name, which the reference feeds to
-    //       `buildModellessParams(alphabetSpec, substModel)`.  ⛔ REFUSED here — see the branch below
-    //       for the measurement that rules out the obvious `-m` shadowing.
+    //       `buildModellessParams(alphabetSpec, substModel)`.  ★★ PORTED 2026-12-22 — carried as
+    //       `fixed_subst` to that same builder; see the branch below for the measurement that rules
+    //       out the obvious `-m` shadowing.
     //
-    // ⚠ BRANCH (a) IS PORTED AND BYTE-IDENTICAL; BRANCH (b) IS A DECLARED PARTIAL.  (`gtr` is
-    // unaffected by (b): it is ALSO a family key, and the family branch is checked first.)
+    // ⚠ BOTH BRANCHES ARE PORTED.  (`gtr` is unaffected by (b): it is ALSO a family key, and the
+    // family branch is checked first — the reference resolves in that order too.)
     let subst_sel = subst_model.as_deref().unwrap_or("").trim().to_ascii_lowercase();
-    let (gtr, sample_cat, cat_gtr, sample_cmixture, sample_mutsel, sample_gy_omega, sample_raser, sample_site_omega, model) =
+    let (gtr, sample_cat, cat_gtr, sample_cmixture, sample_mutsel, sample_gy_omega, sample_raser, sample_site_omega, model, fixed_subst) =
         if subst_sel.is_empty() {
-            (gtr, sample_cat, cat_gtr, sample_cmixture, sample_mutsel, sample_gy_omega, sample_raser, sample_site_omega, model)
+            (gtr, sample_cat, cat_gtr, sample_cmixture, sample_mutsel, sample_gy_omega, sample_raser, sample_site_omega, model, None)
         } else {
             // (a) the structure families, in the reference's own table order.
             let fam_gtr = subst_sel == "gtr";
@@ -132,7 +133,7 @@ pub(crate) fn run(cmd: Cmd) {
             if is_family {
                 (gtr || fam_gtr, sample_cat || fam_cat, cat_gtr || fam_catgtr, sample_cmixture || fam_cmix,
                  sample_mutsel || fam_mutsel, sample_gy_omega || fam_gy, sample_raser || fam_raser,
-                 sample_site_omega || fam_site, model)
+                 sample_site_omega || fam_site, model, None)
             } else {
                 // ⛔⛔ (b) A FIXED BUILT-IN MATRIX NAME IS **REFUSED**, and the first version of this port
                 // got it wrong in a way only a cross-tier byte compare could show.  The obvious route is
@@ -160,20 +161,22 @@ pub(crate) fn run(cmd: Cmd) {
                         "--subst-model '{}' is not a known model. Structure families: cat, cat-gtr, \
                          cmixture, fubar, gtr, kaks, m0, mutsel, raser (+ aliases catgtr, c-mixture, \
                          covarion, fmutsel, gy-omega, site-omega). Fixed built-in matrices: jc69, k80, \
-                         hky85, f81, lg, wag, jtt, dayhoff, mtrev, hivb, gy94 (+ aliases jc, k2p, hky, \
-                         lg08, gy) — those are refused for now; see the next message.",
+                         hky85, f81, lg, wag, jtt, dayhoff, gy94 (+ aliases jc, k2p, hky, lg08, gy). \
+                         ('mtrev' and 'hivb' are known to the reference but their matrices are not \
+                         carried natively — they refuse by name from the matrix loader.)",
                         subst_model.as_deref().unwrap_or("")));
                 }
-                die(format!(
-                    "--subst-model '{}' names a FIXED built-in matrix, which is not ported \
-                     yet — deferred-by-name: the \
-                     reference builds it through the MODELLESS path (alphabet + named matrix, modelless \
-                     indel defaults), and the native `build_modelless_params` auto-picks the generator by \
-                     alphabet kind with no by-name selector — routing it through `-m` instead is MEASURED \
-                     to give a different chain. Use `-m <model.json|lg|wag|jtt|dayhoff|jc69>` to choose a \
-                     fixed model. The STRUCTURE families are ported and available: gtr, cat, cat-gtr, \
-                     cmixture, mutsel, m0 (gy-omega, kaks), raser (covarion), fubar (site-omega).",
-                    subst_model.as_deref().unwrap_or("")));
+                // ★★ PORTED 2026-12-22: the fixed name is carried to `build_modelless_params`, which
+                //    selects the generator BY NAME exactly as the reference's
+                //    `buildModellessParams(alphabetSpec, substModel)` does.  The refusal that stood here
+                //    is LIFTED, and its stated reason for k80/hky85/f81 — that they "need an EMPIRICAL
+                //    pi from the input composition" — was ✔ MEASURED FALSE: the reference passes
+                //    `observedFreqs: uniform`, so those three are no harder than the others.
+                //    ⛔ The warning above about `-m` SHADOWING still holds and is why this is threaded
+                //    through the MODELLESS builder instead: `-m <name>` resolves a built-in carrier with
+                //    its own indel rates, which MEASURABLY diverges.
+                (gtr, sample_cat, cat_gtr, sample_cmixture, sample_mutsel, sample_gy_omega,
+                 sample_raser, sample_site_omega, model, Some(subst_sel.clone()))
             }
         };
     // ── Cluster E/I sibling: the TS `mcmc` flags the native binary now PARSES so that a copied TS command
@@ -758,10 +761,10 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     require_profile_mixture_owner(&model, sample_cmixture || sample_tkfdp, "-m");
     let (alphabet, q, pi, model_indel) =
         if let Some(spec) = &modelless_spec {
-            let (a, q, pi, ind) = build_modelless_params(spec).unwrap_or_else(|e| die(e));
+            let (a, q, pi, ind) = build_modelless_params(spec, fixed_subst.as_deref()).unwrap_or_else(|e| die(e));
             (a, q, pi, Some(ind))
         } else if alphabet_spec.is_some() && !std::path::Path::new(&model).is_file() {
-            let (a, q, pi, ind) = build_modelless_params(alphabet_spec.as_deref().unwrap()).unwrap_or_else(|e| die(e));
+            let (a, q, pi, ind) = build_modelless_params(alphabet_spec.as_deref().unwrap(), fixed_subst.as_deref()).unwrap_or_else(|e| die(e));
             (a, q, pi, Some(ind))
         } else {
             resolve_model_with_rates(&model).unwrap_or_else(|e| die(e))

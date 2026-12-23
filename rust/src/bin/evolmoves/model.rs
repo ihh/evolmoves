@@ -245,10 +245,88 @@ pub(crate) fn build_nucleotide_q(kappa: f64, alph: &[String]) -> (Vec<f64>, Vec<
 /// auto-pick default per alphabet KIND is HKY85 (dna/rna), LG08 (protein), GY94 (codon), GTR-warm-init
 /// (custom 'other').  The DEFAULT knobs are TS's module constants (`DEFAULT_KAPPA = 2`,
 /// `DEFAULT_OMEGA = 0.4`) and the observed frequencies are uniform (`1/A` — TS v1 does not re-fit the
-/// equilibrium from data).  `--subst-model` (the explicit model override) stays DEFERRED-BY-NAME.
-pub(crate) fn build_modelless_params(alphabet_spec: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>, (f64, f64, f64)), String> {
+/// equilibrium from data).  `--subst-model` (the explicit model override) is PORTED — see the
+/// by-name branch at the top of the body.
+/// ★ The reference's `SUBST_FIXED_ALIASES` (`ts/model-selectors.ts`), which `applyModelSelectors`
+/// applies BEFORE the name reaches the builder.  Unlisted names pass through unchanged.
+pub(crate) fn canonical_fixed_subst_model(name: &str) -> &str {
+    match name {
+        "jc" => "jc69",
+        "k2p" => "k80",
+        "hky" => "hky85",
+        "lg08" => "lg",
+        "gy" => "gy94",
+        other => other,
+    }
+}
+
+pub(crate) fn build_modelless_params(alphabet_spec: &str, subst_model: Option<&str>) -> Result<(Vec<String>, Vec<f64>, Vec<f64>, (f64, f64, f64)), String> {
     let alphabet = resolve_alphabet(alphabet_spec)?;
     let a = alphabet.len();
+    // ★★ S30 `--subst-model <fixed matrix>` — PORTED 2026-12-22.  The reference's
+    // `buildModellessParams(alphabetSpec, substModel)` picks `proposalModelByName(substModel)` instead
+    // of `autoPickProposalModel(kind)` and then calls the SAME `buildProposalQ` — so the only thing a
+    // name changes is the generator, with the modelless indel defaults and the user's alphabet intact.
+    //
+    // ⛔ THE DECISIVE DETAIL, and the one the old refusal got wrong: `buildModellessParams` passes
+    //    `observedFreqs: uniform` (build-run.ts:324-325), NOT the input composition.  The refusal said
+    //    k80/hky85/f81 "need an EMPIRICAL pi from the input composition" — ✔ MEASURED FALSE, so those
+    //    three are no harder than the rest and reduce to the auto-pick builders at uniform frequencies.
+    //
+    // ⚠ A NAME WHOSE MATRIX DOES NOT MATCH THE ALPHABET IS NOT REFUSED, because ✔ the reference RUNS
+    //   it (`--alphabet dna --subst-model lg` exits 0): `buildProposalQ` IGNORES `ctx.alphabet` for an
+    //   empirical matrix, so the user gets that matrix's Q/pi against their own token list — the same
+    //   positional scoring the protein auto-pick arm below already documents.  Refusing would be a
+    //   NARROWING of a configuration the reference accepts.
+    if let Some(raw) = subst_model {
+        let n = canonical_fixed_subst_model(raw);
+        let uniform = vec![1.0 / a as f64; a];
+        let (q, pi) = match n {
+            // The six empirical protein matrices.  `built_in_matrix` carries four and REFUSES
+            // mtrev/hivb by name — a PRE-EXISTING narrowing of the `-m` path, surfaced here unchanged.
+            "lg" | "wag" | "jtt" | "dayhoff" | "mtrev" | "hivb" => evolmoves::models::protein_matrices::built_in_matrix(n)?,
+            // HKY85 at TS's `DEFAULT_KAPPA = 2`.  k80 is the same builder at EQUAL frequencies, which
+            // on this path is what `uniform` already is ⇒ the two coincide exactly, as they do in the
+            // reference (`EQUAL_DNA_FREQS` vs `observedFreqs: uniform`).
+            // ⛔ MIRRORED REFUSAL: ✔ MEASURED, the reference dies
+            //   *"buildNucleotideRateMatrix: expected a 4-symbol nucleotide alphabet, got 20"* — and the
+            //   native `build_nucleotide_q` does NOT guard, so without this it RAN where the reference
+            //   refuses (caught by the cross-tier sweep, ts=1 rs=0).  Wording is the reference's own.
+            "hky85" | "k80" => {
+                if a != 4 {
+                    return Err(format!("buildNucleotideRateMatrix: expected a 4-symbol nucleotide alphabet, got {a}."));
+                }
+                build_nucleotide_q(2.0, &alphabet)
+            }
+            // F81/JC69 are `buildF81PoissonQ(freqs, base)` = GTR with UNIFORM exchangeabilities; at
+            // uniform frequencies JC69 and F81 coincide, again exactly as in the reference.
+            "f81" | "jc69" | "gtr" => {
+                let exch = vec![1.0f64; a * (a - 1) / 2];
+                (evolmoves::kernels::block_gibbs::build_gtr_q(&exch, &uniform, true), uniform)
+            }
+            "gy94" => evolmoves::models::codon::build_gy94_rate_matrix(0.4, 2.0, &uniform, true)
+                .map_err(|e| format!("--subst-model 'gy94' over --alphabet '{alphabet_spec}' ({a} tokens): {e}"))?,
+            _ => return Err(format!("--subst-model '{raw}' is not a known fixed built-in matrix")),
+        };
+        // ⛔⛔ A NAMED REFUSAL, NOT A PANIC, where the matrix's state count differs from the alphabet's.
+        //   ✔ MEASURED: `--alphabet dna --subst-model lg` RUNS on the reference (exit 0) and PANICKED
+        //   natively at `engine/likelihood.rs`'s obs-table coherence assert.  The two tiers differ
+        //   STRUCTURALLY: the reference's observation mapping comes from the MATRIX, so a 20-state Q
+        //   over a 4-token alphabet simply scores nucleotides positionally against a protein matrix;
+        //   the native DERIVES the table from the ALPHABET (B3), so the pair is unrepresentable.
+        //   ⇒ a declared PORT gap (the table would have to follow the generator), reported by name so
+        //   the user sees the cause instead of a backtrace.
+        if q.len() != a * a {
+            let states = pi.len();
+            return Err(format!(
+                "--subst-model '{raw}' builds a {states}-state matrix, but --alphabet '{alphabet_spec}' has \
+                 {a} token(s) — not ported: the reference scores the alphabet POSITIONALLY against that \
+                 matrix (it runs, exit 0), while the native derives its observation table from the \
+                 alphabet, so the pair cannot be represented.  Use a matrix whose state count matches the \
+                 alphabet, or pass `-m <model.json>`."));
+        }
+        return Ok((alphabet, q, pi, (0.01, 0.011, 0.5)));
+    }
     let (q, pi) = match alphabet_kind(&alphabet) {
         AlphKind::Dna | AlphKind::Rna => build_nucleotide_q(2.0, &alphabet), // HKY85, κ=2 default, uniform π
         // LG08 (autoPick for kind 'protein').  TS's `empiricalProteinModel.buildProposalQ` IGNORES

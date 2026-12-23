@@ -101,16 +101,33 @@ d('W6.B S-rows: the mcmc front-door flags', () => {
     });
   }
 
-  // ── S1 branch (b): the FIXED matrix names are refused BY NAME, and the refusal names the real gap.
-  it('a FIXED --subst-model matrix name is refused by name (the measured non-port)', () => {
-    const r = runNative(['-i', input, '-m', LG, '-o', path.join(dir, 'wag.sto'), '-n', '3', '-s', '42',
+  // ── S1 branch (b): the FIXED matrix names.
+  /**
+   * ★★ RE-BASED 2026-12-22 from a refusal pin to an INERTNESS pin — the designed signal of a lifted
+   *    refusal.  Branch (b) is now PORTED (parity gated by `native-cli-subst-model`), but this cell
+   *    passes a `-m` FILE, and there `--subst-model` is inert on BOTH tiers.
+   *
+   * ⛔ THAT INERTNESS IS THE REFERENCE'S DOCUMENTED BEHAVIOUR, not a drop: its own help says the name
+   *    picks the matrix *"with --alphabet (no -m)"*.  ✔ MEASURED on the TRACE (not just `-o`, which is
+   *    blind here): `-m lg.json` with no selector, with `wag` and with `jtt` give the IDENTICAL trace.
+   *    ⇒ the native must IGNORE it too, and this cell is what stops someone "completing" the flag by
+   *    honouring it under `-m` — which would be a native-only divergence.
+   */
+  it('a FIXED --subst-model matrix name is INERT under a -m FILE, on both tiers', () => {
+    const run = (tag: string, extra: string[]) => {
+      const o = path.join(dir, `${tag}.sto`);
+      const r = runNative(['-i', input, '-m', LG, '-o', o, '-n', '20', '-s', '42', ...extra]);
+      expect(r.status).toBe(0);
+      return fs.readFileSync(o, 'utf-8');
+    };
+    const plain = run('mfile-plain', []);
+    expect(run('mfile-wag', ['--subst-model', 'wag'])).toBe(plain);
+    expect(run('mfile-jtt', ['--subst-model', 'jtt'])).toBe(plain);
+
+    const t = runTS(['-i', input, '-m', LG, '-o', path.join(dir, 'mfile-ts-wag.sto'), '-n', '20', '-s', '42',
       '--subst-model', 'wag']);
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain('names a FIXED built-in matrix');
-    expect(r.stderr).toContain('build_modelless_params');
-    // ⛔ The refusal must point at the MODEL BUILDER, not at the resolver: that is where the gap is,
-    // and a reader sent to the resolver would "fix" it by shadowing `-m`, which is measured wrong.
-    expect(r.stderr).not.toContain('resolver');
+    expect(t.status).toBe(0);
+    expect(fs.readFileSync(path.join(dir, 'mfile-ts-wag.sto'), 'utf-8')).toBe(plain);
   });
 
   it('an unknown --subst-model name is refused and lists what IS available', () => {

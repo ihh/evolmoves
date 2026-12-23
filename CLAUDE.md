@@ -327,6 +327,58 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ `--subst-model <FIXED MATRIX>` PORTED — and `-o` nearly made me file a reference defect that does not exist (2026-12-22)
+The second half of `--subst-model` (branch (a), the eight STRUCTURE FAMILIES, shipped with the W6.B
+S-row batch).  A fixed name now reaches `build_modelless_params`, which selects the generator BY NAME
+exactly as the reference's `buildModellessParams(alphabetSpec, substModel)` does.  ✔ **28 cross-tier
+cuts byte-identical on the TRACE *and* `-o`** (protein × {lg, wag, jtt, dayhoff, jc69, f81, lg08, jc},
+DNA × {hky85, k80, jc69, f81}, 2 seeds), with the name MOVING the chain off auto-pick in **16** of them
+and 4 more agreeing by BOTH TIERS REFUSING.
+- **⛔⛔ THE `-o` LAYER WAS BLIND AGAIN, AND THIS TIME IT NEARLY PRODUCED A FALSE FINDING.**  ✔ MEASURED
+  on the reference: `--subst-model` {default, `lg`, `wag`, `dayhoff`, `mtrev`} give the **IDENTICAL
+  `-o` sha** while `jtt` differs — four of five names looking like a silent drop.  I had already read
+  `ts/cli/evolmoves.ts:3305` calling `buildModellessParams` with ONE argument, grepped and found **zero
+  production readers** of `opts.substModel`, and was one step from recording an issue-#159 silent-drop
+  defect **in the reference**.  ⛔ FALSE: instrumenting the builder showed the right model picked every
+  time, and the **INITIAL log-likelihoods are all different** — `lg −289.2981 · wag −290.1962 ·
+  jtt −289.8968 · dayhoff −293.1048 · mtrev −312.0648 · hivb −335.7136`.  A 30-iteration chain simply
+  leaves the final alignment untouched under four different substitution matrices.  ⇒ the gate compares
+  the TRACE, and PINS the `-o` coincidence so the next reader cannot "simplify" it away.
+  ★ *The instrument that reads as "the other tier has a bug" is the one to check first.*
+- **⛔ AND THE REFUSAL'S STATED REASON WAS FALSE — the FIFTH this session.**  It said k80/hky85/f81
+  "need an EMPIRICAL pi from the input composition".  ✔ `buildModellessParams` passes
+  `observedFreqs: uniform` (build-run.ts:324-325), so those three are no harder than the empirical
+  protein matrices and reduce to the auto-pick builders at uniform frequencies.  ⚠ The rest of the
+  refusal was RIGHT and load-bearing: shadowing `-m` with the name is MEASURED to diverge, which is why
+  the port threads the name through the MODELLESS builder instead.
+- **★★ THE CROSS-TIER SWEEP FOUND TWO DEFECTS READING COULD NOT, both in the first implementation.**
+  **(1)** `--subst-model hky85` on a PROTEIN alphabet **RAN natively (rs=0) where the reference REFUSES
+  (ts=1)** — `build_nucleotide_q` has no arity guard.  A permissiveness divergence, now a MIRRORED
+  refusal carrying the reference's own sentence.  **(2)** `--alphabet dna --subst-model lg` **PANICKED
+  natively (exit 101)** where the reference exits 0.
+- **⛔ (2) IS STRUCTURAL, NOT AN OVERSIGHT, and so is a declared PORT gap rather than a quiet fix.**  The
+  reference's observation mapping comes from the MATRIX, so a 20-state Q over a 4-token alphabet simply
+  scores nucleotides positionally against a protein matrix; the native DERIVES its table from the
+  ALPHABET (B3), so the pair is unrepresentable and trips the obs-table coherence assert.  ⇒ a NAMED
+  refusal explaining the cause, so the user sees it instead of a backtrace, and the register keeps it as
+  work owed.  ⚠ `mtrev`/`hivb` stay refused by the PRE-EXISTING `built_in_matrix` N8c narrowing — the
+  same gap the `-m` path has, not one this increment introduces.
+- **★ AND A THIRD THING THE SWEEP SETTLED, which keeps the port HONEST rather than eager: under a `-m`
+  FILE the selector is INERT on BOTH tiers.**  ✔ MEASURED on the TRACE (`-m lg.json` with no selector,
+  with `wag` and with `jtt` → one trace sha): the reference's own help says the name picks the matrix
+  *"with --alphabet (no -m)"*, so ignoring it there is the documented behaviour, not a drop.  Two
+  pre-existing refusal pins went red on the lift and were RE-BASED rather than loosened —
+  `native-cli-flag-surface`'s row is DELETED (its complete-surface probe still asserts the flag is
+  defined) and `native-cli-front-door-flags`' became an INERTNESS pin, which is what stops a later
+  reader "completing" the flag by honouring it under `-m`.
+- **GATES:** cargo **997 passed / 0 failed / 73 ignored** · both clippy seam-gates 0 · `golden verify`
+  exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · the new `native-cli-subst-model` suite · typecheck 0 ·
+  the refusal census green after the Port row retired (`sites 360→359`, `rows 316→314`, **`port 36→34`**
+  across the two increments) · the D-9 deferral census fired twice on its own and both counts moved in
+  deliberate edits.  ⛔ **`[[bin]]`-only** — the one `rust/src/engine/` file touched is
+  `deferral_census.rs`, which is `#[cfg(test)] mod` ⇒ contributes nothing to the artifact ⇒ no wasm
+  rebuild and no backstop are owed, a property of the change surface rather than a skipped step.
+
 ### ★★ `--forward-memory-budget` PORTED — the refusal's reason was FALSE, and a shipped test had been proving it (2026-12-22)
 The linear-strip realign forward: a finite budget samples the alignment path without ever
 materialising the forward matrix.  ✔ **Byte-identical cross-tier on 32 cuts**, with the budget

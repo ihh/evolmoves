@@ -444,7 +444,7 @@ run.  Swept on `protein-clean4.stk` / `lg.json` at `-n 20` unless noted:
 | `--tabulate-time-grid 10` | exit 1 | malformed — the format is `cMin:ratio:K` |
 | `--tabulate-time-grid 1:2:5` | exit 0 | CHANGES |
 | `--adapt-weights` | exit 0 | **INERT** at `-n 20` (adaptation fires at the hundred-boundary) |
-| `--subst-model wag` | exit 0 | **INERT**, with AND without `-m` on this fixture |
+| `--subst-model wag` | exit 0 | ⛔ **NOT inert — the `-o` LAYER IS BLIND.** ✔ Re-measured 2026-12-22: `lg`/`wag`/`dayhoff`/`mtrev` all write the SAME `-o` while every TRACE and every INITIAL likelihood differs (lg −289.2981, wag −290.1962, dayhoff −293.1048). PORTED that day. |
 | `--nn-log-trajectories <f>` | exit 0 | output INERT; the effect is the SINK (3 rows written) |
 
 - **★ THE REUSABLE POINT:** five of the eight are inert at the scale every `native-cli` cell uses, so
