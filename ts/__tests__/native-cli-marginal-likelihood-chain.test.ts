@@ -57,8 +57,15 @@ const WIRED = [
  *  log p(D) with and without, while `manifestRole` is "binding"), so the native refuses rather than
  *  diverging or propagating the drop — GitHub issue #72.  A shared needle would have hidden that. */
 const UNWIRED: ReadonlyArray<readonly [string, string, string, RegExp]> = [
-  ['--weight-timevalid-slide', '0', '1', /is not wired on the native tier/],
-  ['--weight-timevalid-slide-mtm', '0', '1', /is not wired on the native tier/],
+  // ⛔⛔ RE-POINTED 2026-12-22 — these two are a MIRRORED refusal, not a port gap, and the old needle
+  //    pinned a message that asserted the opposite.  ✔ MEASURED: the reference THROWS, uncaught,
+  //    "runMCMC: timeValidSlide/timeValidSlideMtm move requires a uclnClockTerm in priorTerms" —
+  //    correct, since the dated movers draw reattachment clock rates from the UCLN created-rate
+  //    marginal and this subcommand has no dated tree.  ⇒ the native is the BETTER tier here (one
+  //    named line against a Node stack trace); the cell below additionally requires the REFERENCE to
+  //    refuse, so if it ever starts accepting them this goes red and the row is re-opened deliberately.
+  ['--weight-timevalid-slide', '0', '1', /The reference refuses it too/],
+  ['--weight-timevalid-slide-mtm', '0', '1', /The reference refuses it too/],
   ['--bmtr-defer-pendant', '', '', /SILENTLY DROPS/],   // boolean: absent ok, present refused
 ];
 
@@ -111,11 +118,14 @@ describe('marginal-likelihood accepts the reference chain-tuning surface', () =>
       expect(`${flag} default :: exit ${ok.status}`).toBe(`${flag} default :: exit 0`);
       const no = bad === '' ? ml([flag]) : ml([flag, bad]);
       expect(no.status).toBe(1);
-      // ⛔ The message must explain itself, not merely decline — either "a port gap, not a refusal on
-      //    the merits", or (for #72) that the REFERENCE drops the flag and why matching would be
-      //    worse.  Each row carries its own needle so a reworded refusal cannot pass on a sibling's.
+      // ⛔ The message must explain itself, not merely decline — for #72 that the REFERENCE drops the
+      //    flag and why matching would be worse; for the dated movers that the reference refuses too.
+      //    Each row carries its own needle so a reworded refusal cannot pass on a sibling's.
       expect(no.stderr ?? '').toMatch(needle);
-      if (needle.source.includes('not wired')) expect(no.stderr ?? '').toMatch(/PORT GAP/);
+      // ⛔⛔ AND NO REFUSAL MAY CLAIM "PORT GAP" HERE ANY MORE.  The one that did was MEASURED WRONG
+      //    (the reference throws on the dated movers), and a refusal asserting a false fact about the
+      //    other tier sends the next reader to work that does not exist.
+      expect(no.stderr ?? '').not.toMatch(/PORT GAP/);
     }, 120000);
   }
 

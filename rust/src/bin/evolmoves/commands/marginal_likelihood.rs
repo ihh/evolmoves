@@ -13,9 +13,17 @@ pub(crate) fn run(cmd: Cmd) {
     // DEFAULT is faithful; a non-default value is REFUSED BY NAME rather than silently dropped.
     // ⚠ That distinction is the whole point: a flag quietly ignored looks exactly like a flag
     // honoured, and this estate has measured that failure repeatedly today.
+    // ⛔⛔ RE-CLASSED 2026-12-22: this message USED to end *"The reference accepts it; this is a PORT
+    //    GAP, not a refusal on the merits"* — ✔ MEASURED FALSE for its one remaining user.  The
+    //    reference does NOT accept `--weight-timevalid-slide[-mtm]` here: it THROWS, uncaught,
+    //    *"runMCMC: timeValidSlide/timeValidSlideMtm move requires a uclnClockTerm in priorTerms"*,
+    //    which is correct — the dated movers draw reattachment clock rates from the UCLN created-rate
+    //    marginal, and `marginal-likelihood` has no dated tree.  ⇒ a MIRRORED refusal in which the
+    //    native is the BETTER tier (one named line vs a Node stack trace), not a capability gap.
     fn refuse_unwired(flag: &str, why: &str) -> ! {
-        die(format!("marginal-likelihood: {flag} is not wired on the native tier ({why}).  The \
-                     reference accepts it; this is a PORT GAP, not a refusal on the merits."))
+        die(format!("marginal-likelihood: {flag} is not accepted ({why}).  The reference refuses it \
+                     too — it throws 'requires a uclnClockTerm in priorTerms', because the dated movers \
+                     need a UCLN clock and this subcommand has no dated tree."))
     }
     let Cmd::MarginalLikelihood {
         input, model, mcmc_k, mcmc_alpha, iters_per_rung, burnin_per_rung, thinning, seed,
@@ -30,7 +38,7 @@ pub(crate) fn run(cmd: Cmd) {
         ml_slice_width, ml_slice_steps, ml_json,
     } = cmd else { unreachable!() };
     if ml_weight_timevalid_slide != 0.0 || ml_weight_timevalid_slide_mtm != 0.0 {
-        refuse_unwired("--weight-timevalid-slide[-mtm]", "NativeRunConfig has no dated-mover weights");
+        refuse_unwired("--weight-timevalid-slide[-mtm]", "the native config has no dated-mover weights, and a dated mover has no meaning without --time-tree");
     }
     // ⛔⛔ `--bmtr-defer-pendant` STAYS REFUSED — but for a COMPLETELY DIFFERENT, MEASURED reason than
     //    the one that stood here.  The old text said "NativeRunConfig has no bmtr_defer_pendant";

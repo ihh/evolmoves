@@ -367,6 +367,16 @@ Two findings from one chase.  The second is the one worth keeping.
   but unmatched defaults; then a matched argv that still differed — which was the real bug, and which
   I nearly dismissed as a fourth bad probe.  ✔ What settled it was RUNNING THE SUITE that already
   asserts bit-identity, instead of hand-rolling a fourth comparison.
+- **⛔⛔ AND A THIRD FINDING FROM THE SAME CHASE: `--weight-timevalid-slide[-mtm]` IS NOT A PORT GAP,
+  AND ITS REFUSAL SAID IT WAS.**  The message ended *"The reference accepts it; this is a PORT GAP, not
+  a refusal on the merits"*.  ✔ MEASURED FALSE: the reference **THROWS, uncaught** — *"runMCMC:
+  timeValidSlide/timeValidSlideMtm move requires a uclnClockTerm in priorTerms"* — which is CORRECT,
+  since the dated movers draw reattachment clock rates from the UCLN created-rate marginal and
+  `marginal-likelihood` has no dated tree.  ⇒ re-classed `port` → **`mirrored-refusal`**, with the
+  native the BETTER tier (one named line against a Node stack trace).  ★ **SIXTH refusal reason this
+  session that did not survive being checked**, and the worst kind: a user-facing message asserting a
+  false fact about the OTHER tier sends the next reader to work that does not exist.  The gate's
+  blanket *"the message must say PORT GAP"* assertion is INVERTED — no refusal here may claim it.
 - **GATES:** cargo **997 passed / 0 failed / 73 ignored** · both clippy seam-gates 0 · `golden verify`
   exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · the 3 `native-cli-marginal-likelihood*` suites +
   `native-cli-tuning-flags` **4 suites / 55 tests** · typecheck 0 · the refusal census green after two

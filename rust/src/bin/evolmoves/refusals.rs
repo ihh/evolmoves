@@ -783,8 +783,8 @@ pub(crate) mod register {
         pub(crate) const STATED_SITES: usize = 361;
         pub(crate) const STATED_ROWS: usize = 315;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 34),
-        (C::MirroredRefusal, 32),
+        (C::Port, 33),
+        (C::MirroredRefusal, 33),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
         (C::Precondition, 61),
@@ -1214,20 +1214,20 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/marginal_likelihood.rs",
-            message: "marginal-likelihood: {flag} is not wired on the native tier ({why}). The reference accepts it; this \
-                is a PORT GAP, not a refusal on the merits.",
-            cls: C::Port,
-            w6b: Some("ABSENT from W6.B's sized table — it is the TAIL of the `marginal-likelihood` plumbing row: 30 of the \
-                subcommand's 41 spec flags were wired 2026-12-16, and these FOUR have no `NativeRunConfig` field at \
-                all (`--weight-timevalid-slide[-mtm]` have no dated-mover weights, `--bmtr-defer-pendant` has no \
-                field, `--reattach-attach uniform` has only a β and the engine coerces β=0 to 1.0 at use, so no \
-                value here MEANS uniform)."),
-            size: Some(PortSize::S),
-            why: Some("2026-12-16 — ⛔ their spec DEFAULTS are all 0/false, so ACCEPTING the default is faithful and only a \
-                NON-default value refuses. That distinction is the point: a flag quietly ignored looks exactly like \
-                a flag honoured, and the same subcommand has already produced that failure twice (four move weights \
-                falling through to zero, and `--json` parsed-and-ignored). Sized S: three are new `NativeRunConfig` \
-                fields, and `--reattach-attach uniform` needs a value that means \"uniform\" rather than a β."),
+            message: "marginal-likelihood: {flag} is not accepted ({why}). The reference refuses it too — it \
+                throws 'requires a uclnClockTerm in priorTerms', because the dated movers need a UCLN clock and \
+                this subcommand has no dated tree.",
+            cls: C::MirroredRefusal,
+            w6b: Some("W6.B RE-CLASSED 2026-12-22 from `port` — its message asserted \"The reference accepts it; this \
+                is a PORT GAP, not a refusal on the merits\", and ✔ that is MEASURABLY FALSE for the one flag pair \
+                it still covers.  The other three members have since been ported (`--reattach-attach uniform`) or \
+                split out with their own measured reasons (`--bmtr-defer-pendant`, issue #72)."),
+            size: None,
+            why: Some("✔ MEASURED 2026-12-22 (fixture protein-clean4.stk, --rungs 4 --num-iter-per-rung 150): the \
+                reference THROWS, uncaught, 'runMCMC: timeValidSlide/timeValidSlideMtm move requires a \
+                uclnClockTerm in priorTerms' — which is correct, since the dated movers draw reattachment clock \
+                rates from the UCLN created-rate marginal and `marginal-likelihood` has no dated tree.  ⇒ the \
+                native is the BETTER tier here (one named line against a Node stack trace), not a capability gap."),
         },
         Row {
             file: "commands/marginal_likelihood.rs",
