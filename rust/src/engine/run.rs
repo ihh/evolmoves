@@ -98,7 +98,7 @@ pub fn run_mcmc_minimal(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, state_key_branch_bin_edges: Vec::new(), record_proposals: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        summed_out_model: None, align_aux_uniform: false, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, state_key_branch_bin_edges: Vec::new(), record_proposals: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma: false, gamma_k: 0, w_gamma_alpha: 0.0, gamma_alpha_sigma: 0.0, gamma_alpha_prior_rate: 0.0,
         has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.0, beta_a: 0.0, beta_b: 0.0,
         gtr: None,
@@ -328,6 +328,16 @@ pub struct NativeRunConfig {
     // = 0 fixed-pairhmm / 1 tkf92-identity (None ⇒ absent ⇒ byte-identical); `w_resample_ancestral` = the
     // resampleAncestral MH op weight (0 ⇒ off).  run_mcmc_native folds both into the x5_json.
     #[serde(default)] pub summed_out_model: Option<u8>,
+    /// `--align-aux uniform`: use the COMBINATORIAL uniform-matches alignment nuisance instead of
+    /// the model-based `tkf92` one.  ⚠ A plain `bool` is safe HERE, unlike `forward_memory_budget`
+    /// (whose derive-Default `0.0` was a FINITE budget and silently re-targeted two subcommands):
+    /// derive-Default `false` IS the reference's own default (`opts.alignAux ?? 'tkf92'`), so an
+    /// absent field means exactly what it has always meant.
+    /// ★ It also SKIPS when false, so the serialised question is byte-UNCHANGED for every run that
+    /// does not ask for the uniform auxiliary — which keeps W2-1's `SERIALISED_FIELD_COUNT` at 108
+    /// rather than moving it.  That guard fired on the first build here, and the right response was
+    /// to ask why the count moved (a bare `bool` always serialises) rather than to bump the literal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")] pub align_aux_uniform: bool,
     /// T2.2 `--final-target`: the dense single-class SWAP substitution model `(q_row_major, pi)` used for the
     /// ACCEPT/weight target (the PROPOSAL/realign keeps the `-m` `scorer_q`).  `None` ⇒ byte-identical plain
     /// `-m` run.  `run_mcmc_native` overrides `s.q`/`s.pi` + sets `final_target` after `EngineState::new`
@@ -847,6 +857,10 @@ pub fn run_mcmc_native_with_stop(
     // w_resample_ancestral for the op-108 MH).  None ⇒ omitted ⇒ byte-identical.
     if let Some(m) = cfg.summed_out_model {
         x5_parts.push(format!(r#""summed_out_model":{},"w_resample_ancestral":{}"#, m, cfg.w_resample_ancestral));
+        // `--align-aux uniform`.  Pushed ONLY when true, so an omitting caller is byte-identical.
+        if cfg.align_aux_uniform {
+            x5_parts.push(r#""align_aux_uniform":true"#.to_string());
+        }
     }
     // §A2 INC-4 the standalone ancestral hook.  Pushed ONLY when true, so an omitting caller is
     // byte-identical (the engine's own serde default is false).
@@ -1180,7 +1194,7 @@ pub fn run_mcmc_minimal_mix(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, state_key_branch_bin_edges: Vec::new(), record_proposals: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        summed_out_model: None, align_aux_uniform: false, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, state_key_branch_bin_edges: Vec::new(), record_proposals: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
         has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
         gtr: None,

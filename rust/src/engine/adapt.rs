@@ -371,6 +371,10 @@ pub(crate) struct X5Cfg {
     // Carried via the x5 channel (NOT a new positional wasm arg — that would break every engine_move_chain call
     // site); `None` ⇒ no summed-out resident ⇒ byte-identical.  `EngineState::new` builds the resident from it.
     #[serde(default)] pub(crate) summed_out_model: Option<u8>,
+    /// `--align-aux uniform` — the combinatorial uniform-matches alignment nuisance.  Pushed onto
+    /// the x5 JSON only when TRUE, so an omitting caller is byte-identical (serde default false =
+    /// the reference's own `opts.alignAux ?? 'tkf92'`).
+    #[serde(default)] pub(crate) align_aux_uniform: bool,
     // §A1 Inc 2 cap-2 TKF-DP sub-object (partition + Potts + α_z + C-mixture base); absent ⇒ no TkfDp resident.
     #[serde(default)] pub(crate) tkfdp: Option<X5TkfDp>,
     // §I1 runner R2 — thinning + burn-in (TS `config.thinning ?? 1` / `config.burnIn ?? 0`, in ITERATIONS).
@@ -454,6 +458,7 @@ impl Default for X5Cfg {
             w_resample_ancestral: 0.0,
             ancestral_onhp: false,
             summed_out_model: None,
+            align_aux_uniform: false,
             tkfdp: None,
             thinning: 1,
             burn_in: 0,

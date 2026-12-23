@@ -773,10 +773,10 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 360;
-        pub(crate) const STATED_ROWS: usize = 313;
+        pub(crate) const STATED_SITES: usize = 359;
+        pub(crate) const STATED_ROWS: usize = 312;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 29),
+        (C::Port, 28),
         (C::MirroredRefusal, 34),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
@@ -1599,17 +1599,6 @@ pub(crate) mod register {
                 exclusion: two plugins claiming one likelihood factor is ill-posed, not unported. ★ DERIVED on both \
                 tiers from the same declarations — `checkFactorExclusivity` in TS, `OWNER_CAPS`/the census in Rust, \
                 cross-checked by `owner_caps_match_plugin_registry` — so neither tier can drift from the other."),
-        },
-        Row {
-            file: "commands/mcmc.rs",
-            message: "--summed-out-msa --align-aux uniform is not ported to the native engine (deferred-by-name); use the \
-                default --align-aux tkf92",
-            cls: C::Port,
-            w6b: Some("W6.B SIZED M (2026-12-06 measurement pass) — the uniform auxiliary alignment proposal for the \
-                summed-out target — a second align_aux policy alongside the current one. MEASURED gap."),
-            size: Some(PortSize::M),
-            why: Some("`--summed-out-msa --align-aux uniform`: the native engine implements only the `tkf92` auxiliary. One \
-                of the five `summed-out ×` narrowings the prose list names as a family."),
         },
         Row {
             file: "commands/mcmc.rs",

@@ -327,6 +327,76 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ `--align-aux uniform` PORTED — sized M, and it is a CLOSED FORM (2026-12-23)
+`--summed-out-msa --align-aux uniform` selects the combinatorial uniform-matches alignment nuisance
+instead of the model-based `tkf92` one.  **`port` 29 → 28.**
+- **★ THE ROW SIZED IT M AS "a second align_aux POLICY alongside the current one"; it is ONE SMALL
+  FUNCTION, because the second policy is a closed form.**  The two modes differ only in the
+  normalised factor `P(align | seqs)` that carries the explicit MSA without biasing the sequence
+  marginal.  `tkf92` is the per-branch specific-path / joint-Forward conditional — `O(L²)` per
+  branch.  `uniform` is `ts/alignment-auxiliary.ts logUniformMatchesAux`:
+  `log q = −log(min(Lx,Ly)+1) − logBinom(Lx,m) − logBinom(Ly,m)`, depending on the alignment ONLY
+  through its match COUNT `m` and on the sequences only through their LENGTHS ⇒ **`O(1)` per
+  branch**.  It normalises to 1 over all monotone match sets because there are `C(Lx,m)·C(Ly,m)`
+  alignments at match count `m`.
+- **⚠ TWO `lgamma`s, CHECKED RATHER THAN ASSUMED.**  The reference imports its `lgamma` from
+  `ts/substmodels/block-gibbs.ts`, NOT from `gamma.ts` — the two-disagreeing-copies shape this
+  estate has already been bitten by (`logGammaPdf` has two copies that genuinely differ on their
+  support guard, and porting all call sites onto one would have broken eleven).  ✔ Compared here:
+  identical Lanczos coefficients, identical `g = 7`, identical reflection, identical final
+  expression ⇒ the SAME function ⇒ `numerics::gamma::log_gamma` serves this call site too.
+- **★ THE MODE IS A FIELD ON `SummedOutCfg`, NOT A THIRD THREAD-LOCAL.**  It IS the term's fixed
+  configuration, and the no-closures rule wants configuration as readable fields; the production
+  `summed_out_ell` reads `so.cfg.align_aux` so a run cannot disagree with itself about which
+  auxiliary it is scoring, while the value-gate / wasm entries keep the `Tkf92` default and are
+  byte-unmoved by construction.
+- **⚠ THE CANONICAL BRANCH ORDER IS LOAD-BEARING FOR BOTH MODES.**  The reference's own uniform
+  branch sorts the keys, with the comment *"the per-branch aux sum is order-dependent in f64, so
+  iterate a content-derived order, NOT the `pairwise` Map insertion order"* — the
+  ledger-reproducibility rule, which applies to an `O(1)`-per-branch sum exactly as to an `O(L²)` one.
+- **✔ MEASURED: 10 cuts byte-identical** on the TRACE *and* `-o` (3 seeds × 2 lengths, plus 4 cuts
+  over `--summed-out-model` {fixed-pairhmm, tkf92-identity} × 2 seeds), **non-vacuous in 10 of 10** —
+  the two auxiliaries give DIFFERENT chains on BOTH tiers.  ★ That leg carries the gate: they are
+  two normalised measures over the SAME state space, so a chain that ignored `--align-aux` entirely
+  would be byte-identical to the default and every parity cell would pass against a dead flag.
+- **⚠ AND `test.stk` IS THE WRONG FIXTURE HERE — FOURTH invalid probe of that shape today.**  Four
+  sweep cuts failed with the native at exit 1; ✔ the control settles it: the DEFAULT `--align-aux
+  tkf92` run refuses identically on that fixture, because `--summed-out-msa` is one of the three
+  owners that trip the EXTENDED-residue guard and `test.stk` carries `*` placeholders.  Pre-existing,
+  unrelated to this flag.  The gate uses `protein-clean4` and says why.
+- **★ AND IT GETS A REFERENCE-FREE GATE, which is what the retirement wants.**  The auxiliary's
+  DEFINING property is that it is a proper distribution over monotone match sets, and that is
+  checkable against the combinatorics alone: ✔ `Σ_a q(a) = 1` to 1e-12 for every length pair tried,
+  with `C(n,k)` computed independently of the `log_gamma` route the production function takes, so a
+  defect in `log_binom` cannot hide behind a matching error.  Plus the out-of-support `−∞`, the
+  bare-prefactor reading at `m = 0`, and BITWISE symmetry in the two lengths (what makes it safe to
+  sum over canonical `(lo,hi)` keys).  ⛔⛔ **And the prefactor pin FAILED first, for a property this
+  estate has already recorded: `log_gamma(1)` is NOT exactly 0** — it is exactly `−2⁻⁵⁰` (the W12-108
+  cap-2-CRP finding, where the reference's own *"(bit-identical)"* parenthetical was false for
+  precisely this reason), and `log_binom(n,0)` carries `−lgamma(1)` rather than a clean zero, TWICE.
+  ⚠ The residual is NOT a fixed `2·2⁻⁵⁰` across lengths — at large `n` the subtraction rounds back
+  and the term vanishes — so the test asserts a BOUND and the EXACT value is pinned on
+  `log_gamma(1)` itself, where it is a property of one function and a later "fix" to the Lanczos
+  becomes a deliberate re-baseline of every `log_binom` consumer rather than a silent one.
+- **★ A CHECKED COUNT MOVED BY ONE AND THE QUESTION WAS WHY, NOT WHAT TO TYPE.**  W2-1's
+  `SERIALISED_FIELD_COUNT` went 108 → 109 on the first build: a bare `bool` ALWAYS serialises.
+  ⇒ the field now carries `skip_serializing_if`, so the serialised question is byte-UNCHANGED for
+  every run that does not ask for the uniform auxiliary and the literal stays at **108**.  (The
+  `bool` itself is safe where `forward_memory_budget`'s was not: derive-Default `false` IS the
+  reference's own `opts.alignAux ?? 'tkf92'`, so absent means what it has always meant.)
+- **GATES:** cargo **1012 passed / 0 failed / 73 ignored** (1007 + the 5 reference-free pins, the
+  arithmetic even) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy
+  seam-gates 0 · typecheck 0 · the new jest suite **7/7** · the 10-cut cross-tier sweep above.
+  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit,
+  `test:wasm-tier` reproducing **4 of 4** FROZEN trajectory digests ⇒ the artifact moved and NO BIT
+  did.  ★ The ~90-min backstop is NOT owed, as a property of the change surface rather than a
+  skipped step: at the default mode `summed_out_aux_total_mode` EARLY-RETURNS to the unchanged
+  `summed_out_aux_total`, so no float operation changed on any path a non-uniform run takes —
+  which the frozen digests and the unmoved golden tier measure directly.  ★ Three guards fired on
+  their own and each named its exact value: the D-9 deferral census (`commands/mcmc.rs` 51 → 50),
+  the refusal census (`sites 360→359`, `rows 313→312`, **`port 29→28`**), and W2-1's dump contract,
+  whose complaint is what sent me to `skip_serializing_if` instead of the literal.
+
 ### ⛔⛔ `--rate4site × OWNER` REFUSED TWELVE OWNERS AND SIX OF THEM WORK — the stated reason was half wrong (2026-12-23)
 The Rate4Site per-site conservation readout was refused under every per-column / compound / domain
 substitution owner.  ✔ MEASURED cross-tier on all THREE sidecars: **six of the twelve agree

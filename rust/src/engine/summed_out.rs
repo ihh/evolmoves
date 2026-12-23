@@ -71,8 +71,76 @@ pub(crate) fn summed_out_pair_align_prob(pairs: &[[usize; 2]], x: &[u32], y: &[u
     log_prob + log_pair_align_gap_prob(&log_trans, pairs, x.len(), y.len())
 }
 
+/// `log C(n, k)` — the port of `ts/alignment-auxiliary.ts logBinom`:
+/// `lgamma(n+1) − lgamma(k+1) − lgamma(n−k+1)`, `−∞` outside `0 ≤ k ≤ n`.
+///
+/// ⚠ The reference imports its `lgamma` from `ts/substmodels/block-gibbs.ts`, NOT from
+/// `ts/substmodels/gamma.ts` — two separate definitions, which is the shape that has bitten this
+/// estate before (`logGammaPdf` has two copies that genuinely DISAGREE on their support guard).
+/// ✔ CHECKED here rather than assumed: the two `lgamma`s are the SAME function — identical Lanczos
+/// coefficients, identical `g = 7`, identical reflection, identical final expression — so
+/// `numerics::gamma::log_gamma`, which ports `gamma.ts`, serves this call site too.
+fn log_binom(n: f64, k: f64) -> f64 {
+    if k < 0.0 || k > n || n < 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    crate::numerics::gamma::log_gamma(n + 1.0)
+        - crate::numerics::gamma::log_gamma(k + 1.0)
+        - crate::numerics::gamma::log_gamma(n - k + 1.0)
+}
+
+/// `log q(a | x, y)` under the UNIFORM-MATCHES reference measure — the port of
+/// `ts/alignment-auxiliary.ts logUniformMatchesAux`:
+///
+/// ```text
+///   log q = −log(min(Lx,Ly)+1) − logBinom(Lx, m) − logBinom(Ly, m)
+/// ```
+///
+/// ★ It depends on the alignment ONLY through `m`, its number of match cells, and on the sequences
+/// only through their LENGTHS — which is what makes it `O(1)` per branch where the `tkf92`
+/// auxiliary is `O(L²)`.  It normalises to 1 over all monotone match sets, because there are
+/// `C(Lx,m)·C(Ly,m)` alignments at match count `m` and each is weighted by the reciprocal of that
+/// and by `1/(min+1)`.
+pub(crate) fn log_uniform_matches_aux(lx: usize, ly: usize, m: usize) -> f64 {
+    let min_l = lx.min(ly);
+    if m > min_l {
+        return f64::NEG_INFINITY;
+    }
+    -((min_l as f64 + 1.0).dln()) - log_binom(lx as f64, m as f64) - log_binom(ly as f64, m as f64)
+}
+
+/// Which normalised alignment-nuisance factor `P(align | seqs)` carries the explicit MSA.
+/// Mirrors the reference's `AlignAuxMode` (`ts/ancestral-target.ts:89`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum AlignAux {
+    /// The model-based per-branch specific-path / joint-Forward conditional (default, `O(L²)`).
+    Tkf92,
+    /// The combinatorial uniform-matches reference (`O(1)` per branch).
+    Uniform,
+}
+
 /// `Σ_branch [logPairAlignProb(a,x,y,t) − pairForward(x,y,t)]` in CANONICAL sorted-BranchKey order
 /// (== TS `tkf92AlignmentAuxTotal` + the ledger-repro canonical-sort fix applied on BOTH tiers).
+///
+/// ⚠ The CANONICAL ORDER is load-bearing for BOTH modes, not just `Tkf92`: the reference's own
+/// uniform branch sorts the keys with the comment *"the per-branch aux sum is order-dependent in
+/// f64, so iterate a content-derived order, NOT the `pairwise` Map insertion order"*.
+pub(crate) fn summed_out_aux_total_mode(
+    h: &History, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, mode: AlignAux,
+) -> f64 {
+    if mode == AlignAux::Tkf92 {
+        return summed_out_aux_total(h, q, pi, lambda, mu, r);
+    }
+    let mut branches: Vec<BranchKey> = h.pairwise.keys().copied().collect();
+    branches.sort_unstable();
+    let mut total = 0.0;
+    for bk in branches {
+        let (lo, hi) = parse_branch(bk);
+        total += log_uniform_matches_aux(h.seq_len[&lo], h.seq_len[&hi], h.pairwise[&bk].len());
+    }
+    total
+}
+
 pub(crate) fn summed_out_aux_total(h: &History, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
     let mut branches: Vec<BranchKey> = h.pairwise.keys().copied().collect();
     branches.sort_unstable();
@@ -232,7 +300,8 @@ pub(crate) fn summed_out_ell_history(full: &History, model: u8, q: &[f64], pi: &
 /// `tkf92-identity` P_seq, and `--summed-out-msa × --sample-indel` is refused by name, so they cannot move
 /// under this owner.  Splitting them would be unreachable code asserting a distinction nothing can observe.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn summed_out_ell_history_split(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn summed_out_ell_history_split_mode(
     full: &History,
     model: u8,
     seq_q: &[f64],
@@ -242,13 +311,24 @@ pub(crate) fn summed_out_ell_history_split(
     lambda: f64,
     mu: f64,
     r: f64,
+    align_aux: AlignAux,
 ) -> f64 {
     let seq_ll = if model == 0 {
         summed_out_fixed_seq_logl(full, &SummedOutFixedPairHmm::new(seq_pi))
     } else {
         summed_out_tkf92_seq_logl(full, seq_q, seq_pi, lambda, mu, r)
     };
-    seq_ll + summed_out_aux_total(full, q, pi, lambda, mu, r)
+    seq_ll + summed_out_aux_total_mode(full, q, pi, lambda, mu, r, align_aux)
+}
+
+/// The `Tkf92` (default) spelling, kept so the value-gate / wasm entries and every pre-existing
+/// caller stay byte-identical by construction.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn summed_out_ell_history_split(
+    full: &History, model: u8, seq_q: &[f64], seq_pi: &[f64], q: &[f64], pi: &[f64],
+    lambda: f64, mu: f64, r: f64,
+) -> f64 {
+    summed_out_ell_history_split_mode(full, model, seq_q, seq_pi, q, pi, lambda, mu, r, AlignAux::Tkf92)
 }
 
 pub fn summed_out_ell_from_data(d: &HistoryData, model: u8, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64) -> f64 {
@@ -333,8 +413,12 @@ pub(crate) fn summed_out_ell(
     mu: f64,
     r: f64,
 ) -> f64 {
-    summed_out_ell_history_split(
+    // ★ The PRODUCTION path reads the mode off the term's own configuration, so a run cannot
+    //   disagree with itself about which auxiliary it is scoring; the value-gate / wasm entries
+    //   keep the `Tkf92` default and are byte-unmoved.
+    summed_out_ell_history_split_mode(
         &with_summed_out_seqs(h, anc), so.cfg.model, &so.cfg.seq_q, &so.cfg.seq_pi, q, pi, lambda, mu, r,
+        so.cfg.align_aux,
     )
 }
 
@@ -364,6 +448,12 @@ pub struct SummedOutCfg {
     pub model: u8,
     pub seq_q: Vec<f64>,
     pub seq_pi: Vec<f64>,
+    /// Which normalised alignment-nuisance factor carries the explicit MSA (`--align-aux`).
+    /// ★ A readable FIELD on the term's fixed configuration, not a thread-local: this IS
+    /// configuration, and the no-closures rule wants config as fields you can read back.
+    /// `Tkf92` is the default on both tiers ⇒ a run that does not pass `--align-aux uniform`
+    /// takes the identical path it took before.
+    pub align_aux: AlignAux,
 }
 
 /// Value-gate entry (CO-3 Inc-2a): `logAncestralSequencesProb`.  Takes the BASE (leaves-only) history + the
@@ -859,3 +949,109 @@ mod ancestral_sampler_density_tests {
 // capture and the restore cannot disagree about which groups travel.  See
 // `engine::checkpoint` for the rule and `engine::residents` for the census that checks it.
 crate::impl_resident_state!(SummedOutResident, sampled);
+
+/// Reference-free pins on the UNIFORM alignment auxiliary (`--align-aux uniform`).
+///
+/// ★ These need NO TypeScript: the uniform auxiliary's defining property is that it is a proper
+/// probability distribution over monotone match sets, which is checkable by brute force against
+/// the combinatorics alone.  So unlike a cross-tier byte comparison, they survive the retirement.
+#[cfg(test)]
+mod uniform_aux_tests {
+    use super::*;
+
+    fn n_choose_k(n: u64, k: u64) -> f64 {
+        if k > n { return 0.0; }
+        let mut r = 1.0f64;
+        for i in 0..k { r = r * ((n - i) as f64) / ((i + 1) as f64); }
+        r
+    }
+
+    /// ★★ THE DEFINING PROPERTY: `Σ_a q(a) = 1` over every monotone match set.  There are
+    /// `C(Lx,m)·C(Ly,m)` alignments at match count `m`, and the closed form weights each by the
+    /// reciprocal of that and by `1/(min(Lx,Ly)+1)` — so the sum telescopes to 1 for EVERY pair of
+    /// lengths.  Checked here against `C(n,k)` computed independently of the `log_gamma` route the
+    /// production function takes, so a defect in `log_binom` cannot hide behind a matching error.
+    #[test]
+    fn the_uniform_auxiliary_is_a_normalised_distribution_over_match_sets() {
+        for (lx, ly) in [(3usize, 4usize), (5, 5), (1, 7), (0, 3), (6, 2), (0, 0), (9, 9)] {
+            let mut total = 0.0;
+            for m in 0..=lx.min(ly) {
+                let q = log_uniform_matches_aux(lx, ly, m);
+                assert!(q.is_finite(), "q must be finite at m={m} (Lx={lx}, Ly={ly})");
+                total += n_choose_k(lx as u64, m as u64) * n_choose_k(ly as u64, m as u64) * q.exp();
+            }
+            assert!(
+                (total - 1.0).abs() < 1e-12,
+                "the uniform auxiliary must normalise to 1 over monotone match sets, but \
+                 Lx={lx} Ly={ly} sums to {total}",
+            );
+        }
+    }
+
+    /// ⚠ Out of support is `−∞`, NOT a panic and NOT a finite number: more matches than the shorter
+    /// sequence has residues is an alignment that does not exist, and a FINITE value there would
+    /// put mass on it.
+    #[test]
+    fn more_matches_than_the_shorter_sequence_is_impossible() {
+        assert_eq!(log_uniform_matches_aux(3, 4, 4), f64::NEG_INFINITY);
+        assert_eq!(log_uniform_matches_aux(0, 5, 1), f64::NEG_INFINITY);
+        assert!(log_uniform_matches_aux(3, 4, 3).is_finite());
+    }
+
+    /// ★ The all-gap alignment (`m = 0`) carries `1/(min+1)`, since `C(n,0) = 1` — the one value of
+    /// the closed form readable without any combinatorics, so it pins the `−log(min+1)` prefactor
+    /// independently of the binomials.
+    ///
+    /// ⛔⛔ BUT NOT TO THE BIT, and the reason is a property this estate has already measured and
+    /// recorded: **`log_gamma(1)` is NOT exactly 0** in the Lanczos form — it is exactly
+    /// `−2⁻⁵⁰ = −8.881784197001252e-16` (the W12-108 cap-2-CRP finding, where the reference's own
+    /// *"(bit-identical)"* parenthetical was false for precisely this reason).  `log_binom(n, 0)` is
+    /// `lgamma(n+1) − lgamma(1) − lgamma(n+1)`, so it carries `−lgamma(1)` rather than a clean zero,
+    /// and TWO of them enter here.  ⚠ The residual is NOT a fixed `2·2⁻⁵⁰` across lengths: for a
+    /// large `n` the subtraction `lgamma(n+1) − lgamma(1)` rounds back to `lgamma(n+1)` and the term
+    /// vanishes, so the offset is length-dependent — which is why this asserts a BOUND and the exact
+    /// value is pinned on `log_gamma(1)` itself, below, where it is a property of one function.
+    #[test]
+    fn the_match_free_alignment_carries_the_bare_prefactor() {
+        for (lx, ly) in [(3usize, 4usize), (7, 2), (0, 0), (1, 9)] {
+            let expect = -((lx.min(ly) as f64 + 1.0).dln());
+            let got = log_uniform_matches_aux(lx, ly, 0);
+            // 4·2⁻⁵⁰ ≈ 3.6e-15 — room for both `log_binom(·,0)` residuals and the `dln` ULP, and
+            // far below anything that could move a chain.
+            assert!(
+                (got - expect).abs() < 4.0 * 2f64.powi(-50),
+                "m=0 must be the bare prefactor up to the log_gamma(1) residual: \
+                 Lx={lx} Ly={ly} got {got}, bare {expect}, diff {}",
+                got - expect,
+            );
+        }
+    }
+
+    /// ⚠ THE RESIDUAL ITSELF, pinned where it belongs — on `log_gamma(1)`, exactly.  It is an exact
+    /// power of two, so this is a BIT assertion, not a tolerance.  If someone "fixes" the Lanczos
+    /// evaluation to return a clean zero there, this fails and the fix becomes a deliberate
+    /// re-baseline of every `log_binom` consumer rather than a silent one.
+    #[test]
+    fn log_gamma_of_one_is_minus_two_to_the_minus_fifty_not_zero() {
+        assert_eq!(
+            crate::numerics::gamma::log_gamma(1.0).to_bits(),
+            (-(2f64.powi(-50))).to_bits(),
+            "log_gamma(1) = {} (expected exactly −2⁻⁵⁰)",
+            crate::numerics::gamma::log_gamma(1.0),
+        );
+    }
+
+    /// ⚠ SYMMETRY: the auxiliary depends on the two sequences only through their lengths, and
+    /// symmetrically — so it cannot depend on which endpoint of a branch is called the ancestor.
+    /// That is what makes it safe to sum over CANONICAL (lo,hi) branch keys.
+    #[test]
+    fn the_auxiliary_is_symmetric_in_the_two_lengths() {
+        for (lx, ly, m) in [(3usize, 7usize, 2usize), (5, 2, 1), (4, 4, 4), (6, 1, 0)] {
+            assert_eq!(
+                log_uniform_matches_aux(lx, ly, m).to_bits(),
+                log_uniform_matches_aux(ly, lx, m).to_bits(),
+                "Lx/Ly swap must be BITWISE identical (Lx={lx} Ly={ly} m={m})",
+            );
+        }
+    }
+}

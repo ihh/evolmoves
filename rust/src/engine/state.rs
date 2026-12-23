@@ -800,7 +800,10 @@ impl EngineState {
         // byte-identical.  Carried via x5 (not a positional arg) to avoid breaking every engine_move_chain call.
         let mut summed_out = x5.summed_out_model.map(|m| SummedOutResident {
                                                              sampled: SummedOutSampled { anc: FxHashMap::default() },
-                                                             cfg: SummedOutCfg { model: m, seq_q: Vec::new(), seq_pi: Vec::new() },
+                                                             cfg: SummedOutCfg {
+                                                                 model: m, seq_q: Vec::new(), seq_pi: Vec::new(),
+                                                                 align_aux: if x5.align_aux_uniform { AlignAux::Uniform } else { AlignAux::Tkf92 },
+                                                             },
                                                          });
         // §X5b scope: sliceBranch's peel (make_peeled_log_sub) is SINGLE-CLASS + FOLDED-generator v1.  It
         // peels the RESIDENT `q` + scores the resident `indel_factor` in `g̃`; that is bit-identical to TS's

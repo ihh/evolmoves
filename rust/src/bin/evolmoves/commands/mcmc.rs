@@ -607,9 +607,15 @@ pub(crate) fn run(cmd: Cmd) {
         if mixfrag.is_some() || sample_mixfrag.is_some() || mixdom || sample_mixdom || electric_monk {
             die("--summed-out-msa OWNS the indel likelihood factor, so it is mutually exclusive with --mixfrag / --sample-mixfrag / --mixdom / --sample-mixdom / --electric-monk (and the --indel-model selectors that set them)".into());
         }
+        // ★★ `--align-aux uniform` PORTED 2026-12-23.  The reference's two modes differ only in the
+        //    nuisance factor `P(align | seqs)` that carries the explicit MSA: `tkf92` is the
+        //    model-based per-branch specific-path / joint-Forward conditional (O(L²) per branch),
+        //    `uniform` the combinatorial uniform-matches reference, which is a CLOSED FORM
+        //    (`ts/alignment-auxiliary.ts logUniformMatchesAux`) depending on the alignment only
+        //    through its match COUNT and on the sequences only through their LENGTHS — O(1) per
+        //    branch.  That is why the port is one small engine function, not a second DP.
         match align_aux.as_str() {
-            "tkf92" => {}
-            "uniform" => die("--summed-out-msa --align-aux uniform is not ported to the native engine (deferred-by-name); use the default --align-aux tkf92".into()),
+            "tkf92" | "uniform" => {}
             other => die(format!("--align-aux must be 'tkf92' or 'uniform', got '{other}'")),
         }
         match summed_out_model.as_str() {
@@ -3332,6 +3338,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             ));
         }
     }
+    let align_aux_uniform = summed_out_msa && align_aux.as_str() == "uniform";
     let mut cfg = NativeRunConfig {
         // loadModel: a dense model file's own λ/μ/r (TS params.indel); else the built-in defaults.
         lambda: init_lambda, mu: init_mu, r: init_r, seed, n: iterations,
@@ -3372,7 +3379,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         beta_power, // F4.4 betaPower (--beta-power, default 1.0 ⇒ untempered); the chain targets p(D|θ)^β·p(θ)
         temperature_sub: 1.0, temperature_indel: 1.0, // C2b: untempered single-chain template (the --replica driver clones this + overrides per rung)
         final_target_sub, // T2.2 --final-target: the dense swap TARGET q/pi (None ⇒ byte-identical plain -m run)
-        summed_out_model: summed_out_model_code, // CO-5 S40 --summed-out-msa (None ⇒ byte-identical)
+        summed_out_model: summed_out_model_code,
+        align_aux_uniform, // CO-5 S40 --summed-out-msa (None ⇒ byte-identical)
         w_resample_ancestral: if summed_out_msa { 1.0 } else { 0.0 }, // the resampleAncestral MH op weight (TS term default 1)
         // §A2 INC-4: the standalone ancestral onHistoryProposed hook is NOT a CLI flag on either tier
         // (the reference reaches it only by composing the term in a library driver), so the native CLI
