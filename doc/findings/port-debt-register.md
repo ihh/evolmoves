@@ -2140,11 +2140,39 @@ not: every other row re-measured with a VALID probe is a genuine capability gap.
   scheduling reaches the swap/rng stream and the answer does.  **Do not reach for the
   `--family-workers` precedent on this row** — it is the opposite case.
 
-### ⬜ STILL UNMEASURED — my own probes for these were invalid
+### ✔ THE REMAINING FIVE, RE-PROBED WITH THEIR COMPANIONS (2026-12-23) — and a SIXTH tell
 
-`--s-coup` (inert without `--sample-tkfdp`, mode 2), `--ladder-coup` (takes a PER-RUNG LIST; one
-value for a 2-rung ladder is refused for its arity, mode 4), and the TKF-DP trio
-(`--weight-tkfdp-topology`, `--tkfdp-realign`, `--tkfdp-anneal-rungs` — all inert on BOTH tiers
-without `--sample-tkfdp` and a profile-mixture model, mode 2).  Each needs its companion active and
-a mixture model, which makes the run expensive; none is re-classified on the strength of a probe
-that could not reach it.
+All five were re-run with `--sample-tkfdp` + `lg-c10.json` (and `--replica --rungs 2` where the
+flag's own name says "rungs"), against a baseline differing ONLY in the flag under test:
+
+| row | reference | verdict |
+|---|---|---|
+| `--weight-tkfdp-topology` | exit 0, changes the trace | **genuine** |
+| `--tkfdp-realign` | exit 0, changes the trace | **genuine** |
+| `--s-coup` | exit 0, trace INERT at n=120 | **genuine** — see below |
+| `--ladder-coup` (per-rung list) | exit 0, trace INERT at n=120 | **genuine** — see below |
+| `--tkfdp-anneal-rungs` (with `--replica`) | exit 0, trace INERT at n=120 | **genuine** — see below |
+
+⛔⛔ **A SIXTH WAY THE PROBE LIES, and it is the one that would have retired three rows wrongly:
+INERT OUTPUT IS NOT A SILENT DROP WHEN THE REFERENCE SAYS IT ENABLED THE THING.**  The three
+"inert" rows above read exactly like I-11's `nn` — exit 0, output identical to the baseline — and on
+that reading they would have been re-classed as non-capabilities.  ✔ The reference's OWN STDERR
+refutes it, verbatim:
+
+```
+  --s-coup 0.5          ... coupling axis ON (T_coup 2^(0.5·c))
+  --ladder-coup 1.0,1.2 ... coupling axis ON (T_coup [1, 1.2])
+  --tkfdp-anneal-rungs 2  Note: ... enables the DB-validated DP-6b annealed
+                          column-changing repair (EXPERIMENTAL; perf-unoptimized)
+```
+
+⇒ the flags ARE read and the axes ARE enabled; what is inert is the COLD RUNG'S TRACE, because
+`0↔1` swap acceptance is **67 % with and without** the flag — a tempering axis reaches the cold
+chain only through ACCEPTED SWAPS, and an unchanged swap rate leaves the cold trace untouched.
+★ **The tell is free and should be the FIRST check on any "inert" reading: does the reference's own
+report say it turned the feature on?**  A silently-dropped flag (I-11) prints nothing; an honoured
+one that happens not to move this instrument announces itself.
+
+⚠ ⇒ the right instrument for a tempering axis is the HOT rung, or a chain long enough for the
+coupling to propagate through a swap — NOT the cold `-o`/`--trace`.  That measurement is named and
+NOT taken; all three rows stand as genuine, with their effect on the cold chain unquantified.
