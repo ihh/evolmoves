@@ -752,11 +752,16 @@ pub(crate) mod register {
     /// PORT rows deliberately left [`PortSize::Unsized`], each with the reason and the NEXT ACTION.
     pub(crate) const UNSIZED_PORT_ROWS: [(&str, &str); 1] = [(
         "an EXTENDED observed residue",
-        "The refusal could not be made to FIRE.  MEASURED 2026-12-06: an IUPAC code with --sample-cat runs on \
-         both tiers (exit 0), and `*` placeholder rows with --sample-tkfdp also run on both, matching the source \
-         comment that tkfdp works with `*` and is refused only under --electric-monk.  So the guard is narrower \
-         than its message, or its live trigger is an owner not probed.  NEXT ACTION: find the owner that trips \
-         it; a size before that would be a guess.",
+        "⛔ THE 2026-12-06 PROBE USED THE WRONG OWNERS, and that is why the refusal \"could not be made to \
+         FIRE\".  It tried an IUPAC code with --sample-cat and `*` placeholder rows with --sample-tkfdp, found \
+         both run on BOTH tiers at exit 0, and concluded the guard might be narrower than its message.  ✔ \
+         NEITHER owner can trip it: the guard is `extended_leaf_obs_uncomposed_owner`, which scans OWNER_CAPS \
+         for `composes_with_extended_leaf_obs: false`, and MEASURED 2026-12-23 that set is exactly \
+         {--sample-raser, --sample-raser-persite, --summed-out-msa} — cat and tkfdp both compose.  An invalid \
+         probe read as the answer.  NEXT ACTION: re-probe an IUPAC/`*` input against those THREE owners \
+         cross-tier; the size follows from whether the reference RUNS them (a capability gap) or shares the \
+         narrowing.  Still unsized because that measurement has not been taken, not because the trigger is \
+         unknown.",
     )];
 
     /// The three DROPPED-BECAUSE rows, pinned so a fourth cannot be slipped in.
@@ -780,10 +785,10 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 361;
-        pub(crate) const STATED_ROWS: usize = 315;
+        pub(crate) const STATED_SITES: usize = 359;
+        pub(crate) const STATED_ROWS: usize = 313;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 33),
+        (C::Port, 31),
         (C::MirroredRefusal, 33),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
@@ -1193,24 +1198,19 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/marginal_likelihood.rs",
-            message: "marginal-likelihood: --reattach-attach nn is not ported (use likelihood or uniform)",
-            cls: C::Port,
-            w6b: Some("W6.B — the SAME `nn` gap the `mcmc` handler declares, surfaced from the second subcommand that \
-                takes the flag.  It closes when the neural attachment policy lands; `likelihood` and `uniform` are \
-                both ported here as of 2026-12-22."),
-            size: Some(PortSize::L),
-            why: Some("The learned attachment residual has no native implementation on EITHER subcommand — the seam \
-                exists (`candidateScorer`) and the policy does not.  Refused by name rather than silently falling \
-                back to `likelihood`, which would run a different chain than the flag asks for."),
-        },
-        Row {
-            file: "commands/marginal_likelihood.rs",
             message: "marginal-likelihood: --reattach-attach must be likelihood|uniform, got {other}",
             cls: C::ArgumentValidation,
             w6b: None,
             size: None,
-            why: Some("a value outside the option’s own vocabulary. The class disposes of it: the reference \
-                validates the same argument, and the message lists what IS accepted."),
+            why: Some("a value outside the option’s own vocabulary — the spec's own `choices` are \
+                [likelihood, uniform] on BOTH tiers.  ⛔ The reason recorded here used to read \"the reference \
+                validates the same argument\"; ✔ MEASURED FALSE 2026-12-23: the reference validates enums centrally in \
+                `options-spec.ts` `coerceOption` and FAILS SOFT (`choices.includes(sv) ? sv : s.default`), so \
+                it accepts ANY other value at exit 0 and silently runs `likelihood` (`banana` and `nn` both \
+                give a trace bit-identical to it).  This subcommand's action carries a redundant \
+                hand-written copy of the same rule.  The native is the stricter and better tier here; this is a DELIBERATE \
+                native-stricter divergence, not a mirrored validation.  It also now covers `nn`, which had its \
+                own \"not ported\" Port row until that was measured to be a misclassification."),
         },
         Row {
             file: "commands/marginal_likelihood.rs",
@@ -1679,26 +1679,21 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--reattach-attach nn is not ported (use likelihood or uniform)",
-            cls: C::Port,
-            w6b: Some("W6.B SIZED M (2026-12-06 measurement pass) — the symmetric nearest-neighbour attachment policy. The \
-                KERNEL EXISTS natively — propose_nni_point / enumerate_nni_moves implement exactly this for the NNI \
-                movers — so the work is exposing it as a reattach_attach policy, not writing a new proposal. \
-                MEASURED gap."),
-            size: Some(PortSize::M),
-            why: Some("✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS \
-                CLI RUNS `--reattach-attach nn` (exit 0, output written) ⇒ a real capability gap. ⚠ The ENGINE has \
-                the nn policy (it is what `nni`/`nniAlign` use internally, `propose_nni_point`); what is missing is \
-                the WIRE from this flag to a reattachMtm whose attachment policy is nn. Sized M not S because the nn \
-                attach has a count-invariant `logAttach = 0` the MTM weight path must honour."),
-        },
-        Row {
-            file: "commands/mcmc.rs",
             message: "--reattach-attach must be likelihood|uniform, got {other}",
             cls: C::ArgumentValidation,
             w6b: None,
             size: None,
-            why: None,
+            why: Some("a value outside the option’s own vocabulary — the spec's `choices` are [likelihood, uniform] \
+                on BOTH tiers, and the flag's own help adds \"NNI/NNIA (symmetric) ... keep their own policies\".  \
+                ⚠ This is a DELIBERATE native-stricter divergence, NOT a mirrored validation: ✔ MEASURED \
+                2026-12-23, the reference validates enums CENTRALLY in `options-spec.ts` `coerceOption` \
+                (`choices.includes(sv) ? sv : s.default`) and FAILS SOFT — it substitutes the default \
+                instead of erroring — so `--reattach-attach banana` runs at exit 0 with a trace \
+                BIT-IDENTICAL to `likelihood` (seed 7, n=60, thinning 1: sha 7043af879f7aef38 for \
+                {banana, nn, likelihood}; `uniform` 446895fab1443955), on the DIRECT and `launch` \
+                routes alike.  ★ That measurement is also what \
+                RETIRED the `nn` Port row this arm now covers: since the reference cannot reach the nn \
+                policy through this flag either, refusing it loses no capability under D-C."),
         },
         Row {
             file: "commands/mcmc.rs",

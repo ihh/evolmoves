@@ -603,10 +603,37 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     }
     // reattachMtm attach-selection policy (TS run-analysis.ts:1591 — default `likelihood`, β 0.1).
     // The engine's `attach_likelihood: Option<f64>` encodes it: `uniform ⇒ 0.0 (→ None)`, else β>0.
+    //
+    // ⛔⛔ `nn` HAD ITS OWN "not ported" ARM HERE AND THAT WAS A MISCLASSIFICATION — RETIRED
+    //    2026-12-23.  The arm read `"nn" => die("--reattach-attach nn is not ported ...")` and the
+    //    register carried it as a W6.B **Port** row (a capability the reference has and we lack).
+    //    ✔ MEASURED, and it is not: the reference CLI **cannot reach the nn policy either**.  The
+    //    mechanism is CENTRAL and SPEC-DRIVEN — `ts/options-spec.ts` `coerceOption`'s enum branch:
+    //        const sv = String(v); return s.choices && s.choices.includes(sv) ? sv : s.default;
+    //    so the reference DOES validate every enum against the spec's own `choices`; it just FAILS
+    //    SOFT, substituting the default instead of erroring.  (`ts/cli/evolmoves.ts:3125` is a
+    //    redundant hand-written copy of the same rule in the `marginal-likelihood` action — an
+    //    earlier draft of this comment named it as THE mechanism, which was wrong.)
+    //    The decisive control is a garbage value: `--reattach-attach banana` and `nn` both exit 0 on
+    //    the reference with a trace BIT-IDENTICAL to `likelihood` — `nn` alone matching is also
+    //    consistent with "nn is implemented and agrees here", but a value that CANNOT have an
+    //    implementation separates the two readings.
+    //    ✔ And it holds on BOTH routes, which is what closes D-C: direct flags AND `launch` of a
+    //    hand-edited manifest give the same digests (n=60, seed 7, thinning 1) —
+    //    {likelihood, nn, banana} `7043af879f7aef38`, `uniform` `446895fab1443955`.  So `launch`
+    //    HONOURS a policy it understands and COERCES one it does not (`executeMcmcRun` runs
+    //    `parseOptions`, so the central coercion covers the manifest path too).
+    //    ⇒ no reattachMtm-with-nn-attachment chain is reachable from the reference CLI by any route,
+    //    so refusing it is NOT a capability loss under D-C and no port is owed.  `nn` is simply outside this flag's
+    //    vocabulary — the option spec has said so on BOTH tiers all along
+    //    (`choices: ["likelihood","uniform"]`, and the help adds "NNI/NNIA (symmetric) ... keep
+    //    their own policies") — so it now falls through to the ordinary vocabulary refusal below.
+    //    ⚠ The nn POLICY itself is live natively and always has been: it is what `--weight-nni` /
+    //    `--weight-nnia` use (`propose_nni_point` / `enumerate_nni_moves`).  What never existed on
+    //    either tier is a WIRE from this flag to it.
     let eff_attach_beta: f64 = match reattach_attach.as_str() {
         "likelihood" => reattach_attach_beta,
         "uniform" => 0.0,
-        "nn" => die("--reattach-attach nn is not ported (use likelihood or uniform)".into()),
         other => die(format!("--reattach-attach must be likelihood|uniform, got {other}")),
     };
     // A2 `--target-ess`: validate the metric + compute the effective check cadence (TS

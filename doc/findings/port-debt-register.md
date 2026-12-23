@@ -1916,3 +1916,96 @@ check and is **not one** for this owner — it fails on a perfectly live sampler
 spelling (compare the whole output file to the input) is worse still: a written history carries the
 INTERNAL-node rows the input lacks, so it is TRUE ALWAYS.  I shipped that spelling first and it
 passed on every cut, including ones measured to leave every family unmoved.
+
+## I-11 — an out-of-vocabulary enum value is COERCED to the default, on BOTH tiers (2026-12-23)
+
+⛔ **Found by re-measuring a Port row's stated blocker, and it retired the row.**  `--reattach-attach nn`
+carried a dedicated `die("... is not ported ...")` arm on BOTH `mcmc` and `marginal-likelihood`, and the
+refusal register carried BOTH as W6.B **Port** rows — i.e. a capability the reference offers and the native
+lacks, work owed under D-C.  ✔ It is not a capability.
+
+**THE MECHANISM — central and spec-driven, NOT the hand-written ternary.**  ⚠ A first draft of this row
+named `ts/cli/evolmoves.ts:3125` (`opts.reattachAttach === 'uniform' ? 'uniform' : 'likelihood'`) as the
+cause.  That line is real but it is a REDUNDANT second copy living in the `marginal-likelihood` action.
+The actual coercion is `ts/options-spec.ts` `coerceOption`'s enum branch:
+
+```js
+const sv = String(v);
+return s.choices && s.choices.includes(sv) ? sv : s.default;
+```
+
+⇒ the reference **does** validate every enum flag against the spec's own `choices` — it simply **FAILS
+SOFT**, silently substituting the default instead of erroring.  That is a more precise (and more
+damning) characterisation than "the choices metadata is never enforced", which is what the first draft
+said: the metadata IS consulted, and the failure mode is the silent substitution.
+
+**MEASURED** (fixture `test.stk`, `-m lg.json`, `-n 60`, seed 7, `--trace --thinning 1`).  ⚠ The length
+is itself a measurement: at **n=40** `uniform` and `likelihood` give the SAME trace on this fixture, so a
+gate written at the usual short length would have had a non-vacuity leg that is simply false.  They first
+separate at n=60.
+
+| value | reference exit | reference trace sha | native |
+|---|---|---|---|
+| `likelihood` | 0 | `7043af879f7aef38` | runs |
+| `nn` | 0 | `7043af879f7aef38` | exit 1 |
+| `banana` | 0 | `7043af879f7aef38` | exit 1 |
+| `uniform` | 0 | `446895fab1443955` | runs |
+
+★ **The garbage control is the load-bearing row.**  `nn` matching `likelihood` alone is consistent with
+"the reference implements nn and it agrees here"; `banana` — which has no implementation anywhere — matching
+too can only be the coercion.  And `uniform` differing is the non-vacuity leg: the flag *can* move this
+chain, so the equalities are a measurement rather than a property of an insensitive fixture.
+
+**✔ CONFIRMED ON THE MANIFEST ROUTE TOO, which is what actually closes D-C.**  `launch` does NOT rebuild
+an argv (an earlier draft said it did); it calls `executeMcmcRun(opts)` with the manifest's options, and
+that runs `parseOptions` — so the central coercion covers it.  Measured by hand-editing a manifest's
+`options.reattachAttach` (n=60, seed 7):
+
+| manifest value | launch trace sha | direct-flag trace sha |
+|---|---|---|
+| `likelihood` | `7043af879f7aef38` | `7043af879f7aef38` |
+| `nn` | `7043af879f7aef38` | `7043af879f7aef38` |
+| `banana` | `7043af879f7aef38` | `7043af879f7aef38` |
+| `uniform` | `446895fab1443955` | `446895fab1443955` |
+
+★ `launch` HONOURS a policy it understands and COERCES one it does not, identically to the direct path.
+
+⇒ **no reattachMtm-with-nn-attachment chain is reachable from the reference CLI by any route**, so the
+native's refusal loses no capability.  Both Port rows are
+RETIRED; `nn` now falls through to the ordinary vocabulary refusal.  `port` **33 → 31**.
+
+⛔⛔ **AND THE TWO ROWS DISAGREED ABOUT WHAT `nn` MEANS, which is how a four-size sizing error survived.**
+`mcmc.rs` read it as the symmetric **nearest-neighbour** policy and sized it **M** ("the KERNEL EXISTS
+natively — `propose_nni_point` / `enumerate_nni_moves`"); `marginal_likelihood.rs` read it as the learned
+**neural** attachment residual and sized it **L** ("the seam exists (`candidateScorer`) and the policy does
+not").  ✔ The reference settles it in its own source: `ts/mcmc-runner.ts:2829` documents `'nn'` as
+"symmetric nearest-neighbour interchange (NNI/NNIA)" and `:2961` routes it to `nnAttachmentProposal`.  The
+`mcmc` reading was right about the subject and wrong about the conclusion; the `marginal-likelihood` reading
+was wrong about both.  ★ *Two register rows describing the same flag are a cross-check nobody was running.*
+
+⚠ **A FALSE `why` CORRECTED IN THE SAME PASS.**  The surviving `argument-validation` row for this flag said
+the class disposes of it because *"the reference validates the same argument"*.  Measured false — the
+reference accepts every value.  Both rows now record this as a DELIBERATE native-stricter divergence.
+
+### ⬜ STILL OPEN: the class is wider than this flag, and the native shares it
+
+✔ MEASURED across the `mcmc` enum flags (`-n 3`, garbage value `banana`):
+
+| flag | reference | native |
+|---|---|---|
+| `--reattach-attach` | exit 0 (coerced) | **exit 1** |
+| `--bmtr-external` | exit 0 (coerced) | exit 0 (coerced) |
+| `--ess-metric` | exit 0 | exit 0 |
+| `--adapt-objective` | exit 0 | exit 0 |
+
+So `--reattach-attach` is the ONLY flag where the two tiers differ, and the native carries the same
+coerce-silently behaviour at its own siblings (`bmtr_external`, `adapt_objective`; `ess_metric` is validated
+only when `--target-ess` is active, so its guard is unreachable otherwise).  ⇒ **not a port gap — a SHARED
+defect**, and the fix is derivable rather than per-flag: the option-spec table already carries `choices` for
+every enum flag, and nothing on either tier checks a value against it.  A generic spec-driven validation is
+the single-source shape this estate prefers, and it would delete three hand-written coercion ternaries.
+
+⛔ NOT done here, and it is **not** a free tidy: making the native refuse values the reference accepts
+widens an existing deliberate divergence from one flag to several.  That is an owner-level call about
+posture (issue-#159 says a silently-dropped flag is a defect; it does not say every typo must be fatal), so
+it is recorded rather than taken.

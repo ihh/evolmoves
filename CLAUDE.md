@@ -327,6 +327,76 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ `--reattach-attach nn` WAS NEVER A CAPABILITY — TWO PORT ROWS RETIRED BY RE-MEASURING THEIR OWN BLOCKER (2026-12-23)
+The standing rule (*re-measure a Port row's stated blocker before acting on it*) applied to the top of
+the W6.B queue, and the row dissolved.  `--reattach-attach nn` carried a dedicated
+`die("... is not ported ...")` arm on BOTH `mcmc` and `marginal-likelihood`, and the register carried
+both as W6.B **Port** rows — work owed under D-C.  ✔ Neither is a capability gap.  **`port` 33 → 31.**
+- **⛔ THE REFERENCE CANNOT REACH THE nn POLICY EITHER, and the mechanism is CENTRAL.**
+  `ts/options-spec.ts` `coerceOption`'s enum branch is
+  `const sv = String(v); return s.choices && s.choices.includes(sv) ? sv : s.default;` — so the
+  reference **does** validate every enum against the spec's own `choices` and simply **FAILS SOFT**,
+  substituting the default rather than erroring.  ⚠ My first write-up blamed
+  `ts/cli/evolmoves.ts:3125` (`opts.reattachAttach === 'uniform' ? … : 'likelihood'`); that line is a
+  REDUNDANT hand-written copy inside the `marginal-likelihood` action, not the cause.  *"The metadata
+  is never enforced" was wrong in the more damning direction: it IS consulted, and the failure is the
+  silent substitution.*
+- **★ THE DECISIVE CELL IS THE GARBAGE CONTROL, not the `nn` cell.**  `nn` matching `likelihood` is
+  equally consistent with *"nn is implemented and agrees here"*.  ✔ A value that CANNOT have an
+  implementation separates them: `--reattach-attach banana` also exits 0 with a trace BIT-IDENTICAL to
+  `likelihood` (n=60, seed 7, thinning 1 — {likelihood, nn, banana} `7043af879f7aef38`; `uniform`
+  `446895fab1443955`, the non-vacuity leg proving the flag CAN move this chain).
+- **✔ AND IT HOLDS ON THE MANIFEST ROUTE, which is what actually closes D-C.**  ⚠ `launch` does NOT
+  rebuild an argv — an earlier draft of the comment, the register row AND the debt entry all said it
+  did.  It calls `executeMcmcRun(opts)`, which runs `parseOptions`, so the CENTRAL coercion covers it.
+  Measured by hand-editing a manifest: `launch` HONOURS `uniform` (`446895fab…`) and COERCES `nn` and
+  `banana` to `likelihood`, digit-for-digit identical to the direct path.  ⇒ no
+  reattachMtm-with-nn-attachment chain is reachable from the reference CLI by ANY route.
+- **⛔⛔ THE TWO ROWS DISAGREED ABOUT WHAT `nn` MEANS, which is how a four-size sizing error survived.**
+  `mcmc.rs` read it as the symmetric **nearest-neighbour** policy, sized **M**, and correctly noted the
+  kernel already exists (`propose_nni_point` / `enumerate_nni_moves`); `marginal_likelihood.rs` read it
+  as the learned **neural** attachment residual and sized it **L** (*"the seam exists
+  (`candidateScorer`) and the policy does not"*).  ✔ The reference settles it in its own source:
+  `ts/mcmc-runner.ts:2829` documents `'nn'` as *"symmetric nearest-neighbour interchange (NNI/NNIA)"*.
+  ★ *Two register rows describing the same flag are a cross-check nobody was running.*
+- **⚠ AND MY OWN GATE HAD A VACUITY TRAP I CAUGHT BY MEASURING, not by reading it.**  It was written at
+  the estate's usual n=40, where ✔ `uniform` and `likelihood` give the SAME trace on this fixture — so
+  its non-vacuity leg (`uniform ≠ likelihood`) was simply FALSE.  The policies first separate at
+  **n=60**, which the gate now uses with the reason recorded at the literal.
+- **⚠ A FALSE `why` CORRECTED IN THE SAME PASS**, and it is the seventh refusal reason this week that
+  did not survive checking: the surviving `argument-validation` row said the class disposes of the flag
+  because *"the reference validates the same argument"*.  Measured false.  Both rows now record a
+  DELIBERATE native-stricter divergence instead.
+- **★ THE GATE PINS THE MEASUREMENT, NOT THE REFUSAL** (`native-cli-reattach-attach-vocabulary.test.ts`):
+  if the reference is ever fixed to honour `nn` — or to validate its enums hard — the premise cells go
+  RED and the Port row must be RESTORED rather than the assertion loosened.  Its native cells also
+  assert the message does **NOT** say *"not ported"*, the inverted-assertion shape W6.B already needed
+  once for `--weight-timevalid-slide`.
+- **⬜ STILL OPEN, and it is a SHARED defect rather than a port gap** (port-debt **I-11**): ✔ measured,
+  `--reattach-attach` is the ONLY enum flag where the tiers differ — `--bmtr-external`,
+  `--adapt-objective` and `--ess-metric` coerce silently on BOTH.  The fix is derivable (the spec table
+  already carries `choices`) and would delete three hand-written ternaries, but making the native
+  refuse values the reference accepts widens a deliberate divergence from one flag to several — an
+  owner-level posture call, so it is recorded rather than taken.
+- **★ AND THE SAME PASS NAMED THE UNSIZED ROW'S LIVE TRIGGER.**  W6.B's one `Unsized` row (an EXTENDED
+  observed residue composed with an owner) said *"the refusal could not be made to FIRE"*.  ✔ The
+  2026-12-06 probe used `--sample-cat` and `--sample-tkfdp`, and NEITHER can trip it: the guard scans
+  `OWNER_CAPS` for `composes_with_extended_leaf_obs: false`, which is exactly
+  {`--sample-raser`, `--sample-raser-persite`, `--summed-out-msa`}.  An invalid probe read as the
+  answer; the row now names the three owners and what measurement would size it.
+- **✔ PROVEN TO BITE, and the ASYMMETRY is the confirmation:** re-adding the retired
+  `"nn" => die("... is not ported ...")` arm to `mcmc.rs` ALONE and rebuilding turns exactly ONE cell
+  red — `mcmc refuses nn on its VOCABULARY` — naming the message it received, while the
+  `marginal-likelihood` twin correctly stays green because that file was not perturbed.  Source
+  restored byte-exact (`cmp` clean) and the suite re-run.
+- **GATES:** cargo **1002 passed / 0 failed / 73 ignored** (unchanged — the diff adds no cargo test;
+  the refusal census re-derives `sites 361→359`, `rows 315→313`, **`port 33→31`**) · both clippy
+  seam-gates 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · the new suite **8/8** ·
+  typecheck 0.
+  ⛔ **`[[bin]]`-only** (`commands/mcmc.rs`, `commands/marginal_likelihood.rs`, and `refusals.rs`, which
+  is a `#[cfg(test)] mod`) ⇒ no wasm rebuild and no backstop are owed — a property of the change
+  surface, not a skipped step.
+
 ### ⛔⛔ R-0 — THE REFORM CENSUS, AND THE SHARED SOURCE WALK WAS TRUNCATING 22 FILES (2026-12-22)
 The owner-directed reform sweep's first task (*"a checked census over that marker … until it exists
 this file is hand-maintained and a row is true when written"*).  `rust/src/engine/reform_census.rs`

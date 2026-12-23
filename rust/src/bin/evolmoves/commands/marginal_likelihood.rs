@@ -68,10 +68,20 @@ pub(crate) fn run(cmd: Cmd) {
     //    raw-default-0 convention.
     //    ⇒ resolved here with the same three-arm match `mcmc` uses, so the two subcommands cannot
     //    drift on what the policy names mean.
+    //    ⛔⛔ AND `nn` HAD ITS OWN "not ported" ARM HERE TOO — RETIRED 2026-12-23 as a
+    //    MISCLASSIFICATION, with a second defect of its own: this row's register entry described
+    //    `nn` as "the learned attachment residual ... the seam exists (`candidateScorer`) and the
+    //    policy does not", i.e. a NEURAL network, and sized it **L** on that reading.  ✔ The
+    //    reference says otherwise in its own source — `ts/mcmc-runner.ts:2829` documents
+    //    `'nn'` as "symmetric nearest-neighbour interchange (NNI/NNIA)" and `:2961` routes it to
+    //    `nnAttachmentProposal` — so the two subcommands' register rows disagreed about what the
+    //    value even MEANT (M "the kernel exists" vs L "the policy does not"), which is how a
+    //    four-size sizing error survives.  See the `mcmc` handler for the full measurement: the
+    //    reference coerces every out-of-vocabulary value to `likelihood` (here too, at this
+    //    subcommand's own action), so no capability is lost by refusing it.
     let ml_eff_attach_beta: f64 = match ml_reattach_attach.as_str() {
         "likelihood" => ml_reattach_attach_beta,
         "uniform" => 0.0,
-        "nn" => die("marginal-likelihood: --reattach-attach nn is not ported (use likelihood or uniform)".into()),
         other => die(format!("marginal-likelihood: --reattach-attach must be likelihood|uniform, got {other}")),
     };
     use evolmoves::analysis::stepping_stone::{beta_ladder, stepping_stone_estimator, stepping_stone_bootstrap_se};
@@ -191,10 +201,10 @@ pub(crate) fn run(cmd: Cmd) {
             w_slice_branch: ml_weight_slice_branch, w_slide_node: ml_weight_slide_node,
             w_slide_node_align: ml_weight_slide_node_align,
             subtree_expansion_prob: ml_expansion_prob,
-            // ⚠ `--reattach-attach uniform` is REFUSED above rather than mapped: the config has only
-            // a β, and the engine coerces β=0 to 1.0 at use, so there is no value here that means
-            // "uniform".  Silently running the likelihood policy under a flag that asked for
-            // uniform is the silent-drop class, so it refuses by name instead.
+            // ✔ `--reattach-attach uniform` IS mapped (β = 0.0 ⇒ the engine's `attach_likelihood:
+            // None`), ported 2026-12-22.  ⚠ The comment that stood here said it "is REFUSED above
+            // rather than mapped ... the engine coerces β=0 to 1.0 at use" — both halves went false
+            // with that port (the 0⇒1 coercion belongs to `pendant_sigma`, a different field).
             reattach_attach_beta: ml_eff_attach_beta,
             band_width: ml_band_width, local_envelope: false,
             minimal_realign_envelope: ml_minimal_realign_envelope,
