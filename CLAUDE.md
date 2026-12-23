@@ -327,6 +327,56 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ `--rate4site × OWNER` REFUSED TWELVE OWNERS AND SIX OF THEM WORK — the stated reason was half wrong (2026-12-23)
+The Rate4Site per-site conservation readout was refused under every per-column / compound / domain
+substitution owner.  ✔ MEASURED cross-tier on all THREE sidecars: **six of the twelve agree
+byte-for-byte** and are LIFTED.  The refusal is narrowed, and the six that remain each carry a
+measured cause instead of an inherited one.
+- **⛔ THE STATED REASON WAS HALF WRONG, AND THAT HALF IS WHAT KEPT SIX WORKING COMPOSITIONS
+  REFUSED.**  It said the reference *"reads a blocky-params representative Q **+ a column-keyed
+  latent** off the sampled extra, which the native trace does not record"*.  ✔ The representative-Q
+  half is right (`buildRate4SiteConfig` calls `base.sub.getRepresentativeDense()`).  ⛔ There is NO
+  column-keyed latent: `rate4site.ts resolveGrid` reads ONLY `rates.gammaAlpha` and `rates.gammaK`.
+  ⇒ for an owner that installs a factor OVERRIDE — which leaves `params.sub` the BASE model — the
+  readout is simply the base-Q computation the native already performs, so there was nothing to
+  port for those owners at all.  **Seventh refusal this session whose stated reason did not survive
+  being checked**, and the first where the false clause was costing a shipped capability rather
+  than merely misdirecting a reader.
+- **✔ LIFTED (12 of 12 cuts — 6 owners × 2 seeds, 3/3 sidecars, zero NaN):** `--sample-cat`,
+  `--sample-raser`, `--sample-raser-persite`, `--partition`, `--mixdom`, `--sample-mixdom`.
+- **⚠ STILL REFUSED, each with its OWN measured reason rather than one shared guess:**
+  * **`--sample-cmixture` — a FLAT readout of EXACTLY 1.000000.**  `model_spec`'s C-mixture branch
+    can only return a PLACEHOLDER ZERO `q` (its own comment says so), and `exp(0·t) = I` makes every
+    Γ class score a column alike ⇒ the per-site posterior is uniform ⇒ rate 1.0 everywhere, where
+    the reference gives ~0.9867 (|Δ| up to 0.0133).  ★ A plausible-looking report carrying NO
+    information — strictly worse than a refusal, which is why it stays one.
+  * **`--sample-mutsel-sites` — the native emits `NaN`** at a site where the reference gives
+    1.000000.  Worse than a mismatch.
+  * **`--branch-omega` / `--branch-site-omega`** — all three sidecars differ on a codon model.
+  * **`--sample-site-omega`** — NOT probed cleanly: every probe hit an unrelated precondition first
+    (the I-13 mode-4 shape), so it is kept refused rather than lifted on an untested assumption.
+  * **`--sample-tkfdp`** — kept, and MIRRORED anyway: both tiers refuse it without a
+    profile-mixture model.
+- **★ THE GATE ASSERTS THE SIDECARS, NOT `-o`, AND THAT IS THE WHOLE POINT.**  Rate4Site is
+  trace-averaged and chain-INERT, so the chain's own output agrees whether or not the report is
+  computed at all — which is exactly how an over-broad refusal on a READOUT survives unnoticed.
+  ⚠ And a **FLAT-1.0 non-vacuity cell is load-bearing**: a constant report would compare EQUAL
+  between tiers and say nothing, and it is precisely what `--sample-cmixture` produces natively, so
+  without that cell the six parity cells could pass against an uninformative readout.
+- **⚠ MY OWN REFUSAL ASSERTION WAS TOO BLUNT AND FAILED FOR THE WRONG REASON.**  It required the
+  message not to mention `--sample-cat` — but the new message NAMES the lifted owners in its
+  *supported* clause, which is the best part of it.  ⇒ the needle is scoped to the REFUSED clause,
+  with a second cell requiring the supported clause to name them.  *A negative needle over a whole
+  message matches the half you were pleased to add.*
+- **✔ PROVEN TO BITE, with the right discrimination:** re-adding `sample_cat` to the refusal turns
+  red exactly ONE cell — its own — while the other five lifted owners, the flat-1.0 non-vacuity cell
+  and both surviving-refusal cells stay GREEN.  Source restored byte-exact.
+- **GATES:** cargo **1007 passed / 0 failed / 73 ignored** (unchanged — the diff adds no cargo test) ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 ·
+  the new suite **9/9** · the refusal census green after the row was rewritten.  ⛔ **`[[bin]]`-only**
+  (`commands/mcmc.rs` + `refusals.rs`, a `#[cfg(test)] mod`) plus one jest suite ⇒ no wasm rebuild and
+  no backstop are owed — a property of the change surface, not a skipped step.
+
 ### ⛔⛔ `--adapt-weights` COVERED 9 OF 19 MOVES — and the refusal's own table used NUMBERS THAT ARE NOT MOVE CODES (2026-12-23)
 The reference's `mwInitial` lists NINETEEN move types and `reweightMovesByESJD` renormalises WITHIN
 EACH CLASS over the full ACTIVE membership, so a nonzero weight on a move the native's 9-entry adapt

@@ -1853,22 +1853,25 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--rate4site with a per-column / compound / domain mixture substitution owner (--sample-site-omega / \
-                --sample-raser[-persite] / --sample-cat / --sample-cmixture / --sample-tkfdp / --mixdom / \
-                --sample-mixdom / --partition / branch-(site)-ω) is deferred-by-name (TS reads a blocky-params \
-                representative Q + a column-keyed latent off the sampled extra, which the native trace does not \
-                record). Use --rate4site on a plain or rate-mixture model (optionally --gamma / --invariable / --gtr \
-                / --sample-gy-omega / --sample-mutsel).",
+            message: "--rate4site with --sample-site-omega / --sample-mutsel-sites / branch-(site)-ω / --sample-cmixture / --sample-tkfdp is deferred-by-name: the per-site readout DIVERGES from the reference under these owners (MEASURED 2026-12-23 — --sample-cmixture reports a FLAT rate of exactly 1.0 because the C-mixture model spec carries a placeholder zero Q, and --sample-mutsel-sites emits NaN). ★ It IS supported with --sample-cat / --sample-raser[-persite] / --partition / --mixdom / --sample-mixdom (byte-identical to the reference on all three sidecars), and on a plain or rate-mixture model (--gamma / --invariable / --gtr / --sample-gy-omega / --sample-mutsel).",
             cls: C::Port,
-            w6b: Some("W6.B SIZED M (2026-12-06 measurement pass) — the Rate4Site readout under a \
-                per-column/compound/domain mixture owner. The readout is chain-INERT (a trace-averaged report), so \
-                this is a reporting-path composition, not a sampler change. MEASURED gap at --rate4site \
-                --sample-cat."),
-            size: Some(PortSize::M),
-            why: Some("`rate4site × column owner`. ★ The refusal is STRICTLY STRONGER than necessary and the register \
-                should say so: the Rate4Site readout is chain-INERT, so refusing the whole RUN is broader than \
-                refusing the readout. The port is to compute the readout under the owner, or to narrow the refusal \
-                to the report."),
+            w6b: Some("W6.B — `--rate4site` x SIX remaining owners (was twelve; NARROWED 2026-12-23 on a \
+                measurement).  SIZED S for the two with a NAMED cause: `--sample-cmixture` needs a real \
+                representative Q where `model_spec` can only hand back a PLACEHOLDER ZERO q, and \
+                `--sample-mutsel-sites` emits NaN.  The branch-(site)-ω pair and `--sample-site-omega` are \
+                unsized — the first two differ on all three sidecars and the third was never probed \
+                cleanly (every attempt hit an unrelated precondition first)."),
+            size: Some(PortSize::S),
+            why: Some("✔ MEASURED 2026-12-23, cross-tier on all THREE sidecars (protein-clean4 x seeds 7/42): \
+                SIX of the twelve owners the previous refusal covered AGREE byte-for-byte and are LIFTED — \
+                --sample-cat, --sample-raser, --sample-raser-persite, --partition, --mixdom, --sample-mixdom \
+                (12 of 12 cuts, zero NaN).  ⛔ The old refusal's stated reason was HALF WRONG and that is what \
+                kept them refused: it said the reference reads a representative Q AND a COLUMN-KEYED LATENT off \
+                the sampled extra; `rate4site.ts resolveGrid` reads ONLY `rates.gammaAlpha`/`rates.gammaK`, so \
+                for a factor-OVERRIDE owner (which leaves `params.sub` the base model) the readout is just the \
+                base-Q computation the native already performs.  ⚠ The six that remain each have a measured \
+                reason, not an inherited one — the cmixture FLAT-1.0 (|Δ| up to 0.0133 vs the reference's \
+                ~0.9867) and the mutsel-sites NaN are the two worth fixing first."),
         },
         Row {
             file: "commands/mcmc.rs",

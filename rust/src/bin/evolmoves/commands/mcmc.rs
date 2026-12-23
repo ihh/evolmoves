@@ -1320,15 +1320,39 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // (site-ω / RASER-ν / CAT / C-mixture / TKF-DP / MixDom / partition) makes TS read a blocky-params
     // representative Q + a column-keyed latent the native trace does not carry ⇒ those stay REFUSED
     // (deferred-by-name).
+    // ★★ 2026-12-23 — THE REFUSAL IS NARROWED FROM TWELVE OWNERS TO SIX, ON A MEASUREMENT.
+    //    ⛔ Its stated reason was HALF WRONG: it said the reference "reads a blocky-params
+    //    representative Q + a COLUMN-KEYED LATENT off the sampled extra".  ✔ The representative-Q half
+    //    is right (`buildRate4SiteConfig` calls `base.sub.getRepresentativeDense()`), but there is NO
+    //    column-keyed latent — `rate4site.ts resolveGrid` reads ONLY `rates.gammaAlpha` /
+    //    `rates.gammaK`.  So for an owner that installs a factor OVERRIDE (leaving `params.sub` the base
+    //    model) the readout is simply the base-Q computation the native already performs, and refusing
+    //    the whole RUN was broader than the register itself said it should be.
+    //    ✔ MEASURED cross-tier, all three sidecars, protein-clean4 x seeds 7/42 — these SIX AGREE and
+    //    are LIFTED: --sample-cat, --sample-raser, --sample-raser-persite, --partition, --mixdom,
+    //    --sample-mixdom (12 of 12 cuts, 3/3 sidecars, zero NaN).
+    //    ⚠ These SIX still diverge and stay refused, each for a reason now NAMED rather than guessed:
+    //      * --sample-cmixture — `model_spec`'s C-mixture branch can only return a PLACEHOLDER ZERO q
+    //        (see its own comment), so `exp(0·t) = I`, every Γ class scores a column alike, and the
+    //        per-site posterior is FLAT: the native reports EXACTLY 1.000000 where the reference gives
+    //        ~0.9867 (|Δ| up to 0.0133).  A plausible-looking report that carries no information.
+    //      * --sample-mutsel-sites — WORSE than a mismatch: the native emits **NaN** at a site where
+    //        the reference gives 1.000000.
+    //      * --branch-omega / --branch-site-omega — all three sidecars differ on a codon model.
+    //      * --sample-site-omega — NOT probed cleanly (every probe hit an unrelated precondition
+    //        first), so it is kept refused rather than lifted on an untested assumption.
+    //      * --sample-tkfdp — kept, and it is MIRRORED anyway: both tiers refuse it without a
+    //        profile-mixture model.
     if rate4site && (sample_site_omega || mss_on || bso_on || branch_omega_on
-        || sample_raser || sample_raser_persite || sample_cat || sample_cmixture || sample_tkfdp
-        || mixdom || sample_mixdom || partition_on) {
-        die("--rate4site with a per-column / compound / domain mixture substitution owner \
-                     (--sample-site-omega / --sample-raser[-persite] / --sample-cat / --sample-cmixture / \
-                     --sample-tkfdp / --mixdom / --sample-mixdom / --partition / branch-(site)-ω) is \
-                     deferred-by-name (TS reads a blocky-params representative Q + a column-keyed latent \
-                     off the sampled extra, which the native trace does not record). Use --rate4site on a \
-                     plain or rate-mixture model (optionally --gamma / --invariable / --gtr / \
+        || sample_cmixture || sample_tkfdp) {
+        die("--rate4site with --sample-site-omega / --sample-mutsel-sites / branch-(site)-ω / \
+                     --sample-cmixture / --sample-tkfdp is deferred-by-name: the per-site readout \
+                     DIVERGES from the reference under these owners (MEASURED 2026-12-23 — \
+                     --sample-cmixture reports a FLAT rate of exactly 1.0 because the C-mixture model \
+                     spec carries a placeholder zero Q, and --sample-mutsel-sites emits NaN). \
+                     ★ It IS supported with --sample-cat / --sample-raser[-persite] / --partition / \
+                     --mixdom / --sample-mixdom (byte-identical to the reference on all three \
+                     sidecars), and on a plain or rate-mixture model (--gamma / --invariable / --gtr / \
                      --sample-gy-omega / --sample-mutsel).".into());
     }
     // T1.2 v1 --samples: byte-identical thinned-post-burn-in multi-record Stockholm (each record + a
