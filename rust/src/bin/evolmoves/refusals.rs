@@ -2846,22 +2846,22 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--adapt-weights does not yet cover {} — the native adapt table tracks only {{treeScale, branchSlide, \
-                alignBranch, alignNode, alignSubtree, pruneGraft, reattachMtm, nni, nniAlign}}, while the reference \
-                renormalises within each move class over its FULL nineteen-move membership, so an untracked move \
-                with a nonzero weight makes the per-class denominators diverge from the reference at the first adapt \
-                interval. Drop --adapt-weights or zero that move's weight; deferred-by-name. ,",
+            message: "--adapt-weights does not yet cover {} — the two DATED topology movers are Mode-2 builtins carried on the mode2 wire, not in the Mode-1 weight set the engine hands to its adapt controller, so they cannot join the per-class renormalisation the reference performs over its full move membership; an untracked move with a nonzero weight makes the per-class denominators diverge from the reference at the first adapt interval. The other fifteen move types ARE covered as of 2026-12-23. Drop --adapt-weights or zero that move's weight; deferred-by-name. ,",
             cls: C::Port,
-            w6b: Some("W6.B SIZED M (2026-12-06 measurement pass) — extend engine/adapt.rs adapt_move_class + parse_adapt's \
-                selection order to carry the 9 untracked codes (spra, sliceBranch, slideNode, slideNodeAlign, \
-                batchReattach, timeValidSlide, timeValidSlideMtm, tkfdpTopology x2). MEASURED gaps at \
-                --adapt-weights --weight-slide-node 1 and --weight-spra 1; at DEFAULT weights both tiers agree, \
-                which is why no gate saw it."),
-            size: Some(PortSize::M),
-            why: Some("`adapt-weights with an untracked move`: TS renormalises within each class over NINETEEN moves, the \
-                native adapt table tracks NINE, so the per-class denominators diverge at the first adapt interval \
-                (measured first differing row 101-127 across four moves). A DECLARED NARROWING today; under D-C it \
-                is a PORT."),
+            w6b: Some("W6.B — `--adapt-weights` x the two DATED topology movers (timeValidSlide 55 / \
+                timeValidSlideMtm 54).  SIZED S: their weights are DERIVED on the `mode2_json` wire, so the \
+                work is getting them into the Mode-1 weight array `EngineState::new` hands to `parse_adapt` \
+                (plus a `set_move_weight` arm each); the class map, the per-class renormalisation and the \
+                write-back are all already general."),
+            size: Some(PortSize::S),
+            why: Some("✔ MEASURED 2026-12-23: the OTHER fifteen of the reference's nineteen `mwInitial` move \
+                types are now covered and byte-identical cross-tier (the four the previous refusal recorded \
+                as divergent — slideNode at trace iteration 114, pruneGraftAlign 104, sliceBranch 101, \
+                batchReattach 127 — plus a 9-cut sweep, all non-vacuous).  What remains is the DATED pair \
+                alone.  ⚠ The refusal this replaces was WIDER and its table named `12/13/14/15` as the move \
+                codes for pruneGraftAlign/sliceBranch/slideNode/slideNodeAlign; those are NOT move codes \
+                (`runner::builtin_move_name` has 95/98/96/97), which was inert in a membership-only test and \
+                a SILENT NO-OP the moment such a code was tracked."),
         },
         Row {
             file: "commands/mcmc.rs",

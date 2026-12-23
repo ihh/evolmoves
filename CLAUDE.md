@@ -327,6 +327,73 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ `--adapt-weights` COVERED 9 OF 19 MOVES — and the refusal's own table used NUMBERS THAT ARE NOT MOVE CODES (2026-12-23)
+The reference's `mwInitial` lists NINETEEN move types and `reweightMovesByESJD` renormalises WITHIN
+EACH CLASS over the full ACTIVE membership, so a nonzero weight on a move the native's 9-entry adapt
+table omitted made the per-class denominators diverge at the FIRST adapt interval — a different
+chain from then on, at exit 0, with a plausible output file.  Now **15 of the 17 reachable moves**
+are covered and the four configs the refusal MEASURED as divergent are byte-identical cross-tier.
+- **⛔⛔ THE FINDING: `12/13/14/15` ARE NOT MOVE CODES.**  The refusal's `untracked` table listed
+  `pruneGraftAlign` as 12, `sliceBranch` 13, `slideNode` 14, `slideNodeAlign` 15.  ✔ The authority is
+  `runner::builtin_move_name`, where they are **95 / 98 / 96 / 97**.  ★ The error was INERT where it
+  sat — that table only ever asked *"is this code in `tracked`?"*, and since neither list held 12-15
+  the answer was "no" for the right reason by accident, so every nonzero untracked weight tripped the
+  refusal regardless of the number.  ⛔ It becomes a **SILENT NO-OP** the moment such a code is
+  tracked: `AdaptState::accumulate` is keyed on the REAL code, so the move's ESJD never accrues, and
+  `set_move_weight` falls through its `_ => {}`, so the re-tuned weight is computed and DISCARDED.
+  The chain then runs an adapted mix that is neither the reference's nor the un-adapted one.
+- **★ HOW IT WAS CAUGHT, and the tell is worth more than the fix: THE DIVERGENCE MOVED RATHER THAN
+  VANISHING.**  I extended the table with the phantom codes and re-measured; all four configs still
+  differed.  ✔ But `--weight-slide-node`'s first differing trace line went **114 → 212** while
+  `--weight-spra`'s stayed at ~101.  A pure no-op cannot move it and a correct fix eliminates it, so
+  a PARTIAL shift says the plumbing is half-connected — which is exactly what a correct class map
+  (it reaches the per-class DENOMINATORS, which are read from `active`) plus a dead write-back
+  (which reaches the WEIGHTS) produces.  ⇒ *when a fix moves a divergence instead of closing it,
+  the change is reaching one consumer of the quantity and not another; enumerate the consumers.*
+- **⛔ AND `set_move_weight` HAD NO WRITE-BACK AT ALL for `batchReattach` (116) or `tkfdpTopology`
+  (118)** — both fell through `_ => {}` — while `AdaptState::idx_of` was `[i32; 96]`, so either code
+  would have indexed OUT OF BOUNDS the moment it was adapted.  Three independent gaps on one path.
+- **★ THE CLASSES ARE THE REGISTRY'S, EVALUATED NOT INFERRED.**  TS's `classOfMove` is
+  `moveClassOf(moveRegistry[mt])`; running it over all nineteen gives the partition, and **two would
+  be guessed wrong**: `sliceBranch` is **branchLength** (not alignment, despite the name) and
+  `slideNode`/`slideNodeAlign` are **topology** (not branchLength).  A wrong class puts a move in the
+  wrong denominator — not an error, just a silently different adapted mix.
+- **✔ MEASURED:** the four configs the refusal recorded as diverging (`--weight-slide-node` at trace
+  iteration 114, `--weight-spra` 104, `--weight-slice-branch` 101, `--weight-batch-reattach` 127) are
+  now byte-identical on the TRACE *and* `-o`, plus a **9-cut sweep** (two seeds, `slideNodeAlign`,
+  the CAT `tkfdpTopology` half, all four at once, and a defaults control) — **9 of 9**, every one
+  non-vacuous (`--adapt-weights` MOVES the chain against its own no-adapt baseline in all five
+  configurations tried).
+- **⚠ SCOPE IS HONEST RATHER THAN TOTAL, and the boundary is a WIRE not an oversight.**  The two
+  DATED movers (`timeValidSlide` 55, `timeValidSlideMtm` 54) stay refused: their weights are derived
+  on the `mode2_json` wire and never reach the Mode-1 `x5` set `EngineState::new` hands to
+  `parse_adapt`.  The refusal is NARROWED to say exactly that — a reader sent to "extend the table"
+  would be sent to work that is now done.  ⚠ `alignBranchFull`/`alignNodeFull` are in TS's
+  `mwInitial` and are deliberately absent from both tiers' tables: ✔ MEASURED unreachable
+  (`?? 0`, no CLI flag on EITHER tier) ⇒ `mwActive` always filters them out ⇒ they can never enter a
+  class total.  Named rather than silently omitted.
+- **⛔⛔ AND A SECOND FINDING THE GATE FORCED OUT: `--adapt-weights` makes the LENGTH RUNAWAY WORSE,
+  and the gate must carry a branch-length prior or it pins a divergence the adapt port does not
+  cause.**  Two cells failed at the refusal's own recipe (n=500, no prior).  ✔ The control settles
+  it: `--weight-slice-branch 1` WITHOUT `--adapt-weights` is byte-identical cross-tier and reaches
+  tree height **6.4e6**, while the ADAPTED run reaches **2.458e13** and separates at trace line 378.
+  ★ The mechanism is the reference's own report — adapt up-weights the branch-length movers
+  (`sliceBranch 4.2 % → 16.2 %`), and `--bl-prior-rate` defaults to **0**, which this project's spec
+  calls improper-uniform, so nothing restrains length; at 2.4e13 `exp(Q·t)` has saturated to the
+  equilibrium, every candidate scores nearly alike, and a one-ULP difference anywhere flips an
+  accept.  ✔ DECISIVE: the SAME two configs with `--bl-prior-rate 1` (tree heights 4.4 and 5.3) are
+  **byte-identical**, so the adapt arithmetic is right and the no-prior failure is the improper
+  target.  ⇒ every cell carries the prior, with that measurement recorded at the constant.
+  ⚠ Worth keeping as an interaction in its own right: a diminishing-adaptation controller that is
+  free to up-weight branch-length moves will push an improper-target chain further into the regime
+  where the two tiers cannot agree — the adaptation is not wrong, the target is.
+- **✔ PROVEN TO BITE, AND THE DISCRIMINATION IS THE POINT.**  Reverting ONE write-back —
+  `set_move_weight`'s `98 => w_slice_branch` back to the phantom `13` — turns red exactly the two
+  cells that involve sliceBranch (its own, and the four-classes-at-once combination) while the other
+  four parity cells and the defaults control stay GREEN.  A silent no-op on one move is localised to
+  the cells that exercise that move, which is what distinguishes this from a blanket failure.
+  Sources restored byte-exact (`cmp` clean on both files).
+
 ### ★★ `--tabulate-time-grid` PORTED — and the whole feature is TWO ONE-LINE SNAPS (2026-12-23)
 F5.10, the tabulated likelihood: `--tabulate-time-grid cMin:ratio:K` quantises the branch length
 both time-dependent factors are read off, so a chain whose lengths stay in one grid cell re-uses

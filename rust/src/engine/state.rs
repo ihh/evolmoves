@@ -1140,10 +1140,23 @@ impl EngineState {
             ess_also_compute_alignment: x5.ess_also_compute_alignment, // §I1 R5b
             local_envelope,
             // §X4a: the adapt controller, built from the EFFECTIVE weights in mwInitial order (Mode-1 subset).
+            // §X4a: the adapt controller.  ★ The ORDER is TS's `mwInitial` (mcmc-runner.ts:4432) and
+            // `parse_adapt` iterates it to build `active`, so this array IS the reference's iteration
+            // order and the per-class grouping below it is TS's `mwByClass` insertion order.  It
+            // tracked only the nine low-coded moves until 2026-12-23; the eight added here sit at
+            // their own `mwInitial` positions.  ⚠ `alignBranchFull`/`alignNodeFull` belong between
+            // `alignNode` and `pruneGraftAlign` and are deliberately absent: MEASURED unreachable
+            // (`?? 0`, no CLI flag on either tier) ⇒ `mwActive` always filters them out.
             adapt: parse_adapt(adapt_json, &[
                 (7, w_align_subtree), (5, w_align_branch), (6, w_align_node),
+                (95, x5.w_prune_graft_align),
                 (8, w_prune_graft), (11, w_nnia), (10, w_nni),
-                (0, w_tree_scale), (1, w_branch_slide), (9, w_reattach_mtm),
+                (118, x5.w_tkfdp_topology),
+                (0, w_tree_scale), (1, w_branch_slide),
+                (98, x5.w_slice_branch),
+                (96, x5.w_slide_node), (97, x5.w_slide_node_align),
+                (9, w_reattach_mtm),
+                (116, x5.w_batch_reattach),
             ]),
             indel_off,
             mixfrag_sigma: mixfrag_sample.as_ref().map(|c| [c.ext_sigma, c.weight_sigma]).unwrap_or([0.3, 0.3]),
@@ -1865,6 +1878,11 @@ impl EngineState {
             96 => self.w_slide_node = w,        // §X5a slideNode
             97 => self.w_slide_node_align = w,  // §X5a slideNodeAlign
             98 => self.w_slice_branch = w,      // §X5b sliceBranch
+            116 => self.w_batch_reattach = w,   // BMTR
+            118 => self.w_tkfdp_topology = w,   // `\secref{cat-topology}`
+            // ⚠ The DATED movers (54 timeValidSlideMtm / 55 timeValidSlide) are deliberately absent:
+            // their weights are DERIVED on the Mode-2 wire, not held here, which is why the CLI
+            // still refuses `--adapt-weights` with a nonzero weight on either.
             _ => {}
         }
     }

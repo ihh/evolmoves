@@ -3212,16 +3212,31 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         }
         // (code, RAW move weight m_i, C_class, EFFECTIVE weight) for the 9 adapt-tracked builtins,
         // in parse_adapt's `weights`-list order (tidy; behaviourally order-free).
-        let tracked: [(u8, f64, f64, f64); 9] = [
-            (7, weight_align, c_align, eff_align_subtree),
-            (5, weight_branch, c_align, eff_align_branch),
-            (6, weight_node, c_align, eff_align_node),
-            (8, weight_spr, c_topo, eff_prune_graft),
-            (11, weight_nnia, c_topo, eff_nnia),
-            (10, weight_nni, c_topo, eff_nni),
-            (0, weight_scale, c_bl, eff_tree_scale),
-            (1, weight_slide, c_bl, eff_branch_slide),
-            (9, weight_spra_pendant_mtm, c_topo, eff_reattach_mtm),
+        // ★★ 2026-12-23 — THE TABLE IS NOW TS's `mwInitial`, IN TS's ORDER.  It tracked only nine
+        //    moves, and `parse_adapt` iterates it to build `active`, so the ORDER here IS the
+        //    reference's `mwInitial` iteration order and the per-class grouping below is TS's
+        //    `mwByClass` insertion order.  The nine were already TS's order RESTRICTED to them; the
+        //    eight added here are inserted at their own `mwInitial` positions, so the restriction
+        //    property still holds and a future addition has one obviously-right place to go.
+        //    ⚠ `alignBranchFull` / `alignNodeFull` sit between `alignNode` and `pruneGraftAlign` in
+        //    TS's list and are deliberately ABSENT: MEASURED unreachable (`?? 0`, no CLI flag on
+        //    either tier) ⇒ `mwActive` always filters them out ⇒ they can never enter a class total.
+        let tracked: [(u8, f64, f64, f64); 15] = [
+            (7, weight_align, c_align, eff_align_subtree),               // alignSubtree
+            (5, weight_branch, c_align, eff_align_branch),               // alignBranch
+            (6, weight_node, c_align, eff_align_node),                   // alignNode
+            (95, weight_spra, c_topo, eff_spra),                         // pruneGraftAlign
+            (8, weight_spr, c_topo, eff_prune_graft),                    // pruneGraft
+            (11, weight_nnia, c_topo, eff_nnia),                         // nniAlign
+            (10, weight_nni, c_topo, eff_nni),                           // nni
+            (118, weight_cat_topology, c_topo, c_topo * weight_cat_topology), // tkfdpTopology (CAT half)
+            (0, weight_scale, c_bl, eff_tree_scale),                     // treeScale
+            (1, weight_slide, c_bl, eff_branch_slide),                   // branchSlide
+            (98, weight_slice_branch, c_bl, eff_slice_branch),           // sliceBranch
+            (96, weight_slide_node, c_topo, eff_slide_node),             // slideNode
+            (97, weight_slide_node_align, c_topo, eff_slide_node_align), // slideNodeAlign
+            (9, weight_spra_pendant_mtm, c_topo, eff_reattach_mtm),      // reattachMtm
+            (116, weight_batch_reattach, c_topo, eff_batch_reattach),    // batchReattach
         ];
         // ★ 2026-11-01 — THE UNTRACKED-MOVE REFUSAL.  TS's `mwInitial` (mcmc-runner.ts:4347) lists
         // NINETEEN move types and `reweightMovesByESJD` renormalises WITHIN EACH CLASS over the full
@@ -3240,27 +3255,27 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // The predicate is DERIVED from the EFFECTIVE weights the run will actually use (so a move the
         // owner/Mode-2 forcing already zeroed does not trip it) and is checked against the SAME `tracked`
         // table, so the two cannot drift: adding a code to `tracked` removes it from this list.
-        let untracked: [(&str, u8, f64); 9] = [
-            ("--weight-spra (pruneGraftAlign)", 12, eff_spra),
-            ("--weight-slice-branch (sliceBranch)", 13, eff_slice_branch),
-            ("--weight-slide-node (slideNode)", 14, eff_slide_node),
-            ("--weight-slide-node-align (slideNodeAlign)", 15, eff_slide_node_align),
-            ("--weight-batch-reattach (batchReattach)", 116, eff_batch_reattach),
+        // ⚠ WHAT REMAINS REFUSED, and it is a WIRE boundary rather than an oversight: the two DATED
+        // topology movers are Mode-2 builtins carried on the `mode2_json` wire, not in the engine's
+        // Mode-1 `x5` weight set that `EngineState::new` hands to `parse_adapt`.  Adapting them needs
+        // the Mode-2 weights to reach that array, which is a different increment.  ★ The TKF-DP half
+        // of `tkfdpTopology` needs no row here: `--weight-tkfdp-topology > 0` is already refused
+        // upstream by its own port row, so only the CAT half can be nonzero at code 118.
+        let untracked: [(&str, u8, f64); 2] = [
             ("--weight-timevalid-slide (timeValidSlide)", 55, eff_tv_slide),
             ("--weight-timevalid-slide-mtm (timeValidSlideMtm)", 54, eff_tv_slide_mtm),
-            ("--weight-tkfdp-topology (tkfdpTopology)", 118, weight_tkfdp_topology),
-            ("--weight-cat-topology (tkfdpTopology)", 118, weight_cat_topology),
         ];
         let live_untracked: Vec<&str> = untracked.iter()
             .filter(|(_, code, w)| *w > 0.0 && !tracked.iter().any(|(c, _, _, _)| c == code))
             .map(|(name, _, _)| *name).collect();
         if !live_untracked.is_empty() {
-            die(format!("--adapt-weights does not yet cover {} — the native adapt table tracks only \
-                 {{treeScale, branchSlide, alignBranch, alignNode, alignSubtree, pruneGraft, reattachMtm, \
-                 nni, nniAlign}}, while the reference renormalises within each move class over its FULL \
-                 nineteen-move membership, so an untracked move with a nonzero weight makes the per-class \
-                 denominators diverge from the reference at the first adapt interval. Drop --adapt-weights \
-                 or zero that move's weight; deferred-by-name.", live_untracked.join(", ")));
+            die(format!("--adapt-weights does not yet cover {} — the two DATED topology movers are \
+                 Mode-2 builtins carried on the mode2 wire, not in the Mode-1 weight set the engine hands \
+                 to its adapt controller, so they cannot join the per-class renormalisation the reference \
+                 performs over its full move membership; an untracked move with a nonzero weight makes the \
+                 per-class denominators diverge from the reference at the first adapt interval. The other \
+                 fifteen move types ARE covered as of 2026-12-23. Drop --adapt-weights or zero that \
+                 move's weight; deferred-by-name.", live_untracked.join(", ")));
         }
         let mut raw_parts: Vec<String> = Vec::new();
         let mut cls_parts: Vec<String> = Vec::new();

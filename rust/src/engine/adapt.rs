@@ -91,7 +91,11 @@ pub(crate) struct AdaptState {
     pub(crate) hist_window: VecDeque<HistSig>,
     pub(crate) by_class: Vec<Vec<usize>>,    // member indices into `active`, per class, in class-insertion order
     pub(crate) class_total: Vec<f64>,        // the FIXED raw per-class total, parallel to by_class
-    pub(crate) idx_of: [i32; 96],            // move-code → index into `active` (-1 if not active)
+    /// move-code → index into `active` (-1 if not active).  ⚠ Sized to admit the HIGHEST tracked
+    /// move code, not the count of moves: `batchReattach` is 116 and `tkfdpTopology` is 118, so a
+    /// `[_; 96]` (which this was while the table tracked only the nine low-coded moves) indexes out
+    /// of bounds the moment either is adapted.
+    pub(crate) idx_of: [i32; 128],
 }
 
 impl AdaptState {
@@ -180,10 +184,42 @@ impl AdaptState {
 /// §X4a move-code → move-class (0=alignment, 1=topology, 2=branchLength), for the engine's Mode-1 builtin
 /// moves — the `classOfMove` taxonomy (`ts/moves/move-registry.ts`).  `None` for out-of-scope codes.
 pub(crate) fn adapt_move_class(code: u8) -> Option<u8> {
+    // ★ The classes are the REGISTRY'S, read off the reference rather than inferred: TS's
+    // `classOfMove` is `moveClassOf(moveRegistry[mt])`, and evaluating it over all nineteen
+    // `mwInitial` entries gives exactly the partition below.  ⚠ The two that look like they should
+    // follow a sibling and do NOT are worth reading twice: `sliceBranch` is **branchLength**, not
+    // alignment (it slices a branch length), and `slideNode`/`slideNodeAlign` are **topology**, not
+    // branchLength.  Guessing either would put a move in the wrong per-class denominator, which is a
+    // different adapted mix — not an error, just a silently different chain.
     match code {
+        // ── alignment ────────────────────────────────────────────────────────────────────────────
+        // ⚠ `alignBranchFull` (ABF) / `alignNodeFull` (ANF) are in TS's `mwInitial` and belong here,
+        // but they are MEASURED unreachable: `config.moveWeights.alignBranchFull ?? 0` with NO CLI
+        // flag on EITHER tier, so `mwActive` always filters them out and they can never enter a
+        // class total.  They are named rather than silently omitted so the next reader does not
+        // re-derive that.
         7 | 5 | 6 => Some(0),             // alignSubtree, alignBranch, alignNode
-        8 | 11 | 10 | 9 => Some(1),       // pruneGraft, nniAlign, nni, reattachMtm
-        0 | 1 => Some(2),                 // treeScale, branchSlide
+        // ── topology ─────────────────────────────────────────────────────────────────────────────
+        // ⚠ THE CODES ARE `runner::builtin_move_name`'s, which is the authority — `pruneGraftAlign`
+        // is 95, `slideNode` 96, `slideNodeAlign` 97, `sliceBranch` 98.  The `--adapt-weights`
+        // untracked-move REFUSAL this replaces listed them as 12/13/14/15, which are not move codes
+        // at all; that was inert there (it only tested membership, and neither list held them) and
+        // becomes a SILENT NO-OP the moment such a code is tracked, because `accumulate` is keyed on
+        // the real code and `set_move_weight` would fall through its `_ => {}`.
+        8 | 11 | 10 | 9                   // pruneGraft, nniAlign, nni, reattachMtm
+        | 95                              // pruneGraftAlign
+        | 96 | 97                         // slideNode, slideNodeAlign  (topology, NOT branchLength)
+        | 116                             // batchReattach
+        | 118 => Some(1),                 // tkfdpTopology
+        // ⛔ The DATED movers (54 timeValidSlideMtm / 55 timeValidSlide) are deliberately NOT filed.
+        // Their weights are derived on the `mode2_json` wire and never reach the Mode-1 set
+        // `EngineState::new` hands to `parse_adapt`, so filing them would put a move in a class that
+        // the controller never measures — which is the hazard
+        // `every_adapting_move_is_filed_under_the_class_its_lever_names` exists to refuse, and it
+        // caught exactly this when they were briefly filed here.
+        // ── branchLength ─────────────────────────────────────────────────────────────────────────
+        0 | 1                             // treeScale, branchSlide
+        | 98 => Some(2),                  // sliceBranch  (branchLength, NOT alignment)
         _ => None,
     }
 }
@@ -230,7 +266,7 @@ pub(crate) fn parse_adapt(adapt_json: &str, weights: &[(u8, f64)]) -> Option<Ada
     let mut raw: Vec<f64> = Vec::new();
     let mut c_class: Vec<f64> = Vec::new();
     let mut is_topo: Vec<bool> = Vec::new();
-    let mut idx_of = [-1i32; 96];
+    let mut idx_of = [-1i32; 128];
     for &(code, w) in weights {
         // Iterate in the `weights` (mwInitial) order; take RAW m_i + C from the maps (fallback: eff / C=1).
         let raw_m = *raw_map.get(&code).unwrap_or(&w);
@@ -578,18 +614,26 @@ mod class_move_weight_tests {
         for code in [5u8, 6, 7] {
             assert_eq!(adapt_move_class(code), Some(0), "move {code} is not filed as alignment");
         }
-        // topology
-        for code in [8u8, 9, 10, 11] {
+        // topology.  ⚠ The codes are `runner::builtin_move_name`'s: 95 pruneGraftAlign, 96 slideNode,
+        // 97 slideNodeAlign, 116 batchReattach, 118 tkfdpTopology.  `slideNode`/`slideNodeAlign` are
+        // TOPOLOGY, not branch-length — the registry says so (`moveClassOf(moveRegistry[m])`), and a
+        // name-based guess gets them wrong.
+        for code in [8u8, 9, 10, 11, 95, 96, 97, 116, 118] {
             assert_eq!(adapt_move_class(code), Some(1), "move {code} is not filed as topology");
         }
-        // branch length
-        for code in [0u8, 1] {
+        // branch length.  ⚠ 98 is `sliceBranch`, which is BRANCH-LENGTH despite the name reading like
+        // an alignment move — again the registry's answer, not an inference.
+        for code in [0u8, 1, 98] {
             assert_eq!(adapt_move_class(code), Some(2), "move {code} is not filed as branch-length");
         }
         // ⛔ Everything else is OUT of scope — `None`, not a silent default class. The v1 scope is
         //    Mode-1 builtins; a dated or term-op move silently joining a class would be adapted by a
         //    controller that never measured it.
-        for code in [2u8, 3, 4, 12, 54, 55, 56, 117, 200] {
+        // ⚠ 12/13/14/15 are included deliberately: the `--adapt-weights` untracked-move refusal used
+        //   to name them as pruneGraftAlign/sliceBranch/slideNode/slideNodeAlign, and they are NOT
+        //   move codes at all (`runner::builtin_move_name` has none of them).  Pinning them as
+        //   out-of-scope stops that mistake coming back as a silent no-op.
+        for code in [2u8, 3, 4, 12, 13, 14, 15, 54, 55, 56, 117, 200] {
             assert_eq!(adapt_move_class(code), None, "move {code} was filed into a class");
         }
         // ⛔ NON-VACUITY: the three classes must be DISTINCT and all three populated.
