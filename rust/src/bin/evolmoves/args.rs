@@ -280,7 +280,9 @@ pub(crate) enum Cmd {
         /// readers for the structured tree priors take their own `--*-deme-data` flags.
         #[arg(long = "leaf-annotations", value_name = "FEATURE=FILE")]
         leaf_annotations: Option<String>,
-        /// Tabulated-transition time grid.  Not available in this binary.
+        /// Register the tabulated-likelihood approximator: spec is "cMin:ratio:K" (e.g.
+        /// 1e-4:1.414:30).  Tabulates both exp(Q·t) AND the indel alpha/beta/gamma(t) on the
+        /// shared geometric grid; piecewise-constant lookup.
         #[arg(long = "tabulate-time-grid", value_name = "SPEC")]
         tabulate_time_grid: Option<String>,
         /// The leaf-annotation registry KIND key the trait is stored/read under.  The native binary uses

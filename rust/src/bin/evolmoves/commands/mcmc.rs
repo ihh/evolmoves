@@ -468,9 +468,45 @@ pub(crate) fn run(cmd: Cmd) {
     if leaf_annotations.is_some() {
         die("--leaf-annotations (per-leaf annotation sidecars, `feature=file`) is not ported — deferred-by-name. The native structured tree priors + trait CTMC take their own sidecars (--masco-deme-data / --bdmm-deme-data / --seir-phydyn-deme-data / --trait-data / --dates).".to_string());
     }
-    if tabulate_time_grid.is_some() {
-        die("--tabulate-time-grid (the tabulated-transition time grid) is not ported — deferred-by-name.".to_string());
-    }
+    // ★★ F5.10 `--tabulate-time-grid cMin:ratio:K` — PORTED 2026-12-23, and the port is a SNAP, not
+    //    a pair of tabulation tables.  The reference registers a `tabulatedLikelihood` term whose two
+    //    slots make `tkf92ParamsFromState` wrap `params.sub` in a `TabulatedRateMatrix` AND populate
+    //    `params.tkfProbsTabulation` on the SAME grid.  ⛔ `ts/run-analysis.ts:1232` hardcodes
+    //    `mode: 'piecewise-constant'`, so the piecewise-LINEAR branch of both tabulations is
+    //    unreachable from either CLI; under piecewise-constant BOTH return the EXACT value at the
+    //    nearest grid point, so the whole feature is "evaluate the time-dependent factors at
+    //    `snap(t)`".  See `numerics/time_grid.rs` for the derivation and the tie rule.
+    let time_grid: Option<Vec<f64>> = match tabulate_time_grid.as_deref() {
+        None => None,
+        Some(spec) => {
+            // The reference's own arity check and message (`ts/run-analysis.ts:1225`), verbatim —
+            // a malformed value is refused by BOTH tiers, which is why the FIRST measurement of
+            // this row (which passed a bare `8`) read a format refusal as a missing capability.
+            let parts: Vec<&str> = spec.split(':').collect();
+            if parts.len() != 3 {
+                die("--tabulate-time-grid expects \"cMin:ratio:K\" (e.g. 1e-4:1.414:30)".to_string());
+            }
+            // `parseFloat`/`parseInt` on an unparseable string give NaN, which fails
+            // `geometric_grid`'s `> 0` / `> 1` guards; mirror that by mapping a parse error onto the
+            // same domain complaint rather than inventing a second refusal the reference lacks.
+            let c_min: f64 = parts[0].trim().parse().unwrap_or(f64::NAN);
+            let ratio: f64 = parts[1].trim().parse().unwrap_or(f64::NAN);
+            let k: i64 = parts[2].trim().parse().unwrap_or(-1);
+            match evolmoves::numerics::time_grid::geometric_grid(
+                c_min, ratio, if k < 0 { 0 } else { k as usize },
+            ) {
+                Ok(points) => {
+                    if !quiet {
+                        eprintln!(
+                            "Registered F5.10 tabulated likelihood (cMin={c_min}, ratio={ratio}, K={k} grid points, piecewise-constant)."
+                        );
+                    }
+                    Some(points)
+                }
+                Err(e) => die(e),
+            }
+        }
+    };
     // The cap>2 dynfield family: ONE named refusal for all 26 flags (see `args.rs`).  Declared-and-refused
     // rather than undefined so the user is told it is a DIRECTIVE omission, not a missing port.
     if dyn_sample_dynfield
@@ -3270,6 +3306,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // S30 envelopes + S31 move-tuning + S35 BMTR (defaults = TS options-spec ⇒ byte-identical).
         band_width, local_envelope, minimal_realign_envelope,
         forward_memory_budget: if forward_memory_budget.is_finite() { Some(forward_memory_budget) } else { None },
+        time_grid: time_grid.clone(),
         realign_only_when_necessary: !no_realign_only_when_necessary, // TS --no-realign-only-when-necessary negation
         realign_branch_pick: realign_branch_pick.clone(),
         scale_bound, max_internal_seq_len_ratio, max_seq_length, max_branch_length,

@@ -117,6 +117,15 @@ fn tkf_log_gamma_s(lambda: f64, mu_minus_lam: f64, t: f64) -> f64 {
 }
 
 fn compute_tkf_indel_logs(lambda: f64, mu: f64, t: f64) -> TkfIndelLogs {
+    // F5.10 — the INDEL half of the tabulated likelihood (`--tabulate-time-grid`).  Identity when
+    // no grid is set.  ★ This one line covers all four public entry points
+    // (`tkf92_joint_log_transition`, `tkf91_joint_log_transition`, `tkf91_cond_log_transition` and
+    // BOTH times of `tkf92_triad_log_transition`) and every internal use, because they all route
+    // through here — the same single point the reference achieves with its `ComputeTKFProbs`
+    // short-circuit (`ts/tkf.ts:816`).  ⚠ `tkf92_root_length_log_prob` is deliberately NOT snapped:
+    // it takes no `t` (the stationary length law), and the reference tabulates only the
+    // time-dependent factors.
+    let t = crate::numerics::time_grid::snap(t);
     // ⛔ A branch length is a non-negative TIME; a negative `t` is a support violation, not a
     // sampling outcome.  It is NOT harmless: `α = e^{−μt}` becomes `e^{+μ|t|}`, and MEASURED, ANY
     // `t < 0` — even `-1e-12` — turns 41 of the 169 triad transition entries into NaN.  That NaN

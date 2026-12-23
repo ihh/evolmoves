@@ -137,6 +137,10 @@ impl ReversibleExp {
 
     /// `exp(Q·t)` as a dense `n×n` matrix.
     pub fn exp_at(&self, t: Real) -> DMatrix<Real> {
+        // F5.10 — the SUBSTITUTION half of the tabulated likelihood (`--tabulate-time-grid`).
+        // Identity when no grid is set.  `log_exp_at` delegates here, so both are covered; this is
+        // the reference's `TabulatedRateMatrix` wrapping `base.exp(t)` (`ts/submat.ts:899`).
+        let t = crate::numerics::time_grid::snap(t);
         let n = self.n;
         // ILL-CONDITIONED π (task #189): the de-symmetrisation below would amplify `P_sym`'s fixed
         // absolute round-off by `1/√π_min` and return entries far outside [0,1].  Exponentiate

@@ -773,15 +773,15 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 359;
+        pub(crate) const STATED_SITES: usize = 360;
         pub(crate) const STATED_ROWS: usize = 313;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 30),
+        (C::Port, 29),
         (C::MirroredRefusal, 34),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
         (C::Precondition, 61),
-        (C::ArgumentValidation, 62),
+        (C::ArgumentValidation, 63),
         (C::ErrorPropagation, 79),
         (C::NativeOnlyTooling, 33),
         (C::InternalInvariant, 3),
@@ -1549,19 +1549,6 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--tabulate-time-grid (the tabulated-transition time grid) is not ported — deferred-by-name.",
-            cls: C::Port,
-            w6b: Some("W6.B SIZED M (2026-12-06 measurement pass) — the cMin:ratio:K tabulated-transition grid — a distinct \
-                interpolated RateMatrix variant with its own log-expm path. MEASURED gap (with the correct \
-                1e-4:1.414:30 syntax; a malformed value is refused by BOTH tiers)."),
-            size: Some(PortSize::M),
-            why: Some("✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS \
-                CLI RUNS `--tabulate-time-grid 1e-4:1.414:30` ⇒ a real gap. (⚠ the first measurement passed `8` and \
-                got a FORMAT refusal from TS — the flag takes `cMin:ratio:K`; a value-shaped refusal is not evidence \
-                of a missing capability, and reading it as one would have mis-classified this row.)"),
-        },
-        Row {
-            file: "commands/mcmc.rs",
             message: "the cap>2 TKF-DP dynamic latent field (--sample-dynfield and its --dynfield-* / --weight-dynfield-* \
                 companions) is deliberately NOT part of the native port — it is an intentional omission, not a \
                 missing feature. Use the TypeScript CLI for dynfield; --sample-tkfdp (the cap-2 Potts column \
@@ -1664,6 +1651,19 @@ pub(crate) mod register {
                 unsupported on BOTH tiers (issue #54: no clock-rate RJ proposal density, and its alignment carry is \
                 not an involution), so there is nothing to port — lifting it needs a `\\secref{fbdsa}` amendment, \
                 which is a SPEC item, not a port."),
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--tabulate-time-grid expects \"cMin:ratio:K\" (e.g. 1e-4:1.414:30)",
+            cls: C::ArgumentValidation,
+            w6b: None,
+            size: None,
+            why: Some("the F5.10 grid spec's ARITY, and the message is the reference's verbatim \
+                (`ts/run-analysis.ts:1226`) — both tiers refuse a spec that is not three \
+                colon-separated fields, at exit 1.  ★ This refusal is also what mis-sized the \
+                `--tabulate-time-grid` PORT row on its first measurement (2026-11-26), which passed \
+                a bare `8` and read the resulting FORMAT complaint as evidence of a missing \
+                capability; the row recorded its own error, and the flag was ported 2026-12-23."),
         },
         Row {
             file: "commands/mcmc.rs",

@@ -83,7 +83,7 @@ pub(crate) mod census {
     /// after a per-field paraphrase proved worse than no field at all.
     const WHY_MIN: usize = 60;
 
-    pub(crate) const STATED_GLOBALS: usize = 17;
+    pub(crate) const STATED_GLOBALS: usize = 18;
     /// ⚠ 8, not the 6 this literal first carried — the two `models/codon.rs` constant tables are
     /// `OnceLock`s, i.e. PROCESS-scoped, and I had counted only the ones that are MUTABLE.  The
     /// re-derivation caught it, which is exactly why the literal is hand-written.
@@ -166,6 +166,23 @@ pub(crate) mod census {
             why: "LOSSLESS key: the FNV-1a digest is ONLY a pre-filter for the 4-entry LRU scan and is \
                   never the sole basis for a hit — `key_matches` compares every key field — so a \
                   digest collision costs a wasted compare, not a wrong matrix.",
+        },
+        GlobalEntry {
+            file: "numerics/time_grid.rs",
+            name: "TIME_GRID",
+            kind: Kind::ModeSwitch,
+            scope: Scope::ThreadLocal,
+            guard: Some("TimeGridGuard"),
+            why: "RUN-SCOPED by DESIGN, and the design is the reference's: `--tabulate-time-grid` \
+                  registers a term whose slots make `tkf92ParamsFromState` wrap `params.sub` in a \
+                  `TabulatedRateMatrix` AND populate `params.tkfProbsTabulation` for exactly that \
+                  run's params.  Threading a grid through `compute_tkf_indel_logs`' sixteen call \
+                  sites and `exp_at`'s twelve consumer files would be a DIFFERENT design from the \
+                  one being ported.  ★ Run-scoping is also what keeps the WARM START faithful: the \
+                  reference passes `getRepresentativeDense()` through UNTABULATED on purpose, and \
+                  the native warm start runs BEFORE `run_mcmc_native_with_stop` takes this guard, \
+                  so it is untabulated with no predicate anyone has to remember.  `None` ⇒ `snap` \
+                  is the identity ⇒ every non-tabulated run is byte-identical by construction.",
         },
         GlobalEntry {
             file: "engine/align/kernels.rs",

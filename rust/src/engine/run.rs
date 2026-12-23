@@ -135,7 +135,7 @@ pub fn run_mcmc_minimal(
         resume_mode2: None,
         // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
         // NativeRunConfig).  Values = the serde defaults = the pre-wiring run_mcmc_native hardcodes ⇒ byte-identical.
-        band_width: f64::INFINITY, forward_memory_budget: None, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
+        band_width: f64::INFINITY, forward_memory_budget: None, time_grid: None, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
         scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
         pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
         w_batch_reattach: 0.0, w_tkfdp_topology: 0.0, bmtr_defer_pendant: false, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
@@ -256,6 +256,12 @@ pub struct NativeRunConfig {
     /// `b` ⇒ the linear-strip path.  Absent on the wire is the same omission convention `band_width`
     /// uses for ∞, so every TS caller is unchanged.
     #[serde(skip_serializing_if = "Option::is_none", default)] pub forward_memory_budget: Option<f64>,
+    /// F5.10 `--tabulate-time-grid`: the branch-length grid both time-dependent likelihood factors
+    /// are read off.  ⛔ `Option`, NOT a bare `Vec` with a serde default — a derive-Default `Vec`
+    /// is EMPTY, and an empty grid would panic in `snap_to`'s `points[0]`; this is the sibling of
+    /// the `forward_memory_budget: f64 -> Option<f64>` repair recorded at `SERIALISED_FIELD_COUNT`,
+    /// where a finite derive-Default silently re-targeted two subcommands.  `None` = no tabulation.
+    #[serde(skip_serializing_if = "Option::is_none", default)] pub time_grid: Option<Vec<f64>>,
     /// How a realign move chooses its branch: `"uniform"` (default, bit-identical to every chain
     /// before this field existed), `"survival"` (∝ `exp(−μt)`) or `"opportunity"` (∝ `1−exp(−μt)`).
     ///
@@ -683,6 +689,12 @@ pub fn run_mcmc_native_with_stop(
     //   ⛔ `∞` (the default) is the full-matrix path ⇒ byte-identical to the pre-budget engine.
     let _forward_memory_budget_guard =
         crate::engine::align::ForwardMemoryBudgetGuard::new(cfg.forward_memory_budget.unwrap_or(f64::INFINITY));
+    // F5.10 `--tabulate-time-grid`: install the branch-length grid for THIS RUN only.  Taken here,
+    // at the top of the run, for the same two reasons as the budget above — RAII so a panicking
+    // move cannot leak a grid into the next chain on this thread, and run-scoped so the native warm
+    // start (which runs BEFORE this) stays untabulated, matching the reference's deliberate
+    // `TabulatedRateMatrix.getRepresentativeDense()` pass-through.
+    let _time_grid_guard = crate::numerics::time_grid::TimeGridGuard::new(cfg.time_grid.clone());
     // SubModel: SubModel::none() for the base (== parse_sub_model_json("")); the +Γ/+I wire for a mixture.
     let sub = if cfg.has_gamma || cfg.has_invariable {
         SubModelWire {
@@ -1205,7 +1217,7 @@ pub fn run_mcmc_minimal_mix(
         resume_mode2: None,
         // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
         // NativeRunConfig).  Values = the serde defaults = the pre-wiring run_mcmc_native hardcodes ⇒ byte-identical.
-        band_width: f64::INFINITY, forward_memory_budget: None, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
+        band_width: f64::INFINITY, forward_memory_budget: None, time_grid: None, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
         scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
         pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
         w_batch_reattach: 0.0, w_tkfdp_topology: 0.0, bmtr_defer_pendant: false, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,

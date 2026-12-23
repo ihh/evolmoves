@@ -9,6 +9,7 @@ pub mod rng;
 pub mod matexp;
 pub mod matexp_pade;
 pub mod desym;
+pub mod time_grid;
 // O5 / W11-1: the Audit tier's canonical fold order, stated normatively and gated without TypeScript.
 pub mod audit_order;
 pub mod gamma;

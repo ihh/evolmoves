@@ -327,6 +327,89 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ `--tabulate-time-grid` PORTED — and the whole feature is TWO ONE-LINE SNAPS (2026-12-23)
+F5.10, the tabulated likelihood: `--tabulate-time-grid cMin:ratio:K` quantises the branch length
+both time-dependent factors are read off, so a chain whose lengths stay in one grid cell re-uses
+its transition matrices.  **`port` 30 → 29.**
+- **★★ THE PORT IS A SNAP, NOT TWO TABULATION TABLES, and the derivation is what makes it small.**
+  The reference registers a `tabulatedLikelihood` term whose two slots make `tkf92ParamsFromState`
+  wrap `params.sub` in a `TabulatedRateMatrix` AND populate `params.tkfProbsTabulation` on the SAME
+  geometric grid.  ⛔ `ts/run-analysis.ts:1232` hardcodes `mode: 'piecewise-constant'`, so the
+  piecewise-LINEAR branch of BOTH tabulations is **unreachable from either CLI** and is deliberately
+  not ported — porting it would add a capability neither tier exposes.  ✔ And under
+  piecewise-constant both tabulations return the EXACT value at the nearest grid point
+  (`TabulatedRateMatrix.exp` → `gridExps[nearest]` = `base.exp(grid[nearest])`;
+  `lookupTKFProbsTabulation` → `table[nearest]` = `ComputeTKFProbs(exact, grid[nearest])`), over the
+  same grid with the same nearest rule.  ⇒ **the feature IS "evaluate the time-dependent factors at
+  `snap(t)`"**, so the port is `numerics/time_grid.rs` plus one line in `compute_tkf_indel_logs` and
+  one in `ReversibleExp::exp_at`.  A pair of tables would have been a cache in front of the same
+  answer, and the answer is what has to match.
+- **★ THE TWO SNAPS ARE PROVABLY EXHAUSTIVE, which is why there is no third.**  ✔ MEASURED:
+  `compute_tkf_indel_logs` has **ZERO callers outside `kernels/tkf92.rs`** (every other mention is a
+  comment), so one snap covers its sixteen call sites AND all four public entry points —
+  `tkf92_joint_log_transition`, `tkf91_joint_log_transition`, `tkf91_cond_log_transition` and BOTH
+  times of `tkf92_triad_log_transition`.  ✔ And `exp_qt_pade_rowmajor`'s ONLY caller is
+  `matexp.rs:157`, **inside `exp_at`'s ill-conditioned-π branch**, so the eigensolve route and the
+  Padé route both pass the one snap; `log_exp_at` delegates to `exp_at`.
+  ⚠ `tkf92_root_length_log_prob` is deliberately NOT snapped — it takes no `t` (the stationary
+  length law), and the reference tabulates only the time-DEPENDENT factors.
+- **★ RUN-SCOPED, AND THAT IS WHAT KEEPS THE WARM START FAITHFUL FOR FREE.**  The guard is taken at
+  the top of `run_mcmc_native_with_stop`, the `ForwardMemoryBudgetGuard` construction.  The
+  reference passes `getRepresentativeDense()` THROUGH untabulated on purpose — *"the tabulation only
+  modifies `exp(t)`, not the representative generator the warm-start aligner reads"* — and the
+  native warm start (`fsa/derivatives.rs`, which calls Padé directly) runs BEFORE the guard, so it
+  is untabulated with no predicate anyone has to remember.  Declared in `global_state.rs` with its
+  reason + RAII guard; `STATED_GLOBALS` 17 → 18.
+- **⚠ THE TIE RULE IS LOAD-BEARING AND NO BYTE GATE WOULD CATCH IT.**  Both reference lookups are
+  `dLo <= dHi ? lo : lo + 1` — an exactly-midway branch length snaps **DOWN**.  A `<` there runs a
+  different chain, and no cross-tier comparison on a real fixture is likely to land on an exact tie.
+  ⇒ pinned directly as a cargo unit test (`an_exact_tie_snaps_down`), alongside the endpoint clamp,
+  the grid-point-is-its-own-nearest identity, and that the guard RESTORES rather than clears.
+- **⚠ `Option<Vec<f64>>`, NOT a bare `Vec` with a serde default — the sibling of a regression this
+  estate already shipped.**  A derive-Default `Vec` is EMPTY, and an empty grid panics in
+  `snap_to`'s `points[0]`; `forward_memory_budget` shipped as a plain `f64` whose derive-Default
+  `0.0` was FINITE and silently re-targeted two subcommands.  `None` ⇒ `snap` is the identity ⇒
+  every non-tabulated run is byte-identical BY CONSTRUCTION rather than by measurement.
+- **★ THE COMPOSITIONS WERE MEASURED, not inferred — and the mixture route is a DIFFERENT code
+  path on both tiers.**  The reference's `TabulatedRateMatrix.expBlocks` computes the FULL
+  interpolated matrix and SLICES it where the native peels PER BLOCK, so the single-class result
+  says nothing about them.  ✔ `--gamma 4`, `--invariable`, `--gamma 4 --invariable` and `--gtr` are
+  each byte-identical cross-tier with the grid active, each with its own non-vacuity leg.
+- **⚠ BOTH TIERS REFUSE A BAD SPEC, AND THE NATIVE IS THE BETTER TIER ON THE DOMAIN HALF.**  The
+  arity message is the reference's verbatim and both exit 1; but on a domain error (`cMin ≤ 0`,
+  `ratio ≤ 1`, `K < 2`) the reference THROWS UNCAUGHT out of `makeGeometricGrid` — ✔ measured, 21
+  stderr lines and 8 stack frames — where the native dies in one clean line.  The
+  `--weight-timevalid-slide` shape; the gate pins the shared needle AND the asymmetry, so it cannot
+  be "tidied" into a mirrored throw.  ★ That arity refusal is also what mis-sized this row's FIRST
+  measurement, which passed a bare `8` and read a value-shaped refusal as a missing capability —
+  the row recorded its own error, which is why it was a safe one to pick up.
+- **★ THE PERF QUESTION WAS MEASURED, NOT ARGUED — which is what the instruction gate is for.**  A
+  snap inside `exp_at` and `compute_tkf_indel_logs` puts a thread-local read on two of the hottest
+  functions in the engine, so "it is only an `Option` check" is a reading, not a number.
+  ✔ `npm run test:perf`: **+0.078 %** (protein8) and **+0.090 %** (dna4) instructions against a
+  0.50 % bound, LL-misses +0.789 % / +0.824 % against 2.00 % — **no regression**.
+- **GATES:** cargo **1007 passed / 0 failed / 73 ignored** (1002 + the 5 new `time_grid` unit pins,
+  the arithmetic even) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy
+  seam-gates 0 · typecheck 0 · the new suite **11/11** · the perf gate above · a **cross-tier sweep
+  of 8 cuts** (4 grids × 2 seeds) byte-identical on the TRACE *and* `-o`, with the grid MOVING the
+  chain in **8 of 8** · 4 compositions byte-identical, each with its own non-vacuity leg.
+  ★ **THREE guards fired on their own and each named its exact value**, which is them working:
+  the D-9 deferral census (`commands/mcmc.rs` 52 → 51, `STATED_TOTAL` 120 → 119 — the retired
+  deferred-by-name), the refusal census (`sites` 359 → 360, `argument-validation` 62 → 63,
+  **`port` 30 → 29**), and I11's global-state census, which REFUSED the new thread-local until it
+  was declared with a reason and a named RAII guard (`STATED_GLOBALS` 17 → 18) — the third time
+  that census has caught its own new member.
+  ⛔ **LIB SOURCE MOVED** (`numerics/`, `kernels/`, `engine/run.rs`) ⇒ wasm rebuilt +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing the FROZEN
+  trajectory digests.  ★ The ~90-min `engine-logsub-parity` backstop is NOT owed, and that is a
+  property of the change surface rather than a skipped step: with no grid configured `snap(t)`
+  RETURNS `t` — the same f64, not a recomputed one — so no float operation changed on any path a
+  non-tabulated run takes, which the frozen digests and the unmoved golden tier measure directly.
+- **⚠ A COUNT OF MINE WAS OFF BY ONE AND I CAUGHT IT BY MEASURING IT.**  I wrote "seventeen call
+  sites" into `global_state.rs` from a `grep -c`, which counts the DEFINITION line too; the real
+  figure is **16 calls + 1 definition**.  Corrected before it shipped — a count offered AS a
+  measurement has to be measured itself.
+
 ### ⛔⛔ THE W6.B `UNSIZED` ROW WAS MIRRORED ALL ALONG — its probe used owners that CANNOT trip its guard (2026-12-23)
 The SECOND Port row in one session retired by re-measuring its own stated blocker, and the same
 failure mode as the first: an invalid probe read as the answer.  **`port` 31 → 30**, and
