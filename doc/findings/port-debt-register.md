@@ -2057,3 +2057,94 @@ with any of the three owners produces NaN in the TS kernel rather than a diagnos
 architectural gap the native's refusal already states (the owner peels over an m·A compound alphabet
 while the observation table is built over the BASE alphabet), so it needs no independent
 investigation — but anyone who "fixes" the native refusal should know the reference cannot run it.
+
+## I-13 — how to re-measure a Port row, and the FIVE ways the probe goes wrong (2026-12-23)
+
+⛔ **Two of the first two W6.B Port rows re-measured this session were MISCLASSIFIED** (I-11, I-12),
+and in both the code was fine — the REGISTER was wrong, because the probe behind its sizing never
+touched the subject.  Re-measuring the rest produced the same failure modes repeatedly, including in
+probes I wrote myself *while correcting the earlier ones*.  This row is the checklist, because the
+next person will hit all five.
+
+**THE QUESTION a Port row claims to answer** is not "does the reference accept this flag?" but
+**"does the reference DO what the flag asks?"**  Exit 0 is not evidence; a changed answer is.
+
+| # | failure mode | the tell | the control that settles it |
+|---|---|---|---|
+| 1 | **The flag is accepted and not HONOURED** | exit 0, output identical to the no-flag run | a GARBAGE value for the same flag.  If it behaves identically, the flag is coerced, not implemented (I-11) |
+| 2 | **The probe cannot reach the guard** | the refusal "cannot be made to fire" | read the PREDICATE and enumerate its triggers; do not infer from the owners you happened to try (I-12) |
+| 3 | **A COMPANION flag is attributed to the subject** | "changes output" for a probe that also added `--gtr` / `--summed-out-msa` | the baseline must be the same argv MINUS ONLY the flag under test |
+| 4 | **An unrelated precondition refuses first** | the reference refuses, so it looks mirrored | read the MESSAGE.  `--sample-site-omega` needs a CODON model; `--sample-tkfdp` needs a PROFILE-MIXTURE model — neither refusal is about the composition |
+| 5 | **The scale cannot express the effect** | INERT | run past the feature's own threshold.  `--adapt-weights` first acts at iteration 100; the attach policy first separates at n=60 on `test.stk` (n=40 shows nothing) |
+
+★ **Modes 3, 4 and 5 all produce a CONFIDENT WRONG ANSWER rather than an error**, which is why a
+sizing derived from one survives review: the row reads as measured.
+
+### The sweep's own corrections, recorded as instances
+
+- ✔ `--final-target <same model>` and `--align-aux uniform` were first probed against a BARE
+  baseline while supplying `--gtr` / `--summed-out-msa` — mode 3, so "changes output" was the
+  companion's effect.
+- ✔ `--rate4site × --sample-site-omega` reads as a mirrored refusal; the reference's message is
+  *"requires a 61-codon substitution model … the loaded model has 20 states"* — mode 4.  Re-probe
+  with an owner the model supports (`--sample-cat`) or with `ecm-rest.json`.
+- ✔ `--weight-tkfdp-topology`, `--tkfdp-realign`, `--tkfdp-anneal-rungs` all read INERT with the
+  NATIVE also at exit 0 — mode 2: none of their refusals can fire without `--sample-tkfdp` active,
+  so the probe measured a no-op on both tiers.
+- ✔ `--s-coup`, `--ladder-coup`, `--rung-concurrency`, `--chains`, `--asdsf`,
+  `--shared-topology-moves` read INERT without their companion (`--replica`, `--auto`,
+  `--shared-tree`) — mode 2 again.  ⚠ Worth noting separately: the native REFUSES several of these
+  while the reference runs them as NO-OPS.  Refusing a no-op is the `--family-workers` shape, which
+  was resolved by HONOURING it serially rather than refusing, and these rows should be re-examined
+  against that precedent.
+
+### ⚠ THE REGISTER IS NOT UNRELIABLE — two rows were wrong, and several are exemplary
+
+Recording this so the taxonomy above is not read as a verdict on the whole artifact.  The
+`--adapt-weights` row is the counter-example: its source comment names the exact trace iteration at
+which each untracked move diverges (`--weight-slide-node` 114, `--weight-spra` 104,
+`--weight-slice-branch` 101, `--weight-batch-reattach` 127), records that each `-o` differs and is
+non-vacuous with the reference's own adaptation report quoted, and DERIVES its predicate from the
+same `tracked` table the engine uses so the two cannot drift.  That is a measured row, and
+re-measuring it would be waste.  ★ The distinguishing feature is not confidence or length — both bad
+rows were confident — but whether the row states **what changed and where**, rather than only an exit
+code.
+
+### ✔ WHAT THE SWEEP ESTABLISHED — the rest of the sampled rows HOLD UP
+
+After two misclassifications it was worth asking whether the register was broadly unsound.  ✔ It is
+not: every other row re-measured with a VALID probe is a genuine capability gap.
+
+| row | reference | verdict |
+|---|---|---|
+| `--tabulate-time-grid 1:2:5` | exit 0, changes the trace | **genuine** |
+| `--auto` (and `--chains` / `--asdsf`, which refuse through it — ONE capability over three rows) | exit 0, changes the trace | **genuine** |
+| `--final-target` (under `--gtr`) | exit 0, changes the trace | **genuine** |
+| `--align-aux uniform` (under `--summed-out-msa`) | exit 0, changes the trace | **genuine** |
+| `--target-ess` (under `--replica`) | exit 0, changes the trace | **genuine** |
+| `--rung-concurrency 2` (under `--replica`) | exit 0, changes the trace, DETERMINISTIC | **genuine** — see below |
+| `--rate4site` × a per-column owner | exit 0; writes all three sidecars | **genuine** — the effect is the SINK |
+| `--adapt-weights` × an untracked move | already measured in-source | **genuine** |
+
+- **★ `--rate4site` is the clearest case of mode 5 in the sweep.**  Against the TRACE it reads INERT
+  under every owner — correctly, because it is a READOUT.  ✔ The reference WRITES
+  `.rate4site{,-lo,-hi}.tsv` under `--sample-cat` (13 distinct rates, zero NaN) where the no-flag
+  baseline writes none.  A trace comparison is the wrong instrument for a sink flag, exactly as E-0e
+  warned for `--nn-log-trajectories`.
+- **★★ `--rung-concurrency` CANNOT BE FAKED SERIALLY, and that distinguishes it from
+  `--family-workers`.**  ✔ MEASURED: the reference's parallel-rung path is DETERMINISTIC (two runs,
+  identical digest `e1891502c7ef84bb`) and DIFFERS from the serial path (`61d7337875378461`).
+  ⇒ a user asking for parallel rungs gets a specific reproducible chain the native cannot produce.
+  ⛔ `--family-workers` was resolved by HONOURING it serially precisely because `family_seed` makes
+  each family's stream independent of scheduling, so the answer could not move; here the rung
+  scheduling reaches the swap/rng stream and the answer does.  **Do not reach for the
+  `--family-workers` precedent on this row** — it is the opposite case.
+
+### ⬜ STILL UNMEASURED — my own probes for these were invalid
+
+`--s-coup` (inert without `--sample-tkfdp`, mode 2), `--ladder-coup` (takes a PER-RUNG LIST; one
+value for a 2-rung ladder is refused for its arity, mode 4), and the TKF-DP trio
+(`--weight-tkfdp-topology`, `--tkfdp-realign`, `--tkfdp-anneal-rungs` — all inert on BOTH tiers
+without `--sample-tkfdp` and a profile-mixture model, mode 2).  Each needs its companion active and
+a mixture model, which makes the run expensive; none is re-classified on the strength of a probe
+that could not reach it.

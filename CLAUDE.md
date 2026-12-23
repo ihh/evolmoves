@@ -418,6 +418,20 @@ both as W6.B **Port** rows — work owed under D-C.  ✔ Neither is a capability
   RED and the Port row must be RESTORED rather than the assertion loosened.  Its native cells also
   assert the message does **NOT** say *"not ported"*, the inverted-assertion shape W6.B already needed
   once for `--weight-timevalid-slide`.
+- **★★ AND THE WHOLE REMAINING QUEUE WAS THEN RE-MEASURED — port-debt I-13 is the checklist.**  After
+  two misclassifications it was worth asking whether the register was broadly unsound.  ✔ It is NOT:
+  every other row re-measured with a VALID probe is a genuine gap (`--tabulate-time-grid`, `--auto`,
+  `--final-target`, `--align-aux uniform`, `--target-ess × --replica`, `--rung-concurrency`,
+  `--rate4site × owner`, `--adapt-weights × an untracked move`).  What I-13 records is the FIVE ways
+  the probe behind a sizing goes wrong — flag not honoured · the probe cannot reach the guard · a
+  COMPANION flag attributed to the subject · an unrelated precondition refusing first · the scale
+  cannot express the effect — three of which produce a CONFIDENT WRONG ANSWER rather than an error,
+  which is why they survive review.  ⚠ I hit four of the five in my own sweep while correcting the
+  first two.  ★ Two results worth carrying: `--rate4site` reads INERT against the TRACE on every
+  owner because it is a READOUT (the reference writes all three sidecars — the effect is the SINK),
+  and **`--rung-concurrency` CANNOT be faked serially** the way `--family-workers` was — ✔ the
+  reference's parallel-rung path is DETERMINISTIC yet DIFFERS from serial, so the scheduling reaches
+  the swap/rng stream where `family_seed` kept it out.
 - **⬜ STILL OPEN, and it is a SHARED defect rather than a port gap** (port-debt **I-11**): ✔ measured,
   `--reattach-attach` is the ONLY enum flag where the tiers differ — `--bmtr-external`,
   `--adapt-objective` and `--ess-metric` coerce silently on BOTH.  The fix is derivable (the spec table
