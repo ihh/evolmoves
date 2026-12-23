@@ -327,6 +327,76 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ `mcmc --manifest` PORTED — the key set AND the value types are DERIVED, and both had to be MEASURED FIRST (2026-12-23)
+The run manifest JSON for `mcmc`.  **`port` 28 → 27.**
+- **⛔ IT IS NOT `buildRunManifest`, and conflating them writes a manifest of the wrong shape.**  The
+  reference's `mcmc --manifest` calls `writeManifest` over the RAW commander options bag
+  (`ts/cli/evolmoves.ts:1065`, BEFORE the run starts), while `buildRunManifest` is the EvolBrew /
+  `import` path that assembles options from a `BuilderConfig`.  ✔ MEASURED: **258** option keys here
+  against the builder's ~310, so the builder cannot serve this flag.
+- **★★ THE KEY SET IS EXACTLY DERIVABLE, measured with ZERO discrepancies in either direction:**
+  `{251 spec rows with a FIELD-level default} ∪ {3 negation booleans} ∪ {keys SUPPLIED on the command
+  line} = 258`, which is the reference's own count.  ⇒ no hand list, and a new option joins the
+  manifest automatically.
+- **⛔⛔ AND THE VALUES ARE STRINGS, NOT TYPED JSON — 253 of the 258.**  The manifest records
+  commander's bag BEFORE `coerceOption` types it, so an `int` option is `"1000"` and a `number` is
+  `"0.3"`.  ✔ MEASURED off the reference's own output: `int→str 27, number→str 209, enum→str 7,
+  string→str 6, file→str 4, boolean→bool 3, boolean→str 2`.  ★ A port emitting typed values would
+  have been wrong on **253 keys while looking entirely reasonable** — which is why this was measured
+  before a line of it was written.
+- **⛔⛔ THE BOOLEAN RULE IS "DID COMMANDER SET IT", NOT THE OPTION'S `kind` — and the wider sweep
+  found I had it wrong TWICE.**  ✔ MEASURED with `--gtr --no-gtr-normalize --sample-indel`: a
+  supplied VALUELESS flag is a REAL JSON `true`, a supplied NEGATION is a real `false`, an ABSENT
+  negation is a real `true`, and a spec-DEFAULTED boolean is the STRING `"false"` — all four in ONE
+  manifest.  My first cut wrote `"true"` for both supplied cases.  ⇒ `minimalRealignEnvelope` sits
+  as `"false"` in the same bag where `gtrNormalize` is a real `false`, and a port keying the type off
+  `kind` gets two of the four wrong.
+- **⚠ `evolmovesVersion` IS EXCLUDED FROM THE COMPARISON, AND NOT AS A CONVENIENCE: the reference's
+  value is ENVIRONMENT-DEPENDENT.**  `readEvolmovesVersion()` resolves `package.json` through
+  `__dirname`, which does not exist under ESM, so ✔ it is **`"0.0.0"` under `npx tsx`** (the
+  production CLI) and **`"1.0.0"` under jest** (which transforms to CJS).  There is no single value a
+  port could reproduce, so *"match the reference"* is not a well-defined instruction for this field.
+  ⇒ the native emits the TRUE version; ✔ `readManifest` validates `manifestVersion` and `command` and
+  never reads this one, so nothing downstream is affected.  ⚠ **My own module comment claimed I
+  reproduced the `0.0.0` and tagged it FAITHFUL-NOT-OPTIMAL — the code never did that**; corrected
+  before shipping rather than left as a Pattern-8 lie in the one place a reader cannot check.
+- **⚠ `--no-provenance` is NOT added here, deliberately.**  W1-5's discipline made `import`
+  deterministic at source, and the obvious move is to copy it — but commander would then set a
+  `provenance: true` key in EVERY `mcmc` manifest, a reference behaviour change for every user, to
+  make one test easier.  ⇒ the gate compares the 255 stable keys as data and asserts the volatile
+  trio's SHAPE instead, which hides nothing; `--no-provenance` stays available as its own decision
+  if a `cli/*` golden cell is ever wanted.
+- **⚠ AND A PROBE OF MINE FAILED FOR A REASON THAT WAS NOT THE PORT — the FIFTH instance today.**  A
+  sweep cut passed BOTH `-t 2` and `--thinning 2`; `-t` IS `--thinning`'s short form, so clap exits
+  **2** on the duplicate.  The tell is the exit code, not a refusal message.
+- **✔ MEASURED: 10 of 10 cuts MATCH** — identical key SETS and ZERO value mismatches across
+  defaults, supplied non-defaults, a boolean flag, a flipped negation, both negations, an enum +
+  number pair, a no-default flag, a trace sink, three booleans at once, and the `--flag=value` form.
+- **✔ PROVEN TO BITE, WITH THE RIGHT DISCRIMINATION:** reverting the boolean rule turns exactly
+  **4 of 13** cells red — the three boolean-involving parity cuts and the dedicated type cell —
+  while the other 9 stay GREEN.  Source restored byte-exact.
+- **★ The gate's NON-VACUITY leg is load-bearing:** 253 of the 258 values ARE the spec's own
+  defaults, so a port that IGNORED argv entirely would match on the `defaults` cut.  A separate cell
+  requires a supplied flag to reach the bag AND to differ from the default bag.
+- **★ TWO GUARDS FIRED ON THEIR OWN AND THE COUNT MOVED THE \WRONG\ WAY, which is them working.**
+  Retiring the Port row should have taken the refusal census 359 → 358; the derived count came back
+  **360**, because the port's own two sinks (`--manifest serialize` / `--manifest write`) are NEW
+  `die()` sites.  ⇒ two `error-propagation` rows added and the literals moved deliberately
+  (`sites 359→360`, `rows 312→313`, **`port 28→27`**, `error-propagation 79→81`), rather than the
+  stated number being bent to the first guess.  The D-9 deferral census fired alongside
+  (`commands/mcmc.rs` 50 → 49, `STATED_TOTAL` 118 → 117).
+- **⚠ A PROCESS SLIP WORTH RECORDING, because the binary it left behind was WRONG.**  A waiter of
+  mine ran 112 s against a longer build, so `grep EXIT= && cargo test` SHORT-CIRCUITED and silently
+  ran nothing — and the binary on disk at that moment was built from the PERTURBED source.  ⇒ the
+  rebuild was re-launched `setsid`-detached (so a waiter exiting cannot kill it) and the gate was
+  RE-RUN against the rebuilt binary to confirm the restore had actually taken.  *A waiter that does
+  not cover failure turns a missing result into a wrong one.*
+- **GATES:** cargo · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy
+  seam-gates 0 · typecheck 0 · the new suite **13/13**.  ⛔ **`[[bin]]`-only** (a new
+  `bin/evolmoves/mcmc_manifest.rs`, `commands/mcmc.rs`, `main.rs`, plus `refusals.rs`, a
+  `#[cfg(test)] mod`) ⇒ no wasm rebuild and no backstop are owed — a property of the change surface,
+  not a skipped step.
+
 ### ★★ `--align-aux uniform` PORTED — sized M, and it is a CLOSED FORM (2026-12-23)
 `--summed-out-msa --align-aux uniform` selects the combinatorial uniform-matches alignment nuisance
 instead of the model-based `tkf92` one.  **`port` 29 → 28.**

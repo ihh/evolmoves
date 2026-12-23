@@ -385,8 +385,56 @@ pub(crate) fn run(cmd: Cmd) {
     // died with clap's `unexpected argument` (exit 2, and `--max-seconds` helpfully suggested
     // `--masco`) instead of NAMING the gap.  Same class the CO closeout already fixed by name for the
     // eight flags above; CLAUDE.md's "the mcmc FLAG SURFACE now covers every TS flag" was stale.
-    if manifest.is_some() {
-        die("--manifest (write the run manifest JSON) is not ported for `mcmc` — deferred-by-name (the TS-exact manifestDigest is a named deferral). Use the TypeScript CLI, or `evolmoves import` for a manifest you can `launch`.".to_string());
+    // ★★ `--manifest` PORTED 2026-12-23.  The reference writes it from the RAW commander bag BEFORE
+    //    the run starts (`ts/cli/evolmoves.ts:1065`), NOT through `buildRunManifest` — see
+    //    `crate::mcmc_manifest` for the measured key-set and value rules, both of which are DERIVED
+    //    from the option spec rather than hand-listed.
+    if let Some(mpath) = manifest.as_deref() {
+        let argv: Vec<String> = std::env::args().collect();
+        // Like the primary inputs, a calibrated-weights file must resolve from the ORIGINAL cwd, so
+        // the serialised copy carries its absolute path (the reference does the same, and says why:
+        // "the live options also define checkpoint identity", so only the COPY is rewritten).
+        let abs_of = |p: &str| std::fs::canonicalize(p)
+            .map(|q| q.display().to_string())
+            .unwrap_or_else(|_| std::path::Path::new(p)
+                .to_path_buf()
+                .canonicalize()
+                .map(|q| q.display().to_string())
+                .unwrap_or_else(|_| {
+                    let cwd = std::env::current_dir().unwrap_or_default();
+                    cwd.join(p).display().to_string()
+                }));
+        let mut m = crate::mcmc_manifest::build_mcmc_manifest(
+            &argv,
+            Some(&crate::util::read_evolmoves_version()),
+            crate::util::read_git_sha().as_deref(),
+            Some(&crate::util::iso_timestamp()),
+            Some(&abs_of(input.as_str())),
+            model.as_deref().map(|x| abs_of(x)).as_deref(),
+            Some(&abs_of(output.as_str())),
+            trace.as_deref().map(|x| abs_of(x)).as_deref(),
+        );
+        if let Some(w) = weights.as_deref() {
+            if let Some(o) = m.get_mut("options").and_then(|o| o.as_object_mut()) {
+                o.insert("weights".into(), serde_json::Value::String(abs_of(w)));
+            }
+        }
+        // ⚠ `--leaf-annotations` is itself refused by name on this tier, so `--dates` is the only
+        //   reachable source of the conditional `leafAnnotationAbsPaths` inputs key.  It is OMITTED
+        //   when empty, exactly as the reference omits it.
+        if let Some(dts) = dates.as_deref() {
+            if let Some(i) = m.get_mut("inputs").and_then(|i| i.as_object_mut()) {
+                i.insert("leafAnnotationAbsPaths".into(), serde_json::json!([
+                    { "feature": "sampling.date", "path": abs_of(dts) }
+                ]));
+            }
+        }
+        let body = serde_json::to_string_pretty(&m).unwrap_or_else(|e| die(format!("--manifest serialize: {e}")))
+            + "\n";
+        std::fs::write(mpath, &body).unwrap_or_else(|e| die(format!("--manifest write {mpath}: {e}")));
+        if !quiet {
+            eprintln!("Wrote run manifest to {mpath}");
+        }
     }
     if diagnostics_json.is_some() {
         // ⛔⛔ RE-SIZED S → M, engine-touching, and the row's own sizing was WRONG about what this

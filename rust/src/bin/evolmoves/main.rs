@@ -30,6 +30,7 @@ mod families;
 mod sharedtree;
 mod replica;
 mod commands;
+mod mcmc_manifest;
 /// ⛔ TEST-TIER ONLY: the D11 refusal register + its source-derived census (I10).  It has no
 /// production consumer by design — its job is to prove no refusal is undispositioned — so it
 /// carries zero weight in the shipped binary.

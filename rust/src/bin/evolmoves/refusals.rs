@@ -773,16 +773,16 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 359;
-        pub(crate) const STATED_ROWS: usize = 312;
+        pub(crate) const STATED_SITES: usize = 360;
+        pub(crate) const STATED_ROWS: usize = 313;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 28),
+        (C::Port, 27),
         (C::MirroredRefusal, 34),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
         (C::Precondition, 61),
         (C::ArgumentValidation, 63),
-        (C::ErrorPropagation, 79),
+        (C::ErrorPropagation, 81),
         (C::NativeOnlyTooling, 33),
         (C::InternalInvariant, 3),
     ];
@@ -944,6 +944,22 @@ pub(crate) mod register {
         // ⚠ FOUR of these five are the REFERENCE's own wording (`ts/cli/evolmoves.ts
         //   runFamiliesMode`), so they are MIRRORED, not narrowings: the reference refuses the same
         //   four compositions in its own first cut.
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--manifest serialize: {e}",
+            cls: C::ErrorPropagation,
+            w6b: None,
+            size: None,
+            why: None,
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--manifest write {mpath}: {e}",
+            cls: C::ErrorPropagation,
+            w6b: None,
+            size: None,
+            why: None,
+        },
         Row {
             file: "commands/mcmc.rs",
             message: "--families is single-chain only (not --replica).",
@@ -1370,27 +1386,6 @@ pub(crate) mod register {
             size: Some(PortSize::M),
             why: Some("✔ MEASURED 2026-12-07. ⚠ Still true that it cannot move a trajectory (a native run without it \
                 samples the identical chain), so it stays unschedulable-urgent — but it is not an S writer."),
-        },
-        Row {
-            file: "commands/mcmc.rs",
-            message: "--manifest (write the run manifest JSON) is not ported for `mcmc` — deferred-by-name (the TS-exact \
-                manifestDigest is a named deferral). Use the TypeScript CLI, or `evolmoves import` for a manifest \
-                you can `launch`.",
-            cls: C::Port,
-            w6b: Some("W6.B RE-SIZED S → M (2026-12-07). ⛔ The S sizing said cli/manifest_builder.rs 'already emits a \
-                310-key manifest … this wires the SAME builder to the mcmc path'. ✔ MEASURED: `mcmc --manifest` does \
-                NOT call buildRunManifest at all — it is `writeManifest` (ts/cli/evolmoves.ts:356) over the RAW \
-                coerced opts bag, emitting {manifestVersion, evolmovesVersion, gitSha, timestamp, command, options, \
-                inputs, outputs}. `Cmd` is already Serialize (the resume fingerprint uses it) but its keys are clap \
-                field names where the reference's are the camelCase option-spec keys, so the port needs the \
-                options_spec_table.rs mapping; timestamp/gitSha additionally need the W1-5 --no-provenance \
-                discipline or the file is non-deterministic."),
-            size: Some(PortSize::M),
-            why: Some("✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS \
-                CLI RUNS `--manifest <file>` ⇒ a real gap. ⚠ DISTINCT from the table's \"TS-exact manifestDigest\" \
-                row: that is about the digest VALUE matching cross-tier, this is about `mcmc` being able to WRITE a \
-                manifest at all. Porting the flag without the digest gives a manifest `launch` can replay natively \
-                but whose digest a TS reader would reject."),
         },
         Row {
             file: "commands/mcmc.rs",
