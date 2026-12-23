@@ -60,7 +60,18 @@ const UNWIRED: ReadonlyArray<readonly [string, string, string, RegExp]> = [
   ['--weight-timevalid-slide', '0', '1', /is not wired on the native tier/],
   ['--weight-timevalid-slide-mtm', '0', '1', /is not wired on the native tier/],
   ['--bmtr-defer-pendant', '', '', /SILENTLY DROPS/],   // boolean: absent ok, present refused
-  ['--reattach-attach', 'likelihood', 'uniform', /is not wired on the native tier/],
+];
+
+/** ★★ MOVED OUT OF `UNWIRED` 2026-12-22: `--reattach-attach uniform` is PORTED, and its refusal's
+ *  reason was wrong about which field it described.  It said "the config carries only
+ *  reattach_attach_beta"; ✔ that IS the encoding — `run.rs` reads
+ *  `Some(cfg.reattach_attach_beta).filter(|&b| b > 0.0)` into the engine's `attach_likelihood`, so
+ *  β = 0.0 IS "uniform", which is how the `mcmc` handler has expressed it all along.  (The
+ *  "coerced 0.0⇒1.0 at use" note the register quoted belongs to `pendant_sigma`, a different field
+ *  that merely shares the raw-default-0 convention.)
+ *  ⛔ `nn` stays refused on BOTH subcommands — it is unported everywhere. */
+const ATTACH_POLICIES: ReadonlyArray<readonly [string, boolean]> = [
+  ['likelihood', true], ['uniform', true], ['nn', false],
 ];
 
 describe('marginal-likelihood accepts the reference chain-tuning surface', () => {
@@ -71,6 +82,28 @@ describe('marginal-likelihood accepts the reference chain-tuning surface', () =>
       expect(`${flag} :: exit ${r.status}`).toBe(`${flag} :: exit 0`);
     }, 120000);
   }
+
+  for (const [policy, ok] of ATTACH_POLICIES) {
+    (ready ? it : it.skip)(`--reattach-attach ${policy} ${ok ? 'runs' : 'is refused by name'}`, () => {
+      const r = ml(['--reattach-attach', policy]);
+      if (ok) {
+        expect(`${policy} :: exit ${r.status}`).toBe(`${policy} :: exit 0`);
+      } else {
+        expect(r.status).toBe(1);
+        expect(r.stderr ?? '').toMatch(/not ported/);
+      }
+    }, 120000);
+  }
+
+  /** ⛔ NON-VACUITY: `uniform` must actually SELECT a different policy, not merely parse.  Without
+   *  this the three cells above pass on a binary that ignores the value entirely. */
+  (ready ? it : it.skip)('--reattach-attach uniform CHANGES the estimate', () => {
+    const lik = ml(['--reattach-attach', 'likelihood']);
+    const uni = ml(['--reattach-attach', 'uniform']);
+    expect(lik.status).toBe(0);
+    expect(uni.status).toBe(0);
+    expect(uni.stdout).not.toBe(lik.stdout);
+  }, 240000);
 
   for (const [flag, dflt, bad, needle] of UNWIRED) {
     (ready ? it : it.skip)(`${flag} is accepted at its default and refused BY NAME otherwise`, () => {

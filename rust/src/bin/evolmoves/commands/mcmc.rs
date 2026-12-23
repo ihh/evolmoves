@@ -3242,7 +3242,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         w_slide_node: eff_slide_node, w_slide_node_align: eff_slide_node_align,
         // S30 envelopes + S31 move-tuning + S35 BMTR (defaults = TS options-spec ⇒ byte-identical).
         band_width, local_envelope, minimal_realign_envelope,
-        forward_memory_budget,
+        forward_memory_budget: if forward_memory_budget.is_finite() { Some(forward_memory_budget) } else { None },
         realign_only_when_necessary: !no_realign_only_when_necessary, // TS --no-realign-only-when-necessary negation
         realign_branch_pick: realign_branch_pick.clone(),
         scale_bound, max_internal_seq_len_ratio, max_seq_length, max_branch_length,

@@ -51,9 +51,21 @@ pub(crate) fn run(cmd: Cmd) {
     if ml_bmtr_defer_pendant {
         die("marginal-likelihood: --bmtr-defer-pendant is refused. The REFERENCE declares it in the option spec for this subcommand (manifestRole \"binding\") and then SILENTLY DROPS it — ✔ MEASURED, its log p(D) is bit-identical with and without the flag, while the native engine does honour it. Matching the reference would mean propagating a silent drop; wiring it would diverge. Omit the flag: without it the two tiers agree bit-for-bit.".to_string());
     }
-    if ml_reattach_attach != "likelihood" {
-        refuse_unwired("--reattach-attach <non-likelihood>", "the config carries only reattach_attach_beta");
-    }
+    // ★★ `--reattach-attach uniform` — PORTED 2026-12-22, and the refusal's reason was WRONG about
+    //    which field it described.  It said "the config carries only reattach_attach_beta"; ✔ that IS
+    //    the encoding — `run.rs` reads `Some(cfg.reattach_attach_beta).filter(|&b| b > 0.0)` into the
+    //    engine's `attach_likelihood: Option<f64>`, so **β = 0.0 IS "uniform"**, which is exactly how
+    //    the `mcmc` handler has expressed it all along.  ⚠ The "coerced 0.0⇒1.0 at use" note the
+    //    register quoted belongs to `pendant_sigma`, a DIFFERENT field that merely shares the
+    //    raw-default-0 convention.
+    //    ⇒ resolved here with the same three-arm match `mcmc` uses, so the two subcommands cannot
+    //    drift on what the policy names mean.
+    let ml_eff_attach_beta: f64 = match ml_reattach_attach.as_str() {
+        "likelihood" => ml_reattach_attach_beta,
+        "uniform" => 0.0,
+        "nn" => die("marginal-likelihood: --reattach-attach nn is not ported (use likelihood or uniform)".into()),
+        other => die(format!("marginal-likelihood: --reattach-attach must be likelihood|uniform, got {other}")),
+    };
     use evolmoves::analysis::stepping_stone::{beta_ladder, stepping_stone_estimator, stepping_stone_bootstrap_se};
     // DELIBERATE native-stricter divergence (A2b): the TS CLI has NO `--prior-rate > 0` guard and runs a
     // rate ≤ 0 straight into `exponentialBranchLengthPrior(rate)` (`ln(rate)` ⇒ −∞/NaN garbage).  The
@@ -175,7 +187,7 @@ pub(crate) fn run(cmd: Cmd) {
             // a β, and the engine coerces β=0 to 1.0 at use, so there is no value here that means
             // "uniform".  Silently running the likelihood policy under a flag that asked for
             // uniform is the silent-drop class, so it refuses by name instead.
-            reattach_attach_beta: ml_reattach_attach_beta,
+            reattach_attach_beta: ml_eff_attach_beta,
             band_width: ml_band_width, local_envelope: false,
             minimal_realign_envelope: ml_minimal_realign_envelope,
             realign_only_when_necessary: !ml_no_realign_only_when_necessary,

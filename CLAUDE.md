@@ -327,6 +327,54 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ A CONFIG FIELD'S DERIVE-DEFAULT SILENTLY RE-TARGETED TWO SUBCOMMANDS — and `--reattach-attach uniform` ported alongside (2026-12-22)
+Two findings from one chase.  The second is the one worth keeping.
+- **★ `marginal-likelihood --reattach-attach uniform` PORTED, and the refusal was wrong about WHICH
+  FIELD it described.**  It said *"the config carries only `reattach_attach_beta`"* — ✔ that IS the
+  encoding: `run.rs` reads `Some(cfg.reattach_attach_beta).filter(|&b| b > 0.0)` into the engine's
+  `attach_likelihood: Option<f64>`, so **β = 0.0 IS "uniform"**, exactly as the `mcmc` handler has
+  expressed it all along.  ⚠ The *"coerced 0.0⇒1.0 at use"* clause the register quoted belongs to
+  `pendant_sigma`, a DIFFERENT field that merely shares the raw-default-0 convention.  Resolved with
+  the same three-arm match `mcmc` uses, so the two subcommands cannot drift on what the names mean;
+  `nn` stays refused on both.  ⇒ `port` 33 → 34 (two new rows for the `nn` + typo refusals) while the
+  unwired list loses a member.
+- **⛔⛔ THE REGRESSION, shipped two increments earlier and found by chasing a mismatch I first blamed
+  on my own probe.**  `--forward-memory-budget` added `forward_memory_budget: f64` with a serde
+  default of ∞ — and a DERIVE-Default of **0.0, which is FINITE**.  `NativeRunConfig` has **104
+  `..Default::default()` consumers**, two of them PRODUCTION (`marginal_likelihood.rs`,
+  `analysis/calibrate_weights.rs`), so both were EXPOSED to a zero budget ⇒ the linear-strip forward.
+  ✔ MEASURED on `marginal-likelihood`: `native-cli-marginal-likelihood-cross-tier` RED on all five
+  bit-identity cells, ~0.72 nats (`inc[0]` −0.6235 vs −0.6240), plus the per-rung acceptance tallies.
+  ⚠ **`calibrate-weights` measured IDENTICAL pre/post** on its protein fixture (a direct A/B of the two
+  binaries), so the live blast radius was ONE subcommand, not two — recorded as the measurement rather
+  than the inference, since WHY its chain is insensitive here is NOT established and its block's own
+  comment says it *"uses the default reattachMtm/align move set"*.
+- **★ FIXED STRUCTURALLY: the field is now `Option<f64>`, `None` = unlimited**, so derive-Default is
+  safe and the sentinel is ABSENCE.  ⚠ `0` could NOT be the sentinel — ✔ the reference treats a budget
+  of 0 as a REAL (tiny) budget and both tiers agree there, so "0 means unlimited" would itself have
+  been a divergence.  Absent-on-the-wire is the same omission convention `band_width` uses for ∞, so
+  every TS caller is unchanged.
+- **★★ THE RULE, the sibling of one this file already records.**  *A commit that adds a
+  `NativeRunConfig` field owes every tier that builds one through `..Default::default()`.*  My
+  `[[bin]]`-only reasoning was correct about the ARTIFACT — the wasm hash really did not move — and
+  says NOTHING about a config struct whose consumers live elsewhere.  ⚠ And the instrument that saw
+  it went unread: `SERIALISED_FIELD_COUNT` moved 108 → 109 when the field was added, which it should
+  NOT have (an ∞ default is skip-serialised).  That +1 WAS the finite 0.0 being written out — I bumped
+  the literal instead of asking why it moved.  ⇒ **when a checked count moves by one on a change you
+  believe is inert, the question is why, not what to type.**
+- **⚠ AND MY FIRST THREE PROBES OF THE DIVERGENCE WERE ALL INVALID**, each reading as an answer: I used
+  native-only flag aliases (`--mcmc-k`) and got `unknown option` on the reference; then matched names
+  but unmatched defaults; then a matched argv that still differed — which was the real bug, and which
+  I nearly dismissed as a fourth bad probe.  ✔ What settled it was RUNNING THE SUITE that already
+  asserts bit-identity, instead of hand-rolling a fourth comparison.
+- **GATES:** cargo **997 passed / 0 failed / 73 ignored** · both clippy seam-gates 0 · `golden verify`
+  exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · the 3 `native-cli-marginal-likelihood*` suites +
+  `native-cli-tuning-flags` **4 suites / 55 tests** · typecheck 0 · the refusal census green after two
+  rows were added (`sites 359→361`, `rows 313→315`) · `SERIALISED_FIELD_COUNT` corrected 109 → **108**,
+  with the reason recorded at the constant so the next reader does not re-bump it.  ⛔ **ENGINE SOURCE
+  MOVED** (the field's type) ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit,
+  `test:wasm-tier` reproducing **4 of 4** FROZEN trajectory digests.
+
 ### ★★ CODON `init` PORTED — a declared NARROWING closed, and its sibling kept for a DIFFERENT, MEASURED reason (2026-12-22)
 `init -i <codon.fa> -m ecm-rest.json` is **byte-identical to the reference on the first run** (12 codon
 columns from 36 nucleotides, 5 branches, identical output).  It was one of the TWO declared capability
@@ -455,6 +503,20 @@ MOVING the chain in **23** of them.
   (108 → 109, the new config field), the D-9 deferral census (the lifted deferral), and **I11's
   global-state census**, which REFUSED the new thread-local until it was declared with a reason and a
   named guard — the hazard class that census exists for, catching its first new member.
+- **⛔⛔ AND IT SHIPPED A REGRESSION, CAUGHT TWO INCREMENTS LATER — the field's DERIVE-Default is
+  `0.0`, which is FINITE.**  `NativeRunConfig` has **104 `..Default::default()` consumers**, two of
+  them PRODUCTION, so `marginal-likelihood` and `calibrate-weights` silently got a ZERO budget ⇒ the
+  linear-strip forward ⇒ a different chain.  ✔ MEASURED: `native-cli-marginal-likelihood-cross-tier`
+  was RED on all five of its bit-identity cells (~0.72 nats; `inc[0]` −0.6235 vs −0.6240).  ★ FIXED by
+  making the field `Option<f64>` — `None` is unlimited, so derive-Default is now SAFE and the sentinel
+  is ABSENCE.  ⚠ `0` could NOT be the sentinel: ✔ the reference treats a budget of 0 as a real (tiny)
+  budget and both tiers agree there, so "0 means unlimited" would have been a divergence.
+  ★★ **THE RULE THIS BUYS, which is the sibling of one this file already records:** *a commit that
+  adds a `NativeRunConfig` field owes every tier that builds one through `..Default::default()`* —
+  reasoning correctly that the change is `[[bin]]`-only, or that the ARTIFACT did not move, says
+  nothing about a CONFIG STRUCT whose consumers are elsewhere.  ★ The dump contract saw it too and
+  nobody read it: `SERIALISED_FIELD_COUNT` went 108 → 109 when the field was added, which it should
+  NOT have (an ∞ default is skip-serialised) — that +1 was the finite 0.0 being written out.
 - **GATES:** cargo **997 passed / 0 failed / 73 ignored** · both clippy seam-gates 0 · `golden verify`
   exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · `native-cli-tuning-flags` + `options-infinity-cap`
   **18/18** · typecheck 0 · the refusal census green after the row retired (`sites 361→360`,

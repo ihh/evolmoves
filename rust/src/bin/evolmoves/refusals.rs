@@ -780,15 +780,15 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 359;
-        pub(crate) const STATED_ROWS: usize = 313;
+        pub(crate) const STATED_SITES: usize = 361;
+        pub(crate) const STATED_ROWS: usize = 315;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 33),
+        (C::Port, 34),
         (C::MirroredRefusal, 32),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
         (C::Precondition, 61),
-        (C::ArgumentValidation, 61),
+        (C::ArgumentValidation, 62),
         (C::ErrorPropagation, 79),
         (C::NativeOnlyTooling, 33),
         (C::InternalInvariant, 3),
@@ -1190,6 +1190,27 @@ pub(crate) mod register {
                 reference propagates a silent drop; so it is REFUSED by name. Without the flag the two \
                 tiers are BIT-IDENTICAL, which is what makes this a refusal on one flag rather than a \
                 divergence in the subcommand. LIFTS when #72 is fixed."),
+        },
+        Row {
+            file: "commands/marginal_likelihood.rs",
+            message: "marginal-likelihood: --reattach-attach nn is not ported (use likelihood or uniform)",
+            cls: C::Port,
+            w6b: Some("W6.B — the SAME `nn` gap the `mcmc` handler declares, surfaced from the second subcommand that \
+                takes the flag.  It closes when the neural attachment policy lands; `likelihood` and `uniform` are \
+                both ported here as of 2026-12-22."),
+            size: Some(PortSize::L),
+            why: Some("The learned attachment residual has no native implementation on EITHER subcommand — the seam \
+                exists (`candidateScorer`) and the policy does not.  Refused by name rather than silently falling \
+                back to `likelihood`, which would run a different chain than the flag asks for."),
+        },
+        Row {
+            file: "commands/marginal_likelihood.rs",
+            message: "marginal-likelihood: --reattach-attach must be likelihood|uniform, got {other}",
+            cls: C::ArgumentValidation,
+            w6b: None,
+            size: None,
+            why: Some("a value outside the option’s own vocabulary. The class disposes of it: the reference \
+                validates the same argument, and the message lists what IS accepted."),
         },
         Row {
             file: "commands/marginal_likelihood.rs",
