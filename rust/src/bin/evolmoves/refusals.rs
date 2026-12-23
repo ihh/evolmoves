@@ -781,9 +781,9 @@ pub(crate) mod register {
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
         pub(crate) const STATED_SITES: usize = 359;
-        pub(crate) const STATED_ROWS: usize = 314;
+        pub(crate) const STATED_ROWS: usize = 313;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 34),
+        (C::Port, 33),
         (C::MirroredRefusal, 32),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
@@ -3328,19 +3328,24 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/calibrate_weights.rs",
-            message: "Error: codon/multi-char-alphabet calibrate-weights is DEFERRED-BY-NAME in the native port",
+            message: "Error: calibrate-weights on a codon model runs the STANDALONE fixed-codon-Q chain, which is not \
+                ported (`mcmc -m <codon.json>` refuses it by name too, and calibrate-weights has no --sample-* flag \
+                with which to supply a codon substitution factor). MEASURED: lifting this gives topology trace-ESS \
+                6.9 against the reference's 9.4 on the same fixture. The codon INGEST itself IS ported — `evolmoves \
+                init -i <codon.fa> -m <codon.json>` is byte-identical to the reference.",
             cls: C::Port,
-            w6b: Some("ABSENT from W6.B's sized table — and absent from the REFERENCE REGISTER's population too, which is \
-                the point: both codon warm-start refusals use the `eprintln!; exit(1)` idiom, so neither was visible \
-                to an instrument that scanned `die()` alone. A declared capability narrowing invisible to D-C's only \
-                instrument is the one failure mode D-C cannot tolerate."),
-            size: Some(PortSize::S),
-            why: Some("MEASURED 2026-12-19: the REFERENCE RUNS it. `calibrate-weights -m ecm-rest.json --input codon-x4.stk \
-                --iterations 60 --grid 1` exits 0 on the reference (`C_topology=1.00 topoESS=9.4`) and exits 1 \
-                natively. ⚠ It is the SAME guard as `init`'s — the identical `alphabet.iter().any(|t| \
-                t.chars().count() != 1)` predicate, sited immediately after the model load and before the warm start \
-                — and this subcommand builds its fixtures through the same BioNJ warm start, so it FOLLOWS `init` \
-                rather than being independent work. Sized S on that condition; standalone it is the same M."),
+            w6b: Some("W6.B RE-POINTED 2026-12-22 — its stated blocker was DISPROVED by porting it.  The row was sized \
+                S *on the condition that `init` lands first*, both carrying the identical multi-char guard over one \
+                BioNJ warm start.  ✔ `init` landed and is byte-identical on codon input, so the INGEST half was \
+                right — but lifting THIS guard measurably diverged, and the control (protein agrees on every \
+                statistic) localises it to the STANDALONE FIXED-CODON-Q CHAIN, which `mcmc` already refuses by its \
+                own guard.  ⇒ this row now DEPENDS on that chain, not on the ingest, and it closes when that does."),
+            size: Some(PortSize::M),
+            why: Some("✔ MEASURED 2026-12-22 (fixture ts/__tests__/__data__/codon-x4.stk, -m ecm-rest.json, 60 \
+                iterations, grid 1): with the guard lifted the reference reports topoESS=9.4 esjd=1.686 \
+                accept=64.7% and the native 6.9 / 0.959 / 35.3%.  ⚠ The CONTROL is what makes this a codon \
+                finding rather than a calibrate-weights one: the same comparison on a protein fixture agrees on \
+                every statistic.  Refused rather than shipping a measured divergence."),
         },
         Row {
             file: "commands/calibrate_weights.rs",
@@ -3598,27 +3603,6 @@ pub(crate) mod register {
             w6b: None,
             size: None,
             why: None,
-        },
-        Row {
-            file: "commands/init.rs",
-            message: "Error: codon/multi-char-alphabet init is DEFERRED-BY-NAME in the native port",
-            cls: C::Port,
-            w6b: Some("ABSENT from W6.B's sized table — and absent from the REFERENCE REGISTER's population too, which is \
-                the point: both codon warm-start refusals use the `eprintln!; exit(1)` idiom, so neither was visible \
-                to an instrument that scanned `die()` alone. A declared capability narrowing invisible to D-C's only \
-                instrument is the one failure mode D-C cannot tolerate."),
-            size: Some(PortSize::M),
-            why: Some("MEASURED 2026-12-19, not inferred from the refusal's own wording: the REFERENCE RUNS it. `npx tsx \
-                ts/cli/evolmoves.ts init -i <codon.fa> -m ecm-rest.json` exits 0, reports “Multi-character-token \
-                (codon) alphabet detected (61 tokens); warm-starting on codon-tokenized input” and writes a tree + \
-                MSA; the native exits 1 on this message. ⇒ a real capability gap, and one the reference register \
-                could not see at all — it scanned only `die()`, and this refusal uses the `eprintln!; exit(1)` \
-                idiom. ★ The blocker is the warm-start INGEST, not the DP: `encode_with_gaps_tolerant` \
-                (`fsa/pipeline.rs`) walks CHARACTERS, while the aligners index `a = pi.len()`, which is already 61 \
-                and alphabet-agnostic. The generic fixed-width tokenizer the reference uses is ALREADY PORTED \
-                (`sequence::alphabet_token_width` / `tokenize_fixed_width`, task #36) and \
-                `model::load_codon_model_file` already builds the full ECM Q, so the work is threading a token width \
-                through the decode and the FSA/BioNJ stages rather than building new machinery."),
         },
         Row {
             file: "commands/init.rs",
@@ -4231,7 +4215,7 @@ mod census {
     fn the_population_covers_both_refusal_idioms() {
         // ⛔ The widening is the point of this module's existence: the reference register scanned
         //    `die()` ALONE and so covered 72.6 % of the refusal surface, with two DECLARED CAPABILITY
-        //    NARROWINGS (codon `init`, codon `calibrate-weights`) sitting invisibly in the other
+        //    NARROWINGS (codon `init` — since PORTED — and codon `calibrate-weights`) sitting in the other
         //    27.4 %.  A regression to one idiom must fail here, not pass quietly with a smaller
         //    population.
         let sites = extract_refusals();
@@ -4240,8 +4224,17 @@ mod census {
         assert!(die >= 200, "the die() population collapsed to {die}");
         assert!(ee >= 80, "the eprintln!/exit(1) population collapsed to {ee} — the 27.4 % the reference could not see");
 
-        // The two measured capability narrowings must be IN the population and classed PORT.
-        for needle in ["codon/multi-char-alphabet init", "codon/multi-char-alphabet calibrate-weights"] {
+        // The measured capability narrowing must be IN the population and classed PORT.
+        //
+        // ★ THIS LIST SHRANK 2026-12-22, which is the healthy direction: codon `init` was one of the two
+        //   and is now PORTED (byte-identical to the reference), so its row is gone and asserting it would
+        //   be asserting a refusal that no longer exists.  ⚠ Its sibling SURVIVES and is still the right
+        //   guard — for a DIFFERENT reason than it carried: `calibrate-weights` on a codon model runs the
+        //   standalone fixed-codon-Q chain, which `mcmc` refuses by its own guard, and lifting it was
+        //   MEASURED to diverge (topoESS 6.9 vs 9.4) while a protein control agrees exactly.
+        //   ⇒ if THIS one is ever ported too, replace it with another live `eprintln!/exit(1)` refusal
+        //   rather than deleting the loop: the point is that the second idiom stays covered.
+        for needle in ["calibrate-weights on a codon model"] {
             let row = ROWS.iter().find(|r| r.message.contains(needle));
             let row = row.unwrap_or_else(|| {
                 panic!("the declared narrowing '{needle}' has no register row — it is the one the \
@@ -4253,7 +4246,7 @@ mod census {
                 "'{needle}' is a MEASURED capability gap (the reference runs it); it must be classed port"
             );
             assert!(
-                sites.iter().any(|s| s.message.contains(needle) && s.idiom == Idiom::EprintlnExit),
+                sites.iter().any(|s| s.message.contains("calibrate-weights on a codon model") && s.idiom == Idiom::EprintlnExit),
                 "'{needle}' is no longer reached through the eprintln!/exit(1) idiom; re-check the extractor"
             );
         }

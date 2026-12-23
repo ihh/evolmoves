@@ -57,10 +57,30 @@ pub(crate) fn run(cmd: Cmd) {
             (a, q, pi, l, m, r)
         }
     };
-    // DEFERRED-BY-NAME: codon/multi-char alphabets.  (The modelless `--alphabet` default is now
-    // IMPLEMENTED — W6.A-6 — via the same `build_modelless_params` the `mcmc` A3 path uses.)
+    // ★★ THE CODON INGEST IS PORTED (2026-12-22) AND THIS IS STILL REFUSED — for a DIFFERENT reason
+    //    than the one that stood here, which the port disproved.
+    //
+    //    The old guard said "codon/multi-char-alphabet calibrate-weights is DEFERRED-BY-NAME", and the
+    //    register sized it S *on the condition that `init` lands first*, since the two carried the
+    //    IDENTICAL `alphabet.iter().any(...)` guard over the same BioNJ warm start.  ✔ `init` DID land
+    //    and IS byte-identical to the reference on codon input — so the INGEST half of that prediction
+    //    was right.  ⛔ But lifting this guard MEASURABLY DIVERGED: `-m ecm-rest.json --input
+    //    codon-x4.stk --iterations 60 --grid 1` gives reference `topoESS=9.4 esjd=1.686 accept=64.7%`
+    //    against native `6.9 / 0.959 / 35.3%`.
+    //
+    //    ★ ROOT-CAUSED, not guessed: the CONTROL settles it.  The same comparison on a PROTEIN fixture
+    //    agrees on every statistic, and `mcmc -m ecm-rest.json` with no codon factor is ALREADY REFUSED
+    //    natively by its own guard ("a codon model requires a codon substitution factor …") — the
+    //    standalone fixed-codon-Q chain is a separate, pre-existing gap.  calibrate-weights has no
+    //    `--sample-*` flag with which to supply a factor, so it was running exactly the chain `mcmc`
+    //    refuses.  ⇒ refuse it HERE too, pointing at the real blocker, rather than ship a measured
+    //    divergence.  When the standalone codon chain is ported this guard goes with it.
     if alphabet.iter().any(|t| t.chars().count() != 1) {
-        eprintln!("Error: codon/multi-char-alphabet calibrate-weights is DEFERRED-BY-NAME in the native port");
+        eprintln!("Error: calibrate-weights on a codon model runs the STANDALONE fixed-codon-Q chain, which \
+is not ported (`mcmc -m <codon.json>` refuses it by name too, and calibrate-weights has no \
+--sample-* flag with which to supply a codon substitution factor). MEASURED: lifting this gives \
+topology trace-ESS 6.9 against the reference's 9.4 on the same fixture. The codon INGEST itself IS \
+ported — `evolmoves init -i <codon.fa> -m <codon.json>` is byte-identical to the reference.");
         exit(1);
     }
     let a = pi.len();

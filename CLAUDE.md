@@ -327,6 +327,46 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ CODON `init` PORTED — a declared NARROWING closed, and its sibling kept for a DIFFERENT, MEASURED reason (2026-12-22)
+`init -i <codon.fa> -m ecm-rest.json` is **byte-identical to the reference on the first run** (12 codon
+columns from 36 nucleotides, 5 branches, identical output).  It was one of the TWO declared capability
+narrowings the old `die()`-only refusal scanner could not see — both used `eprintln!; exit(1)` — which
+is why the Rust register scans both idioms.
+- **★ THE BLOCKER WAS THE INGEST AND NOTHING ELSE, exactly as W10-5 sized it.**  The aligners index
+  `a = pi.len()`, already 61 and alphabet-agnostic; the full ECM Q was already loaded; the generic
+  fixed-width tokenizer had been ported with task #36.  Only `encode_with_gaps_tolerant` walked
+  CHARACTERS where the reference's `tolerantInput` walks fixed-width TOKENS.  It now takes a width, and
+  **width 1 is the identical path by construction** — one scalar per token, the non-BMP check per
+  character, and at width 1 the new all-gap-token test is exactly the single-gap-char test it replaced.
+  ✔ Measured green anyway by the 16 cross-tier cells of `native-cli-init`.
+- **⛔⛔ AND ITS SIBLING SURVIVES, WITH ITS REASON REPLACED RATHER THAN ITS GUARD.**  The register sized
+  `calibrate-weights` **S on the condition that `init` lands first**, since the two carried the IDENTICAL
+  `alphabet.iter().any(…)` guard over one BioNJ warm start.  ✔ The INGEST half of that prediction was
+  right — and lifting the guard **MEASURABLY DIVERGED**: reference `topoESS=9.4 esjd=1.686 accept=64.7%`
+  against native `6.9 / 0.959 / 35.3%`.
+- **★ THE CONTROL IS WHAT MADE IT A CODON FINDING RATHER THAN A `calibrate-weights` ONE.**  ✔ The same
+  comparison on a PROTEIN fixture agrees on every statistic — and ✔ `mcmc -m ecm-rest.json` with no
+  codon factor is ALREADY REFUSED natively by its own guard.  ⇒ `calibrate-weights` was running exactly
+  the chain `mcmc` refuses: the STANDALONE fixed-codon-Q path, a separate pre-existing gap, and it has
+  no `--sample-*` flag with which to supply a factor.  So the refusal stays, now naming the real
+  blocker and the measurement, and the row DEPENDS on that chain instead of on the ingest.
+  ⇒ *a row whose stated blocker is disproved by porting it is not automatically a row you can close.*
+- **⚠ MY OWN GATE FAILED FOR A REASON THAT HAD NOTHING TO DO WITH THE PORT:** it asserted a literal 36
+  against a 39-nt fixture.  Rewritten as a DERIVATION — read `N` off the fixture, require `N % 3 == 0`,
+  require `N/3` columns — which is the property worth asserting and cannot drift from the fixture.
+- **GATES:** cargo **997 passed / 0 failed / 73 ignored** · both clippy seam-gates 0 · `golden verify`
+  exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · `native-cli-codon-init` + `native-cli-init` **19/19** ·
+  typecheck 0 · the refusal census green after the `init` row RETIRED and the two-idiom test was
+  re-based onto its surviving sibling (`rows 314→313`, **`port 34→33`**) · the D-9 deferral census fired
+  on its own for both files.  ⛔ Lib source moved (`fsa/pipeline.rs`), so the wasm cycle was run — and
+  **the ARTIFACT IS BYTE-IDENTICAL** (`evolmoves_bg.wasm` `e50a38aa285ceaa4…` before and after; only
+  `WASM-PROVENANCE.json`'s `git_commit` moved), which is STRONGER than the digest check: the encoder is
+  an INGEST path reachable from no `#[wasm_bindgen]` export, so it is dead-stripped there.  ⇒ TypeScript
+  reaches the engine over that artifact and the artifact did not move, so the ~90-min backstop is not
+  owed as a measured property rather than a reading of the diff.  (`test:wasm-tier` **4 of 4** FROZEN
+  digests, necessarily.)  ⚠ Contrast I6: an edit under `rust/src/engine/` moves the hash even for a doc
+  comment — `fsa/` is not `engine/`, and this one is dead code there.
+
 ### ⛔⛔ `--subst-model <FIXED MATRIX>` PORTED — and `-o` nearly made me file a reference defect that does not exist (2026-12-22)
 The second half of `--subst-model` (branch (a), the eight STRUCTURE FAMILIES, shipped with the W6.B
 S-row batch).  A fixed name now reaches `build_modelless_params`, which selects the generator BY NAME

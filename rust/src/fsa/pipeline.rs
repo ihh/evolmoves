@@ -169,10 +169,27 @@ pub fn encode_with_gaps_tolerant(
     ext: &crate::iupac::ExtendedAlphabet,
     mode: crate::iupac::InputTolerance,
     which: InitDecode,
+    token_width: usize,
 ) -> Result<(Vec<u32>, Vec<u32>), String> {
     let mut residues: Vec<u32> = Vec::new();
     let mut col_map: Vec<u32> = Vec::new();
-    for (k, ch) in s.chars().enumerate() {
+    // ★★ MULTI-CHAR (CODON) TOKENS — PORTED 2026-12-22.  The reference reads a row through
+    //    `tolerantInput(alphabet, strict)`, whose tokenizer is the GENERIC fixed-width one
+    //    (`tokenizeFixedWidth`, task #36), so a 61-codon alphabet consumes THREE characters per
+    //    column.  This loop used to walk `s.chars()`, which is why codon `init` was refused.
+    // ⚠ `token_width == 1` takes the identical path it always did (one scalar per token), so every
+    //    single-char caller is byte-identical BY CONSTRUCTION, not by measurement.
+    let chars: Vec<char> = s.chars().collect();
+    if token_width == 0 {
+        return Err("encode_with_gaps_tolerant: token width 0".to_string());
+    }
+    if chars.len() % token_width != 0 {
+        return Err(format!(
+            "sequence length {} is not a whole number of {token_width}-character tokens — the model's \
+             alphabet is multi-character, so each column consumes {token_width} characters.",
+            chars.len()));
+    }
+    for (k, tok) in chars.chunks(token_width).enumerate() {
         // ⛔ **A NON-BMP CHARACTER IS REFUSED BY NAME, and this is a DECLARED NARROWING rather than an
         //    oversight — it closes a SILENT divergence this very function opened.**
         //
@@ -188,7 +205,7 @@ pub fn encode_with_gaps_tolerant(
         //    Matching the reference instead would mean porting UTF-16 indexing through the encoder AND
         //    `n_cols` — i.e. re-litigating a declared repo-wide scope decision, for input that is not
         //    biological sequence.  So the narrowing is NAMED here and the failure is loud again.
-        if ch as u32 > 0xFFFF {
+        if let Some(ch) = tok.iter().copied().find(|c| *c as u32 > 0xFFFF) {
             return Err(format!(
                 "Non-BMP character U+{:04X} in input: this port is ASCII/BMP-faithful (see \
                  `sequence.rs`), and the reference would decode it as TWO wildcard residues where \
@@ -197,10 +214,19 @@ pub fn encode_with_gaps_tolerant(
                 ch as u32
             ));
         }
-        if ch == '*' {
-            continue; // the internal-node placeholder, never a residue
+        // The internal-node placeholder, never a residue.  ⚠ Tested over the WHOLE token
+        // (`"***"` for a codon alphabet), which is what the writer emits.
+        if tok.iter().all(|c| *c == '*') {
+            continue;
         }
-        let idx = crate::iupac::decode_residue(&ch.to_string(), ext, mode, false)?;
+        // ⚠ A GAP is an ALL-GAP TOKEN (`"---"`), the central `is_gap_token` rule — `decode_residue`
+        //   only recognises a SINGLE gap character, so a multi-char gap must be tested here.  (At
+        //   width 1 the two tests coincide exactly.)
+        let text: String = tok.iter().collect();
+        if tok.iter().all(|c| crate::sequence::is_gap_char(*c, &crate::sequence::DEFAULT_GAP_CHARS)) {
+            continue;
+        }
+        let idx = crate::iupac::decode_residue(&text, ext, mode, false)?;
         if idx < 0 {
             continue; // a gap
         }

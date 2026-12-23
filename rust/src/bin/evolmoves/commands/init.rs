@@ -54,10 +54,15 @@ pub(crate) fn run(cmd: Cmd) {
     // the TEST HEADER and in `model.rs`.  ⇒ *a deferral list is only as honest as its least-recently-
     // read copy*; when a deferral is lifted, grep for every instance of its name, not just the one
     // the change happened to be editing.
-    if alphabet.iter().any(|t| t.chars().count() != 1) {
-        eprintln!("Error: codon/multi-char-alphabet init is DEFERRED-BY-NAME in the native port");
-        exit(1);
-    }
+    // ★★ MULTI-CHAR (CODON) ALPHABETS — PORTED 2026-12-22; the refusal that stood here is LIFTED.
+    //    ✔ MEASURED: the reference RUNS `init -i <codon.fa> -m ecm-rest.json` (exit 0, 12 codon columns
+    //    from 36 nucleotides), so this was a declared capability NARROWING, not a missing feature.
+    //    ★ The blocker was the warm-start INGEST and nothing else: the aligners index `a = pi.len()`
+    //    (already 61 and alphabet-agnostic) and the full ECM Q was already loaded — only
+    //    `encode_with_gaps_tolerant` walked CHARACTERS where the reference's `tolerantInput` walks
+    //    fixed-width TOKENS.  It now takes the width, and width 1 is the identical path.
+    let token_width = evolmoves::sequence::alphabet_token_width(&alphabet)
+        .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
     let a = pi.len();
     let qsub: Vec<Vec<f64>> = (0..a).map(|i| q_flat[i * a..(i + 1) * a].to_vec()).collect();
 
@@ -113,9 +118,9 @@ pub(crate) fn run(cmd: Cmd) {
         let mut col_assignments: Vec<Vec<u32>> = Vec::new();
         let mut n_cols: u32 = 0;
         for s in &fasta.seqs {
-            let (residues, col_map) = encode_with_gaps_tolerant(s, &ext, mode, InitDecode::Collapsed)
+            let (residues, col_map) = encode_with_gaps_tolerant(s, &ext, mode, InitDecode::Collapsed, token_width)
                 .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
-            let (observed, _) = encode_with_gaps_tolerant(s, &ext, mode, InitDecode::Observed)
+            let (observed, _) = encode_with_gaps_tolerant(s, &ext, mode, InitDecode::Observed, token_width)
                 .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
             sequences.push(residues);
             observed_seqs.push(observed);
@@ -128,9 +133,9 @@ pub(crate) fn run(cmd: Cmd) {
         presup_msa = Some((col_assignments, n_cols));
     } else {
         for s in &fasta.seqs {
-            let (residues, _col_map) = encode_with_gaps_tolerant(s, &ext, mode, InitDecode::Collapsed)
+            let (residues, _col_map) = encode_with_gaps_tolerant(s, &ext, mode, InitDecode::Collapsed, token_width)
                 .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
-            let (observed, _) = encode_with_gaps_tolerant(s, &ext, mode, InitDecode::Observed)
+            let (observed, _) = encode_with_gaps_tolerant(s, &ext, mode, InitDecode::Observed, token_width)
                 .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
             sequences.push(residues);
             observed_seqs.push(observed);
