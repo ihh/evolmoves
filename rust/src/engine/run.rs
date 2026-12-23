@@ -135,7 +135,7 @@ pub fn run_mcmc_minimal(
         resume_mode2: None,
         // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
         // NativeRunConfig).  Values = the serde defaults = the pre-wiring run_mcmc_native hardcodes ⇒ byte-identical.
-        band_width: f64::INFINITY, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
+        band_width: f64::INFINITY, forward_memory_budget: f64::INFINITY, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
         scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
         pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
         w_batch_reattach: 0.0, w_tkfdp_topology: 0.0, bmtr_defer_pendant: false, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
@@ -238,6 +238,13 @@ pub struct NativeRunConfig {
     // run_mcmc_native hardcoded).  serde defaults = the TS options-spec defaults ⇒ a JSON omitting them (incl.
     // the engine-logsub shims' `..Default::default()`) runs the pre-wiring full-envelope path byte-identically.
     #[serde(skip_serializing_if = "skip_positive_infinity", default = "nrc_inf")] pub band_width: f64,
+    /// ★ S30 `--forward-memory-budget`: a CELL COUNT.  `∞` (the default) builds the full forward
+    /// matrix and is BYTE-IDENTICAL to the pre-budget engine; a FINITE value selects the linear-strip
+    /// forward + traceback, which is a DIFFERENT forward OBJECT (the reference's
+    /// `LinearSpaceBackedForward` throws on any interior M/I/D read).
+    /// ⚠ Same `+∞`-omitted wire convention as `band_width`: JSON cannot encode infinity, so an absent
+    /// key MEANS `∞` and every TS caller omits it rather than writing `null`.
+    #[serde(skip_serializing_if = "skip_positive_infinity", default = "nrc_inf")] pub forward_memory_budget: f64,
     /// How a realign move chooses its branch: `"uniform"` (default, bit-identical to every chain
     /// before this field existed), `"survival"` (∝ `exp(−μt)`) or `"opportunity"` (∝ `1−exp(−μt)`).
     ///
@@ -658,6 +665,13 @@ pub fn run_mcmc_native_with_stop(
         "engine: --summed-out-msa resume is not wired — the ancestral overlay is re-DRAWN at construction \
          (no resume_summed_out restore), so a resume would continue a different chain.  Deferred-by-name."
     );
+    // ★ S30 — the realign forward's memory budget is RUN-SCOPED, exactly as the reference makes it
+    //   (`mcmc-runner.ts` sets it from `config.forwardMemoryBudget` once and restores in a `finally`).
+    //   RAII so a panicking move cannot leak a finite budget into the next chain on this thread, and
+    //   placed at the TOP of the run so every realign inside it sees the same value.
+    //   ⛔ `∞` (the default) is the full-matrix path ⇒ byte-identical to the pre-budget engine.
+    let _forward_memory_budget_guard =
+        crate::engine::align::ForwardMemoryBudgetGuard::new(cfg.forward_memory_budget);
     // SubModel: SubModel::none() for the base (== parse_sub_model_json("")); the +Γ/+I wire for a mixture.
     let sub = if cfg.has_gamma || cfg.has_invariable {
         SubModelWire {
@@ -1180,7 +1194,7 @@ pub fn run_mcmc_minimal_mix(
         resume_mode2: None,
         // S30/S31/S35 new NRC fields — set EXPLICITLY (derive-Default gives the wrong type-zeros; see the NB on
         // NativeRunConfig).  Values = the serde defaults = the pre-wiring run_mcmc_native hardcodes ⇒ byte-identical.
-        band_width: f64::INFINITY, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
+        band_width: f64::INFINITY, forward_memory_budget: f64::INFINITY, realign_branch_pick: String::new(), local_envelope: false, minimal_realign_envelope: false, realign_only_when_necessary: true,
         scale_bound: 0.1, max_internal_seq_len_ratio: 2.0, max_seq_length: f64::INFINITY, max_branch_length: f64::INFINITY,
         pendant_tries: 4, pendant_sigma: 0.0, slide_reach: f64::INFINITY, slide_decay: 1.0, slice_width: 1.0, slice_steps: 10,
         w_batch_reattach: 0.0, w_tkfdp_topology: 0.0, bmtr_defer_pendant: false, bmtr_candidates: 32, bmtr_external: "carried".to_string(), bmtr_reach: f64::INFINITY,
@@ -1741,7 +1755,7 @@ mod dump_engine_config_contract {
     // ⚠ 107 -> 108 on 2026-12-20: `bmtr_defer_pendant` (M3b, `\secref{deferredpendant}`).  Its x5 WIRE
     // key is omitted at `false`, so an off run's engine-facing bytes are unchanged; the CONFIG dump always
     // carries it, which is what this literal counts.
-    const SERIALISED_FIELD_COUNT: usize = 108;
+    const SERIALISED_FIELD_COUNT: usize = 109;
 
     /// The JSON-in-a-string channels. They are compared BYTE-WISE rather than parsed, because their
     /// contents are what the engine literally receives; a re-serialisation that changed key order inside

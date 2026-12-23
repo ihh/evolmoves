@@ -780,10 +780,10 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 361;
-        pub(crate) const STATED_ROWS: usize = 316;
+        pub(crate) const STATED_SITES: usize = 360;
+        pub(crate) const STATED_ROWS: usize = 315;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 36),
+        (C::Port, 35),
         (C::MirroredRefusal, 32),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
@@ -2844,30 +2844,6 @@ pub(crate) mod register {
             size: None,
             why: Some("`--electric-monk × --sample-indel`: the indel model is OFF, so there are no rates to sample. The \
                 reference refuses the same composition. MIRRORED."),
-        },
-        Row {
-            file: "commands/mcmc.rs",
-            message: "--forward-memory-budget <finite>: the native engine's realign path builds the FULL forward \
-                matrix and reads interior (M/I/D) cells from it, and a finite budget is a different forward \
-                OBJECT, not a different traceback - the reference's LinearSpaceBackedForward throws on any \
-                interior read and exposes only the absorbing-E normaliser and the S origin. Porting it means a \
-                second path through the align kernel that never materialises the matrix, not a flag on the \
-                existing one - deferred-by-name. Omit the flag (Infinity) for byte-identical behaviour.",
-            cls: C::Port,
-            w6b: Some("W6.B table row — finite `--forward-memory-budget`"),
-            size: Some(PortSize::S),
-            why: Some("REWORDED 2026-12-22, because its stated reason was FALSE and a shipped test had been \
-                proving the opposite. It read \"the linear-strip traceback's RNG order is not reproduced\"; \
-                ts/wasm/__test__/smide-linspace-wasm-parity.test.ts (17/17 green) asserts in as many words \
-                that a seeded WASM traceback produces the EXACT SAME path + logProb as the TS \
-                smideForwardTracebackLinearSpace, with the two rngs drawn IN LOCKSTEP, and its last cell is \
-                end-to-end (makeSmideForward at a finite budget routes to the WASM linspace path and matches \
-                TS). The rng order was never the blocker. THE REAL ONE: under a finite budget the reference \
-                returns a LinearSpaceBackedForward whose getLogF THROWS on any interior (M/I/D) cell, while \
-                engine/align/kernels.rs builds the full matrix and hands matrix.get_log_f to the traceback - \
-                so this is a second path through the align kernel, not a flag on the existing one. RE-SIZED \
-                M to S: the kernel it needs (smide_forward_traceback_linear_space) already exists and is \
-                cross-tier validated; what is left is the align-path branch plus a config field."),
         },
         Row {
             file: "commands/mcmc.rs",

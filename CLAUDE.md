@@ -327,6 +327,51 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ `--forward-memory-budget` PORTED — the refusal's reason was FALSE, and a shipped test had been proving it (2026-12-22)
+The linear-strip realign forward: a finite budget samples the alignment path without ever
+materialising the forward matrix.  ✔ **Byte-identical cross-tier on 32 cuts**, with the budget
+MOVING the chain in **23** of them.
+- **⛔⛔ THE REFUSAL SAID *"the linear-strip traceback's RNG order is not reproduced"*, AND
+  `ts/wasm/__test__/smide-linspace-wasm-parity.test.ts` HAD BEEN ASSERTING THE OPPOSITE ALL ALONG**
+  (17/17 green): *"a seeded WASM traceback produces the EXACT SAME path + logProb as the TS
+  `smideForwardTracebackLinearSpace`"*, with the two rngs drawn IN LOCKSTEP, and an end-to-end cell
+  showing `makeSmideForward(finite budget)` routing to the WASM linspace path and matching TS.
+  ⚠ The port-debt register had called the claim UNMEASURED on the ground that the Rust kernel's tests
+  are self-consistent only — also wrong, and refuted by grepping for the suite.  ★ **FOURTH refusal
+  this session whose stated reason did not survive being checked**, and the second whose *"no
+  cross-tier test exists"* premise was refuted by looking.
+- **★ THE REAL BLOCKER, read off the reference:** a finite budget is a different forward OBJECT, not
+  a different traceback.  `LinearSpaceBackedForward.getLogF` **THROWS on any interior (M/I/D) cell** —
+  only the absorbing-E normaliser and the S origin exist — while the native align kernel built the
+  full matrix and handed `matrix.get_log_f` to the traceback.  ⇒ the port is a BRANCH in
+  `align_nodes` to the linear-space forward + traceback pair.  ⚠ The reverse density needed nothing:
+  `logAlignNodesProb` passes `scalarOnly: true` and reads only the normaliser.
+- **★ RUN-SCOPED, because that is the REFERENCE'S OWN SHAPE** — `mcmc-runner.ts` sets
+  `setForwardMemoryBudget(...)` once per run and restores it in a `finally`.  Threading it through
+  `align_nodes`' **fourteen** call sites would have been a different design from the one being ported.
+  ⇒ a `thread_local!` + an RAII `ForwardMemoryBudgetGuard` taken at the top of every run, so a
+  panicking move cannot leak a finite budget into the next chain on this thread.
+- **⛔⛔ THE NON-VACUITY SPLIT IS THE WHOLE MEASUREMENT.**  ✔ On the small 4×8 fixture a budget of
+  **1000 never binds** — the forward matrix is smaller than that — so a byte comparison there is GREEN
+  AGAINST A COMPLETELY UNIMPLEMENTED FLAG.  My first probe was exactly that, and the two shas being
+  *identical to each other AND to the default* is what exposed it.  ⇒ the sweep counts how often the
+  budget MOVES the chain (23 of 32) and the gate requires the budget to bite before believing the
+  agreement.  ⚠ A curiosity recorded rather than smoothed: on the 33-residue fixture budget **0** and
+  **200** each move the chain while **50** reproduces the default exactly — the two tiers agree on all
+  three, so it is a property of the chain, not of the port.
+- **★ THREE GUARDS FIRED ON THEIR OWN** and were updated deliberately: W2-1's `SERIALISED_FIELD_COUNT`
+  (108 → 109, the new config field), the D-9 deferral census (the lifted deferral), and **I11's
+  global-state census**, which REFUSED the new thread-local until it was declared with a reason and a
+  named guard — the hazard class that census exists for, catching its first new member.
+- **GATES:** cargo **997 passed / 0 failed / 73 ignored** · both clippy seam-gates 0 · `golden verify`
+  exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · `native-cli-tuning-flags` + `options-infinity-cap`
+  **18/18** · typecheck 0 · the refusal census green after the row retired (`sites 361→360`,
+  `rows 316→315`, **`port 36→35`**).  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing **4 of 4**
+  FROZEN trajectory digests.  ★ The ~90-min backstop is NOT owed, as a property of the change surface:
+  at the default `∞` the new branch is skipped and the original expression runs unchanged, so no float
+  moved — which the four frozen digests and the unmoved golden tier measure directly.
+
 ### ★★★ THE COUPLED RATE MIXTURE SHIPPED — and the one composition it cannot take is a REFERENCE defect (2026-12-22)
 `--families --gamma K` / `--invariable` was a MEASURED SILENT WRONG ANSWER until 2026-12-21 (N
 independent families each sampling their own `rates.gammaAlpha`, targeting `prior^F`), refused that

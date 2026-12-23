@@ -656,6 +656,39 @@ pub(crate) fn reverse_path_in_band(env: Option<&dyn Envelope>, phi_mx: &[u8]) ->
     true
 }
 
+/// ★★ THE REALIGN FORWARD'S MEMORY BUDGET — RUN-SCOPED, because that is the REFERENCE'S OWN SHAPE.
+///
+/// `ts/mcmc-runner.ts` sets `setForwardMemoryBudget(config.forwardMemoryBudget ?? Infinity)` once per
+/// run and restores it in a `finally`; `ts/wasm/smide-wasm.ts` holds it as a module-level value that
+/// `makeSmideForward` reads.  ⇒ threading it as a 15th parameter through `align_nodes` and its
+/// fourteen call sites would be a DIFFERENT design from the one being ported, and churn besides.
+///
+/// ⚠ It is a MODE SWITCH, which is the hazardous class `global_state.rs` enumerates — so it is
+/// declared there, and it has an RAII guard (the thing I11 measured only ONE of sixteen globals had).
+///
+/// ⛔ `∞` (the default) materialises the full forward matrix and is BYTE-IDENTICAL to the
+/// pre-budget engine; a FINITE value selects a genuinely different forward OBJECT, because the
+/// reference's `LinearSpaceBackedForward` throws on any interior (M/I/D) read.
+thread_local! {
+    static FORWARD_MEMORY_BUDGET: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::INFINITY) };
+}
+
+/// Read the run's budget.  `∞` ⇒ the full-matrix path.
+pub(crate) fn forward_memory_budget() -> f64 { FORWARD_MEMORY_BUDGET.with(|c| c.get()) }
+
+/// RAII: set the budget for a region and RESTORE the previous value on drop — the reference's
+/// `try { set } finally { restore }`, which a bare setter would not reproduce if a move panicked.
+pub(crate) struct ForwardMemoryBudgetGuard(f64);
+impl ForwardMemoryBudgetGuard {
+    pub(crate) fn new(b: f64) -> Self {
+        let prev = FORWARD_MEMORY_BUDGET.with(|c| c.replace(b));
+        ForwardMemoryBudgetGuard(prev)
+    }
+}
+impl Drop for ForwardMemoryBudgetGuard {
+    fn drop(&mut self) { FORWARD_MEMORY_BUDGET.with(|c| c.set(self.0)); }
+}
+
 pub(crate) fn align_nodes<R: FnMut() -> f64>(
     hm: &History, m: Node, hx: &History, x: Node, ell: f64,
     // ★ B3 step 3 — the PROPOSAL peel space (generator + its table + its mixture/profile), not a loose
@@ -697,6 +730,30 @@ pub(crate) fn align_nodes<R: FnMut() -> f64>(
     // path AND its conditional density are bit-identical to TS (was the log-space `new_blocky`,
     // ~1.8e-15 off).  FULL envelope (no `env` needed).  bs=A (single) / bs=A per class (mix).
     let env = band_env(lm, lxx, guide_pairs, band_width, pins, box_coords);
+    // ★ THE BUDGET SELECTS A DIFFERENT FORWARD OBJECT, not a different traceback.  ✔ MEASURED on the
+    //   reference: at a finite budget `makeSmideForward` returns a `LinearSpaceBackedForward` whose
+    //   `getLogF` THROWS on any interior (M/I/D) cell — so the full matrix is never built, and the
+    //   two things this function needs (the forward likelihood and a sampled path) come from the
+    //   linear-space pair instead.  ⚠ The reverse density is unaffected: `logAlignNodesProb` passes
+    //   `scalarOnly: true` and reads ONLY `getLogF(Lx, Ly, E)`, the normaliser.
+    // ⛔ ORDER IS NOT AN RNG QUESTION: the likelihood pass is deterministic, so computing it before
+    //   or after the traceback cannot move the stream.  It is computed FIRST here to mirror the
+    //   reference's `getLogForward()`-then-`traceback()` call order in `AlignNodes`.
+    let budget = forward_memory_budget();
+    if budget.is_finite() {
+        let full;
+        let env_ref: &dyn Envelope = match env.as_deref() {
+            Some(e) => e,
+            None => { full = crate::kernels::envelope::FullEnvelope::new(lm as u32, lxx as u32, 5); &full }
+        };
+        let log_fwd = crate::kernels::smide::smide_forward_likelihood_linear_space(
+            // `internal: false` ⇒ `log_forward + log_del_total + log_ins_total`, which IS what
+            // `SmideForwardMatrix::get_log_forward()` returns — the quantity this function must hand back.
+            &log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, env_ref, aug, false);
+        let (path, log_prob) = crate::kernels::smide::smide_forward_traceback_linear_space(
+            &log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, env_ref, aug, budget, rng);
+        return (path, log_prob, log_fwd);
+    }
     let matrix = build_fwd_matrix(&log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, aug, a, env.as_deref());
     let (path, log_prob) = smide_traceback(|i, j, s| matrix.get_log_f(i, j, s), lm, lxx, &log_trans, rng);
     let log_fwd = matrix.get_log_forward();

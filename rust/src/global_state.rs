@@ -83,7 +83,7 @@ pub(crate) mod census {
     /// after a per-field paraphrase proved worse than no field at all.
     const WHY_MIN: usize = 60;
 
-    pub(crate) const STATED_GLOBALS: usize = 16;
+    pub(crate) const STATED_GLOBALS: usize = 17;
     /// ⚠ 8, not the 6 this literal first carried — the two `models/codon.rs` constant tables are
     /// `OnceLock`s, i.e. PROCESS-scoped, and I had counted only the ones that are MUTABLE.  The
     /// re-derivation caught it, which is exactly why the literal is hand-written.
@@ -166,6 +166,21 @@ pub(crate) mod census {
             why: "LOSSLESS key: the FNV-1a digest is ONLY a pre-filter for the 4-entry LRU scan and is \
                   never the sole basis for a hit — `key_matches` compares every key field — so a \
                   digest collision costs a wasted compare, not a wrong matrix.",
+        },
+        GlobalEntry {
+            file: "engine/align/kernels.rs",
+            name: "FORWARD_MEMORY_BUDGET",
+            kind: Kind::ModeSwitch,
+            scope: Scope::ThreadLocal,
+            guard: Some("ForwardMemoryBudgetGuard"),
+            why: "RUN-SCOPED by DESIGN, and the design is the reference's: `ts/mcmc-runner.ts` sets \
+                  `setForwardMemoryBudget(config.forwardMemoryBudget ?? Infinity)` once per run and \
+                  restores it in a `finally`, and `ts/wasm/smide-wasm.ts` holds it as a module-level \
+                  value that `makeSmideForward` reads.  Threading it through `align_nodes`' fourteen \
+                  call sites would be a DIFFERENT design from the one being ported.  \
+                  `run_mcmc_native_with_stop` takes the RAII guard at the top of every run, so a \
+                  panicking move cannot leak a finite budget into the next chain on this thread, and \
+                  the default (+inf) is the full-matrix path => byte-identical to the pre-budget engine.",
         },
         GlobalEntry {
             file: "engine/align/moves.rs",

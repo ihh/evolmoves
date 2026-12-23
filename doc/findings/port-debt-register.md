@@ -455,7 +455,12 @@ run.  Swept on `protein-clean4.stk` / `lg.json` at `-n 20` unless noted:
   CLAUDE.md records the opposite measurement (shadowing `-m` with the name gives native ≠ TS on wag,
   jc69 AND jtt), so this fixture simply cannot see it.  Two measurements that disagree mean the
   FIXTURE differs, and the one with power wins.
-- **⛔⛔ `--forward-memory-budget`: ITS REFUSAL'S REASON WAS FALSE, AND A SHIPPED TEST HAD BEEN
+- **✅ `--forward-memory-budget` PORTED 2026-12-22** — byte-identical cross-tier on **32 cuts**, with
+  the budget MOVING the chain in 23 of them (inert in 9: a budget larger than the forward matrix).
+  ⚠ That non-vacuity split is the point: on the small 4×8 fixture a budget of 1000 never binds, so a
+  byte comparison there is green against a completely unimplemented flag.  The history below is kept
+  because the ROUTE to it is the reusable part.
+- **⛔⛔ ITS REFUSAL'S REASON WAS FALSE, AND A SHIPPED TEST HAD BEEN
   PROVING THE OPPOSITE (settled 2026-12-22).**  The refusal said *"the linear-strip traceback's RNG
   order is not reproduced"*, and this row called the claim UNMEASURED on the ground that the Rust
   kernel's tests are self-consistent only.  ⚠ Both were wrong: ✔
@@ -473,8 +478,14 @@ run.  Swept on `protein-clean4.stk` / `lg.json` at `-n 20` unless noted:
   DIFFERENT FORWARD OBJECT, not a flag on the existing one, and the port is a second path through
   the align kernel that never materialises the matrix.  **RE-SIZED M → S**: the kernel it needs
   (`smide_forward_traceback_linear_space`) already exists and is cross-tier validated; what remains
-  is the align-path branch plus a `NativeRunConfig` field.  ⚠ Still ENGINE work on the hot align
-  path ⇒ a wasm rebuild, and the backstop if a float moves.
+  is the align-path branch plus a `NativeRunConfig` field.  ✔ That estimate held: the port is one
+  branch in `align_nodes`, one config field, and a RUN-SCOPED thread-local mirroring the reference's
+  own `setForwardMemoryBudget` + `finally` restore (threading it through `align_nodes`' FOURTEEN call
+  sites would have been a different design from the one being ported).  ★ THREE guards fired on their
+  own and were updated deliberately: `SERIALISED_FIELD_COUNT` 108 → 109 (the new config field), the
+  D-9 deferral census (the lifted deferral), and I11's global-state census, which refused the new
+  thread-local until it was DECLARED with its reason and its RAII guard — exactly the hazard class
+  that census was built for.
 
 
 **E-0d · ✅ PORTED 2026-12-22, EXCEPT WITH `--gtr` — and that exception is a MEASURED REFERENCE

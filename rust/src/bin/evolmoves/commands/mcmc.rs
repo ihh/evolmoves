@@ -3001,33 +3001,21 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // Electric-Monk (like reattachMtm).  bmtr_reach 0 ⇒ ∞ (TS convention, whole reduced tree).
     let eff_batch_reattach = c_topo * if fixed_topology || electric_monk || time_tree { 0.0 } else { weight_batch_reattach };
     let bmtr_reach_eff = if bmtr_reach > 0.0 { bmtr_reach } else { f64::INFINITY };
-    // S30 --forward-memory-budget.
+    // ★★ S30 `--forward-memory-budget` — PORTED 2026-12-22, and the refusal that stood here is LIFTED.
     //
-    // ⛔⛔ THE REASON THIS REFUSAL USED TO GIVE IS FALSE, and a shipped test has been proving the
-    //    opposite.  It said *"the linear-strip traceback's RNG order is not reproduced"*.
-    //    ✔ MEASURED 2026-12-22: `ts/wasm/__test__/smide-linspace-wasm-parity.test.ts` (17/17 green)
-    //    asserts in as many words that "a seeded WASM traceback produces the EXACT SAME path +
-    //    logProb as the TS `smideForwardTracebackLinearSpace`", drawing the two rngs IN LOCKSTEP —
-    //    and its last cell is end-to-end: `makeSmideForward(finite budget)` routes to the WASM
-    //    linspace path and matches TS.  ⇒ the rng order IS reproduced; it was never the blocker.
+    // ⛔⛔ ITS STATED REASON WAS FALSE, and a shipped test had been proving the opposite: it said
+    //    *"the linear-strip traceback's RNG order is not reproduced"*, while
+    //    `ts/wasm/__test__/smide-linspace-wasm-parity.test.ts` (17/17 green) asserts in as many words
+    //    that a seeded WASM traceback gives the EXACT SAME path + logProb as the TS
+    //    `smideForwardTracebackLinearSpace`, drawing the two rngs IN LOCKSTEP.
     //
-    // ★ THE REAL BLOCKER, read off the reference: under a finite budget `makeSmideForward` returns a
-    //   `LinearSpaceBackedForward` whose `getLogF` THROWS on any interior (M/I/D) cell — only the
-    //   absorbing-E normaliser and the S origin are available.  The native align kernel
-    //   (`engine/align/kernels.rs`) builds the full matrix and hands `matrix.get_log_f(i, j, s)` to
-    //   the traceback, so a finite budget is a DIFFERENT FORWARD OBJECT, not a flag on this one.
-    //   ⇒ the port is a second path through the align kernel that never materialises the matrix,
-    //   which is engine work on the hot align path.  DEFERRED-BY-NAME, re-sized M → S: the kernel it
-    //   needs (`smide_forward_traceback_linear_space`) already exists and is cross-tier validated, so
-    //   what remains is the align-path branch plus a `NativeRunConfig` field.
-    if forward_memory_budget.is_finite() {
-        die("--forward-memory-budget <finite>: the native engine's realign path builds the FULL forward \
-            matrix and reads interior (M/I/D) cells from it, and a finite budget is a different forward \
-            OBJECT, not a different traceback - the reference's LinearSpaceBackedForward throws on any \
-            interior read and exposes only the absorbing-E normaliser and the S origin. Porting it means a \
-            second path through the align kernel that never materialises the matrix, not a flag on the \
-            existing one - deferred-by-name. Omit the flag (Infinity) for byte-identical behaviour.".to_string());
-    }
+    // ★ WHAT THE PORT ACTUALLY NEEDED, once the real blocker was read off the reference: a finite
+    //   budget is a different forward OBJECT, not a different traceback — `LinearSpaceBackedForward`
+    //   THROWS on any interior (M/I/D) read — so the align kernel branches to the linear-space
+    //   forward + traceback pair and never materialises the matrix.  ⚠ The reverse density is
+    //   unaffected: `logAlignNodesProb` passes `scalarOnly: true` and reads only the normaliser.
+    // ⚠ RUN-SCOPED, mirroring `mcmc-runner.ts`'s `setForwardMemoryBudget` + `finally` restore, rather
+    //   than threaded through `align_nodes`' fourteen call sites — the reference's own shape.
     let eff_tree_scale = c_bl * if time_tree { 0.0 } else { weight_scale };
     let eff_branch_slide = c_bl * if time_tree { 0.0 } else { weight_slide };
     if (fixed_topology || electric_monk) && (weight_spra_pendant_mtm > 0.0 || (fixed_topology && weight_spr > 0.0)) {
@@ -3251,6 +3239,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         w_slide_node: eff_slide_node, w_slide_node_align: eff_slide_node_align,
         // S30 envelopes + S31 move-tuning + S35 BMTR (defaults = TS options-spec ⇒ byte-identical).
         band_width, local_envelope, minimal_realign_envelope,
+        forward_memory_budget,
         realign_only_when_necessary: !no_realign_only_when_necessary, // TS --no-realign-only-when-necessary negation
         realign_branch_pick: realign_branch_pick.clone(),
         scale_bound, max_internal_seq_len_ratio, max_seq_length, max_branch_length,

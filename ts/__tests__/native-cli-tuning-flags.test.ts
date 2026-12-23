@@ -8,7 +8,7 @@
  * --max-internal-seq-len-ratio, --weight-batch-reattach (+--bmtr-candidates/-external/-reach/-no-realign),
  * --weight-slide-node + --slide-reach/--slide-decay, --weight-slice-branch + --slice-width/--slice-steps,
  * --minimal-realign-envelope + --no-realign-only-when-necessary (via --weight-spra), --local-envelope.
- * Plus the --forward-memory-budget refuse (deferred-by-name).  Skips if the native binary isn't built.
+ * Plus --forward-memory-budget, PORTED 2026-12-22 (was a refusal pin; see the cell's own note).  Skips if the native binary isn't built.
  */
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
@@ -113,9 +113,37 @@ const ready = fs.existsSync(NATIVE);
     expect(fs.readFileSync(nOut, 'utf-8')).toBe(fs.readFileSync(tOut, 'utf-8'));
   });
 
-  test('--forward-memory-budget <finite> is refused (exit 1, deferred-by-name)', () => {
-    const r = runNative(base(path.join(dir, 'fmb.sto'), ['--forward-memory-budget', '1000']));
-    expect(r.status).toBe(1);
-    expect((r.stderr ?? '').toLowerCase()).toContain('forward-memory-budget');
+  /**
+   * ★★ RE-BASED 2026-12-22 from a refusal pin to a PARITY pin — the designed signal, fired by the
+   * port that lifted the refusal.  Its stated reason had been FALSE: *"the linear-strip traceback's
+   * RNG order is not reproduced"*, while `smide-linspace-wasm-parity` had long asserted the two rngs
+   * draw IN LOCKSTEP.  The real blocker was that a finite budget is a different forward OBJECT (the
+   * reference's `LinearSpaceBackedForward` throws on any interior M/I/D read), which is a branch in
+   * the align kernel, not a flag on the existing path.
+   *
+   * ⛔⛔ THE NON-VACUITY LEG IS THE WHOLE CELL.  ✔ MEASURED: on the suite's own small fixture a
+   * budget of 1000 NEVER BINDS — the forward matrix is smaller than that — so a byte comparison
+   * there is green against a completely unimplemented flag.  The cell therefore requires the budget
+   * to MOVE the chain away from the unbudgeted run before it believes the agreement, and uses a
+   * budget small enough to bite.
+   */
+  test('--forward-memory-budget <finite>: native == TS byte-for-byte, and the budget BITES', () => {
+    const unbudgeted = path.join(dir, 'fmb-inf.sto');
+    expect(runNative(base(unbudgeted, [])).status).toBe(0);
+    const ref = fs.readFileSync(unbudgeted, 'utf-8');
+
+    let bit = 0;
+    for (const b of ['0', '200']) {
+      const nOut = path.join(dir, `fmb-n-${b}.sto`); const tOut = path.join(dir, `fmb-t-${b}.sto`);
+      const n = runNative(base(nOut, ['--forward-memory-budget', b]));
+      const t = runTS(base(tOut, ['--forward-memory-budget', b]));
+      expect(n.status).toBe(0);
+      expect(t.status).toBe(0);
+      const got = fs.readFileSync(nOut, 'utf-8');
+      expect(got).toBe(fs.readFileSync(tOut, 'utf-8'));
+      if (got !== ref) bit += 1;
+    }
+    // ⛔ Without this the two cells above pass on a binary that ignores the flag entirely.
+    expect(bit).toBeGreaterThan(0);
   });
 });
