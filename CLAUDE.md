@@ -432,6 +432,20 @@ both as W6.B **Port** rows — work owed under D-C.  ✔ Neither is a capability
   and **`--rung-concurrency` CANNOT be faked serially** the way `--family-workers` was — ✔ the
   reference's parallel-rung path is DETERMINISTIC yet DIFFERS from serial, so the scheduling reaches
   the swap/rng stream where `family_seed` kept it out.
+- **⛔⛔ A SIXTH TELL, added 2026-12-23 after re-probing the five rows the first sweep could not reach
+  — and it is the one that would have retired THREE rows WRONGLY.**  With their companions active
+  (`--sample-tkfdp` + `lg-c10.json`, plus `--replica` where the flag's own name says "rungs"),
+  `--weight-tkfdp-topology` and `--tkfdp-realign` CHANGE the trace ⇒ genuine.  The other three —
+  `--s-coup`, `--ladder-coup`, `--tkfdp-anneal-rungs` — read **INERT at n=120**, which is exactly
+  I-11's `nn` signature.  ✔ The reference's OWN STDERR refutes that reading: *"coupling axis ON
+  (T_coup 2^(0.5·c))"*, *"coupling axis ON (T_coup [1, 1.2])"*, *"enables the DB-validated DP-6b
+  annealed column-changing repair"*.  The flags are READ and the axes ENABLED; what is inert is the
+  COLD RUNG'S trace, because `0↔1` swap acceptance is **67 % with and without** — a tempering axis
+  reaches the cold chain only through ACCEPTED SWAPS.  ★ **INERT OUTPUT IS NOT A SILENT DROP WHEN
+  THE REFERENCE SAYS IT TURNED THE FEATURE ON**, and the check is free: a dropped flag prints
+  nothing, an honoured one announces itself — so this belongs AHEAD of the garbage-value control.
+  ⚠ The right instrument for a tempering axis is the HOT rung, or a chain long enough for the
+  coupling to propagate through a swap — named, NOT taken; all three stand as genuine.
 - **⬜ STILL OPEN, and it is a SHARED defect rather than a port gap** (port-debt **I-11**): ✔ measured,
   `--reattach-attach` is the ONLY enum flag where the tiers differ — `--bmtr-external`,
   `--adapt-objective` and `--ess-metric` coerce silently on BOTH.  The fix is derivable (the spec table
