@@ -327,6 +327,52 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ THE W6.B `UNSIZED` ROW WAS MIRRORED ALL ALONG — its probe used owners that CANNOT trip its guard (2026-12-23)
+The SECOND Port row in one session retired by re-measuring its own stated blocker, and the same
+failure mode as the first: an invalid probe read as the answer.  **`port` 31 → 30**, and
+`UNSIZED_PORT_ROWS` is now EMPTY — the self-emptying escape list working as designed.
+- **⛔ WHY IT SAT UNSIZED FOR TWO WEEKS.**  The row — *an EXTENDED observed residue (IUPAC code or
+  `*` placeholder) composed with {flag}* — said *"the refusal could not be made to FIRE"*.  ✔ The
+  2026-12-06 probe used `--sample-cat` and `--sample-tkfdp`, and **NEITHER can trip it**: the guard
+  is `extended_leaf_obs_uncomposed_owner`, which scans `OWNER_CAPS` for
+  `composes_with_extended_leaf_obs: false` — exactly {`--sample-raser`, `--sample-raser-persite`,
+  `--summed-out-msa`}.  ★ *When a refusal "cannot be made to fire", read the PREDICATE and enumerate
+  its triggers; do not infer the guard is dead from the owners you happened to try.*
+- **✔ RE-MEASURED AGAINST THE THREE REAL TRIGGERS, AND THE REFERENCE CRASHES.**  On an IUPAC-bearing
+  protein fixture all three CRASH the reference with an uncaught exception and a Node stack trace —
+  `--sample-raser` *"AlignSubtree returned NaN logHR (kernel bug)"*, `--sample-raser-persite`
+  *"BranchSliding returned NaN logAccept"*, `--summed-out-msa` *"makeTKFLogLikelihood … override
+  returned NaN"* — while the native refuses by name at exit 1.  ⇒ the composition is broken on BOTH
+  tiers (the reference's own message calls it a kernel bug) and the native is the better tier: the
+  `--weight-timevalid-slide` shape, re-classed `port` → **`mirrored-refusal`**.
+- **★★ THE CANONICAL CONTROL IS WHAT MAKES IT A MEASUREMENT.**  "Both tiers exit 1" is equally
+  consistent with a malformed fixture.  ✔ With the two degenerate residues made canonical and
+  nothing else changed, all three owners run at exit 0 and are **BYTE-IDENTICAL cross-tier** — so the
+  only thing the IUPAC fixture changes is the degenerate residue.
+- **⚠ IT DOES NOT CLOSE W6.A-19.**  `uses_extended` being read by one of five consumers is the
+  FAITHFULNESS half and stays open; what this row stops claiming is that a CAPABILITY is owed.
+- **★ THE GATE CARRIES AN ANTI-REGRESSION LEG the finding itself suggested**
+  (`native-cli-extended-residue-owners.test.ts`): `--sample-cat` and `--sample-tkfdp` — the two
+  owners whose non-triggering made the row look unsizeable — must still NOT trip the guard.  If
+  either starts tripping it, the predicate has widened and the refusal's scope claim needs
+  re-deriving.  Fixtures are INLINE, so the suite carries no `__tests__/__data__` travel obligation.
+- **⛔⛔ AND I MADE THE SAME MISTAKE INSIDE THE REPAIR FOR IT.**  That leg's first version pinned
+  `exit 0`, and went RED — because `--sample-tkfdp` requires a PROFILE-MIXTURE model and refuses a
+  plain `lg.json` with *"requires a profile-mixture model"*, which has nothing to do with the
+  extended-residue guard.  An invalid probe, in the cell written to correct an invalid probe.
+  ⇒ the assertion is on the MESSAGE (the extended-residue refusal must be ABSENT), not the exit
+  code, so it cannot couple to an owner's unrelated preconditions.  ⚠ And because `not.toMatch`
+  passes trivially for an owner that refuses EARLY for any reason, a NON-VACUITY cell requires
+  `--sample-cat` to genuinely RUN to completion with an extended residue present — without it the
+  leg would certify nothing.  (Supplying `lg-c10.json` is not the fix: that run exceeds two
+  minutes.)
+- **GATES:** cargo **1002 passed / 0 failed / 73 ignored** (unchanged — the diff adds no cargo test;
+  the refusal census re-derives **`port 31→30`**, `mirrored-refusal 33→34`, and `UNSIZED_PORT_ROWS`
+  empty) · both clippy seam-gates 0 · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** ·
+  the new suite **9/9** · typecheck 0.  ⛔ **`[[bin]]`-only** — the only `rust/src/` file touched is
+  `refusals.rs`, a `#[cfg(test)] mod` ⇒ it contributes nothing to the artifact ⇒ no wasm rebuild and
+  no backstop are owed, a property of the change surface rather than a skipped step.
+
 ### ⛔⛔ `--reattach-attach nn` WAS NEVER A CAPABILITY — TWO PORT ROWS RETIRED BY RE-MEASURING THEIR OWN BLOCKER (2026-12-23)
 The standing rule (*re-measure a Port row's stated blocker before acting on it*) applied to the top of
 the W6.B queue, and the row dissolved.  `--reattach-attach nn` carried a dedicated

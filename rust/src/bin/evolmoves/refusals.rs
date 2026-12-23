@@ -750,19 +750,7 @@ pub(crate) mod register {
     pub(crate) const NATIVE_ONLY_GLOBAL_FLAGS: [&str; 4] = ["--fast", "--reproducible", "--ledger", "--gpu"];
 
     /// PORT rows deliberately left [`PortSize::Unsized`], each with the reason and the NEXT ACTION.
-    pub(crate) const UNSIZED_PORT_ROWS: [(&str, &str); 1] = [(
-        "an EXTENDED observed residue",
-        "⛔ THE 2026-12-06 PROBE USED THE WRONG OWNERS, and that is why the refusal \"could not be made to \
-         FIRE\".  It tried an IUPAC code with --sample-cat and `*` placeholder rows with --sample-tkfdp, found \
-         both run on BOTH tiers at exit 0, and concluded the guard might be narrower than its message.  ✔ \
-         NEITHER owner can trip it: the guard is `extended_leaf_obs_uncomposed_owner`, which scans OWNER_CAPS \
-         for `composes_with_extended_leaf_obs: false`, and MEASURED 2026-12-23 that set is exactly \
-         {--sample-raser, --sample-raser-persite, --summed-out-msa} — cat and tkfdp both compose.  An invalid \
-         probe read as the answer.  NEXT ACTION: re-probe an IUPAC/`*` input against those THREE owners \
-         cross-tier; the size follows from whether the reference RUNS them (a capability gap) or shares the \
-         narrowing.  Still unsized because that measurement has not been taken, not because the trigger is \
-         unknown.",
-    )];
+    pub(crate) const UNSIZED_PORT_ROWS: [(&str, &str); 0] = [];
 
     /// The three DROPPED-BECAUSE rows, pinned so a fourth cannot be slipped in.
     ///
@@ -788,8 +776,8 @@ pub(crate) mod register {
         pub(crate) const STATED_SITES: usize = 359;
         pub(crate) const STATED_ROWS: usize = 313;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 31),
-        (C::MirroredRefusal, 33),
+        (C::Port, 30),
+        (C::MirroredRefusal, 34),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
         (C::Precondition, 61),
@@ -2908,14 +2896,25 @@ pub(crate) mod register {
                 while the observation table is built over the BASE alphabet, so the Felsenstein leaf fill would \
                 index outside it (it previously PANICKED). Use canonical residues with this owner, or drop the \
                 owner.",
-            cls: C::Port,
-            w6b: Some("W6.B UNSIZED (2026-12-06) — the refusal could not be made to FIRE; see UNSIZED_PORT_ROWS. An IUPAC \
-                code with --sample-cat runs on BOTH tiers, and `*` placeholder rows with --sample-tkfdp also run on \
-                both. The NEXT ACTION is to find the owner that trips it, not to estimate a size."),
-            size: Some(PortSize::Unsized),
-            why: Some("`extended-obs × m·A`: an IUPAC degenerate code or `*` placeholder composed with a compound-alphabet \
-                owner. ⚠ Entangled with W6.A-19 (`uses_extended` read by one of five consumers) — that is the \
-                FAITHFULNESS half, this is the CAPABILITY half; fixing one does not close the other."),
+            cls: C::MirroredRefusal,
+            w6b: Some("W6.B RE-CLASSED 2026-12-23 from `port` (UNSIZED) — ✔ MEASURED, the reference does NOT run this \
+                composition either, so no capability is lost and no port is owed.  The 2026-12-06 probe that left it \
+                unsized used --sample-cat and --sample-tkfdp, and NEITHER can trip the guard: it scans OWNER_CAPS for \
+                `composes_with_extended_leaf_obs: false`, which is exactly {--sample-raser, --sample-raser-persite, \
+                --summed-out-msa}.  An invalid probe read as the answer."),
+            size: None,
+            why: Some("✔ MEASURED 2026-12-23 against the reference on an IUPAC-bearing protein fixture (`B` and `X`, 4 \
+                taxa, -n 6), with a CANONICAL control of the same shape.  All THREE live-trigger owners CRASH the \
+                reference with an uncaught exception and a Node stack trace — --sample-raser \
+                \"AlignSubtree returned NaN logHR (kernel bug)\", --sample-raser-persite \"BranchSliding returned NaN \
+                logAccept\", --summed-out-msa \"makeTKFLogLikelihood substitution-felsenstein/coupling-excess override \
+                returned NaN\" — while the native refuses by name at exit 1.  ✔ The control is what makes that a \
+                measurement rather than a broken fixture: on canonical residues all three run at exit 0 and are \
+                BYTE-IDENTICAL cross-tier.  ⇒ the composition is broken on BOTH tiers (the reference's own message \
+                calls it a kernel bug) and the native is the better tier, which is the \
+                `--weight-timevalid-slide` shape.  ⚠ Entangled with W6.A-19 (`uses_extended` read by one of five \
+                consumers) — that is the FAITHFULNESS half and it is still open; this row is no longer a capability \
+                claim."),
         },
         Row {
             file: "commands/mcmc.rs",

@@ -440,7 +440,7 @@ run.  Swept on `protein-clean4.stk` / `lg.json` at `-n 20` unless noted:
 |---|---|---|
 | `--forward-memory-budget 1000000` | exit 0 | **INERT** — the budget is larger than the matrix |
 | `--forward-memory-budget 100` / `0` | exit 0 | CHANGES — forces the linear-strip path |
-| `--reattach-attach uniform` / `nn` | exit 0 | **INERT** on this fixture |
+| `--reattach-attach uniform` / `nn` | exit 0 | **INERT** on this fixture — ⛔ and that reading was INCOMPLETE: see **I-11**.  `nn` is not merely inert here, it is COERCED to `likelihood` by `coerceOption`'s fail-soft enum branch on EVERY fixture.  The observation was in this table on 2026-12-21 and the conclusion was not drawn, because the row lacked the control that separates "this fixture cannot see it" from "the flag is not honoured": a GARBAGE value behaving identically.  ★ An inertness map needs a value that CANNOT be implemented as its own control. |
 | `--tabulate-time-grid 10` | exit 1 | malformed — the format is `cMin:ratio:K` |
 | `--tabulate-time-grid 1:2:5` | exit 0 | CHANGES |
 | `--adapt-weights` | exit 0 | **INERT** at `-n 20` (adaptation fires at the hundred-boundary) |
@@ -2009,3 +2009,51 @@ the single-source shape this estate prefers, and it would delete three hand-writ
 widens an existing deliberate divergence from one flag to several.  That is an owner-level call about
 posture (issue-#159 says a silently-dropped flag is a defect; it does not say every typo must be fatal), so
 it is recorded rather than taken.
+
+## I-12 — the W6.B row that sat UNSIZED because its probe used owners that cannot trip it (2026-12-23)
+
+⛔ **The second Port row in one session retired by re-measuring its own stated blocker**, and the
+failure mode is the same as I-11's: an invalid probe read as the answer.
+
+W6.B's one `Unsized` row — *an EXTENDED observed residue (IUPAC degenerate code or `*` placeholder)
+composed with {flag}* — carried the note *"The refusal could not be made to FIRE"*.  The 2026-12-06
+probe tried an IUPAC code with `--sample-cat` and `*` rows with `--sample-tkfdp`, found both run on
+BOTH tiers at exit 0, and concluded the guard might be narrower than its message.
+
+✔ **NEITHER OWNER CAN TRIP IT.**  The guard is `extended_leaf_obs_uncomposed_owner`, which scans
+`OWNER_CAPS` for `composes_with_extended_leaf_obs: false`.  That set is exactly
+**{`--sample-raser`, `--sample-raser-persite`, `--summed-out-msa`}** — cat and tkfdp both COMPOSE.
+⇒ a row sat unsized for two weeks because the probe never touched a live trigger.
+★ *When a refusal "cannot be made to fire", read the PREDICATE and enumerate its triggers; do not
+infer the guard is dead from the owners you happened to try.*
+
+### ✔ RE-MEASURED against the three real triggers — and it is MIRRORED, not a port gap
+
+IUPAC-bearing protein fixture (`B`, `X`; 4 taxa, `-m lg.json`, `-n 6`, seed 42), with a CANONICAL
+control of the same shape:
+
+| owner | reference | native |
+|---|---|---|
+| `--sample-raser` | **crash** — `AlignSubtree returned NaN logHR (kernel bug)` | exit 1, named refusal |
+| `--sample-raser-persite` | **crash** — `BranchSliding returned NaN logAccept` | exit 1, named refusal |
+| `--summed-out-msa` | **crash** — `makeTKFLogLikelihood … override returned NaN` | exit 1, named refusal |
+| *all three, CANONICAL control* | exit 0 | exit 0, **BYTE-IDENTICAL** |
+
+★ **The control is what makes this a measurement rather than a broken fixture**: with the two
+degenerate residues made canonical, every one of the three runs clean and agrees cross-tier, so the
+only thing the IUPAC fixture changes is the degenerate residue itself.
+
+⇒ the composition is broken on **BOTH** tiers — the reference fails with an UNCAUGHT exception and a
+Node stack trace, and its own message calls it a *kernel bug* — while the native declines by name in
+one line.  That is the `--weight-timevalid-slide` shape: a mirrored decline where the native is the
+better tier.  **RE-CLASSED `port` (Unsized) → `mirrored-refusal`; `port` 31 → 30**, and
+`UNSIZED_PORT_ROWS` is now EMPTY, which is the self-emptying escape list working as designed.
+
+⚠ **This does NOT close W6.A-19.**  `uses_extended` being read by one of five consumers is the
+FAITHFULNESS half and is still open; what this row stops claiming is that a CAPABILITY is owed.
+
+⬜ **A reference defect is recorded here and not filed separately**: an extended observed residue
+with any of the three owners produces NaN in the TS kernel rather than a diagnosis.  It is the same
+architectural gap the native's refusal already states (the owner peels over an m·A compound alphabet
+while the observation table is built over the BASE alphabet), so it needs no independent
+investigation — but anyone who "fixes" the native refusal should know the reference cannot run it.
