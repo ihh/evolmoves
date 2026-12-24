@@ -82,11 +82,27 @@ pub fn engine_rate4site(
 pub fn engine_rate4site_report(
     sampled: &[HistoryRecord], q_row_major: &[f64], pi: &[f64], gamma_k: usize, gamma_alpha: f64,
     per_sample_alpha: Option<&[f64]>,
-    alphabet: &[String], gaps_as_missing: bool, leaf_names_pairs: &[(Node, String)],
+    alphabet: &[String], gaps_as_missing: bool, extended_obs: bool,
+    leaf_names_pairs: &[(Node, String)],
 ) -> (String, String, String) {
     let leaf_names: FxHashMap<Node, String> = leaf_names_pairs.iter().cloned().collect();
-    // The ObsTable matches run_mcmc_native's: the IUPAC wildcard CSR for gaps-as-missing, else empty.
-    let table = if gaps_as_missing {
+    // ⛔⛔ THE TABLE MUST BE `run_mcmc_native`'s, AND THAT IS **TWO** BITS, NOT ONE.  The predicate
+    //    is `run.rs`'s verbatim — `gaps_as_missing || extended_obs` — because B3 measured these as
+    //    two INDEPENDENT conditions that each install the IUPAC CSR: the gaps-as-missing WILDCARD
+    //    (`--electric-monk`) and an EXTENDED leaf index (a degenerate/IUPAC residue in the INPUT).
+    //
+    // ⛔ This read `gaps_as_missing` ALONE, and the comment that stood here asserted it "matches
+    //    run_mcmc_native's" — a claim about another function that was simply false.  ✔ MEASURED:
+    //    a codon fixture whose only unusual feature is one ambiguous codon (`TTN`) made the native
+    //    emit **NaN** at 2 of 30 sites where the reference gives finite posterior means, while the
+    //    SAME fixture with `TTN`→`TTT` is byte-identical on all three sidecars.  MECHANISM: an
+    //    extended symbol handed to `ObsTable::legacy()` takes the `obs + c·bs` replication branch,
+    //    which cannot expand it, so the leaf never lights up, the column scores `−∞` for EVERY rate
+    //    category, and the posterior normalisation `lp − logSumExp(lp)` is `(−∞) − (−∞)` = NaN.
+    //    ⚠ The BAND degrades gracefully to the full grid range, so `rate4site-lo`/`-hi` stayed
+    //    byte-identical and only the MEAN went NaN — which is why this read as an owner-specific
+    //    divergence rather than as one missing disjunct.
+    let table = if gaps_as_missing || extended_obs {
         ObsTable::iupac(alphabet)
     } else {
         ObsTable::legacy()

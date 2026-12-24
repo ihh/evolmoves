@@ -327,6 +327,84 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ `--rate4site` EMITTED NaN ON ANY DEGENERATE RESIDUE — one dropped disjunct, and FOUR of the row's five stated causes were wrong (2026-12-24)
+Picked up as the `--rate4site × owner` Port row, whose own text said `--sample-site-omega` was
+*"NOT probed cleanly (every probe hit an unrelated precondition first)"*.  Re-measuring that blocker
+found a LIVE defect in a SHIPPED, unrefused configuration, and then overturned most of the row.
+- **⛔⛔ THE DEFECT: the readout built its obs table from ONE bit where the engine uses TWO.**
+```text
+  run.rs:768       if cfg.gaps_as_missing || cfg.extended_obs  { iupac } else { legacy }
+  readouts.rs:88   if gaps_as_missing                          { iupac } else { legacy }
+```
+  `engine_rate4site_report` never even RECEIVED `extended_obs`.  An extended symbol handed to
+  `ObsTable::legacy()` takes the `obs + c·bs` replication branch, which cannot expand it ⇒ the leaf
+  never lights up ⇒ the column scores **−∞ for EVERY rate category** ⇒ the posterior normalisation
+  `lp − logSumExp(lp)` is `(−∞) − (−∞)` = **NaN** — the `safeLogSub` class this file already records.
+  ✔ MEASURED: a codon fixture whose ONLY unusual feature is one ambiguous codon (`TTN`) gives 2 NaN
+  of 30 sites natively against the reference's finite means; the SAME fixture with `TTN`→`TTT` is
+  byte-identical on all three sidecars.  ⚠ And the comment above it asserted *"The ObsTable matches
+  run_mcmc_native's"* — a claim about ANOTHER function, simply false, in the one place a reader
+  checks instead of comparing.
+- **★ WHY IT READ AS AN OWNER DIVERGENCE FOR A YEAR OF ROWS: the BAND degrades gracefully.**
+  `rate4site_band` returns the first and last grid points when the cumulative never reaches the
+  quantile, so `-lo`/`-hi` stayed BYTE-IDENTICAL and only the MEAN went NaN.  **2 of 3 sidecars
+  agreeing makes a one-disjunct bug look like a partial model divergence.**
+- **⛔⛔ AND IT IS NOT OWNER-SPECIFIC — `--sample-gy-omega`, which the row lists as SUPPORTED, is
+  broken the same way.**  So the shipped CLI emitted NaN in a readout for any input carrying an
+  IUPAC code, under a configuration nothing refuses.
+- **★★ THE DISCRIMINATING FIXTURE IS THE REST OF THE FINDING, and the first sweep was WRONG without
+  it.**  On the old 4-near-identical-sequence codon fixture every owner reads `distinct=1`, so a
+  3-of-3 sidecar match compares two CONSTANT files and proves nothing — my first sweep read that as
+  *"four owners liftable"*.  ✔ A fixture with four CONSERVED and four VARIABLE codons yields **50
+  sites, 17 distinct rates (0.426..2.077)** under `--sample-gy-omega`, and the picture inverts:
+```text
+  owner                    distinct   verdict
+  --sample-gy-omega (ctl)      17     the fixture IS discriminating
+  --branch-omega                9     LIFTED  (0.377..2.183, 3/3 sidecars identical)
+  --sample-site-omega           1     FLAT at exactly 1.000000 — stays refused
+  --sample-mutsel-sites         1     FLAT — stays refused
+  --branch-site-omega           1     FLAT — stays refused
+```
+  ⇒ those three report the Γ-grid MEAN at every site (the PRIOR) and **the reference reports the
+  same, byte for byte** — a SHARED property of the reference design, NOT a divergence.  The
+  `--sample-cmixture` disposition applies verbatim: *a plausible-looking report carrying no
+  information is strictly worse than a refusal.*
+- **⛔ FOUR OF THE FIVE STATED CAUSES DID NOT SURVIVE, and THREE were the one obs-table bug:**
+  `--sample-mutsel-sites` *"emits NaN"* (the missing disjunct); branch-(site)-ω *"all three sidecars
+  differ"* (✔ 2 of 3 were identical even BEFORE the fix); `--sample-tkfdp` *"mirrored anyway — both
+  tiers refuse it without a profile-mixture model"* (✔ GIVEN one, both tiers simply EXCEED a 900 s
+  budget — ts=143 SIGTERM, rs=124 timeout ⇒ **UNMEASURED**, not mirrored).  Only
+  `--sample-cmixture`'s recorded cause held.
+- **⚠ A STALE DOC COMMENT CORRECTED IN THE SAME PASS, because it would mis-direct the next reader:**
+  `load_codon_model_file` still said *"the returned Q is a zero placeholder"*, left behind by the
+  2026-10-26 loader fix.  ✔ A zero Q cannot produce 17 distinct per-site rates, which is exactly the
+  measurement that refutes it — and believing it would diagnose the flat readout as a zero-Q artefact.
+- **★★ AND THE GATES CAUGHT TWO THINGS, one of them RED AT HEAD BEFORE THIS WORK.**
+  **(1)** `native-cli-rate4site.test.ts` pinned `--rate4site --sample-cat` as REFUSED — and the
+  2026-12-23 owner batch **LIFTED** that refusal without re-running this suite, so the cell had been
+  failing at HEAD ever since (✔ attributed by reading the guard as COMMITTED: `sample_cat` is not in
+  it).  *A commit that lifts a refusal owes the tier that pins it* — paid again.  ⛔ RE-BASELINED
+  STRICTLY STRONGER, not loosened: it now asserts native == TS on all three sidecars **plus a
+  non-vacuity leg requiring >1 distinct rate**, which is load-bearing precisely because the four
+  still-refused owners produce a FLAT report and two flat files compare equal.
+  **(2)** My reworded message broke the marker `It IS supported with`, which the sibling suite SPLITS
+  on to scope its NEGATIVE needle to the refused clause — a design bought by a real defect in the
+  previous batch.  ⇒ the MARKER was restored rather than the test edited to fit new prose.
+- **GATES:** cargo **1013 passed / 0 failed / 73 ignored** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 · the 3
+  `native-cli-{rate4site,rate4site-owners,leaf-annotations}` suites **38/38**.
+  ⛔ **ENGINE SOURCE MOVED** — `engine/readouts.rs` is production lib code under `rust/src/engine/`,
+  so the wasm rebuild + `WASM-PROVENANCE.json` regeneration are OWED IN THIS COMMIT and were run.
+  ⚠ I first wrote this line as *"`[[bin]]`-only plus one lib readout ⇒ the artifact's chain
+  behaviour cannot move"* — that is exactly the exemption the I6 correction forbids: the provenance
+  file answers *"was this artifact built from this source?"*, NOT *"does it behave differently?"*,
+  and a DOC-comment-only edit under `engine/` is measured to move the hash.  The behaviour claim is
+  carried by `test:wasm-tier` reproducing the FROZEN trajectory digests, which is a measurement, not
+  a reading of the diff.  ★ The ~90-min `engine-logsub-parity` backstop is NOT owed, and that IS a
+  property of the surface rather than a skipped step: `engine_rate4site_report` is reachable from no
+  move and no accept — it runs over `sampled_histories` AFTER the chain ends — so it cannot move
+  either leg of that gate.
+
 ### ★★ `--leaf-annotations` PORTED — and a CORRECT check in the WRONG PLACE is a dead check (2026-12-24)
 F1.6's generic `feature=file` sidecar channel.  **`port` 26 → 25** — but what is owed is far
 narrower than the register row claimed, and the row did not survive re-measurement.

@@ -1462,17 +1462,24 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     //        first), so it is kept refused rather than lifted on an untested assumption.
     //      * --sample-tkfdp — kept, and it is MIRRORED anyway: both tiers refuse it without a
     //        profile-mixture model.
-    if rate4site && (sample_site_omega || mss_on || bso_on || branch_omega_on
+    if rate4site && (sample_site_omega || mss_on || bso_on
         || sample_cmixture || sample_tkfdp) {
-        die("--rate4site with --sample-site-omega / --sample-mutsel-sites / branch-(site)-ω / \
-                     --sample-cmixture / --sample-tkfdp is deferred-by-name: the per-site readout \
-                     DIVERGES from the reference under these owners (MEASURED 2026-12-23 — \
-                     --sample-cmixture reports a FLAT rate of exactly 1.0 because the C-mixture model \
-                     spec carries a placeholder zero Q, and --sample-mutsel-sites emits NaN). \
-                     ★ It IS supported with --sample-cat / --sample-raser[-persite] / --partition / \
-                     --mixdom / --sample-mixdom (byte-identical to the reference on all three \
-                     sidecars), and on a plain or rate-mixture model (--gamma / --invariable / --gtr / \
-                     --sample-gy-omega / --sample-mutsel).".into());
+        die("--rate4site with --sample-site-omega / --sample-mutsel-sites / --branch-site-omega / \
+                     --sample-cmixture is deferred-by-name, and the reason is NOT a cross-tier \
+                     divergence: ✔ RE-MEASURED 2026-12-24 on a DISCRIMINATING codon fixture (50 sites, \
+                     17 distinct rates under --sample-gy-omega), all three sidecars are BYTE-IDENTICAL \
+                     to the reference under every one of these owners — and under all four the readout \
+                     is FLAT at EXACTLY 1.0, the Γ-grid mean, i.e. the PRIOR. Both tiers report the same \
+                     uninformative number, so this is a SHARED property of the reference design, not a \
+                     port gap; a plausible-looking per-site report carrying NO information is strictly \
+                     worse than a refusal, which is why it stays one. ⚠ --sample-tkfdp is kept for a \
+                     DIFFERENT and weaker reason: it is UNMEASURED — given a profile-mixture model BOTH \
+                     tiers exceed a 900 s budget on every fixture tried, so no comparison exists. \
+                     ★ --branch-omega was LIFTED in the same pass: it is the one owner here that stays \
+                     INFORMATIVE (9 distinct rates, 0.377..2.183) and is byte-identical on all three \
+                     sidecars. ★ It IS supported with --sample-cat / --sample-raser[-persite] / --partition / \
+                     --mixdom / --sample-mixdom, and a plain or rate-mixture model (--gamma / \
+                     --invariable / --gtr / --sample-gy-omega / --sample-mutsel).".into());
     }
     // T1.2 v1 --samples: byte-identical thinned-post-burn-in multi-record Stockholm (each record + a
     // `#=GF logL`) for FIXED-parameter runs.  A SAMPLED-PARAM run (or a dated time-tree) emits per-draw
@@ -3637,6 +3644,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             ));
         }
     }
+    // ⚠ Captured HERE, before `cfg` is moved into the run, because the `--rate4site` readout
+    //   below must build the SAME obs table the engine does — `gaps_as_missing || extended_obs`.
+    let r4s_extended_obs: bool = cfg.extended_obs;
     if cfg.extended_obs {
         if let Some(flag) = evolmoves::engine::extended_leaf_obs_uncomposed_owner(&cfg) {
             die(format!(
@@ -4107,7 +4117,10 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         let (mean_tsv, lo_tsv, hi_tsv) = evolmoves::engine::engine_rate4site_report(
             &out.sampled_histories[r4s_start..], &q, &pi, gamma_k_eff, rate4site_alpha,
             if has_gamma { Some(&alphas) } else { None },
-            &alphabet, electric_monk, &leaf_names,
+            // ⚠ BOTH bits, exactly as `run_mcmc_native` builds its own table: the gaps-as-missing
+            //   wildcard AND an extended leaf index.  Passing only the first made the readout emit
+            //   NaN on any input carrying a degenerate residue — see `engine_rate4site_report`.
+            &alphabet, electric_monk, r4s_extended_obs, &leaf_names,
         );
         for (infix, content) in [("rate4site", &mean_tsv), ("rate4site-lo", &lo_tsv), ("rate4site-hi", &hi_tsv)] {
             let p = format!("{output}.{infix}.tsv");

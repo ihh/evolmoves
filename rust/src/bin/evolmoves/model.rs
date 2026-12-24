@@ -618,9 +618,14 @@ pub(crate) fn model_file_alphabet(path: &str, text: &str) -> Result<Vec<String>,
 
 /// Load a codon model JSON (`{alphabet:[61], rootprob:{codon→f64}, ...}`, e.g. ECMrest) → (alphabet,
 /// placeholder-Q, equilibrium freqs).  The alphabet must be the 61 sense codons in STANDARD_CODON_ORDER
-/// (the native GY94 scope — a reordering codon model would need the freqs re-indexed); the returned Q is a
-/// zero placeholder (GY94 overrides the resident Q from ω/κ/freqs, so it is never scored — main.rs refuses a
-/// codon model without a codon factor so the placeholder never reaches a real run).
+/// (the native GY94 scope — a reordering codon model would need the freqs re-indexed).
+///
+/// ⚠ **The returned Q is the REAL ECM generator, not a zero placeholder** — this sentence used to say the
+/// opposite, and was left stale by the 2026-10-26 loader fix that replaced the `vec![0.0; a*a]` dummy with
+/// `load_model_dense_json`.  It matters: the align PROPOSAL scores under this base model, and the
+/// `--rate4site` readout peels with it, so a reader who believed the old comment would mis-diagnose a flat
+/// readout as a zero-Q artefact (✔ MEASURED 2026-12-24: `--sample-gy-omega` yields 17 distinct per-site
+/// rates on an ECM model, which a zero Q cannot produce).
 pub(crate) fn load_codon_model_file(path: &str) -> Result<(Vec<String>, Vec<f64>, Vec<f64>), String> {
     #[derive(serde::Deserialize)]
     struct CodonModelJson {

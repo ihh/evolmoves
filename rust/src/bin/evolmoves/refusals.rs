@@ -1863,25 +1863,53 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--rate4site with --sample-site-omega / --sample-mutsel-sites / branch-(site)-ω / --sample-cmixture / --sample-tkfdp is deferred-by-name: the per-site readout DIVERGES from the reference under these owners (MEASURED 2026-12-23 — --sample-cmixture reports a FLAT rate of exactly 1.0 because the C-mixture model spec carries a placeholder zero Q, and --sample-mutsel-sites emits NaN). ★ It IS supported with --sample-cat / --sample-raser[-persite] / --partition / --mixdom / --sample-mixdom (byte-identical to the reference on all three sidecars), and on a plain or rate-mixture model (--gamma / --invariable / --gtr / --sample-gy-omega / --sample-mutsel).",
+            message: "--rate4site with --sample-site-omega / --sample-mutsel-sites / --branch-site-omega / \
+                     --sample-cmixture is deferred-by-name, and the reason is NOT a cross-tier \
+                     divergence: ✔ RE-MEASURED 2026-12-24 on a DISCRIMINATING codon fixture (50 sites, \
+                     17 distinct rates under --sample-gy-omega), all three sidecars are BYTE-IDENTICAL \
+                     to the reference under every one of these owners — and under all four the readout \
+                     is FLAT at EXACTLY 1.0, the Γ-grid mean, i.e. the PRIOR. Both tiers report the same \
+                     uninformative number, so this is a SHARED property of the reference design, not a \
+                     port gap; a plausible-looking per-site report carrying NO information is strictly \
+                     worse than a refusal, which is why it stays one. ⚠ --sample-tkfdp is kept for a \
+                     DIFFERENT and weaker reason: it is UNMEASURED — given a profile-mixture model BOTH \
+                     tiers exceed a 900 s budget on every fixture tried, so no comparison exists. \
+                     ★ --branch-omega was LIFTED in the same pass: it is the one owner here that stays \
+                     INFORMATIVE (9 distinct rates, 0.377..2.183) and is byte-identical on all three \
+                     sidecars. ★ It IS supported with --sample-cat / --sample-raser[-persite] / --partition / \
+                     --mixdom / --sample-mixdom, and a plain or rate-mixture model (--gamma / \
+                     --invariable / --gtr / --sample-gy-omega / --sample-mutsel).",
             cls: C::Port,
-            w6b: Some("W6.B — `--rate4site` x SIX remaining owners (was twelve; NARROWED 2026-12-23 on a \
-                measurement).  SIZED S for the two with a NAMED cause: `--sample-cmixture` needs a real \
-                representative Q where `model_spec` can only hand back a PLACEHOLDER ZERO q, and \
-                `--sample-mutsel-sites` emits NaN.  The branch-(site)-ω pair and `--sample-site-omega` are \
-                unsized — the first two differ on all three sidecars and the third was never probed \
-                cleanly (every attempt hit an unrelated precondition first)."),
+            w6b: Some("W6.B RE-MEASURED 2026-12-24 and RE-SIZED: the owner list is no longer the question. \
+                ⛔ THREE of the five stated causes did not survive contact, and all three were ONE defect — \
+                the `--rate4site` readout built its obs table from `gaps_as_missing` ALONE where the engine \
+                uses `gaps_as_missing || extended_obs`, so any input carrying a degenerate residue scored \
+                every column at −∞ for every rate category and the posterior normalisation produced NaN. \
+                That is fixed (see `engine_rate4site_report`), and with it fixed `--branch-omega` is LIFTED. \
+                ⇒ what remains owed is NOT a port: for the four surviving owners the two tiers are \
+                BYTE-IDENTICAL and both report a FLAT 1.0, so the work is a DECISION about whether an \
+                uninformative per-site report should be emitted at all — an owner-level posture call, not \
+                an implementation. `--sample-tkfdp` is the one genuinely open item and it is open only \
+                because it is UNMEASURED."),
             size: Some(PortSize::S),
-            why: Some("✔ MEASURED 2026-12-23, cross-tier on all THREE sidecars (protein-clean4 x seeds 7/42): \
-                SIX of the twelve owners the previous refusal covered AGREE byte-for-byte and are LIFTED — \
-                --sample-cat, --sample-raser, --sample-raser-persite, --partition, --mixdom, --sample-mixdom \
-                (12 of 12 cuts, zero NaN).  ⛔ The old refusal's stated reason was HALF WRONG and that is what \
-                kept them refused: it said the reference reads a representative Q AND a COLUMN-KEYED LATENT off \
-                the sampled extra; `rate4site.ts resolveGrid` reads ONLY `rates.gammaAlpha`/`rates.gammaK`, so \
-                for a factor-OVERRIDE owner (which leaves `params.sub` the base model) the readout is just the \
-                base-Q computation the native already performs.  ⚠ The six that remain each have a measured \
-                reason, not an inherited one — the cmixture FLAT-1.0 (|Δ| up to 0.0133 vs the reference's \
-                ~0.9867) and the mutsel-sites NaN are the two worth fixing first."),
+            why: Some("✔ RE-MEASURED 2026-12-24 against a DISCRIMINATING fixture, which is what the earlier \
+                pass lacked: a 4-taxon codon alignment with four CONSERVED and four VARIABLE codons yields \
+                50 sites and 17 distinct rates (0.426..2.077) under `--sample-gy-omega`. ⛔ The previous \
+                measurement used a fixture of four near-IDENTICAL sequences, where the readout is FLAT for \
+                every owner — so a 3-of-3 sidecar match there compared two constant files and proved \
+                nothing. ✔ On the discriminating fixture: `--branch-omega` stays INFORMATIVE (9 distinct, \
+                0.377..2.183) and is byte-identical on all three sidecars ⇒ LIFTED. \
+                `--sample-site-omega`, `--sample-mutsel-sites` and `--branch-site-omega` report EXACTLY \
+                1.000000 at every site — the Γ-grid mean, i.e. the prior — and the REFERENCE reports the \
+                same, byte for byte. ⇒ a SHARED property, not a divergence, and the `--sample-cmixture` \
+                disposition applies verbatim: a plausible-looking report carrying no information is worse \
+                than a refusal. ⚠ `--sample-tkfdp` is UNMEASURED, not mirrored — the row used to say \
+                `both tiers refuse it without a profile-mixture model`, and ✔ given one (lg-c10) BOTH tiers \
+                simply EXCEED a 900 s budget (ts=143 SIGTERM, rs=124 timeout), so no comparison exists. \
+                ⚠ And the three stated causes that were really the obs-table bug: `--sample-mutsel-sites` \
+                `emits NaN` (it was the missing disjunct), and branch-(site)-ω `all three sidecars differ` \
+                (✔ 2 of 3 were byte-identical even BEFORE the fix — only the mean moved, because the band \
+                degrades gracefully to the full grid range)."),
         },
         Row {
             file: "commands/mcmc.rs",

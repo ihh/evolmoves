@@ -113,9 +113,32 @@ const ROWS = ['A ACGTAACGTT', 'B ACGTACAGTC', 'C ACGTAGCTAA', 'D ACGTATCATG'];
     expect(read(`${nFlags}.rate4site.tsv`)).toBe(read(`${nPlain}.rate4site.tsv`));
   });
 
-  test('--rate4site with a per-column mixture owner (--sample-cat) is still refused (deferred-by-name, exit 1)', () => {
-    const r = runNative(base(path.join(dir, 'xcat.sto'), ['--rate4site', '--sample-cat']));
+  // ★★ RE-BASELINED 2026-12-24, and the break was the DESIGNED signal.  This cell pinned
+  //    `--rate4site --sample-cat` as REFUSED; the 2026-12-23 owner batch LIFTED that refusal and did
+  //    not re-run this suite, so the cell had been RED at HEAD ever since — "a commit that lifts a
+  //    refusal owes the tier that pins it", paid again.  ⛔ It is NOT loosened to a bare exit-0 pin:
+  //    that would pass against a run that silently wrote no sidecar at all.  It now asserts the
+  //    PARITY the lift claimed, plus non-vacuity.
+  test('--rate4site with --sample-cat RUNS and is native == TS on all three sidecars', () => {
+    const nOut = path.join(dir, 'ncat.sto'); const tOut = path.join(dir, 'tcat.sto');
+    expect(runNative(base(nOut, ['--rate4site', '--sample-cat'])).status).toBe(0);
+    expect(runTS(base(tOut, ['--rate4site', '--sample-cat'])).status).toBe(0);
+    for (const infix of ['rate4site', 'rate4site-lo', 'rate4site-hi']) {
+      expect(read(`${nOut}.${infix}.tsv`)).toBe(read(`${tOut}.${infix}.tsv`));
+    }
+    // ⚠ non-vacuity: a FLAT report (every site the Γ-grid mean 1.000000) is what the four
+    //   still-refused owners produce, and two flat files compare equal.  This owner must be
+    //   informative, or the parity assertion above is comparing two constants.
+    const rates = read(`${nOut}.rate4site.tsv`).trim().split('\n').slice(1).map((l) => l.split('\t')[1]);
+    expect(new Set(rates).size).toBeGreaterThan(1);
+  });
+
+  // ⛔ …and the owners that STAY refused do so because the readout is FLAT on BOTH tiers, not
+  //    because the tiers disagree — so the refusal must name that, and must not claim a divergence.
+  test('a still-refused owner names the measured reason and does not claim a divergence', () => {
+    const r = runNative(base(path.join(dir, 'xso.sto'), ['--rate4site', '--sample-site-omega']));
     expect(r.status).toBe(1);
-    expect(r.stderr.toLowerCase()).toContain('rate4site');
+    expect(r.stderr).toMatch(/FLAT at EXACTLY 1\.0/);
+    expect(r.stderr).toMatch(/NOT a cross-tier divergence/);
   });
 });
