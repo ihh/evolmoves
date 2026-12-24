@@ -513,7 +513,7 @@ pub(crate) fn run(cmd: Cmd) {
         //    porting these two flags on their own would be a declaration nothing reads.
         die("--s-coup / --ladder-coup configure the replica COUPLING tempering axis (T_coup), which the native --replica driver does not temper — deferred-by-name. They are MEASURED inert on the reference without --sample-tkfdp, so the axis, not the flags, is the missing piece: it needs the TKF-DP sub/coupling likelihood decomposition exposed per rung.".to_string());
     }
-    if leaf_annotations.is_some() {
+    if !leaf_annotations.is_empty() {
         die("--leaf-annotations (per-leaf annotation sidecars, `feature=file`) is not ported — deferred-by-name. The native structured tree priors + trait CTMC take their own sidecars (--masco-deme-data / --bdmm-deme-data / --seir-phydyn-deme-data / --trait-data / --dates).".to_string());
     }
     // ★★ F5.10 `--tabulate-time-grid cMin:ratio:K` — PORTED 2026-12-23, and the port is a SNAP, not

@@ -147,4 +147,81 @@ d('mcmc --manifest', () => {
     expect(q.r.status).toBe(0);
     expect(q.r.stderr).not.toMatch(/Wrote run manifest/);
   }, 900000);
+  // ★★ THE VARIADIC CELL, and it exists because its absence shipped a live defect.
+  //    `--families <files...>` is commander-VARIADIC, so the reference records a JSON ARRAY of
+  //    every path.  The first cut of this port stored only the FIRST token, as a string — a
+  //    manifest `launch` would replay as a DIFFERENT, single-family run.  Every one of the nine
+  //    parity cuts above passed with that bug present, because not one of them passes a variadic
+  //    flag.
+  //
+  //    ⛔ The discriminator is `...>` but NOT `,...>`: of the four spec flags whose `cliFlag`
+  //    contains `...`, only these two are variadic.  `--bdsky-change-times <t,...>` and
+  //    `--bdmm-change-times <t,...>` take ONE argument that happens to be a comma-list, so
+  //    treating them as variadic would swallow the NEXT flag's value — which is why the control
+  //    cell below is not optional.
+  it('a VARIADIC flag is an ARRAY of every token, on both tiers', () => {
+    const f1 = path.join(root, 'f1.stk');
+    const f2 = path.join(root, 'f2.stk');
+    fs.copyFileSync(FIX, f1);
+    fs.copyFileSync(FIX, f2);
+    const extra = ['-n', '5', '-s', '7', '--families', f1, f2];
+    const ts = run(false, 'var_ts', extra);
+    const rs = run(true, 'var_rs', extra);
+    for (const x of [ts, rs]) {
+      expect(x.r.status).toBe(0);
+      expect(x.manifest.options.families).toEqual([f1, f2]);
+    }
+    // the whole bag still agrees, with the array in it
+    expect(rs.manifest.options).toEqual(ts.manifest.options);
+
+    // ⚠ And a SINGLE occurrence is still an ARRAY, not a bare string — the shape a port that
+    //   stored the raw token would get wrong even with one family.
+    const one = ['-n', '5', '-s', '7', '--families', f1];
+    const ts1 = run(false, 'var1_ts', one);
+    const rs1 = run(true, 'var1_rs', one);
+    for (const x of [ts1, rs1]) {
+      expect(x.r.status).toBe(0);
+      expect(Array.isArray(x.manifest.options.families)).toBe(true);
+      expect(x.manifest.options.families).toEqual([f1]);
+    }
+  }, 900000);
+
+  // ⛔ THE CONTROL that keeps the predicate narrow: a `<t,...>` flag is ONE comma-list argument.
+  //    If it were treated as variadic it would swallow `--bdsky-intervals`, and `3` with it.
+  it('a COMMA-LIST flag stays one string and does not swallow the next flag', () => {
+    const extra = ['-n', '5', '-s', '7', '--time-tree', '--bdsky',
+                   '--bdsky-change-times', '0.1,0.2', '--bdsky-intervals', '3'];
+    const ts = run(false, 'cl_ts', extra);
+    const rs = run(true, 'cl_rs', extra);
+    for (const x of [ts, rs]) {
+      expect(x.r.status).toBe(0);
+      expect(x.manifest.options.bdskyChangeTimes).toBe('0.1,0.2');
+      expect(x.manifest.options.bdskyIntervals).toBe('3');
+    }
+    expect(rs.manifest.options).toEqual(ts.manifest.options);
+  }, 900000);
+
+  // ⚠ `--leaf-annotations <feature=file...>` is the OTHER variadic flag.  It is refused by name
+  //    natively, and that refusal must be REACHABLE at either arity: a single-valued clap
+  //    declaration made two pairs exit 2 with a usage dump, so the user never saw the message
+  //    that says what is missing.  Pinned on the MESSAGE, because an exit code cannot say which
+  //    guard fired.
+  it('the second variadic flag reaches its REFUSAL at either arity', () => {
+    const a = path.join(root, 'ann1.tsv');
+    const b = path.join(root, 'ann2.tsv');
+    fs.writeFileSync(a, 'A\teurope\nB\teurope\nC\tasia\nD\tasia\n');
+    fs.writeFileSync(b, 'A\t2000\nB\t2001\nC\t2002\nD\t2003\n');
+    for (const [tag, extra] of [
+      ['la1', ['-n', '5', '-s', '7', '--leaf-annotations', `phylogeography.deme=${a}`]],
+      ['la2', ['-n', '5', '-s', '7', '--leaf-annotations', `phylogeography.deme=${a}`, `sampling.date=${b}`]],
+    ] as Array<[string, string[]]>) {
+      const rs = run(true, tag, extra);
+      expect(rs.r.status).toBe(1);                              // the named refusal, not clap's 2
+      expect(rs.r.stderr).toMatch(/--leaf-annotations/);
+      expect(rs.r.stderr).not.toMatch(/unexpected argument/);
+      // ✔ and the reference RUNS it, so this is a declared narrowing rather than a mirrored one
+      const ts = run(false, `${tag}_ts`, extra);
+      expect(ts.r.status).toBe(0);
+    }
+  }, 900000);
 });

@@ -327,6 +327,87 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ THE MANIFEST PORT SHIPPED A LIVE DEFECT — a VARIADIC flag recorded as a single string (2026-12-23)
+A follow-up to the landmark below, found the same day by RE-DERIVING the queue rather than moving on.
+`--families <files...>` is commander-**VARIADIC**, so the reference records a JSON **ARRAY**; the port
+recorded only the FIRST path, as a string.  ⛔ Not cosmetic: a manifest naming one family is a manifest
+`launch` replays as a **DIFFERENT, single-family run** — a silent wrong answer in the one artifact whose
+whole purpose is to reproduce a run.
+- **⛔ THE DISCRIMINATOR IS `...>` AND NOT `,...>`, and it is wrong in BOTH directions.**  ✔ MEASURED over
+  `specs_for("mcmc")`: **FOUR** spec flags contain `...` and only **TWO** are variadic — `--families
+  <files...>` and `--leaf-annotations <feature=file...>`.  The other two, `--bdsky-change-times <t,...>`
+  and `--bdmm-change-times <t,...>`, take ONE argument that happens to be a comma-list, so reading them
+  as variadic would **SWALLOW THE NEXT FLAG'S VALUE**.  ⇒ `is_variadic` is `contains("...>") &&
+  !contains(",...>")`, and because that predicate is a pure function of a SPEC STRING — a reworded
+  `cli_flag` moves a flag between the buckets with no error on either tier — the POPULATION is pinned by
+  a cargo guard (`exactly_two_mcmc_flags_are_variadic_and_the_other_two_are_comma_lists`), not only by
+  the behavioural cells.
+- **⚠ AND A SINGLE OCCURRENCE IS STILL AN ARRAY.**  ✔ MEASURED: `--families a` is `["a"]` on BOTH tiers,
+  not `"a"` — commander's variadic always collects.  So the original string-valued port was wrong at ONE
+  family too, not only at two; the gate pins both arities.
+- **⛔⛔ WHY IT SHIPPED, and it is the reusable half: NOT ONE of the nine parity cuts passes a variadic
+  flag.**  The cells sweep defaults, supplied non-defaults, a boolean, a flipped negation, both
+  negations, an enum+number pair, a no-default flag, a trace sink, three booleans and `--flag=value` —
+  and every one was GREEN with the defect present, because the defect is in a code path none of them
+  reaches.  *A nine-cut parity sweep is a statement about the nine cuts.*
+- **⛔ THE SAME BUG ONE LAYER DOWN, at clap: `--leaf-annotations` was declared `Option<String>`.**  ✔
+  MEASURED: at ONE `feature=file` pair the native refuses BY NAME (exit 1); at TWO it exited **2** with
+  a usage dump — clap rejected the second pair BEFORE the deliberate refusal could fire, so the user got
+  parser noise instead of the sentence naming what is missing.  Now `num_args = 1..` (field `Vec<String>`,
+  the guard `!is_empty()`), and the refusal is reachable at either arity.  ★ *A refusal that cannot be
+  reached is not a refusal* — the standing rule (pin a refusal on its MESSAGE) stated from the other side.
+- **⛔⛔ AND THE `--leaf-annotations` REGISTER ROW DID NOT SURVIVE RE-MEASUREMENT — re-sized M → S.**  The
+  row sized it M on *"the port is one channel that SUBSUMES three"*.  ✔ MEASURED on the reference, three
+  ways: (a) it is **CHAIN-INERT** — with and without the flag, the TRACE *and* `-o` are BYTE-IDENTICAL at
+  n=40; (b) `--masco --leaf-annotations phylogeography.deme=<tsv>` is **REFUSED** with *"--masco requires
+  --masco-deme-data <file>"*, and `--trait-ctmc` likewise demands `--trait-data` ⇒ **no consumer reads the
+  generic channel**; (c) what it DOES reach is the MANIFEST (`options.leafAnnotations` as an array +
+  `inputs.leafAnnotationAbsPaths`, a `[{feature, path}]` list) and chain-start TSV VALIDATION (a taxon
+  that is not a leaf exits 1 from `loadLeafAnnotationsTSV`).  ⇒ the row's own 2026-11-26 note — *"the TS
+  CLI RUNS it ⇒ a real gap"* — conflated RUNNING with DOING; it is closer to **I-13 mode 1** (a flag
+  accepted and not honoured) than to a capability gap, and only those two effects are owed.
+- **✔ MEASURED: the full options bag matches cross-tier** on the variadic cuts — `--families a b`,
+  `--families a`, and both comma-list controls — run in separate cwds with IDENTICAL relative filenames,
+  so a sink path cannot differ by anything but its directory.
+- **⚠⚠ THREE INSTRUMENTS REPORTED SUCCESS WITHOUT MEASURING ANYTHING, in one session, and each cost
+  real time — the same shape as the defect above, one level out.**
+  **(1) `cargo check --features cli` does NOT compile `#[cfg(test)]` code.**  The new population guard
+  checked clean and then FAILED TO COMPILE in the gate run (`cli_flag`/`key` are `String`, not
+  `&'static str`).  ⇒ a guard's own compile is verified with **`--tests`**, or it is unverified.
+  **(2) `echo "CARGO=$?"` after a PIPELINE captures the LAST stage's status.**  My gate harness piped
+  cargo through `grep | sort | uniq -c` and printed `CARGO=0` **on a compile failure** — `$?` was
+  `uniq`'s.  Caught only by reading the output TEXT, where the error sat in the tally.  ⇒ capture the
+  status of the command itself, with nothing piped in between.
+  **(3) A waiter on a SUCCESS SENTINEL cannot tell *not finished* from *never started*.**  A
+  `bash -c` sweep died on a nested-quoting parse error BEFORE its `> bite.log` redirect, so the log
+  never existed and `until grep -q BITEDONE` spun for ~6 hours with no notification possible.  ⚠ The
+  tell was in `git status`: an untracked file named `) && !spec.cli_flag.contains(,...` — a fragment
+  of the predicate that the broken quoting had turned into a redirect target.  ⇒ a long script goes
+  in a FILE, `bash -n`-checked before launch rather than trusted, its start CONFIRMED, and its waiter
+  bounded by a DEADLINE and a LIVENESS check that reports which fired.  *An unverified restore is the
+  danger; an unverified start is merely the cost.*  (✔ Sources were byte-exact throughout — the sweep
+  never ran, so nothing was perturbed.)
+- **✔ PROVEN TO BITE, AND THE DISCRIMINATION IS THE WHOLE POINT — the two OPPOSITE errors hit
+  DIFFERENT cells.**  ⇒ a gate that cannot separate *too narrow* from *too wide* cannot say which way
+  to fix it, and both directions are reachable from one predicate.
+```text
+  perturbation                                 variadic cell   comma-list control   cargo guard   refusal cell
+  P1  is_variadic always FALSE (the defect)        FAIL              pass               —             —
+  P3  is_variadic too BROAD (drops ,...>)          pass              FAIL              FAIL           —
+  P2  --leaf-annotations single-valued              —                 —                 —           FAIL
+```
+  Both sources restored **byte-exact** (`sha256sum -c` OK on each), rebuilt, and the suite re-run
+  **16/16** — because a binary left built from perturbed source is the failure this session has
+  already recorded once.
+- **GATES:** cargo **1013 passed / 0 failed / 73 ignored** (1012 + the one population guard, the
+  arithmetic even) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates
+  0 · typecheck 0 · the manifest suite, now **16 cells** (+3: the variadic array at both arities, the
+  comma-list control, and the refusal-reachability pair).  ⛔ **`[[bin]]`-only** (`args.rs`,
+  `commands/mcmc.rs`, `mcmc_manifest.rs`, plus `refusals.rs` and one `#[cfg(test)] mod`) ⇒ no wasm rebuild
+  and no backstop are owed — a property of the change surface, not a skipped step.  ⚠ The register row's
+  `message` is UNCHANGED, so its census key (`file + message`) does not move and no checked literal shifts;
+  the census tracks CLASS counts, not sizes, and the row stays `C::Port`.
+
 ### ★★ `mcmc --manifest` PORTED — the key set AND the value types are DERIVED, and both had to be MEASURED FIRST (2026-12-23)
 The run manifest JSON for `mcmc`.  **`port` 28 → 27.**
 - **⛔ IT IS NOT `buildRunManifest`, and conflating them writes a manifest of the wrong shape.**  The

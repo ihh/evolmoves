@@ -278,8 +278,14 @@ pub(crate) enum Cmd {
         ladder_coup: Option<String>,
         /// Per-leaf annotation sidecars (`feature=file`).  Not available in this binary — the native
         /// readers for the structured tree priors take their own `--*-deme-data` flags.
-        #[arg(long = "leaf-annotations", value_name = "FEATURE=FILE")]
-        leaf_annotations: Option<String>,
+        ///
+        /// ⚠ VARIADIC (`num_args = 1..`), matching the reference's `<feature=file...>`, and that is
+        /// load-bearing even though the flag is refused: declared single-valued, a second pair was
+        /// rejected by clap with `unexpected argument` (exit 2) BEFORE the refusal below could fire,
+        /// so the user got a usage dump instead of the sentence naming what is missing.  A refusal
+        /// that cannot be reached is not a refusal.
+        #[arg(long = "leaf-annotations", num_args = 1.., value_name = "FEATURE=FILE")]
+        leaf_annotations: Vec<String>,
         /// Register the tabulated-likelihood approximator: spec is "cMin:ratio:K" (e.g.
         /// 1e-4:1.414:30).  Tabulates both exp(Q·t) AND the indel alpha/beta/gamma(t) on the
         /// shared geometric grid; piecewise-constant lookup.

@@ -1531,16 +1531,27 @@ pub(crate) mod register {
                 The native structured tree priors + trait CTMC take their own sidecars (--masco-deme-data / \
                 --bdmm-deme-data / --seir-phydyn-deme-data / --trait-data / --dates).",
             cls: C::Port,
-            w6b: Some("W6.B SIZED M (2026-12-06 measurement pass) — a feature=file sidecar reader plus the routing that \
-                hands a parsed annotation to its consuming term; the native already reads --dates and \
-                --masco-deme-data, so the parse is shared and the work is the generic FEATURE dispatch. MEASURED \
-                gap."),
-            size: Some(PortSize::M),
-            why: Some("✔ MEASURED against the reference 2026-11-26 (fixture ts/__tests__/__data__/test.stk, -n 3): the TS \
-                CLI RUNS `--leaf-annotations phylogeography.deme=<tsv>` ⇒ a real gap. ⚠ It is the GENERIC sidecar \
-                channel; the native has only the per-prior ones (`--masco-deme-data`, `--bdmm-deme-data`, \
-                `--trait-data`), so the port is one channel that subsumes three — and F1.6 declares the feature \
-                registry it keys on, which Rust does not have."),
+            w6b: Some("W6.B RE-SIZED M -> S (2026-12-23 re-measurement). ⛔ The M sizing rested on `the port is one \
+                channel that SUBSUMES three`, and that is MEASURABLY FALSE — see `why`. What is actually owed is \
+                the two REACHABLE effects: record the flag in the manifest (`options.leafAnnotations` as a JSON \
+                ARRAY — it is commander-VARIADIC — plus `inputs.leafAnnotationAbsPaths`, a [{feature, path}] \
+                list), and validate each TSV against the tree at chain start. NO consumer routing is owed, \
+                because no consumer reads this channel."),
+            size: Some(PortSize::S),
+            why: Some("⛔⛔ RE-MEASURED 2026-12-23 and the row's own sizing claim did not survive. The 2026-11-26 pass \
+                recorded `the TS CLI RUNS it ⇒ a real gap`; RUNNING is not DOING. ✔ MEASURED on the reference \
+                (4-taxon DNA, n=40, --trace --thinning 1): with and without the flag the trace AND `-o` are \
+                BYTE-IDENTICAL ⇒ the flag is CHAIN-INERT. ✔ And every consumer demands its OWN sidecar rather \
+                than this channel: `--masco --leaf-annotations phylogeography.deme=<tsv>` is REFUSED with \
+                `--masco requires --masco-deme-data <file> (leaf->deme TSV)`, and `--trait-ctmc` likewise with \
+                `--trait-ctmc requires --trait-data <file>`. ⇒ the generic channel subsumes NOTHING today. \
+                ✔ What it DOES reach, measured: (a) the manifest, as an ARRAY in `options.leafAnnotations` and \
+                a [{feature, path}] list in `inputs.leafAnnotationAbsPaths`, so a `launch` replay carries it; \
+                (b) chain-start VALIDATION — a TSV naming a taxon that is not a leaf exits 1 from \
+                `loadLeafAnnotationsTSV`. ⚠ This is closer to I-13 mode 1 (a flag accepted and not honoured) \
+                than to a capability gap, and the row is kept as `port` ONLY for those two effects. ⚠ The clap \
+                ARITY was fixed in the same pass: declared single-valued, a second `feature=file` pair exited 2 \
+                with a usage dump BEFORE this refusal could fire."),
         },
         Row {
             file: "commands/mcmc.rs",

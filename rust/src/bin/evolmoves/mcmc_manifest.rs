@@ -44,6 +44,19 @@ fn flag_spellings(spec: &OptionSpec) -> Vec<String> {
         .collect()
 }
 
+/// `true` when the flag is VARIADIC — commander collects every following non-flag token into an
+/// ARRAY, so the manifest value is a JSON array rather than a string.
+///
+/// ⛔⛔ THE DISCRIMINATOR IS `…>` AND NOT `,…>`, and getting it wrong in either direction is a
+/// silent wrong answer.  ✔ MEASURED over the spec: FOUR flags contain `...`, but only TWO are
+/// commander-variadic — `--families <files...>` and `--leaf-annotations <feature=file...>`.  The
+/// other two, `--bdsky-change-times <t,...>` and `--bdmm-change-times <t,...>`, take ONE argument
+/// that happens to be a comma-separated LIST, and treating them as variadic would swallow the next
+/// flag's value.
+fn is_variadic(spec: &OptionSpec) -> bool {
+    spec.cli_flag.contains("...>") && !spec.cli_flag.contains(",...>")
+}
+
 /// `true` when the flag is a `--no-…` negation boolean.  ⚠ Its spec `key` is the POSITIVE name
 /// (`realignOnlyWhenNecessary`), so this cannot be read off the key.
 fn is_negation(spec: &OptionSpec) -> bool {
@@ -57,7 +70,7 @@ fn is_negation(spec: &OptionSpec) -> bool {
 /// and the reference's bag contains a key only when commander set one.  (For a key that HAS a
 /// default the distinction does not change the key set, but it does change the VALUE, since a
 /// supplied value is recorded verbatim.)
-pub fn supplied_keys(argv: &[String], specs: &[OptionSpec]) -> HashMap<String, Option<String>> {
+pub fn supplied_keys(argv: &[String], specs: &[OptionSpec]) -> HashMap<String, Vec<String>> {
     let mut by_flag: HashMap<String, &OptionSpec> = HashMap::new();
     for s in specs {
         for f in flag_spellings(s) {
@@ -74,17 +87,30 @@ pub fn supplied_keys(argv: &[String], specs: &[OptionSpec]) -> HashMap<String, O
             _ => (a.clone(), None),
         };
         if let Some(spec) = by_flag.get(flag.as_str()) {
-            // A boolean flag takes no value; everything else takes the next token.
+            // A boolean flag takes no value; everything else takes the next token — and a VARIADIC
+            // flag takes EVERY following non-flag token.
             let takes_value = spec.cli_flag.contains('<');
-            let v = if !takes_value {
-                None
-            } else if inline.is_some() {
-                inline
-            } else {
-                i += 1;
-                argv.get(i).cloned()
-            };
-            out.insert(spec.key.clone(), v);
+            let mut vs: Vec<String> = Vec::new();
+            if takes_value {
+                if let Some(v) = inline {
+                    vs.push(v);
+                } else {
+                    i += 1;
+                    if let Some(v) = argv.get(i) {
+                        vs.push(v.clone());
+                    }
+                }
+                if is_variadic(spec) {
+                    while let Some(next) = argv.get(i + 1) {
+                        if next.starts_with('-') {
+                            break;
+                        }
+                        vs.push(next.clone());
+                        i += 1;
+                    }
+                }
+            }
+            out.insert(spec.key.clone(), vs);
         }
         i += 1;
     }
@@ -98,9 +124,17 @@ pub fn manifest_options(argv: &[String]) -> Map<String, Value> {
     let mut out = Map::new();
     for s in &specs {
         if let Some(v) = supplied.get(&s.key) {
-            match v {
+            match v.as_slice() {
+                // ⛔ A VARIADIC flag records a JSON ARRAY of every token it collected — ✔ MEASURED
+                //    on the reference, which writes both paths for `--families a b`.  A port that
+                //    recorded only the first would produce a manifest `launch` replays as a
+                //    DIFFERENT (single-family) run: a silent wrong answer in a REPLAY artifact.
+                vs if is_variadic(s) => out.insert(
+                    s.key.clone(),
+                    Value::Array(vs.iter().map(|x| Value::String(x.clone())).collect()),
+                ),
                 // A flag WITH a value records the raw string verbatim.
-                Some(raw) => out.insert(s.key.clone(), Value::String(raw.clone())),
+                [raw] => out.insert(s.key.clone(), Value::String(raw.clone())),
                 // ⛔⛔ A VALUELESS flag records a REAL JSON BOOLEAN, not a string — and a NEGATION
                 //    flag records `false`.  ✔ MEASURED on the reference with `--gtr
                 //    --no-gtr-normalize --sample-indel`: `gtr: true`, `gtrNormalize: false`,
@@ -108,7 +142,11 @@ pub fn manifest_options(argv: &[String]) -> Map<String, Value> {
                 //    spec-defaulted `minimalRealignEnvelope` is the STRING `"false"`.  So the type
                 //    is decided by WHETHER COMMANDER SET IT, not by the option's `kind`: a boolean
                 //    it set is a JSON boolean, a value it defaulted is the spec's string.
-                None => out.insert(s.key.clone(), Value::Bool(!is_negation(s))),
+                [] => out.insert(s.key.clone(), Value::Bool(!is_negation(s))),
+                // More than one token on a NON-variadic flag cannot arise (the parser collects a
+                // second only for a variadic), but take the LAST, which is commander's own rule
+                // for a repeated non-collect option (✔ measured on `--constraint A --constraint B`).
+                vs => out.insert(s.key.clone(), Value::String(vs[vs.len() - 1].clone())),
             };
         } else if is_negation(s) {
             // An ABSENT `--no-x` leaves the positive option on, as a real JSON boolean.
@@ -169,4 +207,47 @@ pub fn build_mcmc_manifest(
     outputs.insert("traceAbsPath".into(), trace_abs.map(|s| Value::String(s.into())).unwrap_or(Value::Null));
     m.insert("outputs".into(), Value::Object(outputs));
     Value::Object(m)
+}
+
+#[cfg(test)]
+mod variadic_population {
+    use super::*;
+
+    /// ⛔⛔ THE POPULATION, pinned — because the `is_variadic` predicate is a pure function of a
+    /// SPEC STRING, so a reworded `cli_flag` silently moves a flag between the two buckets and
+    /// neither tier errors.  Getting it wrong is a silent wrong answer in EITHER direction: a
+    /// variadic flag read as single-valued records only its FIRST path (the defect this guard was
+    /// written for — a `--families a b` manifest that `launch` replays as a DIFFERENT, single-family
+    /// run), and a comma-list flag read as variadic SWALLOWS the next flag's value.
+    ///
+    /// ✔ MEASURED over `specs_for("mcmc")`: FOUR flags contain `...`, and exactly TWO are
+    /// commander-variadic.
+    #[test]
+    fn exactly_two_mcmc_flags_are_variadic_and_the_other_two_are_comma_lists() {
+        let specs = specs_for("mcmc");
+        let dotted: Vec<&str> =
+            specs.iter().filter(|s| s.cli_flag.contains("...")).map(|s| s.cli_flag.as_str()).collect();
+        assert_eq!(
+            dotted.len(),
+            4,
+            "the `...` population moved; re-derive both buckets before touching is_variadic: {dotted:?}"
+        );
+
+        let mut variadic: Vec<&str> =
+            specs.iter().filter(|s| is_variadic(s)).map(|s| s.key.as_str()).collect();
+        variadic.sort_unstable();
+        assert_eq!(
+            variadic,
+            vec!["families", "leafAnnotations"],
+            "the VARIADIC set moved — a manifest value's JSON type changes with it"
+        );
+
+        // and the two `<t,...>` flags must stay OUT of it: each takes ONE comma-list argument, so
+        // treating either as variadic would consume the following flag's value as a second path.
+        for key in ["bdskyChangeTimes", "bdmmChangeTimes"] {
+            let s = specs.iter().find(|s| s.key == key).unwrap_or_else(|| panic!("{key} missing"));
+            assert!(s.cli_flag.contains(",...>"), "{key}: expected a `<t,...>` comma-list spelling, got {}", s.cli_flag);
+            assert!(!is_variadic(s), "{key} must NOT be variadic — it takes one comma-list argument");
+        }
+    }
 }
