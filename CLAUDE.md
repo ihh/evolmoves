@@ -404,6 +404,10 @@ found a LIVE defect in a SHIPPED, unrefused configuration, and then overturned m
   property of the surface rather than a skipped step: `engine_rate4site_report` is reachable from no
   move and no accept — it runs over `sampled_histories` AFTER the chain ends — so it cannot move
   either leg of that gate.
+- **⚠ AND THE PORT COUNT DID NOT MOVE — it is still 26, and my own commit message said 25.**
+  Lifting `--branch-omega` took ONE OWNER off a MULTI-OWNER refusal; the Row SURVIVES, covering the
+  other four.  ⇒ **the register counts ROWS, not owners**, so a lift moves the burn-down only when it
+  retires a whole row — worth knowing before reading `port N` as "N capabilities owed".
 
 ### ★★ `--leaf-annotations` PORTED — and a CORRECT check in the WRONG PLACE is a dead check (2026-12-24)
 F1.6's generic `feature=file` sidecar channel.  **`port` 26 → 25** — but what is owed is far
