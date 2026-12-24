@@ -327,6 +327,69 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ `--leaf-annotations` PORTED — and a CORRECT check in the WRONG PLACE is a dead check (2026-12-24)
+F1.6's generic `feature=file` sidecar channel.  **`port` 26 → 25** — but what is owed is far
+narrower than the register row claimed, and the row did not survive re-measurement.
+- **⛔⛔ THE ROW SIZED IT M ON A CLAUSE THAT IS MEASURABLY FALSE: *"the port is one channel that
+  SUBSUMES three"*.**  ✔ RE-MEASURED on the reference, three ways: (a) the flag is **CHAIN-INERT**
+  — with and without it the TRACE *and* `-o` are BYTE-IDENTICAL at n=40; (b) `--masco
+  --leaf-annotations phylogeography.deme=<tsv>` is **REFUSED** with *"--masco requires
+  --masco-deme-data"*, and `--trait-ctmc` likewise demands `--trait-data` ⇒ **no consumer reads the
+  generic channel**; (c) what it DOES reach is the MANIFEST and chain-start TSV VALIDATION.  ⇒ the
+  row's 2026-11-26 note — *"the TS CLI RUNS it ⇒ a real gap"* — conflated RUNNING with DOING, and
+  the port is those two effects and NOTHING else.  It is deliberately **not wired to any term**;
+  if a consumer ever reads this channel on either tier, BOTH need revisiting together.
+- **⛔⛔⛔ THE DEFECT THIS INCREMENT ALMOST SHIPPED: THE VALIDATION WAS CORRECT AND DEAD.**  I put
+  it beside the `--dates` TSV reader — the natural neighbour (same file shape, same
+  `leaf_node_by_name` guard, same per-line rules) — and that reader lives INSIDE
+  `let mode2_json: String = if time_tree {`.  So the whole check ran for DATED runs only.
+  ✔ MEASURED cross-tier, and the split is total: **all SIX accepted cuts byte-identical, all FIVE
+  refusals exiting 0 natively against the reference's 1** (unknown taxon · 3 columns · no `=` ·
+  missing file · an INTERNAL node name).  ★ **The diagnosis was ONE probe**: the same two failing
+  cases exit 1 the moment `--time-tree` is added — code right, position wrong.  ⇒ *a refusal that
+  cannot be reached is not a refusal*, the standing rule, here with the OPPOSITE cause from the
+  `--leaf-annotations` clap-arity fix one day earlier: there the guard was unreachable because
+  clap rejected first, here because the guard sat behind an unrelated flag.
+- **★ AND THE GATE PINS THE PLACEMENT, NOT ONLY THE BEHAVIOUR.**  The five refusal cells run
+  WITHOUT `--time-tree` (where the defect lived) AND a second describe re-runs the same five WITH
+  it — so a future edit cannot "fix" the placement by moving it back under the Mode-2 gate and
+  pass on the dated path alone.  ⚠ Without that pair the suite would be green against the exact
+  defect, since every natural `--leaf-annotations` fixture a reader reaches for is undated.
+- **⛔ IT MUST SIT AFTER THE MANIFEST BLOCK, and that ordering is the reference's.**  ✔ MEASURED:
+  a bad sidecar still WRITES the manifest and then exits 1, on both tiers — `writeManifest` is
+  called before the sidecars are parsed.
+- **⛔⛔ THE REFERENCE HAS TWO PARSERS FOR THE SAME ARGUMENT, DIFFERENT ON PURPOSE.**  Its
+  manifest-side loop is `if (eq < 0) continue` (SKIP); its loader-side loop is `exit(1)` (DIE).
+  ✔ MEASURED: `--leaf-annotations noequalssign --manifest m.json` WRITES m.json — the raw entry in
+  `options.leafAnnotations`, `inputs.leafAnnotationAbsPaths` **OMITTED** — and THEN exits 1.
+  ⇒ `split_leaf_annotation_entry` returns an `Option` and each caller chooses; collapsing them
+  into one parser loses either the manifest or the refusal, and the reason is recorded at the
+  function rather than at one of the two sites.
+- **⚠ THE FEATURE VOCABULARY IS NOT VALIDATED, and policing it would REFUSE input the reference
+  accepts.**  ✔ `LEAF_ANNOTATION_SPECS` is an EMPTY stub (*"populated by future plugins"*) and the
+  CLI SELF-REGISTERS whatever name it is handed ⇒ `notafeature=<tsv>` runs, and so does an EMPTY
+  feature name (`=<tsv>`).  ⚠ A **partial** sidecar is accepted too (`requiredPerLeaf: false`), so
+  a port that required full coverage would be wrong in the same direction.
+- **★ The two failure modes stay SEPARABLE, because they are different mistakes with different
+  remedies:** an unknown name and a real INTERNAL node are raised by `leaf_node_by_name` with
+  distinct messages, mirroring the reference's two functions (`loadLeafAnnotationsTSV` vs
+  `validateLeafAnnotations`).  A bare *"not a leaf"* for both would send the reader of a typo'd row
+  looking for a tree problem.
+- **✔ MEASURED: 12 of 12 cross-tier cuts agree** — 6 accepted (valid · partial · comments · empty
+  feature · unknown feature · two variadic pairs · `--dates` + `--leaf-annotations`) byte-identical
+  on `-o` with the full options bag and `inputs` equal, 5 refusals exit-for-exit with the manifest
+  written on BOTH tiers, plus a no-flag control.  The ORDER is pinned: `--leaf-annotations` entries
+  FIRST, the synthetic `sampling.date` entry LAST.
+- **⚠ A SAFETY CHECK REFUSED ONE OF MY PROBE SCRIPTS, correctly:** an `rm -rf` whose target was
+  built from shell variables.  Rewritten with literal paths and no removals — worth recording
+  because the sweep harness is the obvious place to reach for one.
+- **GATES:** cargo · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy
+  seam-gates 0 · typecheck 0 · the new suite `native-cli-leaf-annotations` (12 accept/refuse cells
+  + the `--time-tree` re-run pair + the manifest/inertness pins).  ⛔ **`[[bin]]`-only**
+  (`util.rs`, `commands/mcmc.rs`, plus `refusals.rs` and `deferral_census.rs`, both
+  `#[cfg(test)] mod`) ⇒ no wasm rebuild and no backstop are owed — a property of the change
+  surface, not a skipped step.
+
 ### ⛔⛔ THE MANIFEST PORT SHIPPED A LIVE DEFECT — a VARIADIC flag recorded as a single string (2026-12-23)
 A follow-up to the landmark below, found the same day by RE-DERIVING the queue rather than moving on.
 `--families <files...>` is commander-**VARIADIC**, so the reference records a JSON **ARRAY**; the port

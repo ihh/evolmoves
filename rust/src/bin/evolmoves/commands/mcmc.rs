@@ -419,14 +419,30 @@ pub(crate) fn run(cmd: Cmd) {
                 o.insert("weights".into(), serde_json::Value::String(abs_of(w)));
             }
         }
-        // ⚠ `--leaf-annotations` is itself refused by name on this tier, so `--dates` is the only
-        //   reachable source of the conditional `leafAnnotationAbsPaths` inputs key.  It is OMITTED
-        //   when empty, exactly as the reference omits it.
+        // F1.6 — the conditional `leafAnnotationAbsPaths` inputs key, so a `launch` replay finds the
+        // sidecars from a different cwd.  ✔ MEASURED on the reference, and all three details are
+        // load-bearing: the `--leaf-annotations` entries come FIRST in argv order, the synthetic
+        // `sampling.date` entry for `--dates` comes LAST, and the key is OMITTED ENTIRELY when the
+        // list is empty (so every run without a sidecar is byte-unchanged).
+        //
+        // ⚠ `options.leafAnnotations` carries the RAW argument and needs nothing here: the flag is
+        //   commander-VARIADIC, so `mcmc_manifest` already records it as a JSON ARRAY.  It is THIS
+        //   key that resolves each path.
+        //
+        // ⛔ A MALFORMED entry is SKIPPED here and DIES at the loader below — see
+        //   `split_leaf_annotation_entry`, which documents why the two sites must differ.
+        let mut la_abs: Vec<serde_json::Value> = Vec::new();
+        for entry in &leaf_annotations {
+            if let Some((feature, file)) = crate::util::split_leaf_annotation_entry(entry) {
+                la_abs.push(serde_json::json!({ "feature": feature, "path": abs_of(file) }));
+            }
+        }
         if let Some(dts) = dates.as_deref() {
+            la_abs.push(serde_json::json!({ "feature": "sampling.date", "path": abs_of(dts) }));
+        }
+        if !la_abs.is_empty() {
             if let Some(i) = m.get_mut("inputs").and_then(|i| i.as_object_mut()) {
-                i.insert("leafAnnotationAbsPaths".into(), serde_json::json!([
-                    { "feature": "sampling.date", "path": abs_of(dts) }
-                ]));
+                i.insert("leafAnnotationAbsPaths".into(), serde_json::Value::Array(la_abs));
             }
         }
         let body = serde_json::to_string_pretty(&m).unwrap_or_else(|e| die(format!("--manifest serialize: {e}")))
@@ -512,9 +528,6 @@ pub(crate) fn run(cmd: Cmd) {
         //    The coupling axis only exists when a TKF-DP cluster coupling term is resident, so
         //    porting these two flags on their own would be a declaration nothing reads.
         die("--s-coup / --ladder-coup configure the replica COUPLING tempering axis (T_coup), which the native --replica driver does not temper — deferred-by-name. They are MEASURED inert on the reference without --sample-tkfdp, so the axis, not the flags, is the missing piece: it needs the TKF-DP sub/coupling likelihood decomposition exposed per rung.".to_string());
-    }
-    if !leaf_annotations.is_empty() {
-        die("--leaf-annotations (per-leaf annotation sidecars, `feature=file`) is not ported — deferred-by-name. The native structured tree priors + trait CTMC take their own sidecars (--masco-deme-data / --bdmm-deme-data / --seir-phydyn-deme-data / --trait-data / --dates).".to_string());
     }
     // ★★ F5.10 `--tabulate-time-grid cMin:ratio:K` — PORTED 2026-12-23, and the port is a SNAP, not
     //    a pair of tabulation tables.  The reference registers a `tabulatedLikelihood` term whose two
@@ -928,6 +941,58 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             .map(|e| evolmoves::tree::make_branch_key(e[0], e[1]))
             .collect();
         evolmoves::io::reject_multifurcating(&tree_set, &parsed.node_names).unwrap_or_else(|e| die(e));
+    }
+    // ⛔⛔ THIS RUNS UNCONDITIONALLY, AND THE PLACEMENT IS THE DELIVERABLE.  The first cut put it
+    //    beside the `--dates` reader, which is the natural neighbour (same TSV shape, same
+    //    `leaf_node_by_name` guard) — and that reader lives INSIDE `let mode2_json = if time_tree`,
+    //    so the whole check was DEAD for every run without `--time-tree`.  ✔ MEASURED: five refusal
+    //    cases (unknown taxon · 3 columns · no `=` · missing file · an INTERNAL node name) each
+    //    exited 0 natively against the reference's exit 1, while the SAME five exited 1 once
+    //    `--time-tree` was added — the tell that the code was right and the position was not.
+    //    ⚠ It must also sit AFTER the manifest block above, never before: ✔ the reference writes the
+    //    manifest and THEN validates, so a bad sidecar still produces a manifest and then exits 1.
+    // ★★ F1.6 `--leaf-annotations feature=file` — PORTED 2026-12-24, and what it is FOR is
+    //    narrower than the register row claimed.  ✔ RE-MEASURED on the reference: the flag is
+    //    CHAIN-INERT (with and without it the TRACE and `-o` are BYTE-IDENTICAL at n=40), and
+    //    every consumer demands its OWN sidecar — `--masco` refuses it with "requires
+    //    --masco-deme-data", `--trait-ctmc` with "requires --trait-data".  So the generic
+    //    channel subsumes NOTHING today; its two reachable effects are the MANIFEST key above
+    //    and the VALIDATION below, and those are what is ported.
+    //
+    // ⛔ It is therefore NOT wired to any term: reproducing the reference means accepting the
+    //    flag, checking the sidecars, and recording them — not routing an annotation anywhere.
+    //    If a consumer ever reads this channel on either tier, BOTH need revisiting together.
+    //
+    // ⚠ The per-line rules are `loadLeafAnnotationsTSV`'s, transcribed: strip a trailing `\r`,
+    //   SKIP empty and `#`-leading lines, require EXACTLY 2 tab-separated columns, and resolve
+    //   the name to a LEAF.  ✔ MEASURED: a sidecar covering only SOME leaves is accepted
+    //   (the CLI self-registers each feature with `requiredPerLeaf: false`), so a partial TSV
+    //   must NOT be refused.
+    for entry in &leaf_annotations {
+        let Some((feature, file)) = crate::util::split_leaf_annotation_entry(entry) else {
+            // the reference's own wording, verbatim
+            die(format!("--leaf-annotations entry '{entry}' must be feature=file"))
+        };
+        let tsv = fs::read_to_string(file)
+            .unwrap_or_else(|e| die(format!("read --leaf-annotations {feature}={file}: {e}")));
+        let ctx = format!("--leaf-annotations {feature}={file}");
+        for (lineno, raw) in tsv.lines().enumerate() {
+            let line = raw.strip_suffix('\r').unwrap_or(raw);
+            if line.is_empty() || line.starts_with('#') { continue; }
+            let cols: Vec<&str> = line.split('\t').collect();
+            if cols.len() != 2 {
+                die(format!(
+                    "{ctx} line {}: expected exactly 2 tab-separated columns, got {}",
+                    lineno + 1, cols.len()
+                ));
+            }
+            // ⚠ `leaf_node_by_name` is the shared guard, and it keeps the TWO failure modes
+            //   SEPARABLE — an unknown name and a real INTERNAL node are different mistakes
+            //   with different remedies, and the reference likewise raises them from two
+            //   different functions.  A bare "not a leaf" for both would send the reader of a
+            //   typo'd row looking for a tree problem.
+            let _ = leaf_node_by_name(&parsed, cols[0], &ctx);
+        }
     }
     // ── `--families`: parse the collection HERE, before anything reads the primary's alphabet
     //    properties.  The histories are carried to `run_families_cli` below; what cannot wait is

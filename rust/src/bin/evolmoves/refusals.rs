@@ -441,12 +441,31 @@ pub(crate) mod extract {
 
         // ── Idiom 1: `die(...)`, the message being the call's own argument.
         for at in code_occurrences(src, &lex, "die(") {
-            // Exclude `die`'s own definition, and any identifier merely ending in `die`.
-            let before = src[..at].trim_end();
-            if before.ends_with("fn") {
-                continue;
-            }
-            if before.chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            // Exclude `die`'s own definition, and any identifier merely ending in `die`
+            // (`maybe_die(`), by looking at the character before the call.
+            //
+            // ⛔⛔ IT MUST BE THE LAST **CODE** CHARACTER, NOT THE LAST CHARACTER OF THE RAW SOURCE.
+            //    A COMMENT directly above a `die(` ordinarily ends in a word character, so
+            //    `src[..at].trim_end()` lands on the comment's last LETTER, the guard reads it as an
+            //    identifier, and the refusal is SILENTLY SKIPPED — no row demanded, no count moved,
+            //    nothing red.  That is the one failure mode an "every refusal has a row" census must
+            //    not have, since D-C rests on it.
+            //
+            //    ✔ MEASURED when it bit (2026-12-24): a `// the reference's own wording, verbatim`
+            //    line above a real `--leaf-annotations` refusal hid that refusal entirely, and the
+            //    tell was arithmetic — three new `die()` sites, the census reported two.  ✔ A scan
+            //    of all 268 production `die(` sites found EXACTLY ONE affected (the one that exposed
+            //    it), so the defect was LATENT rather than live; it is fixed here anyway, because a
+            //    comment above a refusal is the most natural thing in this source to write.
+            //
+            //    ⚠ `fn die(`'s own definition is still excluded by the SAME test: the last code
+            //    character before it is the `n` of `fn`.
+            let last_code = src[..at]
+                .char_indices()
+                .rev()
+                .find(|&(i, c)| lex.is_code[i] && !c.is_whitespace())
+                .map(|(_, c)| c);
+            if last_code.is_some_and(|c| c.is_alphanumeric() || c == '_') {
                 continue;
             }
             let body_start = at + "die(".len();
@@ -773,16 +792,16 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 360;
-        pub(crate) const STATED_ROWS: usize = 313;
+        pub(crate) const STATED_SITES: usize = 362;
+        pub(crate) const STATED_ROWS: usize = 315;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 27),
+        (C::Port, 26),
         (C::MirroredRefusal, 34),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
         (C::Precondition, 61),
-        (C::ArgumentValidation, 63),
-        (C::ErrorPropagation, 81),
+        (C::ArgumentValidation, 65),
+        (C::ErrorPropagation, 82),
         (C::NativeOnlyTooling, 33),
         (C::InternalInvariant, 3),
     ];
@@ -1527,31 +1546,27 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--leaf-annotations (per-leaf annotation sidecars, `feature=file`) is not ported — deferred-by-name. \
-                The native structured tree priors + trait CTMC take their own sidecars (--masco-deme-data / \
-                --bdmm-deme-data / --seir-phydyn-deme-data / --trait-data / --dates).",
-            cls: C::Port,
-            w6b: Some("W6.B RE-SIZED M -> S (2026-12-23 re-measurement). ⛔ The M sizing rested on `the port is one \
-                channel that SUBSUMES three`, and that is MEASURABLY FALSE — see `why`. What is actually owed is \
-                the two REACHABLE effects: record the flag in the manifest (`options.leafAnnotations` as a JSON \
-                ARRAY — it is commander-VARIADIC — plus `inputs.leafAnnotationAbsPaths`, a [{feature, path}] \
-                list), and validate each TSV against the tree at chain start. NO consumer routing is owed, \
-                because no consumer reads this channel."),
-            size: Some(PortSize::S),
-            why: Some("⛔⛔ RE-MEASURED 2026-12-23 and the row's own sizing claim did not survive. The 2026-11-26 pass \
-                recorded `the TS CLI RUNS it ⇒ a real gap`; RUNNING is not DOING. ✔ MEASURED on the reference \
-                (4-taxon DNA, n=40, --trace --thinning 1): with and without the flag the trace AND `-o` are \
-                BYTE-IDENTICAL ⇒ the flag is CHAIN-INERT. ✔ And every consumer demands its OWN sidecar rather \
-                than this channel: `--masco --leaf-annotations phylogeography.deme=<tsv>` is REFUSED with \
-                `--masco requires --masco-deme-data <file> (leaf->deme TSV)`, and `--trait-ctmc` likewise with \
-                `--trait-ctmc requires --trait-data <file>`. ⇒ the generic channel subsumes NOTHING today. \
-                ✔ What it DOES reach, measured: (a) the manifest, as an ARRAY in `options.leafAnnotations` and \
-                a [{feature, path}] list in `inputs.leafAnnotationAbsPaths`, so a `launch` replay carries it; \
-                (b) chain-start VALIDATION — a TSV naming a taxon that is not a leaf exits 1 from \
-                `loadLeafAnnotationsTSV`. ⚠ This is closer to I-13 mode 1 (a flag accepted and not honoured) \
-                than to a capability gap, and the row is kept as `port` ONLY for those two effects. ⚠ The clap \
-                ARITY was fixed in the same pass: declared single-valued, a second `feature=file` pair exited 2 \
-                with a usage dump BEFORE this refusal could fire."),
+            message: "--leaf-annotations entry '{entry}' must be feature=file",
+            cls: C::ArgumentValidation,
+            w6b: None,
+            size: None,
+            why: None,
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "read --leaf-annotations {feature}={file}: {e}",
+            cls: C::ErrorPropagation,
+            w6b: None,
+            size: None,
+            why: None,
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "{ctx} line {}: expected exactly 2 tab-separated columns, got {}",
+            cls: C::ArgumentValidation,
+            w6b: None,
+            size: None,
+            why: None,
         },
         Row {
             file: "commands/mcmc.rs",
@@ -4305,6 +4320,36 @@ mod census {
         let got = refusals_in("probe.rs", src);
         assert_eq!(got.len(), 1, "expected exactly the one real site, got {got:#?}");
         assert_eq!(got[0].message, "REAL: {x} is wrong");
+
+        // ⛔⛔ A COMMENT DIRECTLY ABOVE A `die(` MUST NOT HIDE IT.  The preceding-character guard
+        //    exists to skip `maybe_die(`, but read off the RAW source it lands on the comment's last
+        //    LETTER instead of on code, and the refusal vanishes from the census with nothing red —
+        //    the one failure mode this file must not have.  ✔ MEASURED live 2026-12-24 (a
+        //    `// ... verbatim` line hid a real `--leaf-annotations` refusal); the tell was
+        //    arithmetic, three new sites reported as two.
+        let src_c = r#"
+            fn c() {
+                let Some(x) = f(y) else {
+                    // the reference's own wording, verbatim
+                    die(format!("REAL: entry {e} must be feature=file"))
+                };
+                if z { maybe_die(format!("NOT a refusal — identifier ending in die")); }
+            }
+        "#;
+        let got_c = refusals_in("probe_c.rs", src_c);
+        assert_eq!(got_c.len(), 1, "a comment above a die( hid it, or maybe_die( leaked in: {got_c:#?}");
+        assert_eq!(got_c[0].message, "REAL: entry {e} must be feature=file");
+
+        // ⚠ And `fn die(`'s own definition stays excluded by that same test — the last CODE
+        //   character before it is the `n` of `fn`, whatever comments sit above.
+        let src_d = "// a doc comment ending in a word
+fn die(msg: String) -> ! { eprintln!(\"{msg}\"); exit(1) }
+";
+        let got_d = refusals_in("probe_d.rs", src_d);
+        assert!(
+            got_d.iter().all(|r| r.idiom != Idiom::Die),
+            "die's own definition was scraped as a refusal: {got_d:#?}"
+        );
 
         // The enclosing BLOCK, not the nearest preceding `eprintln!`: a refusal may print a header
         // and then a continuation, and an unrelated print may sit just above an exit.

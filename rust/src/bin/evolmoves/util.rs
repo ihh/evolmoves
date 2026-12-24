@@ -179,3 +179,24 @@ pub(crate) fn leaf_node_by_name(parsed: &ParsedTreeMsa, name: &str, ctx: &str) -
     }
     node
 }
+
+/// Split one `--leaf-annotations` argument into `(feature, file)`, or `None` when it has no `=`.
+///
+/// ⚠ Port of `ts/cli/evolmoves.ts`'s split, and the details are load-bearing: it is the **FIRST**
+/// `=` (`indexOf`, so a file path containing `=` keeps its tail), and **BOTH halves are TRIMMED**.
+/// ✔ MEASURED on the reference: an EMPTY feature name (`=file.tsv`) is accepted and runs — the
+/// feature vocabulary is NOT validated, because `LEAF_ANNOTATION_SPECS` is an empty stub
+/// ("populated by future plugins") and the CLI SELF-REGISTERS whatever name it is handed.  So a
+/// port that policed the feature name against a list would refuse input the reference accepts.
+///
+/// ⛔⛔ THE TWO CALL SITES DISAGREE ON PURPOSE AND MUST NOT BE UNIFIED.  The reference writes the
+/// manifest BEFORE it parses the sidecars, and its two loops over this same argument differ:
+/// the manifest-side one is `if (eq < 0) continue` (SKIP) and the loader-side one is `exit(1)`
+/// (DIE).  ✔ MEASURED: `--leaf-annotations noequalssign --manifest m.json` WRITES m.json — with
+/// the raw entry in `options.leafAnnotations` and `leafAnnotationAbsPaths` OMITTED — and THEN
+/// exits 1.  Collapsing the two behaviours into one parser loses either the manifest or the
+/// refusal.  Hence `Option`, with each caller choosing.
+pub(crate) fn split_leaf_annotation_entry(entry: &str) -> Option<(&str, &str)> {
+    let eq = entry.find('=')?;
+    Some((entry[..eq].trim(), entry[eq + 1..].trim()))
+}
