@@ -327,6 +327,70 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ TREE-LESS `--electric-monk` PORTED — the obvious port RUNS CLEAN and walks a different chain (2026-12-25)
+The last of the four ingest cells: tree? × `--electric-monk`?  Three were implemented; only
+(no-tree × monk) died.  **`port` 26 → 25.**
+- **⛔⛔ THE ROW'S OWN SEQUENCING NOTE WAS WRONG, and following it would have bundled two unrelated
+  jobs.**  It said this is *"Related to W6.A-20 (native `mcmc` cannot read an aligned FASTA at all) —
+  the same tree-less ingest path — so sequence them together or the port is done twice."*  ✔ MEASURED
+  by a 2×3 control grid:
+```text
+  input                         ts   rs
+  Stockholm + tree (± monk)      0    0   byte-identical
+  Stockholm, NO tree             0    0   byte-identical   ← tree-less ALREADY worked
+  Stockholm, no tree + monk      0    1   the row's refusal
+  aligned FASTA                  0    1   "no sequence rows found"
+```
+  ⇒ the tree-less path was never the blocker, and W6.A-20 is the **FASTA READER** — a different
+  message from a different function.  ★ The PLAN's W6.A-20 row had it right all along (*"distinct
+  from it"*); it was the REGISTER row that carried the false cross-reference, which is the direction
+  nobody checks.
+- **★★ THE COMPOSITION IS THE REFERENCE'S, AND THE CONVENIENT ONE IS WRONG.**  `build-run.ts`'s
+  tree-less branch runs `historyFromTreelessInput` — the ordinary gaps-as-**ABSENT** parse, so BioNJ
+  sees BIOLOGICAL sequences — and only THEN replaces `seqs` with a `parseMSA` of the ORIGINAL rows
+  under the missing-data decoder, finishing with `fixedAlignmentHistory`.  Its own comment states the
+  reason: *"BioNJ estimates the guide tree using biological (ungapped) sequences … gap coordinates
+  cannot be recovered from seqs"* — under gaps-as-missing every gap has ALREADY become a wildcard
+  RESIDUE, so there are no gaps left for a distance to see.  ⇒ handing the gaps-as-missing decode to
+  BioNJ builds the tree from the wrong sequences, runs clean, and gives a different tree.
+- **⛔⛔⛔ AND THE OBVIOUS PORT IS WRONG IN A WAY READING CANNOT SHOW.**  `fixedAlignmentHistory`
+  spreads `{...h, pairwise, seqLen}`, so the reference keeps `h.tree` **AND `h.nodeName`** and
+  discards only the BioNJ pairwise alignment — which makes *"render BioNJ's tree to Newick and call
+  the existing parser"* look exactly right.  It is not: `parse_newick` assigns node ids in **TOKEN
+  ORDER**, so the round trip RENUMBERS them, and node ids drive every canonical enumeration an
+  rng-indexed move reads ([[canonical-enumeration-ledger-reproducibility]]) ⇒ the same seed walks a
+  DIFFERENT CHAIN.  ✔ PROVEN: the round-trip port **exits 0** on all three cells and DIFFERS from the
+  reference on BOTH `-o` and the full trace.  ★ **The exit code is the finding** — it is not a crash
+  to debug, it is a plausible file from a chain nobody asked for.  ⇒ the parser was SPLIT into a
+  TREE-taking core (`fixed_gaps_as_missing_from_tree`), so BioNJ's ids survive by construction.
+- **✔ MEASURED: 7 of 7 cross-tier cuts byte-identical on the TRACE *and* `-o`** — four tree-less ×
+  monk (2 seeds × 40 iters, 120 iters, a 6-taxon fixture) and the three CONTROLS that passed before
+  and must still pass (tree+monk, tree-less no-monk, tree no-monk) — every one non-vacuous (38-114
+  distinct logL).
+- **★ THE GATE ENCODES THE GRID, not just the new cell.**  The `notree-nomonk` control is what
+  refutes the register's "same path" claim, and a dedicated cell requires an aligned FASTA to STILL
+  fail **in the FASTA reader** and explicitly NOT with the retired tree-less message — so if W6.A-20
+  is ever ported, that cell goes red and is re-baselined to a parity cell rather than deleted.
+  ⚠ Plus a FIXTURE precondition: the rows must be GAPPED, since a gapless fixture makes
+  `--electric-monk` nearly inert and every cell would pass against a port that ignored the flag.
+- **⚠ AND THE CENSUS CAUGHT A COUNT I WOULD HAVE MIS-STATED.**  Retiring the refusal should have
+  taken the site count 362 → 361; the derived count came back **362**, because the port's own
+  `unwrap_or_else(|e| die(e))` is a NEW propagation site that keys onto an existing row.  ⇒ `sites`
+  stays 362 and only `rows 315→314` + **`port 26→25`** move — the literal corrected to the MEASURED
+  value rather than bent to the first guess.  The D-9 deferral census fired alongside
+  (`commands/mcmc.rs` 48 → 47, `STATED_TOTAL` 116 → 115).
+- **GATES:** cargo · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy
+  seam-gates 0 · typecheck 0 · the new `native-cli-treeless-electric-monk` suite + the pre-existing
+  electric-monk suites.  ⛔ **LIB SOURCE MOVED** (`io/mod.rs`) ⇒ the wasm rebuild +
+  `WASM-PROVENANCE.json` regeneration are OWED IN THIS COMMIT and were run, with `test:wasm-tier`
+  reproducing **4 of 4** FROZEN trajectory digests, 0 failures.
+  ★ **AND THE ARTIFACT HASH MOVED** — `025c280f…` → `85e663f9…` — so the codon-`init` precedent does
+  NOT transfer: that increment measured an `fsa/` ingest edit BYTE-IDENTICAL because it is
+  dead-stripped from the cdylib, and `io/mod.rs` plainly is not.  ⇒ *"an ingest path is dead-stripped
+  from wasm"* is a per-edit MEASUREMENT, never a property of the directory; the rebuild is what
+  answers it, which is the I6 correction applied one directory over.  The artifact moved and NO BIT
+  of the chain did, which is what the frozen digests measure.
+
 ### ⛔⛔ `--rate4site` EMITTED NaN ON ANY DEGENERATE RESIDUE — one dropped disjunct, and FOUR of the row's five stated causes were wrong (2026-12-24)
 Picked up as the `--rate4site × owner` Port row, whose own text said `--sample-site-omega` was
 *"NOT probed cleanly (every probe hit an unrelated precondition first)"*.  Re-measuring that blocker

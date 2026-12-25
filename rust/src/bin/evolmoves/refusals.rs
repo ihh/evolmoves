@@ -793,9 +793,9 @@ pub(crate) mod register {
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
         pub(crate) const STATED_SITES: usize = 362;
-        pub(crate) const STATED_ROWS: usize = 315;
+        pub(crate) const STATED_ROWS: usize = 314;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 26),
+        (C::Port, 25),
         (C::MirroredRefusal, 34),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
@@ -1736,19 +1736,6 @@ pub(crate) mod register {
             w6b: None,
             size: None,
             why: None,
-        },
-        Row {
-            file: "commands/mcmc.rs",
-            message: "tree-less --electric-monk input is DEFERRED-BY-NAME in the native port (supply a `#=GF NH` tree)",
-            cls: C::Port,
-            w6b: Some("W6.B SIZED M (2026-12-06 measurement pass) — MEASURED gap: a tree-less protein FASTA under \
-                --electric-monk exits 0 on the reference and 1 natively. The native already has a tree-less warm \
-                start (init / BioNJ), so the work is running it under the gaps-as-missing ingest, whose column \
-                connectivity differs."),
-            size: Some(PortSize::M),
-            why: Some("`treeless-electric-monk`: the native requires a `#=GF NH` tree for the gaps-as-missing ingest, where \
-                TS builds one. ⚠ Related to W6.A-20 (native `mcmc` cannot read an aligned FASTA at all) — the same \
-                tree-less ingest path — so sequence them together or the port is done twice."),
         },
         Row {
             file: "commands/mcmc.rs",

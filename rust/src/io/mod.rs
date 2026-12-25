@@ -185,8 +185,33 @@ pub fn parse_tree_and_msa_fixed_gaps_as_missing(
     gap_char: char,
 ) -> Result<ParsedTreeMsa, String> {
     let parsed = parse_newick(newick);
-    let tree = parsed.tree;
-    let node_names = parsed.node_names;
+    fixed_gaps_as_missing_from_tree(&parsed.tree, parsed.node_names, &parsed.branch_lengths, rows, alphabet, gap_char)
+}
+
+/// The TREE-TAKING core of [`parse_tree_and_msa_fixed_gaps_as_missing`] — everything after the Newick
+/// parse, which touches the input only through `tree` / `node_names` / `branch_lengths`.
+///
+/// ★★ IT EXISTS SO THE TREE-LESS `--electric-monk` PATH CAN KEEP ITS BioNJ NODE IDS.  ✔ MEASURED on the
+/// reference (`ts/evolbrew/build-run.ts`): the tree-less + gaps-as-missing branch BioNJ-warm-starts on the
+/// ORDINARY (gaps-as-ABSENT) decode, then REPLACES `seqs` with a gaps-as-missing re-read of the original
+/// rows and calls `fixedAlignmentHistory`, which spreads `{...h, pairwise, seqLen}` — i.e. it keeps `h.tree`
+/// AND `h.nodeName` and discards the BioNJ pairwise alignment entirely.  Its own comment says why the
+/// re-read is needed: *"BioNJ estimates the guide tree using biological (ungapped) sequences … gap
+/// coordinates cannot be recovered from seqs"*.
+///
+/// ⛔ SO THE OBVIOUS PORT — render BioNJ's tree to Newick and call the entry point above — IS WRONG, and
+/// subtly: `parse_newick` assigns node ids in TOKEN order, so the round trip RENUMBERS them, while the
+/// reference keeps BioNJ's.  Node ids drive every canonical enumeration an rng-indexed move reads
+/// (`\secref{...}` / the ledger-reproducibility rule), so a renumbered tree is a DIFFERENT CHAIN from the
+/// same seed — byte-visible, and for a reason no amount of staring at the alignment would reveal.
+pub fn fixed_gaps_as_missing_from_tree(
+    tree: &Tree,
+    node_names: Vec<String>,
+    branch_lengths: &FxHashMap<crate::tree::BranchKey, f64>,
+    rows: &[(String, String)],
+    alphabet: &[String],
+    gap_char: char,
+) -> Result<ParsedTreeMsa, String> {
     let tw = fixed_token_width(alphabet)?;
     if tw != 1 {
         return Err("--electric-monk gaps-as-missing: multi-char (codon) fixed alignments are a later increment".into());
@@ -239,9 +264,9 @@ pub fn parse_tree_and_msa_fixed_gaps_as_missing(
     let width = width.unwrap_or(0);
 
     // fixedAlignmentHistory: every LEAF must have a row.
-    let tree_nodes = get_tree_nodes(&tree);
+    let tree_nodes = get_tree_nodes(tree);
     for &n in &tree_nodes {
-        if degree(n, &tree) == 1 && !seqs_by_node.contains_key(&n) {
+        if degree(n, tree) == 1 && !seqs_by_node.contains_key(&n) {
             let nm = node_names.get(n as usize).cloned().unwrap_or_else(|| n.to_string());
             return Err(format!("Fixed-alignment mode requires an observed row for leaf '{nm}'."));
         }
@@ -258,8 +283,8 @@ pub fn parse_tree_and_msa_fixed_gaps_as_missing(
     for &bk in &branch_keys {
         let (lo, hi) = parse_branch(bk);
         edges.push([lo, hi]);
-        let len = *parsed.branch_lengths.get(&bk)
-            .ok_or_else(|| format!("parse_tree_and_msa_fixed_gaps_as_missing: no branch length for edge ({lo},{hi})"))?;
+        let len = *branch_lengths.get(&bk)
+            .ok_or_else(|| format!("fixed_gaps_as_missing_from_tree: no branch length for edge ({lo},{hi})"))?;
         branch_length.push((lo, hi, len));
         pairwise.push(PairwiseData { lo, hi, pairs: identity_pairs.clone() });
     }
@@ -267,7 +292,7 @@ pub fn parse_tree_and_msa_fixed_gaps_as_missing(
     seq_len.sort_unstable_by_key(|&(n, _)| n);
     // seqs = observed rows ∩ degree-1 leaves (the only observed nodes), sorted by node id.
     let mut seqs: Vec<(Node, Vec<u32>)> = seqs_by_node.into_iter()
-        .filter(|&(n, _)| degree(n, &tree) == 1)
+        .filter(|&(n, _)| degree(n, tree) == 1)
         .collect();
     seqs.sort_unstable_by_key(|(n, _)| *n);
 

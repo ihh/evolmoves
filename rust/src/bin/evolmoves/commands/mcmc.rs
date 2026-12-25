@@ -915,13 +915,45 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             }
         }
         None => {
-            if electric_monk {
-                die("tree-less --electric-monk input is DEFERRED-BY-NAME in the native port (supply a `#=GF NH` tree)".to_string());
-            }
             if time_tree {
                 die("tree-less input requires a `#=GF NH` tree for a dated (--time-tree) analysis".to_string());
             }
-            build_treeless_bionj_parsed(&rows, &alphabet, &q, &pi, model_indel, seed)
+            // ★★ TREE-LESS × `--electric-monk`: BioNJ FIRST on the ORDINARY decode, THEN the
+            //    gaps-as-missing re-read — which is the REFERENCE'S OWN composition, not a convenience.
+            //    ✔ MEASURED in `ts/evolbrew/build-run.ts`: its tree-less branch runs
+            //    `historyFromTreelessInput` (the gaps-as-ABSENT parse, so BioNJ sees biological sequences),
+            //    then REPLACES `seqs` with a `parseMSA` of the ORIGINAL rows under the missing-data decoder
+            //    and calls `fixedAlignmentHistory`.  Its comment states the reason: *"BioNJ estimates the
+            //    guide tree using biological (ungapped) sequences … gap coordinates cannot be recovered
+            //    from seqs"* — a gaps-as-missing row has NO gaps left to measure a distance from.
+            //    ⇒ feeding the gaps-as-missing decode to BioNJ would build the tree from the wrong
+            //    sequences, which runs clean and gives a different tree.
+            //
+            // ⛔ AND THE NODE IDS MUST BE BioNJ's, which is why this calls the TREE-taking core rather
+            //    than rendering the tree to Newick and re-parsing it: `parse_newick` numbers nodes in
+            //    TOKEN order, so a round trip renumbers them, and node ids drive every canonical
+            //    enumeration an rng-indexed move reads ⇒ a different chain from the same seed.
+            //    `fixedAlignmentHistory` spreads `{...h, pairwise, seqLen}`, so the reference keeps
+            //    `h.tree` AND `h.nodeName` and discards only the BioNJ pairwise alignment.
+            let bionj = build_treeless_bionj_parsed(&rows, &alphabet, &q, &pi, model_indel, seed);
+            if electric_monk {
+                let mut tree: evolmoves::tree::Tree = Default::default();
+                for e in &bionj.history.edges {
+                    tree.insert(evolmoves::tree::make_branch_key(e[0], e[1]));
+                }
+                let bls: rustc_hash::FxHashMap<evolmoves::tree::BranchKey, f64> = bionj
+                    .history
+                    .branch_length
+                    .iter()
+                    .map(|&(a, b, len)| (evolmoves::tree::make_branch_key(a, b), len))
+                    .collect();
+                evolmoves::io::fixed_gaps_as_missing_from_tree(
+                    &tree, bionj.node_names, &bls, &rows, &alphabet, '-',
+                )
+                .unwrap_or_else(|e| die(e))
+            } else {
+                bionj
+            }
         }
     };
     // Mode-1 only: collapse degree-2 nodes (the rooted-binary root) exactly as TS build-run.ts
