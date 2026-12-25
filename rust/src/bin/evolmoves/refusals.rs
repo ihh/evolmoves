@@ -795,8 +795,8 @@ pub(crate) mod register {
         pub(crate) const STATED_SITES: usize = 360;
         pub(crate) const STATED_ROWS: usize = 312;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 23),
-        (C::MirroredRefusal, 34),
+        (C::Port, 22),
+        (C::MirroredRefusal, 35),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
         (C::Precondition, 61),
@@ -3092,12 +3092,22 @@ pub(crate) mod register {
                 behaviour under --replica, and --trajectory-hash additionally cannot be concatenated \
                 across swap blocks — a per-move running digest over N blocks is not the digest of one \
                 N-iteration chain; deferred-by-name). --trace, --samples, --target-ess and --auto-burn-in ARE supported. /",
-            cls: C::Port,
-            w6b: Some("W6.B table row — `--replica` × readouts"),
-            size: Some(PortSize::M),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            cls: C::MirroredRefusal,
+            w6b: Some("NOT a W6.B item — RE-CLASSED port → mirrored-refusal 2026-12-25; see `why`"),
+            size: None,
+            why: Some("⛔⛔ RE-CLASSED port → mirrored-refusal 2026-12-25, because `C::Port` ASSERTS A FALSE FACT \
+                here: its disposition reads \"The reference RUNS it and the native refuses\", and the reference \
+                cannot even PARSE these three. ✔ MEASURED — `--sample-histories` / `--move-stats` / \
+                `--trajectory-hash` each exit 1 on the TS CLI with `error: unknown option`, and all three are \
+                ABSENT from the option spec (the CONTROL: `--nn-log-trajectories`, `--diagnostics-json`, \
+                `--target-ess` and `--auto-burn-in` are all PRESENT, so the check discriminates). ⇒ the \
+                reference refuses this command line MORE broadly than the native does — everywhere, not just \
+                under `--replica` — so there is no reference capability to lose and D-C does not fund it. \
+                ⚠ NOT `native-only-tooling`: that class has its membership CHECKED against \
+                NATIVE_ONLY_SUBCOMMANDS, and `mcmc` IS a reference subcommand, so widening it to cover a \
+                native-only FLAG would dilute a checked property to fit one row. The claim is checked instead \
+                by `the_replica_native_only_readouts_have_no_reference_flag`, which goes STALE — and sends this \
+                row back to `port` — the day the reference gains any of the three."),
         },
         Row {
             file: "commands/mcmc.rs",
@@ -4280,6 +4290,44 @@ mod census {
                 sites.iter().any(|s| s.message.contains("calibrate-weights on a codon model") && s.idiom == Idiom::EprintlnExit),
                 "'{needle}' is no longer reached through the eprintln!/exit(1) idiom; re-check the extractor"
             );
+        }
+    }
+
+    /// ★★ The CHECKED half of the `--replica` native-only-readouts row's re-class (port →
+    /// mirrored-refusal, 2026-12-25).  That row's `why` rests on a FACT about the OTHER tier —
+    /// `--sample-histories` / `--move-stats` / `--trajectory-hash` are not flags the reference has —
+    /// and a fact about the other tier is exactly what a register cannot keep true by itself.
+    ///
+    /// ⛔ It is written to GO STALE: the day the reference gains any of the three, this fails and the
+    /// row has to go back to `port`, because the refusal would then be narrowing a real capability.
+    /// ⚠ The CONTROL is what makes it a measurement rather than a tautology — four flags the reference
+    /// DOES have must be PRESENT, so a `specs_for` that returned nothing cannot pass it.
+    #[test]
+    fn the_replica_native_only_readouts_have_no_reference_flag() {
+        // ⛔⛔ `cli_flag` IS NOT A BARE FLAG, and an exact-match membership test against it is wrong in
+        //    BOTH directions.  ✔ MEASURED on the live spec: it carries the ARGUMENT PLACEHOLDER and may
+        //    list a short alias — `"--target-ess <N>"`, `"-m, --model <file>"` — so `contains("--target-ess")`
+        //    reports a REFERENCE flag as native-only.  My first version of this guard did exactly that and
+        //    its CONTROL half caught it, which is the control working.  (Same class as the
+        //    `native-cli-flag-surface` scrape that missed all NINE short-aliased flags.)
+        //    ⚠ It is also `String`, not `&'static str` — the recorded trap that made an earlier population
+        //    guard compile clean under `cargo check` and fail in the gate run.
+        let mut flags: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for s in evolmoves::cli::options_spec::specs_for("mcmc") {
+            for part in s.cli_flag.split(',') {
+                let tok: String = part.trim().chars().take_while(|c| !c.is_whitespace()).collect();
+                if tok.starts_with('-') { flags.insert(tok); }
+            }
+        }
+        for f in ["--sample-histories", "--move-stats", "--trajectory-hash"] {
+            assert!(!flags.contains(f),
+                "{f} is now a REFERENCE flag — the `--replica` readout row must go back to C::Port, \
+                 because refusing it would then narrow a capability the reference offers");
+        }
+        for f in ["--nn-log-trajectories", "--diagnostics-json", "--target-ess", "--auto-burn-in"] {
+            assert!(flags.contains(f),
+                "the control flag {f} is missing from specs_for(\"mcmc\") — this check cannot \
+                 discriminate, so its negative half proves nothing");
         }
     }
 
