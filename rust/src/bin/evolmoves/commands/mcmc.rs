@@ -1442,8 +1442,22 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 }
             ));
         }
-        if gtr || has_gamma || invariable {
-            die("--final-target with --gtr / --gamma / --invariable is deferred-by-name in the native binary (the resident substitution generator + rate mixture are shared by the proposal and target). Run --final-target against a fixed base -m model.".into());
+        // ★★ `--gtr` IS SUPPORTED (2026-12-25).  ✔ MEASURED on the reference, on a FIXED history with every
+        //    structural move zeroed: `-m lg --final-target alt` reports EXACTLY `-m alt`'s logL and differs
+        //    from `-m lg`'s ⇒ the swap target is BLIND to every sampled substitution parameter
+        //    (`makeSubstitutionSwapTarget`'s override takes `_params`).  So the sampled exchangeabilities /
+        //    frequencies reach only the PROPOSAL, and the two block-Gibbs moves accept on prior × Hastings
+        //    alone.  The engine now routes their E-step, their rebuilt generator and their current-frequency
+        //    prior to `scorer_q`/`scorer_pi`, leaving `q`/`pi` as the target.
+        //
+        // ⛔ THE RATE MIXTURE STAYS REFUSED, and the blocker is a MEASURED one rather than the row's
+        //    original "shared generator" claim: the target must peel at C=1 (the reference's override has no
+        //    mixture) while the PROPOSAL peels at C=K — and `scorer_table` is `obs_table.clone()`, ONE table
+        //    whose width is `peel_blocks·A`.  The proposal peel folds `mix` too (`candidate_logits_for_host`
+        //    peels at `peel_blocks·A` over the base q), so a single table cannot serve both widths; splitting
+        //    it is the B3 obs-table derivation, not this seam.
+        if has_gamma || invariable {
+            die("--final-target with --gamma / --invariable is deferred-by-name in the native binary: the swap target peels SINGLE-CLASS (the reference's substitution override carries no mixture) while the proposal peels the folded C=K mixture, and the two roles currently share one observation table whose width is peel_blocks*A. --final-target with --gtr IS supported. Run --final-target against a fixed base -m model, or drop the rate mixture.".into());
         }
         // Same placeholder-generator hazard as `-m`: the swap target would be the zero matrix.  (The
         // owner-plugin refusal above already excludes --sample-cmixture/--sample-tkfdp here, so there is no

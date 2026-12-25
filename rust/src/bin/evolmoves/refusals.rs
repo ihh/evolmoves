@@ -1828,39 +1828,36 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--final-target with --gtr / --gamma / --invariable is deferred-by-name in the native binary (the \
-                resident substitution generator + rate mixture are shared by the proposal and target). Run \
-                --final-target against a fixed base -m model.",
+            message: "--final-target with --gamma / --invariable is deferred-by-name in the native binary: the swap \
+                target peels SINGLE-CLASS (the reference's substitution override carries no mixture) while the \
+                proposal peels the folded C=K mixture, and the two roles currently share one observation table \
+                whose width is peel_blocks*A. --final-target with --gtr IS supported. Run --final-target against \
+                a fixed base -m model, or drop the rate mixture.",
             cls: C::Port,
-            w6b: Some("W6.B RE-MEASURED 2026-12-25 — the gap is REAL (unlike the three rows re-measured before it) \
-                and the SEMANTIC is now established, but the stated blocker is NARROWER than written. \
-                ✔ MEASURED: `--final-target` ALONE is byte-identical cross-tier; the three compositions run on \
-                the reference at exit 0 and are refused natively. ⇒ a genuine capability loss under D-C. \
-                ★ What the row gets wrong: the proposal/target split it says is MISSING already EXISTS — \
-                `state.rs` routes the proposal onto `scorer_q`/`scorer_pi` under `final_target` at the same \
-                branch the factor-override owners take. The real blocker is two SITES: the GTR accept arms \
-                write `*q = q_prime`, clobbering what `--final-target` made the TARGET; and the rate mixture \
-                `sub.mix` reaches the target factor, where the reference has none."),
+            w6b: Some("W6.B PARTIALLY PORTED 2026-12-25 — `--final-target x --gtr` SHIPS (byte-identical to the \
+                reference on 9 cross-tier cuts); the RATE MIXTURE half remains, on a MEASURED blocker that is \
+                NOT the one this row originally stated. ⛔ The row said the proposal/target split must be built; \
+                it already existed (`state.rs` routes the proposal onto `scorer_q`/`scorer_pi` under \
+                `final_target`). The real remaining blocker: the swap target must peel at C=1 (the reference's \
+                override carries no mixture) while the proposal peels at C=K, and `scorer_table` is \
+                `obs_table.clone()` — ONE table of width `peel_blocks*A`. Splitting it is the B3 obs-table \
+                derivation, not this seam."),
             size: Some(PortSize::M),
-            why: Some("✔ THE SEMANTIC IS MEASURED, NOT READ, and it is the part that must not be guessed: a \
-                `--final-target` run scores the SWAP MODEL ALONE and ignores every sampled substitution \
-                parameter. `makeSubstitutionSwapTarget`'s override takes `_params` — the underscore is the \
-                reference author's own statement — and scores from the closed-over `swapSub`. ✔ CONFIRMED \
-                behaviourally on a FIXED history (every structural move zeroed, so the history cannot move): \
-                `-m lg.json --final-target alt2.json` reports EXACTLY the logL of `-m alt2.json` \
-                (-145.25229153207545 / -189.0345250076469) and DIFFERS from `-m lg.json` \
-                (-147.9366749395542 / -190.42166187080346) — the control that proves the fixture can tell the \
-                two models apart. ⇒ under `--final-target --gtr` the sampled exchangeabilities/frequencies \
-                reach ONLY the proposal, and the GTR moves accept on prior × Hastings alone (their likelihood \
-                ratio is identically 0). The port is therefore: compute the GTR/mixture arms' `new_ll` under \
-                the UNCHANGED target, and route the rebuilt generator to the PROPOSAL side on accept. \
-                ⚠ A FIRST behavioural probe of this was WEAK and is not what the claim rests on: with every \
-                structural move zeroed only 5 moves fired in 30 iterations, so a near-constant logL could not \
-                separate `the target ignores GTR` from `the move never ran` — the check-the-move-fired trap. \
-                The fixed-history comparison above is the one that settles it. \
-                ⚠ AND A SEPARATE DEFECT FOUND EN ROUTE, recorded as port-debt I-14: a NON-REVERSIBLE model \
-                file PANICS the native (exit 101, `matexp.rs`) on BOTH `-m` and `--final-target` where the \
-                reference exits 0 — owner-independent, reachable from a plain `mcmc -m <model.json>`."),
+            why: Some("✔ THE SEMANTIC IS MEASURED: a `--final-target` run scores the SWAP MODEL ALONE and ignores \
+                every sampled substitution parameter (`makeSubstitutionSwapTarget`'s override takes `_params`). \
+                CONFIRMED on a fixed history: `-m lg --final-target alt` reports EXACTLY `-m alt`'s logL and \
+                differs from `-m lg`'s. ⇒ the GTR moves accept on prior x Hastings alone, which shows up as a \
+                HIGHER acceptance rate (freq 4/4 under final-target vs 3/4 without). \
+                ⚠ COVERAGE IS HONEST RATHER THAN TOTAL: of the five sites the GTR port changed, only TWO are \
+                demonstrated by the gate (arm 15's `new_ll` and its accept write). The frequency prior's pi \
+                argument is MEASURED INERT (`a_pi` is hardcoded 1.0; Dirichlet(1,..,1) is constant in pi). The \
+                arm-14 E-step source and the `scorer_q` capture are NOT demonstrated — the GTR resident seeds \
+                FROM the `-m` model, so the derived and raw generators coincide at iteration 0 and no cell \
+                separates swap-vs-GTR downstream; both quantities DO reach the output (a 3x-corrupted `exch_new` \
+                moves the exch-only cell, a zeroed `scorer_q` moves the freq-active one), so it is a WEAK-CELL \
+                gap. Closing it needs a fixture whose GTR seed does not reproduce the input generator. \
+                ⚠ See also port-debt I-14: a NON-REVERSIBLE model file PANICS the native on both `-m` and \
+                `--final-target` where the reference exits 0."),
         },
         Row {
             file: "commands/mcmc.rs",

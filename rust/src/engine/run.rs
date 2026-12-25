@@ -978,6 +978,23 @@ pub fn run_mcmc_native_with_stop(
     // the native refuses --final-target × --gtr/--gamma/--invariable).  `final_target` gates off the carried-CLV
     // weight fast-path (topology/moves.rs) so the reattach weight uses the EXACT peel TS uses under finalTarget.
     if let Some((sq, sp)) = &cfg.final_target_sub {
+        // ★★ THE PROPOSAL KEEPS THE CHAIN'S OWN GENERATOR, WHICH IS NOT ALWAYS THE `-m` INPUT.
+        //    `scorer_q` is initialised to the RAW `-m` matrix, which is right for a plain chain — there
+        //    `s.q == scorer_q`, so this is a NO-OP — but WRONG the moment an owner DERIVES the resident
+        //    generator from sampled parameters.  Under `--gtr` the resident `q` at this point IS the
+        //    GTR-derived generator, and the reference's proposal reads exactly that (`params.sub`, the
+        //    FOLDED GTR), while its target reads the swap model alone.  Capturing `s.q` HERE — before the
+        //    swap overwrites it — is what keeps the two roles correct for both cases with one line.
+        // ⚠ LIKE THE E-STEP SOURCE IN `state.rs`'s GTR arms, this is NOT DEMONSTRATED by any gate cell:
+        //   ✔ reverting it leaves every cross-tier cell byte-identical, because the GTR resident SEEDS its
+        //   exchangeabilities/frequencies FROM the `-m` model, so the derived generator reproduces the raw
+        //   one at iteration 0 and the two reads coincide until the first accepted GTR move — which then
+        //   writes `scorer_q` directly.  ✔ `scorer_q` DOES reach the output (zeroing it moves the
+        //   freq-active cell), so the gap is in the cells, not in the quantity.  Kept because a resident
+        //   whose seed did NOT reproduce the input (a normalisation difference, a future owner) would
+        //   silently hand the proposal the wrong generator.
+        s.scorer_q = s.q.clone();
+        s.scorer_pi = s.pi.clone();
         s.q = sq.clone();
         s.pi = sp.clone();
         s.final_target = true;

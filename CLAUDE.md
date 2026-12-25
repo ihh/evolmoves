@@ -327,6 +327,81 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ `--final-target × --gtr` PORTED — and only TWO of the FIVE changed sites are DEMONSTRATED (2026-12-25)
+The first Port row re-measured this session whose gap is REAL.  `--final-target --gtr` is now
+byte-identical to the reference on **9 cross-tier cuts**; the rate-mixture half stays refused on a
+MEASURED blocker.  **`port` stays 25** — the row survives, narrowed.
+- **⛔ THE ROW'S STATED BLOCKER WAS WRONG, and it is the half a porter would have built first.**  It
+  said *"the resident substitution generator + rate mixture are shared by the proposal and target"*,
+  i.e. that the proposal/target split must be built.  ✔ It ALREADY EXISTS: `state.rs` routes the
+  proposal onto `scorer_q`/`scorer_pi` under `final_target`, at the same branch the factor-override
+  owners take.  What was actually broken were FIVE small coupled sites.
+- **★★ THE SEMANTIC HAD TO BE MEASURED, and it is the part that must never be guessed.**
+  `makeSubstitutionSwapTarget`'s override takes **`_params`** — the underscore is the reference
+  author's own statement — and scores from the closed-over swap matrix.  ✔ CONFIRMED on a FIXED
+  history (every structural move zeroed, so the history cannot move):
+```text
+  -m lg.json                            -147.9366749395542 / -190.42166187080346
+  -m alt.json                           -145.25229153207545 / -189.0345250076469
+  -m lg.json --final-target alt.json    -145.25229153207545 / -189.0345250076469
+```
+  ⇒ a `--final-target` run scores the SWAP MODEL ALONE and is BLIND to every sampled substitution
+  parameter; the base-lg row is the CONTROL proving the fixture tells the models apart.  So the GTR
+  moves accept on **prior × Hastings alone** — and that prediction shows up in data it was not fitted
+  to: **freqBlockGibbs accepts 4/4 under `--final-target` against 3/4 without.**
+- **★★★ ONLY TWO OF THE FIVE SITES ARE DEMONSTRATED, and saying so is the point of the increment.**
+  Perturbing each, on a fixture built to express it:
+```text
+  site                                        bites?   why
+  arm 15 new_ll (target unchanged)            YES
+  arm 15 accept -> proposal generator         YES
+  arm 15 prior reads sampled.freq not *pi     NO       a_pi is hardcoded 1.0 and Dirichlet(1,..,1)
+                                                       is CONSTANT in pi  => INERT, any fixture
+  arm 14 E-step source                        NO       weak cell (see below)
+  scorer_q capture before the swap            NO       weak cell (see below)
+```
+- **⛔⛔ AND THE FIRST "NO BITE" WAS A FIXTURE DEFECT, NOT A NO-OP.**  My alternative model perturbed
+  only `subrate` and KEPT lg's `rootprob`, so under `--final-target` the swap π EQUALS the base π and
+  the prior perturbation's two reads were literally the same value.  Rebuilt with a tilted π
+  (reversibility residual 5.2e-18) — and it STILL did not bite, which is when `a_pi = 1.0` turned up.
+  ⇒ *a non-bite is a hypothesis, not a verdict; it took two fixtures and a source read to classify one.*
+- **★ THE OTHER TWO ARE A WEAK-CELL GAP, NOT INERT READS — proven by GROSS perturbation.**  A
+  3×-corrupted `exch_new` MOVES the exch-only cell and a zeroed `scorer_q` MOVES the freq-active one,
+  so both quantities reach the output; what no cell separates is SWAP-vs-GTR, because the GTR resident
+  SEEDS from the `-m` model and the derived generator reproduces the raw one at iteration 0.  They are
+  KEPT (the reference's E-step reads `params.sub`, which a factor OVERRIDE does not replace, so reading
+  `*q` would be a silent semantic divergence) and LABELLED in the source, the suite header and the
+  register row.  Closing it needs a fixture whose GTR seed does NOT reproduce the input generator.
+- **⛔ THE MIXTURE HALF STAYS REFUSED, on a measured blocker rather than the row's claim:** the target
+  must peel at C=1 (the reference's override carries no mixture) while the PROPOSAL peels at C=K, and
+  ✔ `scorer_table` is `obs_table.clone()` — ONE table of width `peel_blocks·A`, whose own comment says
+  *"a C=1 proposal table would be the wrong width"*.  Splitting it is the B3 obs-table derivation, not
+  this seam.  A DECOMPOSITION, stated — not a silent scope cut.
+- **⚠⚠ THE CHECK-THE-MOVE-FIRED TRAP BIT TWICE, AT TWO DEPTHS.**  `exchBlockGibbs` is ABSENT from the
+  reference's acceptance table at the default weights (zero proposals), so arm 14 was untested until
+  `--weight-gtr-exch` was added; and at that weight it PROPOSES but never ACCEPTS (0/7, 0/5), leaving
+  its accept path untested until a seed sweep found 3/20, 2/25, 1/22.  Both layers are encoded as
+  separate rows in the gate.
+- **⚠ AND MY FIRST ALTERNATIVE MODEL WAS INVALID AND READ AS AN ANSWER:** `sqrt` of each `subrate`
+  entry destroys detailed balance, and the native's (correct) panic looked like a `--final-target`
+  defect.  `subrate[i][j] = S_ij·π_j` with S SYMMETRIC, so the valid construction perturbs S and
+  rebuilds `Q = S'·π` — with the reversibility residual MEASURED on both the base (6.9e-18) and the
+  replacement before use.  The gate asserts it, because a non-reversible fixture makes the native
+  refuse for an unrelated reason (port-debt **I-14**).
+- **⚠ A GATE-BLINDNESS FACT measured three times over: the trace's FIRST row logL is
+  MODEL-INDEPENDENT.**  Three different substitution models all report `-222.06251782872607` at
+  iteration 1 and differ from iteration 2.  A probe reading only row 1 is blind to the substitution
+  model entirely.
+- **GATES:** cargo **1013 passed / 0 failed / 73 ignored** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 · the new
+  `native-cli-final-target-gtr` suite **13/13**.  ★ The refusal census FIRED ON ITS OWN when the
+  refusal was reworded (the key is `file + message`) and the row was re-dispositioned deliberately.
+  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit,
+  `test:wasm-tier` reproducing the FROZEN trajectory digests, and the ~93-min `engine-logsub-parity`
+  backstop RUN rather than reasoned about.  ⚠ Byte-neutrality for every non-final-target run is BY
+  CONSTRUCTION (every edit is `final_target`-gated) and MEASURED (three control cuts byte-identical
+  cross-tier).
+
 ### ★★ TREE-LESS `--electric-monk` PORTED — the obvious port RUNS CLEAN and walks a different chain (2026-12-25)
 The last of the four ingest cells: tree? × `--electric-monk`?  Three were implemented; only
 (no-tree × monk) died.  **`port` 26 → 25.**

@@ -3396,7 +3396,25 @@ impl EngineState {
                 let a = pi.len();
                 let (a_rho, b_rho) = (gm.prior.a_rho, gm.prior.b_rho);
                 let pairs = crate::kernels::block_gibbs::exch_pairs(a);
-                let st = hr_estep_gated(history, q, pi, &sub_snap.mix);
+                // ★★ `--final-target`: the TARGET is the SWAP model and is BLIND to the sampled GTR
+                //    parameters, so this move's likelihood ratio is IDENTICALLY ZERO and it accepts on
+                //    prior x Hastings alone.
+                // ⚠⚠ THE E-STEP SOURCE BELOW IS **NOT DEMONSTRATED** BY ANY GATE CELL, and that is said
+                //    out loud rather than left for someone to assume.  ✔ MEASURED: feeding this E-step the
+                //    SWAP generator instead of the proposal one leaves every cross-tier cell byte-identical
+                //    — so the cells cannot separate the two.  It is kept because the REFERENCE's E-step
+                //    reads `params.sub`, which a factor OVERRIDE does not replace, i.e. the folded GTR and
+                //    not the swap; reading `*q` here would be a silent semantic divergence that happens to
+                //    be invisible on these fixtures.  ✔ The quantity does reach the output (a 3x-corrupted
+                //    `exch_new` moves the exch-only cell), so this is a WEAK-CELL gap, not an inert read.  ✔ MEASURED on the reference (fixed history, every structural
+                //    move zeroed): `-m lg --final-target alt` reports EXACTLY `-m alt`'s logL and differs
+                //    from `-m lg`'s — `makeSubstitutionSwapTarget`'s override takes `_params` and scores
+                //    from the closed-over swap matrix.  ⇒ the E-step and the rebuilt generator belong to
+                //    the PROPOSAL side (`scorer_q`/`scorer_pi`, which `run_mcmc_native` seeded from the
+                //    GTR-derived resident before the swap), and `*q` must NOT be touched: it is the target.
+                let (gq, gpi): (&[f64], &[f64]) =
+                    if *final_target { (scorer_q.as_slice(), scorer_pi.as_slice()) } else { (q.as_slice(), pi.as_slice()) };
+                let st = hr_estep_gated(history, gq, gpi, &sub_snap.mix);
                 let blk = crate::kernels::block_gibbs::pick_block(pairs.len(), gm.adapt.exch_k, rng);
                 // exch cond given E-step stats + frequencies π (freq unchanged by an exch move ⇒ π'=π).
                 let cond = |e: usize, ti: &[f64], nij: &[f64], pv: &[f64]| -> (f64, f64) {
@@ -3404,11 +3422,11 @@ impl EngineState {
                     (a_rho + nij[i * a + j] + nij[j * a + i], b_rho + ti[i] * pv[j] + ti[j] * pv[i])
                 };
                 let mut exch_new = gm.sampled.exch.clone();
-                crate::kernels::block_gibbs::sample_gamma_block_into(&mut exch_new, &blk, |e| cond(e, &st.ti, &st.nij, pi), rng);
+                crate::kernels::block_gibbs::sample_gamma_block_into(&mut exch_new, &blk, |e| cond(e, &st.ti, &st.nij, gpi), rng);
                 let q_prime = crate::kernels::block_gibbs::build_gtr_q(&exch_new, &gm.sampled.freq, gm.cfg.normalize);
-                let st_new = hr_estep_gated(history, &q_prime, pi, &sub_snap.mix);
-                let log_q_fwd = crate::kernels::block_gibbs::gamma_block_log_q(&blk, &exch_new, |e| cond(e, &st.ti, &st.nij, pi));
-                let log_q_rev = crate::kernels::block_gibbs::gamma_block_log_q(&blk, &gm.sampled.exch, |e| cond(e, &st_new.ti, &st_new.nij, pi));
+                let st_new = hr_estep_gated(history, &q_prime, gpi, &sub_snap.mix);
+                let log_q_fwd = crate::kernels::block_gibbs::gamma_block_log_q(&blk, &exch_new, |e| cond(e, &st.ti, &st.nij, gpi));
+                let log_q_rev = crate::kernels::block_gibbs::gamma_block_log_q(&blk, &gm.sampled.exch, |e| cond(e, &st_new.ti, &st_new.nij, gpi));
                 let raw_hr = log_q_rev - log_q_fwd;
                 let op_log_hr = if raw_hr.is_finite() { raw_hr } else { f64::NEG_INFINITY };
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior).  newLL uses Q' (new exch); the GTR
@@ -3422,7 +3440,10 @@ impl EngineState {
                 // `new_ll - cur_ll` a difference of TWO DIFFERENT TARGETS — the #86/#90D WRONG-FACTOR class,
                 // and the exact shape the `--summed-out-msa x --sample-indel` refusal describes by name.
                 // ✔ MEASURED: it froze the chain (every GTR move rejected) where the reference moves.
-                let new_ll = if let Some(so) = summed_out.as_ref() {
+                let new_ll = if *final_target {
+                    // the target never saw `q_prime` ⇒ the ratio is exactly 0 (no redundant peel).
+                    *cur_ll
+                } else if let Some(so) = summed_out.as_ref() {
                     summed_out_ell(history, so, &so.sampled.anc, &q_prime, pi, *lambda, *mu, *r)
                 } else {
                     engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref())
@@ -3434,7 +3455,8 @@ impl EngineState {
                 let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     gm.sampled.exch = exch_new;
-                    *q = q_prime; // resident generator := Q' (freq/π unchanged)
+                    // under --final-target the resident `*q` IS the swap TARGET: update the PROPOSAL instead.
+                    if *final_target { *scorer_q = q_prime; } else { *q = q_prime; }
                     *cur_ll = new_ll;
                 }
                 (14, log_accept, accepted)
@@ -3450,8 +3472,13 @@ impl EngineState {
                 //   chain's own move and the `--families` pooled sweep cannot drift apart.  A ONE-element
                 //   slice is this arm's single-family statistic, and summing one term is BITWISE identity
                 //   (`0.0 + x == x` for the non-negative counts and the finite logL).
+                // ★★ `--final-target`: the E-step and the rebuilt generator belong to the PROPOSAL side —
+                //    see the note in arm 14.  `*q`/`*pi` here are the SWAP TARGET and must not be read as
+                //    the GTR generator nor written on accept.
+                let (gq, gpi): (&[f64], &[f64]) =
+                    if *final_target { (scorer_q.as_slice(), scorer_pi.as_slice()) } else { (q.as_slice(), pi.as_slice()) };
                 let (pi_new, q_prime, op_log_hr) = freq_block_gibbs_step(
-                    &[history], q, pi, &gm.sampled.exch, gm.cfg.normalize,
+                    &[history], gq, gpi, &gm.sampled.exch, gm.cfg.normalize,
                     a_pi, gm.adapt.freq_k, s_conc, &sub_snap.mix, rng,
                 );
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior).  newLL uses Q'/π' (new freq); the GTR
@@ -3463,20 +3490,36 @@ impl EngineState {
                 // `new_ll - cur_ll` a difference of TWO DIFFERENT TARGETS — the #86/#90D WRONG-FACTOR class,
                 // and the exact shape the `--summed-out-msa x --sample-indel` refusal describes by name.
                 // ✔ MEASURED: it froze the chain (every GTR move rejected) where the reference moves.
-                let new_ll = if let Some(so) = summed_out.as_ref() {
+                let new_ll = if *final_target {
+                    *cur_ll // the target never saw (Q', pi') ⇒ the ratio is exactly 0
+                } else if let Some(so) = summed_out.as_ref() {
                     summed_out_ell(history, so, &so.sampled.anc, &q_prime, &pi_new, *lambda, *mu, *r)
                 } else {
                     engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_new, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref())
                 };
-                let cur_prior = full_prior_from_param(prior_terms.with_gtr(gtr_prior_slot(Some((gm.sampled.exch.as_slice(), pi.as_slice(), gm.prior.a_rho, gm.prior.b_rho, a_pi)))), *bl_prior_rate, history, mode2.as_ref());
+                // ⚠ THE CURRENT FREQUENCY IS THE RESIDENT'S, NOT `*pi` — and this read is MEASURED INERT
+                //    at the only reachable configuration, so it is a clarity fix, NOT a demonstrated one.
+                //    ✔ `a_pi` is hardcoded 1.0 (the TS default; no CLI flag sets it), and a Dirichlet(1,…,1)
+                //    log-density is CONSTANT in its argument ⇒ the π passed here contributes nothing and
+                //    substituting `*pi` (the SWAP equilibrium under `--final-target`) changes no byte, on
+                //    any fixture.  ✔ PROVEN: reverting it leaves all six cross-tier cells byte-identical,
+                //    including one whose swap model has a deliberately DIFFERENT equilibrium.
+                //    It is kept because it is the semantically correct read and would become load-bearing
+                //    the day `a_pi` is made configurable — but it is labelled rather than claimed.
+                let cur_prior = full_prior_from_param(prior_terms.with_gtr(gtr_prior_slot(Some((gm.sampled.exch.as_slice(), gm.sampled.freq.as_slice(), gm.prior.a_rho, gm.prior.b_rho, a_pi)))), *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_gtr(gtr_prior_slot(Some((gm.sampled.exch.as_slice(), pi_new.as_slice(), gm.prior.a_rho, gm.prior.b_rho, a_pi)))), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
                 if accepted {
                     gm.sampled.freq = pi_new.clone();
-                    *q = q_prime; // resident generator := Q'
-                    *pi = pi_new; // resident eqm := freq'
+                    if *final_target {
+                        *scorer_q = q_prime;   // the PROPOSAL generator tracks the sampled GTR …
+                        *scorer_pi = pi_new;   // … and `*q`/`*pi` stay the swap TARGET.
+                    } else {
+                        *q = q_prime; // resident generator := Q'
+                        *pi = pi_new; // resident eqm := freq'
+                    }
                     *cur_ll = new_ll;
                 }
                 (15, log_accept, accepted)
