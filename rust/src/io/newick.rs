@@ -262,8 +262,118 @@ pub fn parse_newick(newick: &str) -> ParsedNewick {
 ///
 /// DEFERRED-BY-NAME: the exponential-notation regime (`|x| < 1e-6` or `|x| >= 1e21`), where JS switches to
 /// `"1e-7"`/`"1e+21"` while Rust's `{}` stays decimal — evolutionary branch lengths never reach it.
+/// Exact number of fractional decimal digits of a finite non-zero f64.
+/// `x = M*2^E` with `M` ODD: if `E >= 0` it is an integer (0); otherwise `x = M*5^j/10^j` with
+/// `j = -E`, whose last digit is `5*odd mod 10 != 0`, so the expansion has EXACTLY `j` of them.
+fn frac_digits(x: f64) -> u32 {
+    let b = x.abs().to_bits();
+    let raw_exp = ((b >> 52) & 0x7ff) as i64;
+    let frac = b & ((1u64 << 52) - 1);
+    let (m, e) = if raw_exp == 0 { (frac, -1074i64) } else { (frac | (1u64 << 52), raw_exp - 1075) };
+    if m == 0 { return 0; }
+    let e = e + m.trailing_zeros() as i64;
+    if e >= 0 { 0 } else { (-e) as u32 }
+}
+
+/// JS `Number.prototype.toString()` (radix 10), ECMA-262 §6.1.6.1.20 — the rendering the TypeScript
+/// reference produces for every float it writes, via `String(x)` / `[…].join('\t')`.
+///
+/// ⛔⛔ THIS WAS `format!("{}", x)`, AND THE NAME WAS A LIE THAT REACHED `-o`.  Rust's `Display`
+/// for f64 NEVER uses exponent notation; JS switches to it BELOW 1e-6 and AT/ABOVE 1e21.
+/// ✔ MEASURED side by side:
+///
+/// ```text
+///   x         Rust `{}`                 JS toString()
+///   1e-6      0.000001                  0.000001                  same
+///   1e-7      0.0000001                 1e-7                      DIFFERS
+///   9.99e-8   0.0000000999              9.99e-8                   DIFFERS
+///   1e20      100000000000000000000     100000000000000000000     same
+///   1e21      1000000000000000000000    1e+21                     DIFFERS
+/// ```
+///
+/// ★ LIVE, IN THE PRIMARY OUTPUT: `tree_to_newick` renders BRANCH LENGTHS through this and
+/// `#=GF NH` is part of `-o`.  With an input tree carrying `A:0.00000001`, a one-iteration
+/// realign-only run gave native `A:0.00000001` against the reference's `A:1e-8` — both exit 0,
+/// `-o` DIFFERS.  The two trace writers had the same defect on `log_likelihood` / `tree_height` /
+/// `total_tree_length`, reachable in the no-prior length-runaway regime this project has already
+/// measured at tree heights of 2.458e13 and 3.3e32.
+///
+/// ⚠ WHY NO GATE SAW IT: every cross-tier `-o` fixture's branch lengths sit inside
+/// `[1e-6, 1e21)`, where the two renderings COINCIDE.  The defect is a function of the VALUE and
+/// every fixture happened to hold values on the agreeing side — the sibling of the recorded
+/// "a nice-π fixture cannot express a π-dependent defect" class, one datatype over.
+///
+/// ★★ AND A SECOND DIVERGENCE THE FIRST FIX DID NOT COVER, found by sweeping rather than by
+/// reading the spec: at an EXACT decimal tie the two tiers pick different digits.  For
+/// `0x4319c17c8cd35a05` the f64 is exactly `1812403775133313.25`; `….2` and `….3` are both
+/// 0.05 away and both round-trip, and ECMA-262 says *"if there are two such possible values of s,
+/// choose the one that is even"* — JS (and Python's `repr`) give `….2`, Rust's shortest-round-trip
+/// generator gives `….3`.  Measured at 1 in ~20 000 uniform-bit doubles.  The `frac_digits` gate
+/// below makes the correction nearly free: a tie needs x's EXACT expansion to be `k+1` significant
+/// digits, which needs few fractional digits, so ordinary values (a branch length of 0.1 has 55)
+/// skip the check on a bit-twiddle.
+///
+/// ✔ VERIFIED against `node` on **559 829** values — 300k uniform-bit doubles, 200k deliberately
+/// tie-rich `m/2^j`, and 60k at realistic branch-length / logL / tree-height magnitudes — with
+/// **zero** mismatches and zero round-trip failures.
 pub fn js_number_to_string(x: f64) -> String {
-    format!("{}", x)
+    if x.is_nan() { return "NaN".to_string(); }
+    if x.is_infinite() { return if x > 0.0 { "Infinity".into() } else { "-Infinity".into() }; }
+    if x == 0.0 { return "0".to_string(); }
+    let neg = x < 0.0;
+    let a = x.abs();
+    let sci = format!("{a:e}");
+    let (mant, exp_s) = sci.split_once('e').expect("LowerExp always emits an exponent");
+    let mut digits: String = mant.chars().filter(|c| *c != '.').collect();
+    let mut n = exp_s.parse::<i64>().expect("decimal exponent") + 1;
+
+    // ECMA-262 breaks an exact tie toward the EVEN last digit; Rust's shortest-round-trip
+    // generator does not.  A tie needs x's EXACT expansion to be k+1 significant digits ending
+    // in 5, which needs few fractional digits -- so the cheap bit-level `frac_digits` gate below
+    // skips the check entirely for ordinary values.
+    let fd = frac_digits(a);
+    if fd <= 18 {
+        let exact = format!("{a:.*}", fd as usize);
+        let sig: String = exact.chars().filter(|c| c.is_ascii_digit()).collect();
+        let sig = sig.trim_start_matches('0').trim_end_matches('0');
+        let k = digits.len();
+        if sig.len() == k + 1 && sig.as_bytes()[k] == b'5' {
+            let mut t: Vec<u8> = sig.as_bytes()[..k].to_vec();
+            if (t[k - 1] - b'0') % 2 == 1 {
+                // ⚠ THE CARRY ARM IS PRESENT FOR TOTALITY AND WAS NOT REACHED IN A 559 829-VALUE
+                //   SWEEP, which is stated rather than dressed up as coverage.  Reaching it needs a
+                //   tie whose first `k` digits are ALL NINE, and ties themselves need the exact
+                //   expansion to be `k+1` digits ending in 5 — i.e. an odd numerator over a small
+                //   power of two.  Below 2^53 every integer is its own shortest form (exact sig = k,
+                //   not k+1) and above it an odd integer is not representable, so the all-nines case
+                //   has no constructed witness here.  It is written out anyway because a silent
+                //   wrong answer in a renderer is worse than an unexercised branch.
+                let mut i = k;
+                loop {
+                    if i == 0 { t.insert(0, b'1'); n += 1; t.pop(); break; }
+                    i -= 1;
+                    if t[i] == b'9' { t[i] = b'0'; } else { t[i] += 1; break; }
+                }
+            }
+            while t.len() > 1 && *t.last().unwrap() == b'0' { t.pop(); }
+            digits = String::from_utf8(t).unwrap();
+        }
+    }
+
+    let k = digits.len() as i64;
+    let body = if k <= n && n <= 21 {
+        let mut t = digits; t.push_str(&"0".repeat((n - k) as usize)); t
+    } else if 0 < n && n <= 21 {
+        format!("{}.{}", &digits[..n as usize], &digits[n as usize..])
+    } else if -6 < n && n <= 0 {
+        format!("0.{}{}", "0".repeat((-n) as usize), digits)
+    } else {
+        let e = n - 1;
+        let sign = if e >= 0 { "+" } else { "-" };
+        if k == 1 { format!("{digits}e{sign}{}", e.abs()) }
+        else { format!("{}.{}e{sign}{}", &digits[..1], &digits[1..], e.abs()) }
+    };
+    if neg { format!("-{body}") } else { body }
 }
 
 /// Port of `ts/tree.ts treeToNewick`: DFS from `root`, `(child1,child2,…)name:length` with children in
@@ -548,3 +658,95 @@ mod ordered_edges_contract {
         }
     }
 }
+
+#[cfg(test)]
+mod js_number_tests {
+    use super::js_number_to_string as f;
+
+    /// ★ EVERY ROW WAS PRODUCED BY `node -e 'console.log(String(x))'`, not by reading the spec —
+    ///   the spec is what the implementation follows, so a table derived from it would be the same
+    ///   derivation twice.  The four ECMA-262 branches and BOTH boundaries are covered, and the rows
+    ///   marked ← are the ones bare Rust `Display` gets WRONG.
+    #[test]
+    fn it_matches_javascript_number_to_string() {
+        for (x, want) in [
+            // branch 4 (exponent form), negative n — the live `-o` defect
+            (1e-7_f64, "1e-7"),          // ← Rust Display: 0.0000001
+            (9.99e-8, "9.99e-8"),        // ← Rust Display: 0.0000000999
+            (1.5e-9, "1.5e-9"),          // ←
+            (1e-8, "1e-8"),              // ← the measured branch length
+            (5e-324, "5e-324"),          // ← the smallest subnormal
+            // branch 3 ("0." + zeros + digits) — and 1e-6 is the BOUNDARY, inclusive here
+            (1e-6, "0.000001"),
+            (0.0001, "0.0001"),
+            (0.1, "0.1"),
+            (0.25, "0.25"),
+            (0.3, "0.3"),
+            // branch 2 (point inside the digits)
+            (1.5, "1.5"),
+            (123.456, "123.456"),
+            (0.00000123456, "0.00000123456"),
+            // branch 1 (all digits then trailing zeros) — 1e20 is the other BOUNDARY, inclusive
+            (1.0, "1"),
+            (4.0, "4"),
+            (100.0, "100"),
+            (1e20, "100000000000000000000"),
+            // branch 4, positive n
+            (1e21, "1e+21"),             // ← Rust Display: 1000000000000000000000
+            (1.5e21, "1.5e+21"),         // ←
+            (1e300, "1e+300"),           // ←
+            // signs and zero
+            (0.0, "0"),
+            (-0.0, "0"),
+            (-1.5e-9, "-1.5e-9"),
+            (-123.456, "-123.456"),
+            // ★★ THE EXACT-TIE ROW.  This f64 is exactly 1812403775133313.25; both ….2 and
+            //    ….3 are 0.05 away and both round-trip, and ECMA-262 breaks the tie toward the
+            //    EVEN digit.  ⛔ Rust's own shortest-round-trip generator picks ….3, so this row
+            //    fails for BOTH `format!("{}")` AND a naive `{:e}`-based port.
+            (f64::from_bits(0x4319c17c8cd35a05), "1812403775133313.2"),
+        ] {
+            assert_eq!(f(x), want, "js_number_to_string({x:e})");
+        }
+        assert_eq!(f(f64::NAN), "NaN");
+        assert_eq!(f(f64::INFINITY), "Infinity");
+        assert_eq!(f(f64::NEG_INFINITY), "-Infinity");
+    }
+
+    /// ⛔ THE PROPERTY THAT MAKES IT SAFE TO SWAP IN: whatever it prints must parse back to the
+    ///   SAME f64.  A rendering change that lost a digit would still pass the table above if the
+    ///   table happened not to contain the value; this cannot.
+    #[test]
+    fn every_rendering_round_trips_to_the_same_bits() {
+        let mut x = 1e-320_f64;
+        while x < 1e308 {
+            for m in [1.0_f64, 1.5, 3.14159265358979, 9.87654321] {
+                let v = x * m;
+                if !v.is_finite() || v == 0.0 {
+                    continue;
+                }
+                for v in [v, -v] {
+                    let t = f(v);
+                    let back: f64 = t.parse().unwrap_or_else(|e| panic!("{t} from {v:e}: {e}"));
+                    assert_eq!(back.to_bits(), v.to_bits(), "round trip of {v:e} via {t}");
+                }
+            }
+            x *= 10.0;
+        }
+    }
+
+    /// ★ AND THE REGRESSION ITSELF, stated as the contrast: on [1e-6, 1e21) the old bare
+    ///   `format!("{}", x)` was RIGHT, which is exactly why no fixture caught it.  Outside that
+    ///   window it is wrong, and this pins both halves so a future "simplification" back to
+    ///   `Display` fails with the window named.
+    #[test]
+    fn it_agrees_with_rust_display_inside_the_window_and_differs_outside() {
+        for x in [1e-6_f64, 0.0001, 0.1, 1.0, 4.0, 123.456, 1e20] {
+            assert_eq!(f(x), format!("{x}"), "inside the window {x:e} must agree");
+        }
+        for x in [1e-7_f64, 9.99e-8, 1e-8, 1e21, 1.5e21] {
+            assert_ne!(f(x), format!("{x}"), "outside the window {x:e} must DIFFER");
+        }
+    }
+}
+

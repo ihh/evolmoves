@@ -5,6 +5,10 @@
 
 #[allow(unused_imports)]
 use crate::*;
+/// JS `Number.prototype.toString()` — the rendering TS's `[…].join('\t')` produces for every
+/// float column of the trace.  ⛔ NOT Rust `Display`: see the function's own doc for the two
+/// regimes where they differ and the measured `-o` divergence that found it.
+use evolmoves::io::newick::js_number_to_string as js_num;
 
 pub(crate) fn run(cmd: Cmd) {
     // ★ BEFORE the destructure, which MOVES `cmd`: the run-identity fingerprint is derived from the
@@ -4028,6 +4032,13 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             let mut t = String::new();
             t.push_str("iteration\tlog_likelihood\ttree_height\ttotal_tree_length\talignment_length\ttree_distance\talignment_distance\twall_clock_ms\n");
             for i in ab_cut..cold.thinned_iters.len() {
+                    // ⛔⛔ THE THREE FLOAT COLUMNS GO THROUGH `js_number_to_string`, NOT `{}`.
+                    //    TS writes this row as `[iter, ll, th, ttl, …].join('\t')`, i.e. `String(x)` =
+                    //    `Number.prototype.toString()`, which uses EXPONENT notation below 1e-6 and at/above
+                    //    1e21 where Rust's `Display` never does.  ✔ `alignment_length` is a `usize`, so it is
+                    //    unaffected and is deliberately left on `{}`.  ⚠ This is reachable, not theoretical:
+                    //    this project has MEASURED tree heights of 2.458e13 AND 3.3e32 under the no-prior
+                    //    length runaway, and 3.3e32 is past the 1e21 boundary.
                 t.push_str(&format!(
                     "{}\t{}\t{}\t{}\t{}\t0\t0\t0\n",
                     // ⛔⛔ THE REFERENCE RE-NUMBERS ON A GLOBAL GRID, and the per-block offsets are
@@ -4041,9 +4052,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                     //    why `--swap-interval 10` and `20` matched while `5` did not — a gate that only
                     //    tried the aligned case would have passed on the wrong numbering.
                     (i + 1) * thinning,
-                    cold.log_likelihood_thinned[i],
-                    cold.thinned_tree_height[i],
-                    cold.thinned_total_tree_length[i],
+                    js_num(cold.log_likelihood_thinned[i]),
+                    js_num(cold.thinned_tree_height[i]),
+                    js_num(cold.thinned_total_tree_length[i]),
                     cold.thinned_alignment_length[i],
                 ));
             }
@@ -4334,12 +4345,14 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // --auto-burn-in slices the trace from `ab_cut` (TS rewrites the live file trimmed to the post-cut
         // records, keeping each row's TRUE iteration number — thinned_iters[i]+1; ts/cli/evolmoves.ts:1758-1764).
         for i in ab_cut.min(out.thinned_iters.len())..out.thinned_iters.len() {
+            // ⛔ Same JS-rendering contract as the replica writer above: `String(x)` for the three
+            //   f64 columns, `{}` for the usize count.  See `js_number_to_string`'s own doc.
             t.push_str(&format!(
                 "{}\t{}\t{}\t{}\t{}\t0\t0\t0\n",
                 out.thinned_iters[i] + 1,
-                out.log_likelihood_thinned[i],
-                out.thinned_tree_height[i],
-                out.thinned_total_tree_length[i],
+                js_num(out.log_likelihood_thinned[i]),
+                js_num(out.thinned_tree_height[i]),
+                js_num(out.thinned_total_tree_length[i]),
                 out.thinned_alignment_length[i],
             ));
         }
