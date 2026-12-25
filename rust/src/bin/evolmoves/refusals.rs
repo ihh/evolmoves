@@ -1358,37 +1358,50 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--auto (hands-free mode; its DEFAULT stop is the MULTI-CHAIN ASDSF topology criterion) is not ported \
-                — the native binary is single-chain — deferred-by-name. The ported single-chain pieces are \
-                --auto-burn-in (post-run burn-in cut) and --target-ess (single-chain ESS auto-stop).",
+            message: "--auto alone selects the MULTI-CHAIN ASDSF topology-convergence stop (>=2 independent \
+             chains), which the native binary does not have — deferred-by-name. ★ --auto IS accepted \
+             when it is redundant with something the native does have: with --target-ess it is inert \
+             (measured byte-identical to --target-ess alone) and with --replica it is exactly \
+             --auto-burn-in (measured byte-identical at a biting cut). So add --target-ess <N> for the \
+             single-chain ESS stop, or --replica, or drop --auto.",
             cls: C::Port,
-            w6b: Some("W6.B table row — `--auto`/`--chains`/`--asdsf` (multi-chain ASDSF)"),
+            w6b: Some("W6.B table row — `--auto`/`--chains`/`--asdsf`. ★ NARROWED 2026-12-25 from `if auto` to the \
+                BARE-`--auto` case; the ASDSF stop itself is still the gap, so the row and its L sizing stand."),
             size: Some(PortSize::L),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            why: Some("★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ⚠ WHAT SURVIVES HERE is a real capability: \
+                `numChains = max(2, chains || 2)` forces even `--chains 1` to 2, so the multi-chain path is \
+                unavoidable for a bare `--auto` and cannot be faked single-chain."),
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--chains sets the number of independent chains for the --auto ASDSF stop, which the native binary \
-                does not support — deferred-by-name. Use --target-ess for the single-chain ESS stop.",
+            message: "--chains sets the number of independent chains for the --auto ASDSF stop, which the native \
+             binary does not have — deferred-by-name. ⚠ Note the reference does not honour it outside \
+             that stop either: with --target-ess or --replica it IGNORES --chains (measured \
+             byte-identical), so this refusal is the louder direction rather than a missing feature on \
+             those paths. Use --target-ess for the single-chain ESS stop.",
             cls: C::Port,
-            w6b: Some("W6.B table row — `--auto`/`--chains`/`--asdsf` (multi-chain ASDSF)"),
+            w6b: Some("W6.B table row — `--auto`/`--chains`/`--asdsf`. ⚠ Message corrected 2026-12-25: outside the \
+                ASDSF path the REFERENCE ignores this flag too, so the refusal is a posture, not only a gap."),
             size: Some(PortSize::L),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            why: Some("★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ⚠ UNLIKE `--auto` this stays refused UNCONDITIONALLY, and \
+                that is a posture call: a user who writes `--chains 7` asked for seven chains and would get \
+                one on EITHER tier, so refusing is the louder direction and matching the reference would mean \
+                running a chain whose flag did nothing (issue #159). Same shape as `--shared-tree` alone."),
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--asdsf sets the threshold for the --auto multi-chain ASDSF stop, which the native binary does not \
-                support — deferred-by-name. Use --target-ess for the single-chain ESS stop.",
+            message: "--asdsf sets the threshold for the --auto multi-chain ASDSF stop, which the native binary \
+             does not have — deferred-by-name. ⚠ Note the reference does not honour it outside that \
+             stop either: with --target-ess or --replica it IGNORES --asdsf (measured byte-identical), \
+             so this refusal is the louder direction rather than a missing feature on those paths. Use \
+             --target-ess for the single-chain ESS stop.",
             cls: C::Port,
-            w6b: Some("W6.B table row — `--auto`/`--chains`/`--asdsf` (multi-chain ASDSF)"),
+            w6b: Some("W6.B table row — `--auto`/`--chains`/`--asdsf`. ⚠ Message corrected 2026-12-25: outside the \
+                ASDSF path the REFERENCE ignores this flag too, so the refusal is a posture, not only a gap."),
             size: Some(PortSize::L),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            why: Some("★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ⚠ UNLIKE `--auto` this stays refused UNCONDITIONALLY, for the \
+                same posture reason as `--chains`: outside the ASDSF path the threshold is read by nothing on \
+                either tier."),
         },
         Row {
             file: "commands/mcmc.rs",

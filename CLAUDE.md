@@ -327,6 +327,62 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ `--auto` WAS REFUSED ON THREE PATHS AND REACHES THE UNPORTED ONE ON ONE (2026-12-25)
+Three Port rows at once (`--auto` / `--chains` / `--asdsf`), narrowed on a measured inertness matrix.
+**`port` stays 22** — all three rows survive, covering the capability that is genuinely absent.
+- **★ THE REFERENCE SETTLES IT IN THREE LINES, and reading them is the whole increment.**
+```js
+  autoMode = cfg.auto || targetESS !== undefined
+  useAsdsf = autoMode && !cfg.replica && targetESS === undefined   // ts/cli/evolmoves.ts
+  autoBurn = (cfg.autoBurnIn || autoMode) && !useAsdsf
+```
+  ⇒ the unported multi-chain ASDSF stop is reached **only by a BARE `--auto`**.  With `--target-ess`
+  the flag is redundant (`autoMode` is already true); with `--replica` it collapses to `autoBurn`.
+- **✔ MEASURED ON THE REFERENCE BEFORE A LINE WAS CHANGED, trace AND `-o`:**
+```text
+  --auto --target-ess N            == --target-ess N alone              byte-identical
+  --replica --auto                 == --replica --auto-burn-in         byte-identical
+  --chains 7 --asdsf 0.001         inert on BOTH of those paths         byte-identical
+  --auto ALONE                     ASDSF over max(2, chains||2) chains  ⇒ GENUINELY unported
+```
+- **⛔⛔ THE `--replica` ROW NEEDED A BITING CUT, AND MY FIRST PROBE WAS THE ZERO-CUT VACUITY TRAP.**
+  At `-n 120` the Geweke cut is legitimately **0**, so no-flag, `--auto` and `--auto-burn-in` all give
+  the same 121-row trace and the honest-looking reading is *"`--auto` is inert under `--replica`"* —
+  which is **FALSE**.  ✔ At `-n 40 -s 42` the cut is **19 of 41** and they separate: 41 rows / 22 / 22,
+  with `--auto` byte-identical to `--auto-burn-in` and DIFFERENT from no-flag.  ⇒ every `--replica`
+  cell runs at the measured biting cut and **asserts the row counts as a precondition**.  ★ Second time
+  in two days this exact trap has fired on an `--auto-burn-in` measurement; the tell is three legs
+  agreeing, which is what a dead flag also looks like.
+- **★ THE `|| auto` TERM IS LOAD-BEARING FOR EXACTLY ONE CONFIGURATION.**  `auto_burn_in ||
+  target_ess.is_some() || auto` — the first two already cover `--auto --target-ess`, so `|| auto` is
+  reachable only as `--replica --auto`, which is precisely the config the biting-cut measurement
+  isolates.  A term added "for symmetry" would have been untested; this one is the measurement.
+- **⚠⚠ AND THE COMMENT ABOVE THAT LINE HAD EXPIRED IN BOTH HALVES.**  It read *"`--auto` is refused by
+  name natively, and `--target-ess` is refused under `--replica`, so the `useAsdsf` arm of TS's rule is
+  unreachable here and needs no counterpart."*  ✔ The replica ESS stop shipped EARLIER THE SAME DAY and
+  `--auto` is what this increment narrows ⇒ both premises false, and the conclusion ("needs no
+  counterpart") is exactly what had to change.  Corrected in place rather than deleted — Pattern 8, with
+  the gap between what it promised and what the code now does left visible.
+- **⚠ `--chains` / `--asdsf` STAY REFUSED UNCONDITIONALLY, and that is a POSTURE, not a gap — the
+  distinction is why they diverge from `--auto`.**  ✔ The reference reads `numChains` /
+  `asdsfThreshold` only inside its `else if (useAsdsf)` arm, so outside the ASDSF path it **IGNORES**
+  them.  A user who writes `--chains 7` asked for seven chains and would get one, on **either** tier.
+  That is the shape `--shared-tree`-alone already refuses here: refusing is the louder direction, and
+  matching would mean running a chain whose flag did nothing (issue #159).  ★ `--auto` is the opposite
+  case and that is why it is accepted: with `--target-ess` the user's whole stated intent — hands-free,
+  auto-burn-in, a stop criterion — **is** delivered, identically to the reference.  ⇒ *"the reference
+  ignores it"* is not by itself an argument either way; what decides it is whether the user's intent is
+  served.
+- **★ THE GATE PINS BOTH HALVES OF THE POSTURE** (`native-cli-auto-hands-free.test.ts`): the native
+  refusal AND the reference's inertness that justifies it, so the posture cannot later be mistaken for
+  an unmeasured guess — and the refusal messages now SAY the reference ignores them, which the retired
+  wording (*"the native binary does not support"*) did not.
+- **GATES:** cargo · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates
+  0 · typecheck 0 · the new suite + the two neighbours an `auto_burn_in` change can disturb
+  (`native-cli-replica-target-ess`, `native-cli-auto-burn-in`).  ⛔ **`[[bin]]`-only**
+  (`commands/mcmc.rs`, plus `refusals.rs` which is a `#[cfg(test)] mod`) ⇒ no wasm rebuild and no
+  backstop are owed — a property of the change surface, not a skipped step.
+
 ### ⛔⛔ `--samples` REFUSED 21 FLAGS AND 16 OF THEM WERE ALREADY BYTE-IDENTICAL (2026-12-25)
 The refusal's own comment said what it was doing — *"Conservative over-refuse … is safe — an explicit
 refusal, never a wrong file"* — and that sentence is the defect: a refusal is only safe when the thing

@@ -369,14 +369,35 @@ pub(crate) fn run(cmd: Cmd) {
              drop --shared-tree. (The reference accepts the flag alone and ignores it; the native \
              refuses rather than running a chain whose flag did nothing.)".to_string());
     }
-    if auto {
-        die("--auto (hands-free mode; its DEFAULT stop is the MULTI-CHAIN ASDSF topology criterion) is not ported — the native binary is single-chain — deferred-by-name. The ported single-chain pieces are --auto-burn-in (post-run burn-in cut) and --target-ess (single-chain ESS auto-stop).".to_string());
+    // ★★ NARROWED 2026-12-25 FROM `if auto` TO THE BARE-`--auto` CASE ONLY, ON MEASUREMENT.
+    //    The reference computes `useAsdsf = autoMode && !replica && targetESS === undefined`
+    //    (`ts/cli/evolmoves.ts`), so the multi-chain ASDSF stop — the only unported piece — is taken
+    //    ONLY by a bare `--auto`.  With `--target-ess` or `--replica` the flag is redundant with
+    //    behaviour the native already has, and ✔ the reference agrees BYTE-FOR-BYTE:
+    //      · `--auto --target-ess N`  == `--target-ess N` alone        (trace AND `-o`, n=400)
+    //      · `--replica --auto`       == `--replica --auto-burn-in`    (trace, at a BITING 19-of-41 cut)
+    //    ⛔ Refusing those two was rejecting command lines the native already serves — the class this
+    //    burn-down keeps finding.  What SURVIVES is a real capability gap: K>=2 independent chains with
+    //    an ASDSF topology-convergence stop (`numChains = max(2, chains || 2)`, so even `--chains 1` is
+    //    forced to 2 — the multi-chain path is unavoidable for a bare `--auto`).
+    if auto && target_ess.is_none() && !replica {
+        die("--auto alone selects the MULTI-CHAIN ASDSF topology-convergence stop (>=2 independent              chains), which the native binary does not have — deferred-by-name. ★ --auto IS accepted              when it is redundant with something the native does have: with --target-ess it is inert              (measured byte-identical to --target-ess alone) and with --replica it is exactly              --auto-burn-in (measured byte-identical at a biting cut). So add --target-ess <N> for the              single-chain ESS stop, or --replica, or drop --auto."
+            .to_string());
     }
+    // ⚠ UNLIKE `--auto`, these two stay refused UNCONDITIONALLY, and the reason is a posture call
+    //   rather than a capability gap.  ✔ MEASURED: the reference reads `numChains`/`asdsfThreshold`
+    //   ONLY inside its `else if (useAsdsf)` arm, so with `--target-ess` or `--replica` it IGNORES
+    //   them — `--chains 7 --asdsf 0.001` is byte-identical to neither flag, on both paths.  That is
+    //   exactly the shape `--shared-tree` alone already refuses here: a user who writes `--chains 7`
+    //   asked for seven chains and would get one, on EITHER tier.  Refusing is the louder direction,
+    //   and matching the reference would mean running a chain whose flag did nothing (issue #159).
     if chains.is_some() {
-        die("--chains sets the number of independent chains for the --auto ASDSF stop, which the native binary does not support — deferred-by-name. Use --target-ess for the single-chain ESS stop.".to_string());
+        die("--chains sets the number of independent chains for the --auto ASDSF stop, which the native              binary does not have — deferred-by-name. ⚠ Note the reference does not honour it outside              that stop either: with --target-ess or --replica it IGNORES --chains (measured              byte-identical), so this refusal is the louder direction rather than a missing feature on              those paths. Use --target-ess for the single-chain ESS stop."
+            .to_string());
     }
     if asdsf.is_some() {
-        die("--asdsf sets the threshold for the --auto multi-chain ASDSF stop, which the native binary does not support — deferred-by-name. Use --target-ess for the single-chain ESS stop.".to_string());
+        die("--asdsf sets the threshold for the --auto multi-chain ASDSF stop, which the native binary              does not have — deferred-by-name. ⚠ Note the reference does not honour it outside that              stop either: with --target-ess or --replica it IGNORES --asdsf (measured byte-identical),              so this refusal is the louder direction rather than a missing feature on those paths. Use              --target-ess for the single-chain ESS stop."
+            .to_string());
     }
     if nn_log_trajectories.is_some() {
         die("--nn-log-trajectories (the per-move attachment-selection JSONL sink) is not ported — deferred-by-name. It is a pure sink in TS, so a native run without it samples the identical chain; use the TypeScript CLI to collect the trajectories.".to_string());
@@ -757,9 +778,23 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // was already `cmp`-identical to TS `--target-ess 40`, so this is a pure readout contract — the chain
     // is untouched and `-o` is unaffected.
     //
-    // `--auto` is refused by name natively, and `--target-ess` is refused under `--replica`, so the
-    // `useAsdsf` arm of TS's rule is unreachable here and needs no counterpart.
-    let auto_burn_in = auto_burn_in || target_ess.is_some();
+    // ⚠⚠ BOTH PREMISES OF THE SENTENCE THAT STOOD HERE HAVE EXPIRED, and it is corrected rather
+    // than deleted because the gap between what it promised and what the code does is the thing worth
+    // reading.  It said: *"`--auto` is refused by name natively, and `--target-ess` is refused under
+    // `--replica`, so the `useAsdsf` arm of TS's rule is unreachable here and needs no counterpart."*
+    // ✔ `--target-ess` under `--replica` SHIPPED 2026-12-25 (the replica ESS stop), and `--auto` is
+    // no longer refused outright — see its narrowed guard above.  So the rule needs its counterpart
+    // after all, and `|| auto` is it.
+    //
+    // ★ THE `|| auto` TERM IS LOAD-BEARING FOR EXACTLY ONE CONFIGURATION, `--replica --auto`:
+    //   · `--auto --target-ess N` — already covered by `target_ess.is_some()`;
+    //   · `--replica --auto`      — covered by NOTHING else, and ✔ MEASURED to bite: on the reference
+    //     at `-n 40 -s 42 --rungs 2 --swap-interval 10` the cut is **19 of 41 rows**, and
+    //     `--replica --auto` is BYTE-IDENTICAL to `--replica --auto-burn-in` while DIFFERING from the
+    //     no-flag run.  ⛔ An earlier probe of mine at `-n 120` read all three SAME and would have
+    //     concluded `--auto` is inert under `--replica`: the Geweke cut is legitimately **0** there, so
+    //     the agreement was the zero-cut vacuity trap, not a measurement.
+    let auto_burn_in = auto_burn_in || target_ess.is_some() || auto;
     // The TS CLI's "implies --time-tree" auto-implies, as ONE ordered rule table (see
     // `apply_time_tree_implies`): a tree-prior selector, then --strict-clock, then --calibrate/--constraint.
     // Order + the one-note-only behaviour mirror `ts/cli/evolmoves.ts` exactly.
