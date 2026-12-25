@@ -1533,28 +1533,47 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // per-draw param trace) ⇒ REFUSE (clean, not a silently-wrong trace missing the param GFs); v2 records
     // the per-draw params.  Conservative over-refuse (e.g. a fixed-GTR --samples is refused too) is safe —
     // an explicit refusal, never a wrong file.
+    // ★★ NARROWED 2026-12-25 FROM 21 MEMBERS TO 5, EVERY ONE MEASURED.  The predicate used to name
+    //    every sampled-parameter flag and `--time-tree`, on the stated ground that a conservative
+    //    over-refuse "is safe".  ✔ MEASURED cross-tier with the guard lifted (`-n 40 --thinning 10`,
+    //    byte-comparing the `--samples` file AND `-o`): **16 of the 21 are already BYTE-IDENTICAL**, so
+    //    the guard was refusing command lines the native already serves correctly.
+    //
+    //    ★ THE MECHANISM, and it is why the split is exactly this one: the reference's per-draw block is
+    //    `SAMPLED_PARAM_SLOTS` (ts/postproc/sample-params.ts), a CLOSED list of twelve `RealArray` slots
+    //    — `indel.{multiplier,rates}`, `gtr.{exchangeabilities,frequencies,normalize}`,
+    //    `mix.{weights,frequencies,exchangeabilities,normalize}`, `rates.{gammaAlpha,gammaK,invariantFraction}`.
+    //    An owner whose latent is NOT in that list (every per-column owner, `codon.omega`, `mutsel.fitness`,
+    //    `tree.*`) contributes NO `#=GF param.<slot>` line at all; what those runs carry is
+    //    `#=GF param.unsimulable <flag>`, which the native ALREADY emits — hence byte-identical.
+    //
+    //    ✔ SAME (refusal LIFTED, 16): --sample-raser, --sample-raser-persite, --sample-cat, --time-tree,
+    //      --sample-mixfrag, --mixdom, --sample-mixdom, --sample-gy-omega, --sample-mutsel,
+    //      --sample-site-omega, --branch-omega, --branch-site-omega, --sample-mutsel-sites, --partition,
+    //      --sample-tkfdp, --trait-ctmc.
+    //    ⛔ DIFF (refusal KEPT, 5): the flags that own a slot IN the list — `--sample-indel`,
+    //      `--gamma`, `--invariable`, `--gtr`, `--sample-cmixture`.  Those need the per-draw slot channel
+    //      (v2), which is a real increment: the native's `sampled_scalar_params` row speaks the TRACE
+    //      COLUMN vocabulary, not the reference's SLOT names, so the writer must read
+    //      `capture_sampled_slots()` per draw instead.
+    //
+    //    ⚠ TWO CORRECTIONS TO THIS BLOCK'S OWN TEXT.  (1) The `--mixdom` clause recorded a CONSTANT
+    //    1.7053025658242404e-13 offset in the reported `#=GF logL` as its blocker; ✔ it does NOT
+    //    reproduce at ANY of four configs (seeds 7/11/42, n=40/120/200, plus `--sample-mixdom`), where
+    //    the logL lines are byte-identical — closed by an intervening commit, so the clause is GONE
+    //    rather than re-worded.  (2) `--partition` first read BOTH-REFUSE and that was MY invalid probe:
+    //    the spec is `lo-hi:name` and I passed `1-5`, so both tiers refused the ARGUMENT, not the
+    //    composition.  With a valid spec it is byte-identical.
     if samples.is_some()
-        && (sample_indel || has_gamma || invariable || gtr || sample_gy_omega || sample_mutsel
-            || sample_site_omega || mss_on || bso_on || branch_omega_on || sample_raser || sample_raser_persite
-            || sample_cat || sample_cmixture || sample_tkfdp || mixdom || sample_mixdom || partition_on
-            || sample_mixfrag.is_some() || trait_ctmc.is_some() || time_tree)
+        && (sample_indel || has_gamma || invariable || gtr || sample_cmixture)
     {
-        die(format!(
-            "--samples with sampled parameters or a dated time-tree is deferred-by-name (v2: the per-draw `#=GF param.<slot>` trace is not recorded natively); v1 supports FIXED-parameter Mode-1 runs.{}",
-            // ★ 2026-10-29 MESSAGE CORRECTION (Pattern 8).  The stated precondition ("v1 supports
-            // FIXED-parameter Mode-1 runs") is SATISFIED by `--mixdom`, which is the FIXED-parameter
-            // variant (`--sample-mixdom` is the sampling one) — so for that flag the message asserted a
-            // premise its own config met.  MEASURED with the guard lifted: `--mixdom --samples` matches
-            // TS on `-o` and on every samples-record byte EXCEPT the `#=GF logL` value, which carries a
-            // CONSTANT 1.7053025658242404e-13 offset on every record (identical on all three).  The
-            // chain is bit-identical — this is a READOUT assembly-order difference, not a chain
-            // divergence — so the honest reason is that constant, not "sampled parameters".
-            if mixdom {
-                " For --mixdom specifically the parameters ARE fixed; what blocks it is a CONSTANT 1.7053025658242404e-13 offset in the reported `#=GF logL` (an unmatched summation order in the MixDom ordered-forward READOUT — the chain itself is byte-identical), which would make the samples file differ from TS. Tracked as a named canary."
-            } else {
-                ""
-            }
-        ));
+        die("--samples with --sample-indel / --gamma / --invariable / --gtr / --sample-cmixture is \
+             deferred-by-name: those five own a slot in the reference's per-draw `#=GF param.<slot>` \
+             block (SAMPLED_PARAM_SLOTS), which the native does not record (v2). Every OTHER sampled \
+             owner, --partition, --trait-ctmc and --time-tree ARE supported: measured byte-identical \
+             to the reference, because an owner whose latent is not in that closed twelve-slot list \
+             contributes no param line at all. Drop --samples, or drop the flag."
+            .into());
     }
     // CO-9 faithfulness: --bmtr-defer-pendant (the Rao-Blackwellised deferred-pendant BMTR variant)
     // and --weight-cat-topology (the CAT tkfdpTopology co-sampling move) are DEFERRED-BY-NAME in the

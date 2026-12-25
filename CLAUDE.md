@@ -327,6 +327,64 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ `--samples` REFUSED 21 FLAGS AND 16 OF THEM WERE ALREADY BYTE-IDENTICAL (2026-12-25)
+The refusal's own comment said what it was doing — *"Conservative over-refuse … is safe — an explicit
+refusal, never a wrong file"* — and that sentence is the defect: a refusal is only safe when the thing
+refused is actually broken.  **`port` stays 22** (the row survives on five flags), RE-SIZED **M → S**.
+- **⛔⛔ MEASURED WITH THE GUARD LIFTED, byte-comparing the samples file AND `-o` at `-n 40 --thinning
+  10 --seed 42`: 16 of the 21 named flags are ALREADY BYTE-IDENTICAL.**  So for three quarters of its
+  membership the guard rejected command lines the native serves correctly.
+```text
+  ✔ SAME, refusal LIFTED (16)   --sample-raser · --sample-raser-persite · --sample-cat · --time-tree
+                                --sample-mixfrag · --mixdom · --sample-mixdom · --sample-gy-omega
+                                --sample-mutsel · --sample-site-omega · --branch-omega
+                                --branch-site-omega · --sample-mutsel-sites · --partition
+                                --sample-tkfdp · --trait-ctmc
+  ⛔ DIFF, refusal KEPT (5)      --sample-indel · --gamma · --invariable · --gtr · --sample-cmixture
+```
+- **★★ THE MECHANISM IS WHY THE SPLIT FALLS EXACTLY THERE, and it is read off the reference rather
+  than inferred from the pattern.**  `ts/postproc/sample-params.ts` `SAMPLED_PARAM_SLOTS` is a **CLOSED
+  twelve-slot list** — `indel.{multiplier,rates}` · `gtr.{exchangeabilities,frequencies,normalize}` ·
+  `mix.{weights,frequencies,exchangeabilities,normalize}` ·
+  `rates.{gammaAlpha,gammaK,invariantFraction}`.  An owner whose latent is **not in that list** — every
+  per-column owner, `codon.omega`, `mutsel.fitness`, `tree.*` — contributes **NO `#=GF param.<slot>`
+  line at all**; what those runs carry is `#=GF param.unsimulable <flag>`, which the native **already
+  emits**.  ⇒ the five that survive are exactly the five that own a listed slot.
+- **★ THE GATE'S LOAD-BEARING LEG IS NOT THE BYTE COMPARISON.**  Most of these runs produce a samples
+  file whose only `#=GF param.*` line is the unsimulable MARKER, so a cell comparing bytes alone would
+  pass for an uninteresting reason.  Each SUPPORTED cell therefore ALSO asserts the reference wrote
+  **no** `param.<slot>` line — *there was nothing for the native to be missing* — which goes RED the
+  day the reference adds a slot for that owner, i.e. exactly when the flag should be refused again.
+  And each REFUSED cell asserts the reference **DOES** write its slot, so the four surviving members
+  cannot themselves be an over-refusal.
+- **⛔ THE REFUSED LIST IS PINNED EXHAUSTIVELY AND THE SUPPORTED LIST IS NOT, deliberately.**  A drop
+  from the PREDICATE silently un-refuses a configuration that really does differ and no supported cell
+  could see it; a missing supported cell only under-claims.  So all five refused members get a cell
+  plus a count assertion, while 12 of the 16 lifted flags do and the other four are DECLARED with
+  reasons (`--sample-tkfdp` needed `-n 20` + a 2400 s budget to measure at all; `--trait-ctmc` needs a
+  sidecar fixture; `--branch-site-omega` / `--sample-mutsel-sites` are codon-only with covered siblings).
+- **⚠⚠ TWO CORRECTIONS TO THE RETIRED REFUSAL'S OWN TEXT, both errors of mine from earlier passes.**
+  **(1)** Its `--mixdom` clause blamed a **CONSTANT `1.7053025658242404e-13` offset** in the reported
+  `#=GF logL`, called a *"named canary"*.  ✔ It does **NOT reproduce** at four configs (seeds 7/11/42,
+  n = 40/120/200, plus `--sample-mixdom`) — every logL line byte-identical — so an intervening commit
+  closed it and the clause is **DELETED rather than re-worded**.  ★ *A canary recorded in a refusal
+  message is a claim nobody re-measures; this one had been false for an unknown number of commits.*
+  **(2)** `--partition` first read BOTH-TIERS-REFUSE and that was an **INVALID PROBE of mine** — the
+  spec is `lo-hi:name` and I passed `1-5`, so both tiers refused the **ARGUMENT**, not the composition.
+  With `1-5:A,6-10:B` it is byte-identical.  The I-13 shape again, in my own sweep.
+- **⚠ AND ONE MORE INVALID PROBE, caught by a control:** `--sample-tkfdp` first read NATIVE-FAILS with
+  **EMPTY stderr** — which reads as a silent crash and is in fact a **TIMEOUT**.  Re-run at `-n 20`
+  with a 2400 s budget it is byte-identical.  *An empty stderr on a non-zero exit is a budget symptom,
+  not a refusal.*
+- **⚠ WHAT SURVIVES IS A REAL GAP, sized S rather than closed:** the native's per-draw
+  `sampled_scalar_params` row speaks the **TRACE COLUMN** vocabulary, not the reference's **SLOT**
+  names, so v2 must read `capture_sampled_slots()` per draw instead — a channel that already exists and
+  already speaks the reference's vocabulary, which is why M → S.
+- **GATES:** cargo · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates
+  0 · typecheck 0 · the new `native-cli-samples-owner-scope` suite.  ⛔ **`[[bin]]`-only**
+  (`commands/mcmc.rs`, plus `refusals.rs` which is a `#[cfg(test)] mod`) ⇒ no wasm rebuild and no
+  backstop are owed — a property of the change surface, not a skipped step.
+
 ### ★★ `--adapt-weights` COVERS EVERY REACHABLE MOVE — and ONE dated mover cannot exercise it (2026-12-25)
 The last two members of the reference's `mwInitial` adapt membership — `timeValidSlideMtm` (54) and
 `timeValidSlide` (55).  **`port` 24 → 23.**

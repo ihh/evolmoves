@@ -1919,21 +1919,38 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--samples with sampled parameters or a dated time-tree is deferred-by-name (v2: the per-draw `#=GF \
-                param.<slot>` trace is not recorded natively); v1 supports FIXED-parameter Mode-1 runs.{} For \
-                --mixdom specifically the parameters ARE fixed; what blocks it is a CONSTANT 1.7053025658242404e-13 \
-                offset in the reported `#=GF logL` (an unmatched summation order in the MixDom ordered-forward \
-                READOUT — the chain itself is byte-identical), which would make the samples file differ from TS. \
-                Tracked as a named canary.",
+            message: "--samples with --sample-indel / --gamma / --invariable / --gtr / --sample-cmixture is \
+             deferred-by-name: those five own a slot in the reference's per-draw `#=GF param.<slot>` \
+             block (SAMPLED_PARAM_SLOTS), which the native does not record (v2). Every OTHER sampled \
+             owner, --partition, --trait-ctmc and --time-tree ARE supported: measured byte-identical \
+             to the reference, because an owner whose latent is not in that closed twelve-slot list \
+             contributes no param line at all. Drop --samples, or drop the flag.",
             cls: C::Port,
-            w6b: Some("W6.B SIZED M (2026-12-06 measurement pass) — the per-draw #=GF param.* records. The native already \
-                emits the unsimulable marker and the scalar-param trace channels exist, so this is a WRITER over \
-                values already traced. MEASURED gap at --samples --sample-indel."),
-            size: Some(PortSize::M),
-            why: Some("`samples-v2-per-draw-params`: `--samples` with sampled parameters or a dated tree needs the per-draw \
-                `#=GF param.<slot>` trace. ⚠ Load-bearing beyond the sink: `posterior-predictive` REFUSES a trace \
-                carrying `#=GF param.unsimulable`, so a natively-produced samples file that omits the per-draw block \
-                loses a guard rather than just a column."),
+            w6b: Some("W6.B — `--samples` v2, the per-draw `#=GF param.<slot>` records.  ★★ NARROWED 2026-12-25 from \
+                TWENTY-ONE flags to FIVE, every member measured; RE-SIZED M → S."),
+            size: Some(PortSize::S),
+            why: Some("★★ THE REFUSAL WAS OVER-BROAD BY 16 OF ITS 21 MEMBERS, and its own comment said so — \
+                \"conservative over-refuse … is safe\".  ✔ MEASURED cross-tier with the guard lifted (-n 40 \
+                --thinning 10, byte-comparing the --samples file AND -o): --sample-raser, \
+                --sample-raser-persite, --sample-cat, --time-tree, --sample-mixfrag, --mixdom, \
+                --sample-mixdom, --sample-gy-omega, --sample-mutsel, --sample-site-omega, --branch-omega, \
+                --branch-site-omega, --sample-mutsel-sites, --partition, --sample-tkfdp and --trait-ctmc are \
+                ALL byte-identical, so the guard refused command lines the native already serves. \
+                ★ The mechanism is that the reference's per-draw block is a CLOSED twelve-slot list \
+                (SAMPLED_PARAM_SLOTS); an owner whose latent is not in it writes no param line, only \
+                `#=GF param.unsimulable`, which the native already emits.  ⛔ WHAT SURVIVES is the five \
+                flags that DO own a listed slot, and that is a real gap: the native's per-draw \
+                `sampled_scalar_params` row speaks the TRACE COLUMN vocabulary, not the reference's SLOT \
+                names, so v2 must read `capture_sampled_slots()` per draw instead — sized S because that \
+                channel already exists and already speaks the reference's vocabulary.  \
+                ⚠ TWO CORRECTIONS TO THE RETIRED TEXT: its --mixdom clause blamed a CONSTANT \
+                1.7053025658242404e-13 offset in `#=GF logL`, which ✔ does NOT reproduce at four configs \
+                (seeds 7/11/42, n=40/120/200, plus --sample-mixdom) — closed by an intervening commit, so \
+                the clause is deleted rather than re-worded; and --partition first read BOTH-REFUSE on an \
+                INVALID PROBE of mine (the spec is `lo-hi:name`, I passed `1-5`), i.e. both tiers refused \
+                the ARGUMENT, not the composition.  Gate: `native-cli-samples-owner-scope.test.ts`, whose \
+                supported cells ALSO assert the reference wrote no slot line — so a lift cannot rest on a \
+                byte match that holds for an unrelated reason."),
         },
         Row {
             file: "commands/mcmc.rs",
