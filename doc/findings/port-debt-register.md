@@ -2176,3 +2176,70 @@ one that happens not to move this instrument announces itself.
 ⚠ ⇒ the right instrument for a tempering axis is the HOT rung, or a chain long enough for the
 coupling to propagate through a swap — NOT the cold `-o`/`--trace`.  That measurement is named and
 NOT taken; all three rows stand as genuine, with their effect on the cold chain unquantified.
+
+## I-14 — a NON-REVERSIBLE model file PANICS the native binary (exit 101) where the reference runs (2026-12-25)
+
+**Found incidentally**, while building a second substitution model to probe the
+`--final-target × {--gtr, --gamma, --invariable}` row.  My first alternative model was built by
+taking `sqrt` of each `subrate` entry, which destroys detailed balance — an **invalid probe**, and it
+read as an answer until the control caught it.  The invalidity is what exposed this.
+
+### ✔ MEASURED, and it is OWNER-INDEPENDENT
+
+A model JSON whose `subrate` does not satisfy `π_i Q_ij = π_j Q_ji` (here
+`max |S_ij − S_ji| = 6.882e-01`, against the native's `1e-6·scale` threshold):
+
+```text
+  slot                         reference   native
+  -m <nonreversible.json>      exit 0      exit 101  PANIC  matexp.rs:110
+  --final-target <same>        exit 0      exit 101  PANIC  matexp.rs:110
+```
+
+So it is reachable from a plain `mcmc -m <model.json>` — no flag needed.  Nothing validates a model
+file's reversibility on either tier, so a hand-edited or generated model trips it.
+
+### ★ The assert's DIAGNOSIS is right; its PRESENTATION is the defect
+
+`ReversibleExp: Q is not reversible w.r.t. pi … the reversible eigensolver would silently
+force-symmetrise it into a WRONG exp(Q*t).`  That is a correct and valuable thing to detect — the
+failure it prevents is a silently wrong answer.  What is wrong is that it reaches the user as a raw
+panic with a backtrace note, which this binary's own discipline refuses (*"a raw panic behind a CLI
+flag"*, the `simulate` precedent).
+
+### ⬜ THE OPEN QUESTION, deliberately NOT guessed — it decides refuse-vs-support
+
+Converting the panic to a named `die()` would make the native REFUSE what the reference RUNS, i.e. a
+declared narrowing under **D-C**, which needs a measured reason.  The reason would be *"the reference
+silently force-symmetrises"* — and that is **NOT established**:
+
+```text
+  reference, substitution-bearing fixture, per-iteration logL
+  iter   alt (non-reversible)   sym (force-symmetrised)   base (lg.json)
+   1     -222.06251782872607    -222.06251782872607       -222.06251782872607
+   2     -222.06251782872607    -222.06251782872607       -194.380470916234
+   8     -196.5132621364848     -197.07962427740947       -129.13838823215622
+  alt == sym on 7 of 10 rows;  alt == base on 1 of 10
+```
+
+`alt` and `base` diverge from iteration 2, so the fixture DOES see the substitution model.  `alt` and
+`sym` agree for seven iterations and then diverge — consistent with the LIKELIHOOD being
+force-symmetrised while the align PROPOSAL path reads the raw `Q` (so the chains eventually separate
+on a flipped accept), but **that is a reading, not a measurement.**  Settling it needs the reference's
+`exp(Q·t)` for a non-reversible `Q` compared against an independent Padé evaluation — the
+`\secref{...}` absolute-oracle shape, not a differential one, since both tiers would share any
+force-symmetrisation that lives in the shared kernel.
+
+⇒ **Recorded, not fixed.**  A refusal on an unsettled premise is the thing this register exists to
+prevent; a panic is bad but a narrowing justified by a false claim about the other tier is worse
+(the `--max-branch-length` and `--weight-timevalid-slide` precedents, where a refusal asserted a
+false fact about the reference and sent the next reader to work that did not exist).
+
+### ★★ AND A REUSABLE GATE-BLINDNESS FACT, measured three times over
+
+**The trace's FIRST row logL is MODEL-INDEPENDENT.**  Three different substitution models — `lg.json`,
+a non-reversible variant, and its force-symmetrised twin — all report
+`-222.06251782872607` at iteration 1, and differ from iteration 2.  ⇒ a probe that reads only the
+first trace row is blind to the substitution model entirely, and will report two different models as
+agreeing.  I hit this twice in one sitting: once on a fixture whose leaves differed only by GAPS (no
+substitutions to score at all), and again on a substitution-bearing fixture, where only the CONTROL
+(`alt` vs `base`) showed the first row was the problem rather than the fixture.
