@@ -124,7 +124,7 @@ function run(tier: 'native' | 'ts', c: Cell, dir: string) {
   return { r, out, samples };
 }
 
-(ready ? describe : describe.skip)('--samples × a sampled owner: the refusal is 5 flags, not 21', () => {
+(ready ? describe : describe.skip)('--samples × a sampled owner: v2 shipped, the refusal is GONE', () => {
   let dir = '';
   beforeAll(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'samplescope-')); });
   afterAll(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -152,32 +152,81 @@ function run(tier: 'native' | 'ts', c: Cell, dir: string) {
   }
 
   for (const c of REFUSED) {
-    test(`${c.tag}: KEPT — refused by name, and the reference DOES write ${c.slot}`, () => {
-      const cell: Cell = { tag: `kept-${c.tag}`, input: PROT, model: c.model ?? LG, flags: c.flags };
+    test(`${c.tag}: v2 PORTED — byte-identical, and the reference DOES write ${c.slot}`, () => {
+      const cell: Cell = { tag: `v2-${c.tag}`, input: PROT, model: c.model ?? LG, flags: c.flags };
       const n = run('native', cell, dir);
-      expect(n.r.status).toBe(1);
-      // ⛔ Pinned on the MESSAGE, never the exit code.
-      expect(n.r.stderr).toContain('SAMPLED_PARAM_SLOTS');
-      expect(n.r.stderr).toContain('ARE supported');
-
-      // ⛔ AND THE REFUSAL'S PREMISE IS ASSERTED, not assumed: the reference really does write a
-      //    per-draw block for this flag.  Without this the four KEPT cells would pass against a
-      //    refusal that is itself over-broad — which is the defect this whole increment repaired.
       const t = run('ts', cell, dir);
+      if (n.r.status !== 0) throw new Error(`native ${c.tag} exited ${n.r.status}: ${n.r.stderr}`);
       if (t.r.status !== 0) throw new Error(`ts ${c.tag} exited ${t.r.status}: ${t.r.stderr}`);
-      expect(fs.readFileSync(t.samples, 'utf8')).toContain(`#=GF param.${c.slot}`);
+
+      // ⛔ NON-VACUITY FIRST, and it is the leg that makes this cell about v2 at all: the reference
+      //    must genuinely write a per-draw block for this flag.  Without it the byte comparison
+      //    would pass for the uninteresting reason the SUPPORTED cells pass for — no slot line on
+      //    either side — and the per-draw channel could be entirely dead.
+      const tsText = fs.readFileSync(t.samples, 'utf8');
+      expect(tsText).toContain(`#=GF param.${c.slot}`);
+      // It must appear on EVERY record, not just the first: the whole point is per-DRAW values.
+      const records = (tsText.match(/^# STOCKHOLM/gm) ?? []).length;
+      const slotLines = (tsText.match(new RegExp(`^#=GF param\\.${c.slot.replace('.', '\\.')} `, 'gm')) ?? []).length;
+      expect(records).toBeGreaterThan(1);
+      expect(slotLines).toBe(records);
+
+      expect(fs.readFileSync(n.samples).equals(fs.readFileSync(t.samples))).toBe(true);
+      expect(fs.readFileSync(n.out).equals(fs.readFileSync(t.out))).toBe(true);
     }, 3_600_000);
   }
 
-  test('the refusal is EXACTLY five flags, and the suite pins every one', () => {
-    // ⛔ The number is the claim.  The retired guard named 21; this one names 5, and a later edit
-    //    that adds or drops a member must move this literal in a reviewed diff rather than silently.
+  test('the per-draw values actually MOVE between draws for a sampled parameter', () => {
+    // ⛔ THE DEAD-CHANNEL CELL.  A writer that emitted the SAME row every record — the start values,
+    //    or the final ones — would be byte-identical to a reference that did the same thing only if
+    //    the reference also froze them, which it does not.  Asserting the values VARY is what
+    //    separates a per-draw channel from a per-run constant copied N times.
+    const cell: Cell = { tag: 'vary', input: PROT, model: LG, flags: ['--sample-indel'] };
+    const n = run('native', cell, dir);
+    if (n.r.status !== 0) throw new Error(`native exited ${n.r.status}: ${n.r.stderr}`);
+    const lines = fs.readFileSync(n.samples, 'utf8')
+      .split('\n').filter((l) => l.startsWith('#=GF param.indel.rates '));
+    expect(lines.length).toBeGreaterThan(1);
+    expect(new Set(lines).size).toBeGreaterThan(1);
+  }, 3_600_000);
+
+  test('the v2 slot-owning set is EXACTLY five flags, and the suite pins every one', () => {
+    // ⛔ The number is the claim.  The guard named 21, then 5, and now none — but the FIVE are
+    //    still the flags whose latents are in SAMPLED_PARAM_SLOTS, i.e. the ones whose cells carry
+    //    the non-vacuity leg above.  A later edit that adds or drops a member must move this
+    //    literal in a reviewed diff rather than silently.
     expect(REFUSED.length).toBe(5);
     expect(REFUSED.map((r) => r.tag).sort()).toEqual(
       ['gamma', 'gtr', 'invariable', 'sample-cmixture', 'sample-indel'],
     );
     // Every refused flag's slot must be one the reference actually declares.
     for (const r of REFUSED) expect(PARAM_SLOTS).toContain(r.slot);
+  });
+
+
+  test('the Rust SAMPLED_PARAM_SLOTS list IS the reference’s, in the reference’s ORDER', () => {
+    // ★ THE W2-5 SHAPE: the durable half is the frozen Rust list; THIS cell is the cross-tier
+    //   certification that dies with the reference.  Both sides are read LIVE — the TS export from
+    //   its module, the Rust list scraped from its own source — so neither can be a transcription
+    //   someone updated on one side only.
+    const rustSrc = fs.readFileSync(
+      path.join(REPO, 'rust', 'src', 'engine', 'slots.rs'), 'utf8');
+    const m = /pub const SAMPLED_PARAM_SLOTS: &\[&str\] = &\[([\s\S]*?)\];/.exec(rustSrc);
+    expect(m).not.toBeNull();
+    const rustList = [...m![1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+
+    // The reference's own list, imported rather than retyped.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { SAMPLED_PARAM_SLOTS } = require('../postproc/sample-params');
+    const tsList: string[] = [...SAMPLED_PARAM_SLOTS];
+
+    // ⛔ ORDER, not just membership: the reference ITERATES this list and pushes a field per slot
+    //   PRESENT, so the order IS the emission order and a sorted comparison would miss a permutation
+    //   that changes every --samples file's bytes.
+    expect(rustList).toEqual(tsList);
+    expect(rustList).toHaveLength(12);
+    // Non-vacuity: the scrape must have found real names, not an empty match.
+    expect(rustList).toContain('gtr.exchangeabilities');
   });
 
   test('CONTROL: a FIXED-parameter run was already supported and still is', () => {

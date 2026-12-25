@@ -389,8 +389,17 @@ immediately afterwards and `build-info` re-checked to report `cargo_features: ["
 
 **D-9 · This register is not CHECKED** — ✔ **the DEFERRAL half is now a CENSUS (2026-12-21).**
 `rust/src/engine/deferral_census.rs` (4 tests) walks the production-truncated crate, extracts every
-`DEFERRED-BY-NAME` COMMENT BLOCK, and compares the per-file counts to a hand-written
-`STATED_PER_FILE` table re-derived exactly.
+`DEFERRED-BY-NAME` SITE, and compares the per-file counts to a hand-written `STATED_PER_FILE` table
+re-derived exactly.
+
+⚠ **"COMMENT BLOCK" is what this row and the function's own doc USED to say, and it understates the
+census by one whole population.**  ✔ MEASURED 2026-12-25: the extractor's `else` arm matches the
+marker on ANY non-comment line as well, so a `die("… deferred-by-name …")` REFUSAL MESSAGE is counted
+exactly like a comment block — and the match is case-INSENSITIVE, so a lowercase message counts too.
+Retiring the `--samples` refusal moved `commands/mcmc.rs` **45 → 44** (total **113 → 112**) with no
+comment touched at all.  ★ That is the RIGHT behaviour — a refusal that says *"deferred-by-name"* IS
+a deferral, and the point of the register is that the backlog be countable wherever it is written
+down — but it is surprising while the doc promises less than the code does, so both are corrected.
 
 ⛔⛔ **THIS ROW'S OWN NUMBER WAS STALE BY 2.4× — the register failing in the way it warns about, inside
 the sentence proposing the fix.**  It said **54**.  ✔ MEASURED: **123 blocks across 23 files** (127 when D-9 was written; `--adapt-ladder` ported 2026-12-21, the coupled `--sample-mixdom` refusal LIFTED 2026-12-22) (174 raw

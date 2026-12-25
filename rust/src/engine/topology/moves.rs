@@ -1716,6 +1716,18 @@ pub struct MoveChainOut {
     /// `mixdom_forward_logz_ordered` is a function of BOTH, so a gate that binned by `H` alone
     /// would be pooling states with different densities.  Empty unless a MixDom term is resident.
     pub sampled_psi: Vec<Vec<(Node, Node, Vec<u8>)>>,
+    /// ★ `--samples` v2 — the per-draw `#=GF param.<slot>` block, parallel to
+    /// [`Self::sampled_histories`]: for each thinned post-burn-in draw, the
+    /// [`crate::engine::slots::SAMPLED_PARAM_SLOTS`] entries that are PRESENT and `RealArray`, in
+    /// the reference's own list order (which IS the emission order).
+    ///
+    /// ⛔ Captured from `capture_sampled_slots()` — the SAME walk the checkpoint uses — rather than
+    /// from the `sampled_scalar_params` row, because that row speaks the TRACE COLUMN vocabulary
+    /// (`indel.lambda`, `gtr.exch0`, …) while the reference's file speaks SLOT names. Reusing it
+    /// would have meant a second, hand-maintained mapping between two vocabularies.
+    ///
+    /// Populated only under `record_sampled` ⇒ empty by default ⇒ byte-neutral.
+    pub sampled_param_slots: Vec<Vec<(String, Vec<f64>)>>,
     /// W5-18 — the LUMPED STATE KEY of the initial state followed by the state after every ACCEPTED
     /// move (`analysis::state_lumping::state_key`).  Empty unless `record_state_keys`.
     ///

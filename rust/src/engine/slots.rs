@@ -128,6 +128,45 @@ impl SlotValue {
 /// (not an object) so iteration order is insertion order — useful for deterministic serialization."*
 pub type SlotList = Vec<(String, SlotValue)>;
 
+/// The reference's CLOSED per-draw parameter list for `mcmc --samples`
+/// (`ts/postproc/sample-params.ts SAMPLED_PARAM_SLOTS`) — the canonical model-parameter slots
+/// `tkf92ParamsFromState` folds into `TKF92Params`, emitted on every Stockholm record as
+/// `#=GF param.<slot> <v1> <v2> …` so `posterior-predictive` can simulate each replicate from ITS
+/// draw rather than from the starting `-m` model.
+///
+/// ★★ THE ORDER IS THE WIRE, not a convenience: the reference iterates this list and pushes a
+/// field for each slot PRESENT, so the GF lines come out in THIS sequence.  Sorting it, or adding a
+/// name, changes the bytes of every `--samples` file.
+///
+/// ⚠ ALL TWELVE ARE `RealArray` and the reference SKIPS any slot of another kind, so a resident
+/// that ever exposed one of these names with a different codec would silently drop its line on both
+/// tiers.  The filter below mirrors that exactly rather than assuming the kind.
+///
+/// ⚠ `indel.multiplier` IS UNREACHABLE FROM EITHER CLI and is carried anyway, because the list is
+/// the reference's and trimming it would make the ORDER ours.  ✔ MEASURED: the only thing in `ts/`
+/// that registers that slot is a TOY TERM in `priors-sampled-params.test.ts`; no production term
+/// owns it, so no `--samples` file on either tier can contain the line.  It costs one `find` miss
+/// per draw.
+///
+/// ⛔ THIS LIST IS WHY THE `--samples` REFUSAL WAS 21 FLAGS AND SHOULD HAVE BEEN 5: an owner whose
+/// latent is NOT here contributes NO param line at all, which is what made sixteen of those flags
+/// byte-identical without any of this machinery.  Certified against the live TS export by
+/// `ts/__tests__/native-cli-samples-owner-scope.test.ts` for as long as the reference exists.
+pub const SAMPLED_PARAM_SLOTS: &[&str] = &[
+    "indel.multiplier",
+    "indel.rates",
+    "gtr.exchangeabilities",
+    "gtr.frequencies",
+    "gtr.normalize",
+    "mix.weights",
+    "mix.frequencies",
+    "mix.exchangeabilities",
+    "mix.normalize",
+    "rates.gammaAlpha",
+    "rates.gammaK",
+    "rates.invariantFraction",
+];
+
 // ───────────────────────────────────────── the CHANNEL: `serialize_extra` / `deserialize_extra`
 //
 // ⛔ THE WIRE SHAPE IS THE REFERENCE'S, not a convenient Rust one: `{slotName: {kind, value}}` with

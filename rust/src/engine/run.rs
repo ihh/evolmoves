@@ -1365,6 +1365,8 @@ pub(crate) fn engine_move_chain_inner_with_stop(
     let mut sampled_tree_prior_params: Vec<Vec<f64>> = Vec::new();
     let mut sampled_site_classes: Vec<Vec<u32>> = Vec::new();
     let mut sampled_psi: Vec<Vec<(Node, Node, Vec<u8>)>> = Vec::new(); // W5-35
+    // `--samples` v2 — the per-draw reference parameter slots (see `MoveChainOut`).
+    let mut sampled_param_slots: Vec<Vec<(String, Vec<f64>)>> = Vec::new();
     let mut state_key_trace: Vec<String> = Vec::new();
     let mut state_key_move_type: Vec<u8> = Vec::new();
     let mut scalar_param_names: Vec<String> = Vec::new();
@@ -1466,6 +1468,66 @@ pub(crate) fn engine_move_chain_inner_with_stop(
                             .collect();
                         rows.sort_by_key(|(lo, hi, _)| (*lo, *hi));
                         sampled_psi.push(rows);
+                    }
+                    // `--samples` v2 — the reference's per-draw `#=GF param.<slot>` values, taken from
+                    // the SAME `capture_sampled_slots()` walk the checkpoint uses so the two cannot
+                    // disagree about what a slot is called.  Filtered to the reference's CLOSED list
+                    // and kept in ITS order, because that order is the emission order.
+                    //
+                    // ⚠ The full capture is taken and then filtered rather than reaching into the four
+                    // owning residents directly: a targeted capture would re-state which resident owns
+                    // which slot name, and that is the hand-maintained-list drift class this estate
+                    // keeps paying for.  The cost sits behind `record_sampled` and is paid once per
+                    // THINNED draw, not per iteration.
+                    {
+                        let mut all = s.capture_sampled_slots();
+                        // ⛔⛔ FOUR OF THE TWELVE HAVE NO RESIDENT TO DECLARE THEM, and that is a MEASURED
+                        //    property of this engine, not an oversight here: the I6b resident census found
+                        //    `indel` and `sub_mix` among the *"genuinely-unowned"* slot names — their state
+                        //    lives as plain `EngineState` fields (`lambda`/`mu`/`r`, `sub.mix.*`), so
+                        //    `capture_sampled_slots()` returns nothing for them.
+                        //    ✔ MEASURED before this block existed: `--gtr` and `--sample-cmixture` were
+                        //    byte-identical to the reference (their slots DO come from residents) while
+                        //    `--sample-indel`, `--gamma`, `--invariable` emitted NO param line at all.
+                        //
+                        //    ⚠ THE PRESENCE PREDICATE IS THE STRUCTURE FLAG, NOT THE VALUE.  `--invariable`
+                        //    SEEDS `p_inv = 0` (the Batch-C ⑨ trap this file has already paid for), so a
+                        //    `p_inv > 0.0` test would silently drop the slot from every draw before the
+                        //    first accepted slide.  `sub.moves` is `Some` iff a rate mixture was CONFIGURED
+                        //    (`SubModel::none()` carries `None`), independent of its move weights, which is
+                        //    exactly the reference's rule: the slot exists iff the TERM registered it.
+                        let mix_terms = s.sub.moves;
+                        if s.indel.is_some() {
+                            all.push((
+                                "indel.rates".to_string(),
+                                crate::engine::slots::SlotValue::RealArray(vec![s.lambda, s.mu, s.r]),
+                            ));
+                        }
+                        if mix_terms.is_some_and(|m| m.has_gamma) {
+                            all.push((
+                                "rates.gammaAlpha".to_string(),
+                                crate::engine::slots::SlotValue::RealArray(vec![s.sub.mix.gamma_alpha]),
+                            ));
+                            all.push((
+                                "rates.gammaK".to_string(),
+                                crate::engine::slots::SlotValue::RealArray(vec![s.sub.mix.gamma_k as f64]),
+                            ));
+                        }
+                        if mix_terms.is_some_and(|m| m.has_invariable) {
+                            all.push((
+                                "rates.invariantFraction".to_string(),
+                                crate::engine::slots::SlotValue::RealArray(vec![s.sub.mix.p_inv]),
+                            ));
+                        }
+                        let mut row: Vec<(String, Vec<f64>)> = Vec::new();
+                        for name in crate::engine::slots::SAMPLED_PARAM_SLOTS {
+                            if let Some((_, v)) = all.iter().find(|(n, _)| n == name) {
+                                if let crate::engine::slots::SlotValue::RealArray(xs) = v {
+                                    row.push(((*name).to_string(), xs.clone()));
+                                }
+                            }
+                        }
+                        sampled_param_slots.push(row);
                     }
                     // §A4 T2.8 — parallel to sampled_histories: each draw's (α_γ, p_inv) for the rate4site report.
                     sampled_sub_mix.push((s.sub.mix.gamma_alpha, s.sub.mix.p_inv));
@@ -1752,7 +1814,7 @@ pub(crate) fn engine_move_chain_inner_with_stop(
         s.sub_owner().sub_factor(&s.q, &s.pi, mix_ut).log_sub(&s.history, &s.obs_table)
     };
     let final_log_indel_untempered = log_indel_history(&s.history, s.lambda, s.mu, s.r, 1.0);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, sampled_psi, state_key_trace, state_key_move_type, proposal_rows, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_extra: crate::engine::slots::serialize_extra(&s.capture_sampled_slots()).ok(), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma, final_adapt: Some(s.capture_adapt_state().to_string()) }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, sampled_psi, sampled_param_slots, state_key_trace, state_key_move_type, proposal_rows, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_extra: crate::engine::slots::serialize_extra(&s.capture_sampled_slots()).ok(), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma, final_adapt: Some(s.capture_adapt_state().to_string()) }
 }
 
 /// ★★ **W2-1 — the `--dump-engine-config` round-trip contract.**

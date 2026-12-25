@@ -792,10 +792,10 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 360;
-        pub(crate) const STATED_ROWS: usize = 312;
+        pub(crate) const STATED_SITES: usize = 359;
+        pub(crate) const STATED_ROWS: usize = 311;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 22),
+        (C::Port, 21),
         (C::MirroredRefusal, 35),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
@@ -1929,41 +1929,6 @@ pub(crate) mod register {
                 `emits NaN` (it was the missing disjunct), and branch-(site)-ω `all three sidecars differ` \
                 (✔ 2 of 3 were byte-identical even BEFORE the fix — only the mean moved, because the band \
                 degrades gracefully to the full grid range)."),
-        },
-        Row {
-            file: "commands/mcmc.rs",
-            message: "--samples with --sample-indel / --gamma / --invariable / --gtr / --sample-cmixture is \
-             deferred-by-name: those five own a slot in the reference's per-draw `#=GF param.<slot>` \
-             block (SAMPLED_PARAM_SLOTS), which the native does not record (v2). Every OTHER sampled \
-             owner, --partition, --trait-ctmc and --time-tree ARE supported: measured byte-identical \
-             to the reference, because an owner whose latent is not in that closed twelve-slot list \
-             contributes no param line at all. Drop --samples, or drop the flag.",
-            cls: C::Port,
-            w6b: Some("W6.B — `--samples` v2, the per-draw `#=GF param.<slot>` records.  ★★ NARROWED 2026-12-25 from \
-                TWENTY-ONE flags to FIVE, every member measured; RE-SIZED M → S."),
-            size: Some(PortSize::S),
-            why: Some("★★ THE REFUSAL WAS OVER-BROAD BY 16 OF ITS 21 MEMBERS, and its own comment said so — \
-                \"conservative over-refuse … is safe\".  ✔ MEASURED cross-tier with the guard lifted (-n 40 \
-                --thinning 10, byte-comparing the --samples file AND -o): --sample-raser, \
-                --sample-raser-persite, --sample-cat, --time-tree, --sample-mixfrag, --mixdom, \
-                --sample-mixdom, --sample-gy-omega, --sample-mutsel, --sample-site-omega, --branch-omega, \
-                --branch-site-omega, --sample-mutsel-sites, --partition, --sample-tkfdp and --trait-ctmc are \
-                ALL byte-identical, so the guard refused command lines the native already serves. \
-                ★ The mechanism is that the reference's per-draw block is a CLOSED twelve-slot list \
-                (SAMPLED_PARAM_SLOTS); an owner whose latent is not in it writes no param line, only \
-                `#=GF param.unsimulable`, which the native already emits.  ⛔ WHAT SURVIVES is the five \
-                flags that DO own a listed slot, and that is a real gap: the native's per-draw \
-                `sampled_scalar_params` row speaks the TRACE COLUMN vocabulary, not the reference's SLOT \
-                names, so v2 must read `capture_sampled_slots()` per draw instead — sized S because that \
-                channel already exists and already speaks the reference's vocabulary.  \
-                ⚠ TWO CORRECTIONS TO THE RETIRED TEXT: its --mixdom clause blamed a CONSTANT \
-                1.7053025658242404e-13 offset in `#=GF logL`, which ✔ does NOT reproduce at four configs \
-                (seeds 7/11/42, n=40/120/200, plus --sample-mixdom) — closed by an intervening commit, so \
-                the clause is deleted rather than re-worded; and --partition first read BOTH-REFUSE on an \
-                INVALID PROBE of mine (the spec is `lo-hi:name`, I passed `1-5`), i.e. both tiers refused \
-                the ARGUMENT, not the composition.  Gate: `native-cli-samples-owner-scope.test.ts`, whose \
-                supported cells ALSO assert the reference wrote no slot line — so a lift cannot rest on a \
-                byte match that holds for an unrelated reason."),
         },
         Row {
             file: "commands/mcmc.rs",

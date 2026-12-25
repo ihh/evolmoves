@@ -1566,54 +1566,26 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                      --mixdom / --sample-mixdom, and a plain or rate-mixture model (--gamma / \
                      --invariable / --gtr / --sample-gy-omega / --sample-mutsel).".into());
     }
-    // T1.2 v1 --samples: byte-identical thinned-post-burn-in multi-record Stockholm (each record + a
-    // `#=GF logL`) for FIXED-parameter runs.  A SAMPLED-PARAM run (or a dated time-tree) emits per-draw
-    // `#=GF param.<slot>` in the TS record (issue #46) which the native run output does NOT carry (no
-    // per-draw param trace) ⇒ REFUSE (clean, not a silently-wrong trace missing the param GFs); v2 records
-    // the per-draw params.  Conservative over-refuse (e.g. a fixed-GTR --samples is refused too) is safe —
-    // an explicit refusal, never a wrong file.
-    // ★★ NARROWED 2026-12-25 FROM 21 MEMBERS TO 5, EVERY ONE MEASURED.  The predicate used to name
-    //    every sampled-parameter flag and `--time-tree`, on the stated ground that a conservative
-    //    over-refuse "is safe".  ✔ MEASURED cross-tier with the guard lifted (`-n 40 --thinning 10`,
-    //    byte-comparing the `--samples` file AND `-o`): **16 of the 21 are already BYTE-IDENTICAL**, so
-    //    the guard was refusing command lines the native already serves correctly.
+    // ★★★ `--samples` v2 SHIPPED 2026-12-25 — the per-draw `#=GF param.<slot>` block, and with it
+    //    the LAST of this flag's refusal.  Its history is worth the three lines because the shape
+    //    recurs: the guard once named TWENTY-ONE flags on the stated ground that a conservative
+    //    over-refuse *"is safe — an explicit refusal, never a wrong file"*.  ✔ MEASURED with it
+    //    lifted, SIXTEEN of the 21 were ALREADY byte-identical — an owner whose latent is not in the
+    //    reference's CLOSED twelve-slot `SAMPLED_PARAM_SLOTS` writes no param line at all — so for
+    //    three quarters of its membership the guard rejected command lines the native served
+    //    correctly.  It narrowed to five, and now those five are implemented too.
     //
-    //    ★ THE MECHANISM, and it is why the split is exactly this one: the reference's per-draw block is
-    //    `SAMPLED_PARAM_SLOTS` (ts/postproc/sample-params.ts), a CLOSED list of twelve `RealArray` slots
-    //    — `indel.{multiplier,rates}`, `gtr.{exchangeabilities,frequencies,normalize}`,
-    //    `mix.{weights,frequencies,exchangeabilities,normalize}`, `rates.{gammaAlpha,gammaK,invariantFraction}`.
-    //    An owner whose latent is NOT in that list (every per-column owner, `codon.omega`, `mutsel.fitness`,
-    //    `tree.*`) contributes NO `#=GF param.<slot>` line at all; what those runs carry is
-    //    `#=GF param.unsimulable <flag>`, which the native ALREADY emits — hence byte-identical.
+    //    ⛔ THE CHANNEL IS `capture_sampled_slots()` PER THINNED DRAW, not the `sampled_scalar_params`
+    //    row, and that choice is the whole of the port: the scalar row speaks the TRACE COLUMN
+    //    vocabulary (`indel.lambda`, `gtr.exch0`, …) while the reference's file speaks SLOT names, so
+    //    reusing it would have meant a second hand-maintained mapping between two vocabularies — the
+    //    drift class this estate keeps paying for.  The capture walk is the SAME one the checkpoint
+    //    uses, so the two cannot disagree about what a slot is called.
     //
-    //    ✔ SAME (refusal LIFTED, 16): --sample-raser, --sample-raser-persite, --sample-cat, --time-tree,
-    //      --sample-mixfrag, --mixdom, --sample-mixdom, --sample-gy-omega, --sample-mutsel,
-    //      --sample-site-omega, --branch-omega, --branch-site-omega, --sample-mutsel-sites, --partition,
-    //      --sample-tkfdp, --trait-ctmc.
-    //    ⛔ DIFF (refusal KEPT, 5): the flags that own a slot IN the list — `--sample-indel`,
-    //      `--gamma`, `--invariable`, `--gtr`, `--sample-cmixture`.  Those need the per-draw slot channel
-    //      (v2), which is a real increment: the native's `sampled_scalar_params` row speaks the TRACE
-    //      COLUMN vocabulary, not the reference's SLOT names, so the writer must read
-    //      `capture_sampled_slots()` per draw instead.
-    //
-    //    ⚠ TWO CORRECTIONS TO THIS BLOCK'S OWN TEXT.  (1) The `--mixdom` clause recorded a CONSTANT
-    //    1.7053025658242404e-13 offset in the reported `#=GF logL` as its blocker; ✔ it does NOT
-    //    reproduce at ANY of four configs (seeds 7/11/42, n=40/120/200, plus `--sample-mixdom`), where
-    //    the logL lines are byte-identical — closed by an intervening commit, so the clause is GONE
-    //    rather than re-worded.  (2) `--partition` first read BOTH-REFUSE and that was MY invalid probe:
-    //    the spec is `lo-hi:name` and I passed `1-5`, so both tiers refused the ARGUMENT, not the
-    //    composition.  With a valid spec it is byte-identical.
-    if samples.is_some()
-        && (sample_indel || has_gamma || invariable || gtr || sample_cmixture)
-    {
-        die("--samples with --sample-indel / --gamma / --invariable / --gtr / --sample-cmixture is \
-             deferred-by-name: those five own a slot in the reference's per-draw `#=GF param.<slot>` \
-             block (SAMPLED_PARAM_SLOTS), which the native does not record (v2). Every OTHER sampled \
-             owner, --partition, --trait-ctmc and --time-tree ARE supported: measured byte-identical \
-             to the reference, because an owner whose latent is not in that closed twelve-slot list \
-             contributes no param line at all. Drop --samples, or drop the flag."
-            .into());
-    }
+    //    ⚠ THE VALUE RENDERING IS `js_number_to_string`, NOT `{}` — the reference writes
+    //    `v.toString()`, and a `gtr.frequencies` entry can legitimately fall below 1e-6, which is
+    //    exactly the regime where Rust's `Display` and JS's `toString` disagree.  Scoping THIS
+    //    increment is what exposed that function being bare `Display`; see its own doc.
     // CO-9 faithfulness: --bmtr-defer-pendant (the Rao-Blackwellised deferred-pendant BMTR variant)
     // and --weight-cat-topology (the CAT tkfdpTopology co-sampling move) are DEFERRED-BY-NAME in the
     // native engine (neither numeric is ported yet).  Refuse with a clear message rather than let a
@@ -4069,6 +4041,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
                 let ll = cold.log_likelihood_thinned.get(i).copied().unwrap_or(f64::NAN);
                 let mut gf: Vec<(String, String)> =
                     vec![("logL".to_string(), evolmoves::io::newick::js_number_to_string(ll))];
+                if let Some(row) = cold.sampled_param_slots.get(i) {
+                    gf.extend(sample_param_gf_fields(row));
+                }
                 if !unsimulable_payload.is_empty() {
                     gf.push(("param.unsimulable".to_string(), unsimulable_payload.clone()));
                 }
@@ -4221,6 +4196,9 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             // the native did — zero `unsimulable` hits in rust/src/) silently dropped that guard.
             let mut gf: Vec<(String, String)> =
                 vec![("logL".to_string(), evolmoves::io::newick::js_number_to_string(ll))];
+            if let Some(row) = out.sampled_param_slots.get(i) {
+                gf.extend(sample_param_gf_fields(row));
+            }
             if !unsimulable_payload.is_empty() {
                 gf.push(("param.unsimulable".to_string(), unsimulable_payload.clone()));
             }
@@ -4358,6 +4336,27 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         }
         fs::write(&trace_path, t).unwrap_or_else(|e| die(format!("write {trace_path}: {e}")));
     }
+}
+
+
+/// `--samples` v2 — the reference's per-draw `#=GF param.<slot>` fields for ONE thinned draw.
+///
+/// ★ The VALUE rendering is `v.toString()` space-joined (`ts/postproc/sample-params.ts
+/// sampleParamGFFields`), so each element goes through `js_number_to_string`, NOT `{}`.  That
+/// distinction is not cosmetic here: a `gtr.frequencies` entry can legitimately fall below 1e-6,
+/// which is exactly the regime where Rust's `Display` and JS's `toString` disagree.
+fn sample_param_gf_fields(row: &[(String, Vec<f64>)]) -> Vec<(String, String)> {
+    row.iter()
+        .map(|(slot, xs)| {
+            (
+                format!("param.{slot}"),
+                xs.iter()
+                    .map(|v| evolmoves::io::newick::js_number_to_string(*v))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
+        })
+        .collect()
 }
 
 /// Per-invocation controls EXCLUDED from the `--checkpoint` / `--resume` run-identity fingerprint.

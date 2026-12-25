@@ -29,6 +29,9 @@ pub(crate) struct ReplicaOut {
     pub(crate) thinned_total_tree_length: Vec<f64>,
     pub(crate) thinned_alignment_length: Vec<usize>,
     pub(crate) sampled_histories: Vec<evolmoves::engine::HistoryRecord>,
+    /// `--samples` v2 — the cold rung's per-draw reference parameter slots, parallel to
+    /// [`Self::sampled_histories`].  Accumulated across blocks exactly as the histories are.
+    pub(crate) sampled_param_slots: Vec<Vec<(String, Vec<f64>)>>,
 }
 
 /// C2b replica MC³ serial swap loop (base-TKF92; fixed geometric ladder) — port of the SERIAL path of
@@ -126,6 +129,7 @@ pub(crate) fn run_replica_native(
         thinned_total_tree_length: Vec::new(),
         thinned_alignment_length: Vec::new(),
         sampled_histories: Vec::new(),
+        sampled_param_slots: Vec::new(),
     };
     let carry_indel = template.indel_prior_h != 0.0; // --sample-indel ⇒ the drifted rates must carry
     let carry_sub_mix = template.has_gamma || template.has_invariable; // +Γ/+I ⇒ carry [p_inv, gamma_alpha]
@@ -198,6 +202,7 @@ pub(crate) fn run_replica_native(
                 //   per-record pairwise blocks), and this block is the only consumer of the cold
                 //   rung's samples, so appending leaves nothing behind to go stale.
                 cold.sampled_histories.append(&mut out.sampled_histories);
+                cold.sampled_param_slots.append(&mut out.sampled_param_slots);
             }
             chains[c] = out.final_history.to_history_data();
             f_sub[c] = out.final_log_sub_untempered;

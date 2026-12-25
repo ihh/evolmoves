@@ -327,6 +327,77 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ `--samples` v2 SHIPPED — the per-draw param block, and FOUR of the twelve slots have no owner (2026-12-25)
+The last of this flag's refusal, two days after it was found to be 16/21 over-broad.  **`port` 22 → 21.**
+- **★ WHAT THE REFERENCE WRITES:** on every Stockholm record, `#=GF param.<slot> <v1> <v2> …` for each
+  of the CLOSED twelve-slot `SAMPLED_PARAM_SLOTS` (`ts/postproc/sample-params.ts`) that is PRESENT and
+  `RealArray`, in the LIST'S OWN ORDER — because the reference iterates that list, so the order IS the
+  emission order and sorting it would change every file's bytes.  `posterior-predictive` REFUSES a
+  trace it cannot honour, so this block is a guard, not a column.
+- **⛔ THE CHANNEL IS `capture_sampled_slots()` PER THINNED DRAW, and choosing it over the obvious
+  alternative is the whole port.**  The engine already records `sampled_scalar_params` per draw — but
+  that row speaks the **TRACE COLUMN** vocabulary (`indel.lambda`, `indel.mu`, `indel.r`,
+  `rates.pInv`) while the reference's file speaks **SLOT** names (`indel.rates` as ONE three-element
+  slot, `rates.invariantFraction`).  ✔ The two genuinely differ, not just in spelling: reusing the
+  scalar row would have meant a second hand-maintained mapping between two vocabularies, which is the
+  drift class this estate keeps paying for.  The capture walk is the SAME one the checkpoint uses, so
+  the two cannot disagree about what a slot is called.
+- **⛔⛔ AND FOUR OF THE TWELVE HAVE NO RESIDENT TO DECLARE THEM — measured, not assumed.**  The first
+  implementation used `capture_sampled_slots()` alone and the result split exactly along ownership:
+```text
+  --gtr               SAME   gtr.exchangeabilities, gtr.frequencies, gtr.normalize     (resident)
+  --sample-cmixture   SAME   mix.{weights,frequencies,exchangeabilities,normalize}      (resident)
+  --sample-indel      DIFF   indel.rates                 MISSING ENTIRELY  <- no resident
+  --gamma 4           DIFF   rates.gammaAlpha, gammaK    MISSING ENTIRELY  <- no resident
+  --invariable        DIFF   rates.invariantFraction     MISSING ENTIRELY  <- no resident
+```
+  ★ That is the **I6b resident census** read back: it recorded `indel` and `sub_mix` among the
+  *"genuinely-unowned"* slot names, their state living as plain `EngineState` fields
+  (`lambda`/`mu`/`r`, `sub.mix.*`).  ⇒ the four are synthesised from engine state at the capture
+  site, with the measurement recorded there rather than the omission being discovered twice.
+- **⛔ THE PRESENCE PREDICATE IS THE STRUCTURE FLAG, NOT THE VALUE — and the obvious one is wrong.**
+  `--invariable` SEEDS `p_inv = 0`, so a `p_inv > 0.0` test silently drops the slot from every draw
+  before the first accepted slide.  That is the **Batch-C ⑨** trap this file has already paid for
+  once (`MixtureCfg::is_trivial()` reporting trivial on a live `--invariable` chain).  The predicate
+  is `sub.moves.is_some_and(|m| m.has_invariable)` — `Some` iff a rate mixture was CONFIGURED,
+  independent of its move weights.  ★ And that is not an inference: `SubMoveCfg`'s own doc already
+  states the rule — it exists to *"mirror the TS `terms[]` presence (a term contributes its op to the
+  pool even at weight 0)"* — which is exactly the reference's condition for a slot to be in `extra`:
+  *the slot exists iff the TERM registered it*, not iff anything moved it.
+- **⚠ `indel.multiplier` IS UNREACHABLE FROM EITHER CLI and is kept in the list anyway.**  ✔ MEASURED:
+  the only thing in `ts/` registering it is a TOY TERM in `priors-sampled-params.test.ts`; no
+  production term owns it.  Trimming it would make the ORDER ours rather than the reference's, for a
+  saving of one `find` miss per draw.
+- **★ THE VALUE RENDERING IS `js_number_to_string`, which only became correct hours earlier.**  The
+  reference writes `v.toString()`, and a `gtr.frequencies` entry can legitimately fall below `1e-6` —
+  exactly the regime where Rust's `Display` and JS's `toString` disagree.  ⇒ scoping THIS increment
+  is what exposed that function being bare `Display`, and this increment is its first real consumer.
+- **⚠⚠ THE PERF GATE DID NOT MEASURE THIS CODE, and its green tick is worth less than the fact that
+  it did not.**  `npm run test:perf` reported **ok (+0.078 % Ir)** — and ✔ `rust/examples/perf_probe.rs`
+  mentions neither `record_trace` nor `record_sampled`, so the capture block never executes under it.
+  Quoting that as evidence would be the silent-gate class this file keeps recording.
+- **⛔⛔ AND THE DIRECT MEASUREMENT OVERSTATED THE COST BY 145× BEFORE A DETERMINISTIC INSTRUMENT WAS
+  USED.**  Wall clock over three reps on a `--trace --thinning 1` chain (2000 draws, every one
+  captured) read pre **25.34 s** vs post **26.98 s** — *+6.5 %*, which would have justified a redesign.
+  ⚠ But the ranges OVERLAP (pre 24.58-26.00, post 25.95-28.18), so on a shared box it is not a
+  measurement at all — [[timed-ab-needs-cpu-isolation]], demonstrated.  ✔ Callgrind, which counts
+  retired instructions and is deterministic, gives **16 096 520 008 → 16 103 751 524 Ir = +0.045 %**.
+  ★ And the `--samples` leg of that timing was an INVALID PROBE besides: the pre binary REFUSES those
+  five flags, so it was timing a refusal (0.01 s) against a chain.
+- **★ SO AN OPTIMISATION WAS WRITTEN AND THEN DECLINED ON THE NUMBER, which is the point of measuring
+  first.**  `record_sampled` is switched on by `record_trace` = `--trace || --rate4site ||
+  --sample-histories || --samples || --auto-burn-in` (and `--target-ess` implies the last), so FIVE
+  unrelated flags pay per thinned draw for a channel only `--samples` reads — a real design wart.  The
+  fix (a `record_param_slots` config flag gated on the consumer, `skip_serializing_if` so the W2-1 dump
+  stays byte-stable) was prepared in full.  At **+0.045 %** it is speculative complexity on a surface
+  that crosses the wasm boundary, so it is NOT taken; the observation is recorded here instead, with
+  the number, so a future reader can re-decide rather than re-derive.
+- **⛔ THE GATE'S LOAD-BEARING LEG IS A DEAD-CHANNEL CELL, not the byte comparison.**  Each of the
+  five cells requires the reference to write its slot on **EVERY** record (not just the first — the
+  point is per-DRAW values), and a separate cell requires the native's own `indel.rates` lines to
+  take more than one distinct value.  Without that, a writer emitting one frozen row N times is
+  indistinguishable from a working one as long as the reference happens to agree.
+
 ### ⛔⛔⛔ `js_number_to_string` WAS NOT JS `Number.toString`, AND IT REACHED `-o` (2026-12-25)
 Found while SCOPING a different increment (`--samples` v2 needs a JS-exact float renderer), not by a
 gate. `rust/src/io/newick.rs` rendered every branch length with `format!("{}", x)` behind a function

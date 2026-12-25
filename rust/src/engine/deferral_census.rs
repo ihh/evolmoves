@@ -55,7 +55,16 @@ fn needle() -> String {
     format!("{}-{}-{}", "DEFERRED", "BY", "NAME")
 }
 
-/// Every deferral COMMENT BLOCK in the production crate, as `(file, block text)`.
+/// Every deferral SITE in the production crate, as `(file, text)`.
+///
+/// ⚠ THE NAME AND THE OLD DOC SAID "COMMENT BLOCK", AND THAT UNDERSTATES IT.  The `else` arm below
+/// matches the marker on ANY non-comment line too — so a `die("… deferred-by-name …")` REFUSAL
+/// MESSAGE is counted exactly like a comment block, and the match is case-INSENSITIVE
+/// (`to_uppercase`), so a lowercase message counts.  ✔ MEASURED 2026-12-25: retiring the `--samples`
+/// refusal moved `commands/mcmc.rs` 45 → 44 with no comment touched at all, which is correct
+/// behaviour and surprising only because the doc promised less than the code does.  Counting
+/// messages is the RIGHT choice — a refusal that says "deferred-by-name" IS a deferral, and the
+/// register's whole point is that the backlog be countable wherever it is written down.
 fn blocks() -> Vec<(String, String)> {
     let n = needle();
     let mut out = Vec::new();
@@ -100,7 +109,7 @@ const STATED_PER_FILE: &[(&str, usize)] = &[
     ("bin/evolmoves/args.rs", 11),
     ("bin/evolmoves/commands/calibrate_weights.rs", 1),
     ("bin/evolmoves/commands/init.rs", 1),
-    ("bin/evolmoves/commands/mcmc.rs", 45),
+    ("bin/evolmoves/commands/mcmc.rs", 44),
     ("bin/evolmoves/model.rs", 4),
     ("bin/evolmoves/replica.rs", 1),
     ("cli/launch.rs", 1),
@@ -124,7 +133,7 @@ const STATED_PER_FILE: &[(&str, usize)] = &[
 
 /// ⛔ Likewise hand-written: the TOTAL and the FILE COUNT.  `doc/findings/port-debt-register.md`
 /// quotes these, so a change here is a change the register owes.
-const STATED_TOTAL: usize = 113;
+const STATED_TOTAL: usize = 112;
 const STATED_FILES: usize = 23;
 
 /// The shortest deferral block that still states a reason, measured: 29 characters.  A bare marker
