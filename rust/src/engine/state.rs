@@ -1042,6 +1042,11 @@ impl EngineState {
         // loop); `trait_ref` is threaded into every `engine_likelihood` call (None ⇒ byte-identical).
         let trait_model: Option<TraitModel> = parse_trait(trait_json);
         let trait_ref = trait_model.as_ref();
+        // ★ The DATED movers' adapt weights, read off the parsed Mode-2 state BEFORE it is moved into
+        //   the struct below.  Mode-1 ⇒ 0.0 ⇒ `parse_adapt`'s `raw_m > 0.0` filter drops them ⇒ `active`
+        //   is unchanged ⇒ byte-identical.  See the `(54, ..), (55, ..)` entries in the array.
+        let m2_w_tvs_mtm = mode2.as_ref().map_or(0.0, |m| m.w_time_valid_slide_mtm);
+        let m2_w_tvs = mode2.as_ref().map_or(0.0, |m| m.w_time_valid_slide);
         let cur_ll = if let Some(so) = &summed_out {
             // CO-3: the both-factors summed-out target `ell(h, anc0)` (overlay anc0 → seqLogLik + logServiceA).
             summed_out_ell(&history, so, &so.sampled.anc, &q_res, &pi_res, lambda, mu, r)
@@ -1160,6 +1165,16 @@ impl EngineState {
                 (96, x5.w_slide_node), (97, x5.w_slide_node_align),
                 (9, w_reattach_mtm),
                 (116, x5.w_batch_reattach),
+                // ★★ THE DATED PAIR, at their OWN `mwInitial` positions — LAST, Mtm before slide
+                //    (`['timeValidSlideMtm', mTVSM], ['timeValidSlide', mTVS]`), because `parse_adapt`
+                //    iterates this array to build `active` and that order IS the reference's.
+                //    ⚠ These are the ONLY entries not read off `x5`: their weights are carried on the
+                //    `mode2_json` wire, which is exactly the boundary the retired refusal named.  The
+                //    values are already EFFECTIVE (the CLI writes `C_topology x eff` into the wire),
+                //    matching every Mode-1 `w_*` above.
+                //    ✔ BYTE-NEUTRAL BY CONSTRUCTION for every run that does not adapt a dated mover:
+                //    Mode-1 gives 0.0, `parse_adapt` filters `raw_m > 0.0`, so `active` is unchanged.
+                (54, m2_w_tvs_mtm), (55, m2_w_tvs),
             ]),
             indel_off,
             mixfrag_sigma: mixfrag_sample.as_ref().map(|c| [c.ext_sigma, c.weight_sigma]).unwrap_or([0.3, 0.3]),
@@ -1883,9 +1898,16 @@ impl EngineState {
             98 => self.w_slice_branch = w,      // §X5b sliceBranch
             116 => self.w_batch_reattach = w,   // BMTR
             118 => self.w_tkfdp_topology = w,   // `\secref{cat-topology}`
-            // ⚠ The DATED movers (54 timeValidSlideMtm / 55 timeValidSlide) are deliberately absent:
-            // their weights are DERIVED on the Mode-2 wire, not held here, which is why the CLI
-            // still refuses `--adapt-weights` with a nonzero weight on either.
+            // ★★ THE DATED MOVERS — WIRED 2026-12-25.  Their weights are not Mode-1 `w_*` fields; they
+            //    live on the parsed `Mode2State`, which is where `run_move`'s selection reads them
+            //    (`match mode2 { Some(m2) if m2.ucln => (m2.w_time_valid_slide_mtm, m2.w_time_valid_slide) }`).
+            //    ⛔ Writing anywhere else would be the SILENT NO-OP this file already recorded once: the
+            //    re-tuned weight is computed, handed to `set_move_weight`, and DISCARDED, so the chain
+            //    runs an adapted mix that is neither the reference's nor the un-adapted one.
+            //    A Mode-1 run has `mode2 == None` and these codes never reach here (they cannot be in
+            //    `active`, since the array entry is 0), so the `if let` is a guard, not a fallback.
+            54 => { if let Some(m2) = self.mode2.as_mut() { m2.w_time_valid_slide_mtm = w; } }
+            55 => { if let Some(m2) = self.mode2.as_mut() { m2.w_time_valid_slide = w; } }
             _ => {}
         }
     }

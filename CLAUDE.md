@@ -327,6 +327,56 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ `--adapt-weights` COVERS EVERY REACHABLE MOVE — and ONE dated mover cannot exercise it (2026-12-25)
+The last two members of the reference's `mwInitial` adapt membership — `timeValidSlideMtm` (54) and
+`timeValidSlide` (55).  **`port` 24 → 23.**
+- **★ THIS ROW'S BLOCKER WAS TRUE, unlike the last two re-measured this session, and saying so matters.**
+  It read: *"the two DATED topology movers are Mode-2 builtins carried on the mode2 wire, not in the
+  Mode-1 weight set the engine hands to its adapt controller."*  ✔ CONFIRMED by reading both sides:
+  `EngineState::new`'s `parse_adapt` array is built entirely from `w_*` / `x5.w_*`, while the dated
+  weights live on the parsed `Mode2State` (which is also where `run_move`'s selection reads them).  The
+  fix CROSSES that boundary — two array entries, two `adapt_move_class` arms, two `set_move_weight`
+  arms — rather than re-describing it.  ⇒ *re-measuring a blocker is not a search for a wrong one.*
+- **⛔⛔ THE GATE DESIGN TURNED ON A MEASUREMENT THAT WOULD HAVE MADE THE OBVIOUS CELL VACUOUS.**
+  `reweightMovesByESJD` renormalises WITHIN EACH CLASS, so a class with ONE member hands that member
+  its own total straight back — a no-op.  ✔ MEASURED: `--time-tree` DISABLES `reattachMtm` /
+  `treeScale` / `branchSlide`, so with only `--weight-timevalid-slide` the topology class has exactly
+  one member and the reference's adapted mix reads **15.4% → 15.4%**.  With BOTH dated movers it has
+  two and the mix MOVES — **13.3% → 14.6%** (MTM) and **13.3% → 12.1%** (single-MH), summing to the
+  same class total.  ⇒ **a gate on the obvious single-flag config would be GREEN AGAINST A COMPLETELY
+  DEAD WRITE-BACK**, because there is no weight for `set_move_weight` to fail to store.  The
+  both-movers cell is the discriminating one; the two single-mover cells are kept for the refusal lift
+  and ASSERT their own limit (`initial% == final%`) so nobody later reads them as covering it.
+- **★ AND A GUARD HAD ALREADY REFUSED THIS EXACT FILING ONCE.**
+  `every_adapting_move_is_filed_under_the_class_its_lever_names` pinned 54/55 as `None`, and its note
+  records that they *"were briefly filed here"* and it caught it — correctly, because a move filed in
+  a class the controller never MEASURES sits in a per-class denominator it cannot see.  The weights
+  array entry is what makes the filing legitimate, so the two land together and the guard's
+  out-of-scope list loses exactly those two codes, with the reason written at both ends.
+- **★ THE CLASS IS THE REGISTRY'S, EVALUATED NOT INFERRED** — the discipline that previously caught
+  `sliceBranch` being branchLength and `slideNode` being topology.  Running
+  `moveClassOf(moveRegistry[m])` over all seventeen reachable `mwInitial` entries returns **topology**
+  for both dated movers.
+- **⚠ THE EFFECTIVE-WEIGHT COLUMN IS NOT THE MODE-1 CONVENTION, and copying it would be off by C.**
+  Every Mode-1 `eff_*` is ALREADY `C_class`-multiplied (`eff_slide_node = c_topo * …`), but
+  `eff_tv_slide` is the owner-zeroed RAW — the `C` is applied where the mode2 wire is written
+  (`w_time_valid_slide = class_weight_topology * eff_tv_slide`).  So the `tracked` tuple multiplies it
+  here too, or the controller's class totals are wrong by a factor of `C_topology`.
+- **✔ BYTE-NEUTRAL BY CONSTRUCTION for every run that does not adapt a dated mover, and MEASURED:**
+  Mode-1 gives 0.0 for both new array entries, `parse_adapt` filters `raw_m > 0.0`, so `active` is
+  unchanged.  The gate makes that observable rather than argued — a `--adapt-weights` run at DEFAULT
+  weights must be byte-identical AND the two movers must be ABSENT from the reference's adapted block.
+- **★ AND A SMALL MEASUREMENT THAT COMPLEMENTS THE I6 CORRECTION, taken rather than reasoned:** after
+  the wasm was rebuilt, a `#[cfg(test)]`-only edit (the D-9 census literals) landed, and a NO-CHANGE
+  REBUILD reproduced the artifact hash **EXACTLY** (`fcdcc359…` both times).  ⇒ a `#[cfg(test)]` edit
+  does NOT move the wasm hash, where a DOC comment on a PRODUCTION item DOES (I6) — the two are
+  different claims and only measuring separates them.  ⚠ It also differs from the NATIVE binary, whose
+  GNU build-id moves on a `#[cfg(test)]` edit (I11); the wasm carries no such note.
+- **GATES:** cargo · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates
+  0 · typecheck 0 · the new `native-cli-adapt-dated-movers` suite.  ⛔ **ENGINE SOURCE MOVED**
+  (`engine/adapt.rs`, `engine/state.rs`) ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the
+  SAME commit, `test:wasm-tier` reproducing the FROZEN trajectory digests.
+
 ### ⛔⛔ `--replica × --target-ess` PORTED — the blocker was FALSE, and a SECOND refusal was hiding behind it (2026-12-25)
 The W6.B `--replica` × readouts row, re-measured.  Four of its seven flags are now ported.
 **`port` 25 → 24.**

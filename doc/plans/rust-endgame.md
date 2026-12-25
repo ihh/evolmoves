@@ -1090,7 +1090,7 @@ and under D-C almost every one of them is a PORT:**
 `owner-fixed-alignment-narrowings` (XL, the largest), `checkpoint × adapt-weights`, finite
 `--max-branch-length` (⚠ a PINNED TS defect; under D-C it is a **PORT of the CORRECT behaviour** + retire
 the pin, and it becomes free the day TS is gone — NOT the "permanent narrowing while TS exists" an earlier
-reading allowed), `adapt-weights` with an untracked move, `slice-branch × owner`,
+reading allowed), ~~`adapt-weights` with an untracked move~~ (★ **CLOSED 2026-12-25** — the last two members, the DATED pair `timeValidSlideMtm`/`timeValidSlide`, are now tracked; the table IS the reference's full REACHABLE `mwInitial`, the only absentees being `alignBranchFull`/`alignNodeFull`, MEASURED unreachable on both tiers.  ⚠ Its blocker was TRUE — the dated weights really are carried on the `mode2_json` wire — so the fix crossed that boundary rather than re-describing it), `slice-branch × owner`,
 `rate4site × column owner`, the five `summed-out ×` narrowings, `owner × trait-ctmc`,
 `gaps-as-missing × m·A`, `extended-obs × m·A`, `treeless-electric-monk`,
 `{mutsel,cmixture} × Mode-2 dated topology`, `branch-site-omega-alignsubtree` + the `moving` wire,

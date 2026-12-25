@@ -210,13 +210,19 @@ pub(crate) fn adapt_move_class(code: u8) -> Option<u8> {
         | 95                              // pruneGraftAlign
         | 96 | 97                         // slideNode, slideNodeAlign  (topology, NOT branchLength)
         | 116                             // batchReattach
-        | 118 => Some(1),                 // tkfdpTopology
-        // ⛔ The DATED movers (54 timeValidSlideMtm / 55 timeValidSlide) are deliberately NOT filed.
-        // Their weights are derived on the `mode2_json` wire and never reach the Mode-1 set
-        // `EngineState::new` hands to `parse_adapt`, so filing them would put a move in a class that
-        // the controller never measures — which is the hazard
-        // `every_adapting_move_is_filed_under_the_class_its_lever_names` exists to refuse, and it
-        // caught exactly this when they were briefly filed here.
+        | 118                             // tkfdpTopology
+        // ★★ THE DATED MOVERS (54 timeValidSlideMtm / 55 timeValidSlide) — FILED 2026-12-25.  Their
+        // weights live on the `mode2_json` wire rather than in the Mode-1 `x5` set, which is why they
+        // were excluded; `EngineState::new` now reads them off the parsed `Mode2State` and appends them
+        // to the `parse_adapt` array at their own `mwInitial` positions (LAST, Mtm then slide).
+        // ✔ The class is the REGISTRY'S, EVALUATED not inferred: `moveClassOf(moveRegistry[m])` over all
+        // seventeen reachable `mwInitial` entries returns `topology` for both — the same evaluation that
+        // caught `sliceBranch` being branchLength and `slideNode` being topology.
+        | 54 | 55 => Some(1),             // timeValidSlideMtm, timeValidSlide
+        // ⚠ They were briefly filed here BEFORE the weights array carried them, and
+        // `every_adapting_move_is_filed_under_the_class_its_lever_names` REFUSED it — correctly: a move
+        // filed in a class the controller never measures is in a per-class denominator it cannot see.
+        // The array entry is what makes the filing legitimate, so the two must land together.
         // ── branchLength ─────────────────────────────────────────────────────────────────────────
         0 | 1                             // treeScale, branchSlide
         | 98 => Some(2),                  // sliceBranch  (branchLength, NOT alignment)
@@ -623,7 +629,11 @@ mod class_move_weight_tests {
         // 97 slideNodeAlign, 116 batchReattach, 118 tkfdpTopology.  `slideNode`/`slideNodeAlign` are
         // TOPOLOGY, not branch-length — the registry says so (`moveClassOf(moveRegistry[m])`), and a
         // name-based guess gets them wrong.
-        for code in [8u8, 9, 10, 11, 95, 96, 97, 116, 118] {
+        // ★ 54 timeValidSlideMtm / 55 timeValidSlide joined 2026-12-25, when `EngineState::new` started
+        //   reading their weights off the parsed `Mode2State` into the `parse_adapt` array.  They were
+        //   `None` before that, and CORRECTLY so — see the out-of-scope block below for why filing a
+        //   move the controller cannot measure is the hazard this test exists for.
+        for code in [8u8, 9, 10, 11, 54, 55, 95, 96, 97, 116, 118] {
             assert_eq!(adapt_move_class(code), Some(1), "move {code} is not filed as topology");
         }
         // branch length.  ⚠ 98 is `sliceBranch`, which is BRANCH-LENGTH despite the name reading like
@@ -638,7 +648,10 @@ mod class_move_weight_tests {
         //   to name them as pruneGraftAlign/sliceBranch/slideNode/slideNodeAlign, and they are NOT
         //   move codes at all (`runner::builtin_move_name` has none of them).  Pinning them as
         //   out-of-scope stops that mistake coming back as a silent no-op.
-        for code in [2u8, 3, 4, 12, 13, 14, 15, 54, 55, 56, 117, 200] {
+        //   ⚠ 54/55 were in this list until 2026-12-25 and are now TOPOLOGY — the scope widened because
+        //   the weights array widened, not because the rule did.  56 (fbdSaToggle) stays out: it is a
+        //   reversible-jump toggle, not a `mwInitial` member on either tier.
+        for code in [2u8, 3, 4, 12, 13, 14, 15, 56, 117, 200] {
             assert_eq!(adapt_move_class(code), None, "move {code} was filed into a class");
         }
         // ⛔ NON-VACUITY: the three classes must be DISTINCT and all three populated.

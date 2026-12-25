@@ -3417,7 +3417,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         //    ⚠ `alignBranchFull` / `alignNodeFull` sit between `alignNode` and `pruneGraftAlign` in
         //    TS's list and are deliberately ABSENT: MEASURED unreachable (`?? 0`, no CLI flag on
         //    either tier) ⇒ `mwActive` always filters them out ⇒ they can never enter a class total.
-        let tracked: [(u8, f64, f64, f64); 15] = [
+        let tracked: [(u8, f64, f64, f64); 17] = [
             (7, weight_align, c_align, eff_align_subtree),               // alignSubtree
             (5, weight_branch, c_align, eff_align_branch),               // alignBranch
             (6, weight_node, c_align, eff_align_node),                   // alignNode
@@ -3433,6 +3433,13 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             (97, weight_slide_node_align, c_topo, eff_slide_node_align), // slideNodeAlign
             (9, weight_spra_pendant_mtm, c_topo, eff_reattach_mtm),      // reattachMtm
             (116, weight_batch_reattach, c_topo, eff_batch_reattach),    // batchReattach
+            // ★★ THE DATED PAIR — TRACKED 2026-12-25, at their own `mwInitial` positions (LAST, Mtm
+            //    before slide).  ⚠ Unlike every Mode-1 row above, `eff_tv_*` is the OWNER-ZEROED RAW and
+            //    is NOT already C-multiplied — the C is applied where the mode2 wire is written
+            //    (`w_time_valid_slide = class_weight_topology * eff_tv_slide`), so the EFFECTIVE column
+            //    has to multiply it here too or the controller's class totals would be off by C.
+            (54, weight_timevalid_slide_mtm, c_topo, c_topo * eff_tv_slide_mtm), // timeValidSlideMtm
+            (55, weight_timevalid_slide, c_topo, c_topo * eff_tv_slide),         // timeValidSlide
         ];
         // ★ 2026-11-01 — THE UNTRACKED-MOVE REFUSAL.  TS's `mwInitial` (mcmc-runner.ts:4347) lists
         // NINETEEN move types and `reweightMovesByESJD` renormalises WITHIN EACH CLASS over the full
@@ -3457,22 +3464,17 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // the Mode-2 weights to reach that array, which is a different increment.  ★ The TKF-DP half
         // of `tkfdpTopology` needs no row here: `--weight-tkfdp-topology > 0` is already refused
         // upstream by its own port row, so only the CAT half can be nonzero at code 118.
-        let untracked: [(&str, u8, f64); 2] = [
-            ("--weight-timevalid-slide (timeValidSlide)", 55, eff_tv_slide),
-            ("--weight-timevalid-slide-mtm (timeValidSlideMtm)", 54, eff_tv_slide_mtm),
-        ];
-        let live_untracked: Vec<&str> = untracked.iter()
-            .filter(|(_, code, w)| *w > 0.0 && !tracked.iter().any(|(c, _, _, _)| c == code))
-            .map(|(name, _, _)| *name).collect();
-        if !live_untracked.is_empty() {
-            die(format!("--adapt-weights does not yet cover {} — the two DATED topology movers are \
-                 Mode-2 builtins carried on the mode2 wire, not in the Mode-1 weight set the engine hands \
-                 to its adapt controller, so they cannot join the per-class renormalisation the reference \
-                 performs over its full move membership; an untracked move with a nonzero weight makes the \
-                 per-class denominators diverge from the reference at the first adapt interval. The other \
-                 fifteen move types ARE covered as of 2026-12-23. Drop --adapt-weights or zero that \
-                 move's weight; deferred-by-name.", live_untracked.join(", ")));
-        }
+        // ★★ THE UNTRACKED-MOVE REFUSAL IS RETIRED (2026-12-25) — `tracked` is now TS's full
+        //    REACHABLE `mwInitial`, so there is no move left for it to name.  It stood on a true
+        //    mechanism (the dated pair's weights are carried on the `mode2_json` wire, not in the
+        //    Mode-1 `x5` set) and the fix is to cross that boundary: `EngineState::new` reads them off
+        //    the parsed `Mode2State` into the `parse_adapt` array, `adapt_move_class` files them as
+        //    TOPOLOGY (the registry's answer, EVALUATED), and `set_move_weight` writes the re-tuned
+        //    weight back to the Mode-2 state the selection actually reads.
+        //    ⚠ `alignBranchFull` / `alignNodeFull` remain the only `mwInitial` members absent, and they
+        //    are MEASURED UNREACHABLE (`?? 0`, no CLI flag on either tier) ⇒ `mwActive` always filters
+        //    them out ⇒ they can never enter a class total.  So "the table is the reference's full
+        //    membership" is true of every move either tier can propose.
         let mut raw_parts: Vec<String> = Vec::new();
         let mut cls_parts: Vec<String> = Vec::new();
         for (code, raw, c, eff) in tracked {

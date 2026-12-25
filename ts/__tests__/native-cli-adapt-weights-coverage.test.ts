@@ -119,15 +119,19 @@ d('--adapt-weights covers the formerly untracked moves', () => {
     expect(measuredDivergedAt).toBeGreaterThan(100);
   }, 1800000);
 
-  it('the DATED pair is still refused, and the message says why', () => {
+  // ★★ RE-BASELINED 2026-12-25 — THE DESIGNED SIGNAL.  This pinned the DATED pair as REFUSED; the
+  //    refusal stood on a TRUE mechanism (their weights are carried on the `mode2_json` wire, not in
+  //    the Mode-1 `x5` set) and the port CROSSED that boundary rather than re-describing it, so the
+  //    pin went red exactly when it should.  It is re-based to a RUNS-CLEAN pin, NOT loosened: a bare
+  //    exit 0 would pass against a silent drop, so the run must also produce an output file and the
+  //    refusal text must be GONE.  The byte-level cross-tier evidence (and the write-back
+  //    perturbation) lives in `native-cli-adapt-dated-movers.test.ts`.
+  it('the DATED pair RUNS under --adapt-weights (the refusal was retired, not loosened)', () => {
     const rs = runNative('dated', ['--time-tree', '--weight-timevalid-slide', '2', ...ADAPT]);
-    expect(rs.r.status).toBe(1);
-    expect(rs.r.stderr).toMatch(/--adapt-weights does not yet cover/);
-    expect(rs.r.stderr).toMatch(/timeValidSlide/);
-    // ★ The refusal must name the WIRE boundary, not repeat the retired nine-move claim — a reader
-    //   sent to "extend the table" would be sent to work that is already done.
-    expect(rs.r.stderr).toMatch(/Mode-2|mode2 wire/);
-    expect(rs.r.stderr).not.toMatch(/tracks only/);
+    expect(rs.r.status).toBe(0);
+    expect(rs.r.stderr).not.toMatch(/--adapt-weights does not yet cover/);
+    expect(fs.existsSync(rs.out)).toBe(true);
+    expect(fs.readFileSync(rs.out, 'utf8').length).toBeGreaterThan(0);
   }, 600000);
 
   it('--adapt-weights at DEFAULT weights is byte-identical (the reason no gate saw this)', () => {
