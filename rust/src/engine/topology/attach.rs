@@ -467,6 +467,141 @@ pub(crate) fn get_pair(msa: &[Vec<(Node, usize)>], m: Node, n: Node) -> Vec<[usi
 // callers.  The Hastings contribution `log Z_fwd − log Z_rev` is DB-load-bearing: it is the only thing
 // correcting for the fact that a slide's forward and reverse candidate sets have different sizes.
 // ============================================================================
+// ⛔⛔ PLACED ABOVE THE FIRST `#[cfg(test)]`, AND THAT IS LOAD-BEARING, NOT TIDINESS.
+// Every source census in this crate truncates a file at its first column-0 `#[cfg(test)]`
+// (`engine::source_census::production_src`).  This recorder was first APPENDED AT EOF, which put
+// it below the test module already at line ~470 — so it compiled and ran correctly (the cfg
+// applies to its own item, not to the rest of the file) while being INVISIBLE to every census.
+// ✔ `global_state::census` caught it immediately, reporting the freshly-added `ATTACH_REC` row as
+// STALE.  ★ Third recorded instance of this trap in this estate (after I7a's five `SampledSlots`
+// impls and R-0's own probe); the repair is correct PLACEMENT, never a smarter predicate.
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// `--nn-log-trajectories` (EvolBrew 0D) — the attachment-SELECTION trajectory recorder.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/// One recorded forward attachment selection — the port of `ts/mcmc-runner.ts ReattachTrace`
+/// joined with the `iter`/`accepted`/`logHR` the reference's `onProposal` supplies.
+///
+/// ⛔ ONLY THE LIKELIHOOD-WEIGHTED POLICY POPULATES IT, and that is the reference's rule rather
+/// than a native convenience: `ts/mcmc-runner.ts:3763` builds the trace from `selectionSink`,
+/// which `:3105` fills only `if (opts.logTrajectory)` and only on the likelihood proposer, so the
+/// uniform / distance / nn policies leave it undefined and write nothing.
+///
+/// ⚠ `log_hr` may be non-finite on a structural reject; the reference's row types it
+/// `number | null` and the writer emits `null` for a non-finite value, so the two agree.
+#[derive(Clone)]
+pub(crate) struct AttachSelectionRow {
+    /// The MCMC loop index, stamped by `run.rs` (the move does not know it).  The reference's
+    /// `onProposal` passes its RAW 0-based index, so this is 0-based too.
+    ///
+    /// ⛔ The pre-stamp sentinel is `usize::MAX`, NOT 0: iteration 0 is a legitimate value, so a
+    /// `0` sentinel would leave the first iteration's rows looking unstamped and the NEXT
+    /// iteration would overwrite them.
+    pub(crate) iter: usize,
+    /// The engine move code — the row's `moveType` is rendered from it by the writer.
+    pub(crate) move_type: u8,
+    pub(crate) accepted: bool,
+    pub(crate) log_hr: f64,
+    /// The internal node pruned from.
+    pub(crate) j: Node,
+    /// The pruned subtree root.
+    pub(crate) x: Node,
+    /// Forward candidate target branches, in ENUMERATION order (not sorted) — the reference's
+    /// `selectionSink.cands.map(c => c.targetBranch)`.
+    pub(crate) cand_branches: Vec<BranchKey>,
+    /// Per-candidate forward selection logit, index-aligned with `cand_branches`.
+    pub(crate) log_ws: Vec<f64>,
+    /// Index into `cand_branches` of the selected candidate.
+    pub(crate) chosen_idx: usize,
+}
+
+thread_local! {
+    /// `(armed, rows)` — see [`attach_rec_arm`].
+    pub(crate) static ATTACH_REC: std::cell::RefCell<(bool, Vec<AttachSelectionRow>)> =
+        const { std::cell::RefCell::new((false, Vec::new())) };
+}
+
+/// Arm (or disarm) the recorder and drop anything already held.  Called by `run.rs` at loop start.
+pub(crate) fn attach_rec_arm(on: bool) {
+    ATTACH_REC.with(|c| {
+        let mut r = c.borrow_mut();
+        r.0 = on;
+        r.1 = Vec::new();
+    });
+}
+
+/// Take the recorded rows and disarm.  Called by `run.rs` after the loop.
+pub(crate) fn attach_rec_take() -> Vec<AttachSelectionRow> {
+    ATTACH_REC.with(|c| {
+        let mut r = c.borrow_mut();
+        r.0 = false;
+        std::mem::take(&mut r.1)
+    })
+}
+
+/// The move codes the recorder is WIRED into — the declared census.
+///
+/// ⛔ CHECKED, not trusted: `the_attach_recorder_census_is_declared` runs a chain and requires
+/// every recorded row's `move_type` to be in this list, so a renumbering fails loudly instead of
+/// silently mis-labelling a row the offline replay would then join on the wrong move.
+pub(crate) fn attach_rows_move_types() -> &'static [u8] {
+    &[9, 116] // reattachMtm, batchReattach
+}
+
+/// Record one forward attachment selection.
+///
+/// ⛔ Inert (one borrow + a bool test) unless armed, so an ordinary run pays nothing and changes
+/// nothing — and it consumes NO rng and reads only values the selection already computed, which is
+/// what makes the reference's "pure SINK" claim true here too.  ✔ MEASURED on the reference: with
+/// and without `--nn-log-trajectories` the full `--trace --thinning 1` AND `-o` are byte-identical.
+///
+/// `iter` is stamped later by `run.rs`; the move leaves the `usize::MAX` sentinel.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_attach_selection(
+    move_type: u8, accepted: bool, log_hr: f64, j: Node, x: Node,
+    cands: &[OrientedCandidate], log_ws: &[f64], chosen_idx: usize,
+) {
+    ATTACH_REC.with(|c| {
+        let mut r = c.borrow_mut();
+        if !r.0 {
+            return;
+        }
+        r.1.push(AttachSelectionRow {
+            iter: usize::MAX,
+            move_type,
+            accepted,
+            log_hr,
+            j,
+            x,
+            cand_branches: cands.iter().map(|c| c.target_branch).collect(),
+            log_ws: log_ws.to_vec(),
+            chosen_idx,
+        });
+    });
+}
+
+/// Stamp the 1-based iteration onto every row recorded since the last call.  `run.rs` calls this
+/// once per iteration, AFTER the move returns.
+///
+/// ⚠ It stamps only rows still carrying the `usize::MAX` sentinel, so a move that recorded twice in one
+/// iteration (the BMTR batched path can) gets the same `iter` on both rows, matching the
+/// reference's per-proposal `onProposal(iter, …)`.
+pub(crate) fn attach_rec_stamp_iter(iter: usize) {
+    ATTACH_REC.with(|c| {
+        let mut r = c.borrow_mut();
+        if !r.0 {
+            return;
+        }
+        for row in r.1.iter_mut().rev() {
+            if row.iter != usize::MAX {
+                break;
+            }
+            row.iter = iter;
+        }
+    });
+}
+
 #[cfg(test)]
 mod distance_attach_tests {
     use super::*;
@@ -629,4 +764,55 @@ mod distance_attach_tests {
         History::from_data(&d)
     }
 
+}
+
+#[cfg(test)]
+mod attach_rec_tests {
+    use super::*;
+
+    fn cand(lo: Node, hi: Node) -> OrientedCandidate {
+        OrientedCandidate { target_branch: make_branch_key(lo, hi), i: lo, k: hi, l: lo, n: hi }
+    }
+
+    /// ⛔ ITERATION 0 MUST SURVIVE STAMPING — the defect a chain-driven census CANNOT see.
+    ///
+    /// The recorder stamps `iter` after the move returns, so a row needs a "not yet stamped"
+    /// sentinel.  `0` is the obvious choice and is WRONG, because iteration 0 is a legitimate
+    /// index: the first iteration's rows would read as unstamped and the SECOND iteration would
+    /// overwrite them — every row `>= 1`, nothing else out of place.
+    ///
+    /// ⚠ And a chain cannot test it: whether iteration 0 records a row at all depends on the
+    /// fixture (the reference's own first row reads `"iter":1`).  So it is tested here, directly.
+    #[test]
+    fn iteration_zero_survives_stamping() {
+        attach_rec_arm(true);
+        record_attach_selection(9, false, -1.0, 2, 0, &[cand(1, 2), cand(3, 5)], &[-1.0, -2.0], 1);
+        attach_rec_stamp_iter(0);
+        record_attach_selection(9, true, -0.5, 4, 1, &[cand(2, 6)], &[-0.25], 0);
+        attach_rec_stamp_iter(1);
+        let rows = attach_rec_take();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].iter, 0, "iteration 0 was overwritten — the sentinel collides with it");
+        assert_eq!(rows[1].iter, 1, "the second row took the wrong iteration");
+        // The stamp must not reach BACK past an already-stamped row.
+        assert_eq!(rows[0].chosen_idx, 1);
+        assert_eq!(rows[1].chosen_idx, 0);
+    }
+
+    /// Disarmed is the default, and taking disarms — so a second chain on this thread cannot
+    /// inherit the first's rows (the property `global_state.rs` declares in place of an RAII guard).
+    #[test]
+    fn the_recorder_is_inert_until_armed_and_disarms_on_take() {
+        attach_rec_arm(false);
+        record_attach_selection(9, false, -1.0, 2, 0, &[cand(1, 2)], &[-1.0], 0);
+        assert!(attach_rec_take().is_empty(), "recorded while disarmed");
+
+        attach_rec_arm(true);
+        record_attach_selection(9, false, -1.0, 2, 0, &[cand(1, 2)], &[-1.0], 0);
+        attach_rec_stamp_iter(7);
+        assert_eq!(attach_rec_take().len(), 1);
+        // `take` disarmed it, so a later record is dropped rather than joining the next run.
+        record_attach_selection(9, false, -1.0, 2, 0, &[cand(1, 2)], &[-1.0], 0);
+        assert!(attach_rec_take().is_empty(), "take did not disarm — a second run would inherit rows");
+    }
 }

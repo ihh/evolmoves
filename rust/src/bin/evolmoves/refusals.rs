@@ -792,18 +792,18 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 359;
-        pub(crate) const STATED_ROWS: usize = 311;
+        pub(crate) const STATED_SITES: usize = 361;
+        pub(crate) const STATED_ROWS: usize = 313;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 21),
+        (C::Port, 20),
         (C::MirroredRefusal, 35),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
-        (C::Precondition, 61),
+        (C::Precondition, 62),
         (C::ArgumentValidation, 65),
-        (C::ErrorPropagation, 82),
+        (C::ErrorPropagation, 83),
         (C::NativeOnlyTooling, 33),
-        (C::InternalInvariant, 3),
+        (C::InternalInvariant, 4),
     ];
 
     pub(crate) const ROWS: &[Row] = &[
@@ -1405,19 +1405,35 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--nn-log-trajectories (the per-move attachment-selection JSONL sink) is not ported — \
-                deferred-by-name. It is a pure sink in TS, so a native run without it samples the identical chain; \
-                use the TypeScript CLI to collect the trajectories.",
-            cls: C::Port,
-            w6b: Some("W6.B RE-SIZED S → M, engine-touching (2026-12-07). ⛔ The S sizing read it as 'a pure sink'. It is a \
-                sink for data the native engine DOES NOT PRODUCE: each JSONL row is one regraft move's forward \
-                attachment-selection trajectory (candidate edges, selection logits, chosen index) — \
-                ts/nn-trajectory-logger.ts's TrajectoryRow, fed by MoveOutcome.reattachTrace from INSIDE the \
-                reattach kernels. Porting it needs a new per-move observability channel out of engine/topology/, not \
-                a writer."),
-            size: Some(PortSize::M),
-            why: Some("✔ MEASURED 2026-12-07. ⚠ Still true that it cannot move a trajectory (a native run without it \
-                samples the identical chain), so it stays unschedulable-urgent — but it is not an S writer."),
+            // ⚠ ONE space after "labelled.", not two: the census key is the RAW
+            // `"{file} {message}"`, and the EXTRACTOR collapses whitespace while a Row literal does
+            // not — so a row that reads identically to the `die()` can still miss.  (My first check
+            // normalised BOTH sides and reported them equal, which is the instrument hiding exactly
+            // the difference it was run to find.)
+            message: "--nn-log-trajectories: move code {mt} has no name in `runner::builtin_move_name`, so the \
+                 row could not be labelled. The recorder's declared census \
+                 (`engine::topology::attach::attach_rows_move_types`) and that table have drifted.",
+            cls: C::InternalInvariant,
+            w6b: None,
+            size: None,
+            why: None,
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "write {path}: {e}",
+            cls: C::ErrorPropagation,
+            w6b: None,
+            size: None,
+            why: None,
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--nn-log-trajectories is single-chain only — not compatible with --replica or \
+             --families. Use --target-ess for a single-chain hands-free stop.",
+            cls: C::Precondition,
+            w6b: None,
+            size: None,
+            why: None,
         },
         Row {
             file: "commands/mcmc.rs",

@@ -429,6 +429,16 @@ pub(crate) fn reattach_mtm_move(
     };
     let accept_draw = child.random().dln();
     let accepted = kernel_accept(accept_draw, log_a, &h_prime, &caps);
+    // `--nn-log-trajectories`: record the FORWARD attachment selection.  Inert unless armed, and it
+    // reads only what `propose_attachment_point_likelihood` already returned for the Lever-D reuse
+    // (no rng, no re-scoring) — the reference's "pure SINK" property, which is why enabling it
+    // cannot perturb the chain.  ⛔ Gated on `fwd_sel` being `Some`, i.e. on the LIKELIHOOD policy,
+    // because that is the reference's own condition (`selectionSink` is filled only there).
+    if let Some((cands, ls)) = fwd_sel.as_ref() {
+        if let Some(ci) = cands.iter().position(|c| c.target_branch == att.target_branch) {
+            record_attach_selection(MT, accepted, log_a, j, x, cands, ls, ci);
+        }
+    }
     if accepted {
         *history = h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
@@ -693,6 +703,17 @@ pub(crate) fn batch_reattach_move(
     let log_a = log_zf - log_zr;
     let accept_draw = child.random().dln();
     let accepted = kernel_accept(accept_draw, log_a, &h_prime, &caps);
+    // `--nn-log-trajectories`: the BMTR batched counterpart of the `reattach_mtm_move` site.
+    // ⛔ GATED ON `external_carried`, which is the reference's own condition
+    // (`ts/mcmc-runner.ts:3635`: `opts.logTrajectory && batch.external === 'carried'`) — under the
+    // UNIFORM external proposal `g` is inert, so its logits carry no selection information and the
+    // reference declines to record them.
+    // ⚠ The row's `logWs` is the EXTERNAL proposal `g_fwd` over `fwd_cands` and its `chosenIdx` is
+    // `fwd[star_idx].3`, the index INTO `fwd_cands` — NOT `star_idx`, which indexes the trial list
+    // `fwd` and would silently point at the wrong branch whenever a branch was drawn more than once.
+    if external_carried {
+        record_attach_selection(MT, accepted, log_a, j, x, &fwd_cands, &g_fwd, fwd[star_idx].3);
+    }
     if accepted {
         *history = h_prime;
         *cur_ll = engine_likelihood(history, &ctx.sub_factor(), indel_factor, table, trait_ref);
@@ -1742,6 +1763,13 @@ pub struct MoveChainOut {
     /// it.  Empty unless `NativeRunConfig::record_proposals`; see
     /// `engine::align::moves::proposal_rows_move_types` for the DECLARED arm census.
     pub proposal_rows: Vec<(String, String, f64, f64, bool, u8)>,
+    /// `--nn-log-trajectories` — one entry per recorded FORWARD attachment selection:
+    /// `(iter, move_type, accepted, log_hr, j, x, cand_branches, log_ws, chosen_idx)`.
+    ///
+    /// Empty unless `NativeRunConfig::record_attach_selections`.  See
+    /// `engine::topology::attach::attach_rows_move_types` for the DECLARED arm census.
+    #[allow(clippy::type_complexity)]
+    pub attach_selections: Vec<(usize, u8, bool, f64, Node, Node, Vec<BranchKey>, Vec<f64>, usize)>,
     pub state_key_trace: Vec<String>,
     /// W5-21 — the MOVE TYPE that produced each transition: `state_key_move_type[i]` is the move
     /// that took `state_key_trace[i]` to `state_key_trace[i + 1]`, so this is ONE SHORTER than the

@@ -1794,6 +1794,64 @@ mod db_report_census_tests {
     use super::db_report_tests::{data, A};
     use crate::engine::{run_mcmc_native, NativeRunConfig};
 
+    /// ⛔ The ATTACH-SELECTION recorder's DECLARED arm census (`--nn-log-trajectories`; see
+    /// `engine::topology::attach::attach_rows_move_types`).  Same contract as its sibling below: an
+    /// empty row set must mean "no reattach move selected under the likelihood policy", never
+    /// "the recorder is not wired".
+    ///
+    /// ⚠ It also pins the row's INTERNAL consistency (index-aligned `candBranches`/`logWs`, an
+    /// in-range `chosenIdx`, an `iter` inside the chain).  The two things the cross-tier comparison
+    /// caught — the 0-BASED iteration index and the stamp sentinel — are tested where they live
+    /// (`engine::topology::attach::attach_rec_tests`), because whether iteration 0 records a row at
+    /// all is a property of the fixture rather than of the stamp.
+    #[test]
+    fn the_attach_recorder_census_is_declared() {
+        let q = vec![-0.5f64, 0.5, 0.5, -0.5];
+        let pi = vec![0.5f64; A];
+        let mut c = NativeRunConfig { ..Default::default() };
+        c.lambda = 0.08;
+        c.mu = 0.11;
+        c.r = 0.37;
+        c.seed = 20_261_225;
+        c.n = 400;
+        c.thinning = 1;
+        c.burn_in = 0;
+        c.scale_bound = 0.5;
+        c.w_reattach_mtm = 1.0;
+        c.pendant_tries = 4;
+        c.reattach_attach_beta = 0.1; // the LIKELIHOOD policy — the only one that records
+        c.pendant_sigma = 1.0;
+        c.band_width = f64::INFINITY;
+        c.max_seq_length = f64::INFINITY;
+        c.max_branch_length = f64::INFINITY;
+        c.max_internal_seq_len_ratio = 1e9;
+        c.slide_reach = f64::INFINITY;
+        c.bmtr_reach = f64::INFINITY;
+        c.beta_power = 1.0;
+        c.temperature_sub = 1.0;
+        c.temperature_indel = 1.0;
+
+        // OFF (the default) ⇒ nothing recorded ⇒ an ordinary run pays nothing.
+        let off = run_mcmc_native(&data(), &q, &pi, c.clone());
+        assert!(off.attach_selections.is_empty(), "recorder is armed without being asked");
+
+        c.record_attach_selections = true;
+        let on = run_mcmc_native(&data(), &q, &pi, c);
+        assert!(!on.attach_selections.is_empty(), "no selection recorded — the fixture cannot see a defect");
+        let declared = crate::engine::attach_rows_move_types();
+        for (iter, mt, _, _, _, _, cands, log_ws, chosen) in &on.attach_selections {
+            assert!(declared.contains(mt), "move code {mt} recorded but NOT in the declared census {declared:?}");
+            assert!(*iter < 400, "iter {iter} out of range — the stamp sentinel leaked into a row");
+            assert_eq!(cands.len(), log_ws.len(), "candBranches / logWs are not index-aligned");
+            assert!(*chosen < cands.len(), "chosenIdx {chosen} out of range for {} candidates", cands.len());
+        }
+        // ⚠ NO `iter == 0` ASSERTION HERE, and the reason is worth keeping: whether iteration 0
+        //    records a row is a property of the FIXTURE (the reference's own first row reads
+        //    `"iter":1`, because its first SELECTION happens at index 1), not of the stamp.  I wrote
+        //    one anyway and it failed for exactly that reason.  The sentinel is tested directly
+        //    where it lives — `engine::topology::attach::attach_rec_tests`.
+    }
+
     /// ⛔ The proposal recorder's DECLARED arm census (see `engine::align::moves`).  An empty pair
     /// table must mean "this arm proposed nothing", never "this arm is not wired".
     #[test]

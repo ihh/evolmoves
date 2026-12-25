@@ -403,9 +403,6 @@ pub(crate) fn run(cmd: Cmd) {
         die("--asdsf sets the threshold for the --auto multi-chain ASDSF stop, which the native binary              does not have — deferred-by-name. ⚠ Note the reference does not honour it outside that              stop either: with --target-ess or --replica it IGNORES --asdsf (measured byte-identical),              so this refusal is the louder direction rather than a missing feature on those paths. Use              --target-ess for the single-chain ESS stop."
             .to_string());
     }
-    if nn_log_trajectories.is_some() {
-        die("--nn-log-trajectories (the per-move attachment-selection JSONL sink) is not ported — deferred-by-name. It is a pure sink in TS, so a native run without it samples the identical chain; use the TypeScript CLI to collect the trajectories.".to_string());
-    }
     // ★ 2026-10-28 sweep — five more TS `mcmc` flags were UNDEFINED here, so a copied TS command line
     // died with clap's `unexpected argument` (exit 2, and `--max-seconds` helpfully suggested
     // `--masco`) instead of NAMING the gap.  Same class the CO closeout already fixed by name for the
@@ -3537,7 +3534,31 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         }
     }
     let align_aux_uniform = summed_out_msa && align_aux.as_str() == "uniform";
+    // `--nn-log-trajectories` preconditions, both the reference's (`ts/cli/evolmoves.ts:989,999`).
+    //
+    // ⛔ REFUSE on a multi-chain path: the logger has no per-chain sink, so a replica or
+    // multi-family run would either write nothing or MIX trajectories across chains, and a
+    // zero-row file is indistinguishable from a working one.
+    // ⚠ The reference's third disjunct, its multi-chain ASDSF stop (`useAsdsf`), is UNREACHABLE
+    // here — bare `--auto` is refused natively, `--auto --target-ess` and `--replica --auto` both
+    // leave it false — so the two that remain are the two that can fire.
+    if nn_log_trajectories.is_some() && (replica || !families.is_empty()) {
+        die("--nn-log-trajectories is single-chain only — not compatible with --replica or \
+             --families. Use --target-ess for a single-chain hands-free stop."
+            .to_string());
+    }
+    // ⚠ WARN, not refuse — the reference's choice, and the right one: the uniform policy has no
+    // per-candidate selection logits, so the run is legitimate and simply records nothing.  Saying
+    // so beats a silently empty file.
+    if nn_log_trajectories.is_some() && reattach_attach.as_str() == "uniform" && !quiet {
+        eprintln!(
+            "Warning: --nn-log-trajectories with --reattach-attach uniform records NO rows \
+             (only the likelihood-weighted attachment policy has per-candidate selection logits to log)."
+        );
+    }
+    let record_attach_selections = nn_log_trajectories.is_some();
     let mut cfg = NativeRunConfig {
+        record_attach_selections,
         // loadModel: a dense model file's own λ/μ/r (TS params.indel); else the built-in defaults.
         lambda: init_lambda, mu: init_mu, r: init_r, seed, n: iterations,
         w_tree_scale: eff_tree_scale, w_branch_slide: eff_branch_slide, w_align_branch: eff_align_branch,
@@ -4335,6 +4356,70 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             ));
         }
         fs::write(&trace_path, t).unwrap_or_else(|e| die(format!("write {trace_path}: {e}")));
+    }
+    write_nn_trajectories(nn_log_trajectories.as_deref(), quiet, &out.attach_selections);
+}
+
+/// `--nn-log-trajectories` (EvolBrew 0D) — one versioned JSONL row per recorded FORWARD attachment
+/// selection, the port of `ts/nn-trajectory-logger.ts makeTrajectoryLogger`.
+///
+/// ⛔ THE KEY ORDER IS THE REFERENCE'S INSERTION ORDER, not a choice: it builds a `TrajectoryRow`
+/// object literal and `JSON.stringify`s it, so the order IS the emitted order and a different one is
+/// a different file even when every value agrees.
+///
+/// ⛔ THE FLOATS GO THROUGH `js_number_to_string` BECAUSE `JSON.stringify` USES
+/// `Number.prototype.toString`.  A `logWs` entry is an unbounded log-weight and a `logHR` can be
+/// anything the chain produces, so this is exactly the regime where Rust's `Display` and JS's
+/// `toString` diverge (below `1e-6`, at or above `1e21`) — the defect measured in `io/newick.rs`
+/// earlier today, which is why that function exists.
+///
+/// ⚠ `logHR` is typed `number | null` by the reference and a NON-FINITE value serialises as
+/// `null` (`JSON.stringify(-Infinity)` is `"null"`), so a structural reject agrees on both tiers.
+/// Re-encode a Rust `BranchKey` into the REFERENCE's packing, for a file the reference also writes.
+///
+/// ⛔⛔ THE TWO TIERS PACK IT DIFFERENTLY AND BOTH ARE CORRECT — a BranchKey is an INTERNAL
+/// representation, not a wire format.  Rust is `(lo as u64) << 32 | hi` (`tree.rs make_branch_key`);
+/// TS is `lo * 2^26 + hi` (`ts/tree.ts makeBranchKey`), because a JS `number` is an f64 and a
+/// 32-bit shift would carry the key past the exact-integer range.  ✔ MEASURED: the same edge (3,5)
+/// is `12884901893` natively and `201326597` on the reference.
+///
+/// ⚠ SO ANY FILE THAT EMITS A BranchKey OWES THIS CONVERSION.  Nothing warns: the native number is
+/// perfectly well-formed, and an offline replay reading it would silently join on a branch that does
+/// not exist.
+#[inline]
+fn ts_branch_key(b: evolmoves::tree::BranchKey) -> u64 {
+    let (lo, hi) = evolmoves::tree::parse_branch(b);
+    (lo as u64) * 67_108_864 + hi as u64 // 2^26, `ts/tree.ts NODE_MAX`
+}
+
+fn write_nn_trajectories(
+    path: Option<&str>, quiet: bool,
+    #[allow(clippy::type_complexity)] rows: &[(usize, u8, bool, f64, u32, u32, Vec<u64>, Vec<f64>, usize)],
+) {
+    let Some(path) = path else { return };
+    let num = |v: f64| {
+        if v.is_finite() { evolmoves::io::newick::js_number_to_string(v) } else { "null".to_string() }
+    };
+    let mut s = String::new();
+    for (iter, mt, accepted, log_hr, j, x, cands, log_ws, chosen) in rows {
+        let name = evolmoves::runner::builtin_move_name(*mt).unwrap_or_else(|| {
+            die(format!(
+                "--nn-log-trajectories: move code {mt} has no name in `runner::builtin_move_name`, so the \
+                 row could not be labelled.  The recorder's declared census \
+                 (`engine::topology::attach::attach_rows_move_types`) and that table have drifted."
+            ))
+        });
+        s.push_str(&format!(
+            "{{\"v\":1,\"featureSchema\":1,\"iter\":{iter},\"moveType\":\"{name}\",\"accepted\":{accepted},\
+             \"logHR\":{},\"j\":{j},\"x\":{x},\"candBranches\":[{}],\"logWs\":[{}],\"chosenIdx\":{chosen}}}\n",
+            num(*log_hr),
+            cands.iter().map(|b| ts_branch_key(*b).to_string()).collect::<Vec<_>>().join(","),
+            log_ws.iter().map(|w| num(*w)).collect::<Vec<_>>().join(","),
+        ));
+    }
+    fs::write(path, s).unwrap_or_else(|e| die(format!("write {path}: {e}")));
+    if !quiet {
+        eprintln!("Wrote {} attachment-selection trajectory rows to {path}", rows.len());
     }
 }
 

@@ -45,6 +45,15 @@
 //!
 //! ⚠ The bin crate keeps its own copy (`bin/evolmoves/refusals.rs`): it is a SEPARATE CRATE and
 //! cannot reach a `pub(crate)` item here.  Two crates, two spellings, stated rather than implied.
+//!
+//! ⛔⛔ **THE COROLLARY THAT KEEPS BITING: DO NOT APPEND PRODUCTION CODE AT END OF FILE.**  Every
+//! consumer here truncates a file at its first column-0 `#[cfg(test)]`, so anything appended
+//! AFTER an existing test module is invisible to all of them — while compiling and running
+//! perfectly, since a `#[cfg(test)]` governs only its own item.  ✔ THREE recorded instances:
+//! I7a's five `SampledSlots` impls, R-0's own probe, and (2026-12-25) `--nn-log-trajectories`'s
+//! recorder in `engine/topology/attach.rs`.  ★ In each case a census caught it in the direction
+//! that reads as impossible — a row added in the SAME change reported as STALE — and in each the
+//! repair was correct PLACEMENT, never a smarter predicate.
 
 #[cfg(test)]
 pub(crate) mod census {

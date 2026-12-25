@@ -387,6 +387,29 @@ was the wrong half.  The gpu tier is GREEN (0 failures).
 `rust/target/release/evolmoves` the `native-cli-*` suites spawn, so the cli-only binary was rebuilt
 immediately afterwards and `build-info` re-checked to report `cargo_features: ["cli"]`.
 
+**I-15 · A `BranchKey` IS AN INTERNAL ENCODING AND THE TWO TIERS' DIFFER** — found 2026-12-25 while
+porting `--nn-log-trajectories`, whose JSONL writes branch keys.  ✔ MEASURED: the SAME edge `(3,5)`
+is **`12884901893`** natively (`tree.rs make_branch_key`: `(lo as u64) << 32 | hi`) and
+**`201326597`** on the reference (`ts/tree.ts makeBranchKey`: `lo * 2^26 + hi`, because a JS `number`
+is an f64 and a 32-bit shift would carry the key past the exact-integer range).  Both are correct;
+neither is a wire format.
+
+⛔ **The hazard is that nothing warns.**  The native value is perfectly well-formed, so a consumer
+reading it joins on a branch that does not exist — silently.  `--nn-log-trajectories` converts at the
+writer (`ts_branch_key`) and is byte-identical to the reference.
+
+⚠ **ONE site still emits the native encoding, and it is LATENT rather than live:**
+`analysis/state_lumping.rs full_state_key` interpolates `{bk}` raw (and SORTS branches
+lexicographically on that decimal), where the reference's own live output reads `134217732, 2,
+201326596` — the 26-bit form.  ✔ Why it does not bite today: the W5-57 report asserts VISIT COUNTS
+and z-scores, which depend on the PARTITION the keys induce and not on the key strings, and the
+partition is identical either way.  ✔ And `topology_key` / `alignment_key` — the W5-2 lumping whose
+keys ARE compared cross-tier whole-string — emit leaf bipartitions and match lists, so they are
+encoding-independent by construction and unaffected.
+
+⛔ NOT fixed here: converting `full_state_key` would change every key string that report emits, which
+is its own re-baseline and belongs with that report rather than riding on a trajectory-sink port.
+
 **D-9 · This register is not CHECKED** — ✔ **the DEFERRAL half is now a CENSUS (2026-12-21).**
 `rust/src/engine/deferral_census.rs` (4 tests) walks the production-truncated crate, extracts every
 `DEFERRED-BY-NAME` SITE, and compares the per-file counts to a hand-written `STATED_PER_FILE` table

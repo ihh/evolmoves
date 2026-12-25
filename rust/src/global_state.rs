@@ -83,7 +83,7 @@ pub(crate) mod census {
     /// after a per-field paraphrase proved worse than no field at all.
     const WHY_MIN: usize = 60;
 
-    pub(crate) const STATED_GLOBALS: usize = 18;
+    pub(crate) const STATED_GLOBALS: usize = 19;
     /// ⚠ 8, not the 6 this literal first carried — the two `models/codon.rs` constant tables are
     /// `OnceLock`s, i.e. PROCESS-scoped, and I had counted only the ones that are MUTABLE.  The
     /// re-derivation caught it, which is exactly why the literal is hand-written.
@@ -218,6 +218,17 @@ pub(crate) mod census {
             why: "`proposal_rec_arm` clears the rows AND the snapshot map every time it arms or \
                   disarms, and `run.rs` calls it at loop start, so a run cannot inherit a previous \
                   run's proposal rows.  Disarmed by default ⇒ it holds nothing unless asked.",
+        },
+        GlobalEntry {
+            file: "engine/topology/attach.rs",
+            name: "ATTACH_REC",
+            kind: Kind::Counter,
+            scope: Scope::ThreadLocal,
+            guard: None,
+            why: "`attach_rec_arm` clears the rows every time it arms or disarms, and `run.rs` calls \
+                  it at loop start, so a run cannot inherit a previous run's selection rows.  \
+                  Disarmed by default => it holds nothing unless `--nn-log-trajectories` asked.  A \
+                  pure readout: it consumes no rng and feeds no decision.",
         },
         GlobalEntry {
             file: "engine/align/moves.rs",

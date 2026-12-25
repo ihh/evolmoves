@@ -54,7 +54,11 @@ const REFUSED: Array<{ argv: string[]; needle: string; precondition?: boolean }>
   //    the PRECONDITION — each is meaningless without `--families`, and says so.
   { argv: ['--family-workers', '2'], needle: 'has no meaning without --families', precondition: true },
   { argv: ['--shared-tree'], needle: 'no effect without --families', precondition: true },
-  { argv: ['--auto'], needle: '--auto (hands-free mode' },
+  // ★ RE-POINTED 2026-12-25: `--auto` was NARROWED, not ported — bare `--auto` still selects the
+  //   unported multi-chain ASDSF stop and is still refused, but it is now ACCEPTED where it is
+  //   redundant (`--auto --target-ess`, `--replica --auto`), so the message moved.  The needle
+  //   follows it; deleting the row would stop pinning a refusal that is still live.
+  { argv: ['--auto'], needle: '--auto alone selects the MULTI-CHAIN ASDSF' },
   { argv: ['--chains', '4'], needle: '--chains sets the number of independent chains' },
   { argv: ['--asdsf', '0.01'], needle: '--asdsf sets the threshold' },
   // ★★ RE-POINTED AGAIN 2026-12-22: `--subst-model <FIXED MATRIX>` is now PORTED TOO, so this row is
@@ -64,7 +68,11 @@ const REFUSED: Array<{ argv: string[]; needle: string; precondition?: boolean }>
   //    which compares the TRACE: ✔ MEASURED, three of four protein matrices leave `-o` byte-identical
   //    while every trace differs, so an `-o`-only probe here would have been blind to the port.
   //    ⚠ A TYPO is still refused, and `native-cli-subst-model` pins that message.
-  { argv: ['--nn-log-trajectories', 'traj.jsonl'], needle: '--nn-log-trajectories' },
+  // ★ ROW GONE 2026-12-25: `--nn-log-trajectories` is PORTED (byte-identical JSONL on three
+  //   cuts).  The COMPLETE-SURFACE probe below still covers it — it asserts every TS `mcmc` flag
+  //   is DEFINED, which is the property that must not regress; what changed is that it no longer
+  //   refuses.  Gate: `native-cli-nn-log-trajectories.test.ts`.
+
   // ★ 2026-10-28 owner-composition sweep — FIVE more TS `mcmc` flags were still UNDEFINED here, so a copied
   // TS command line died with clap's `unexpected argument` (exit 2; `--max-seconds` helpfully suggested
   // `--masco`).  Exactly the class the eight above already fixed; CLAUDE.md's "the mcmc FLAG SURFACE now
@@ -74,7 +82,10 @@ const REFUSED: Array<{ argv: string[]; needle: string; precondition?: boolean }>
   // they are PORTED (gate `native-cli-front-door-flags.test.ts`).  The COMPLETE-SURFACE probe below
   // still covers them — it asserts every TS `mcmc` flag is DEFINED, which is the property that must not
   // regress; what changed is only that they no longer refuse.
-  { argv: ['--manifest', 'm.json'], needle: '--manifest (write the run manifest JSON)' },
+  // ⚠ ROW GONE: `mcmc --manifest` was PORTED on 2026-12-23 and that commit did not re-run this
+  //   tier, so this row had been RED at HEAD ever since — *a commit that lifts a refusal owes the
+  //   tier that pins it*, paid again.  Gate: `native-cli-manifest.test.ts`.
+
   { argv: ['--diagnostics-json', 'd.json'], needle: '--diagnostics-json is not ported yet' },
   { argv: ['--trace-dashboard', 'd.html'], needle: '--trace-dashboard (write the standalone HTML trace dashboard)' },
 ];

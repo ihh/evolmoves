@@ -327,6 +327,93 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ `--nn-log-trajectories` PORTED — and a `BranchKey` IS NOT A WIRE FORMAT (2026-12-25)
+The EvolBrew-0D attachment-selection JSONL sink: one versioned row per recorded FORWARD regraft
+selection, the training data the neural-proposal programme replays offline.  **`port` 21 → 20.**
+- **✔ MEASURED byte-identical on three cuts** (`-n 60 -s 42` → 19 rows, `-n 120 -s 7` → 29,
+  `-n 80 -s 11 --gtr` → 28), including the stderr count line word for word.
+- **★ THE ROW'S "PURE SINK" CLAIM IS TRUE AND IS MEASURED, not inherited.**  ✔ With and without the
+  flag the full `--trace --thinning 1` AND `-o` are byte-identical on BOTH tiers — so what was
+  missing really was only the DATA, which is what made this the cheapest remaining M row.
+- **⛔⛔ FINDING 1 — A `BranchKey` IS AN INTERNAL ENCODING AND THE TWO TIERS' DIFFER.**  ✔ The same
+  edge `(3,5)` is **`12884901893`** natively (`tree.rs`: `(lo as u64) << 32 | hi`) and
+  **`201326597`** on the reference (`ts/tree.ts`: `lo * 2^26 + hi`, because a JS `number` is an f64
+  and a 32-bit shift would leave the exact-integer range).  Both correct; neither is a wire format.
+  ⛔ **Nothing warns** — the native value is perfectly well-formed, so an offline replay would
+  silently join on a branch that does not exist.  The writer converts (`ts_branch_key`), and the
+  gate asserts the ENCODING rather than only equality with the reference file, so a later tidy
+  cannot emit the native form in BOTH legs of a comparison and still pass.
+  ⚠ **It generalises, and is recorded as port-debt I-15 rather than fixed:** `topology_key` /
+  `alignment_key` — the keys actually compared cross-tier whole-string — emit leaf bipartitions and
+  match lists, so they are encoding-independent BY CONSTRUCTION; but `full_state_key` interpolates
+  the raw native key AND sorts lexicographically on its decimal.  ✔ Latent, because the W5-57
+  report asserts visit counts and z-scores, which depend on the PARTITION the keys induce and not on
+  the strings.  Converting it is that report's own re-baseline, not a rider on a sink port.
+- **⛔⛔ FINDING 2 — THE `iter` FIELD, AND THE INFERENCE THAT GOT IT WRONG.**  I set `iter + 1` on the
+  evidence that the reference's first JSONL row reads `"iter":1`.  ✔ That value is equally
+  consistent with a 1-based index and with the raw 0-BASED index when the first RECORDED selection
+  happens at index 1 — which is what it was.  Every row was off by exactly one while `logHR`, `j`,
+  `x`, `logWs` and `chosenIdx` matched to the byte.  ★ **Read the MAPPING, not one value.**
+- **⛔⛔ AND FIXING IT EXPOSED A SENTINEL COLLISION I HAD BUILT IN.**  The stamp used `0` for "not yet
+  stamped", and with the index 0-based that is a legitimate value: the first iteration's rows read
+  as unstamped and the SECOND iteration overwrites them — every row `>= 1`, nothing else out of
+  place.  Moved to `usize::MAX`.
+- **★★ THE SENTINEL CANNOT BE TESTED BY A CHAIN, and my first attempt to do so FAILED FOR THE WRONG
+  REASON.**  I asserted that some row carries `iter == 0`; it went red — because whether iteration 0
+  records a selection is a property of the FIXTURE (the reference's own first row is 1), not of the
+  stamp.  ⇒ the chain census keeps only the fixture-INDEPENDENT claims (declared arm codes,
+  index-aligned `candBranches`/`logWs`, in-range `chosenIdx`), and the sentinel is pinned DIRECTLY
+  by `engine::topology::attach::attach_rec_tests`, which records two rows and stamps 0 then 1.
+  ⚠ The jest cell was making the same fixture-dependent claim in its title and is rescoped to what
+  IS fixture-independent: the two tiers agree on the index, which is exactly what the `+1` broke.
+- **⛔ THE BMTR ROW'S `chosenIdx` INDEXES A DIFFERENT ARRAY THAN THE OBVIOUS LOCAL.**  `star_idx`
+  indexes the TRIAL list `fwd`; the reference logs `star.bi`, the index into `fwd_cands`.  They
+  coincide only when no branch is drawn twice, so the obvious choice is silently wrong exactly when
+  the subsampled proposal repeats one.  The site uses `fwd[star_idx].3`.  ⚠ And BMTR is gated on
+  `external_carried`, the reference's own condition: under the uniform external proposal `g` is
+  inert, so its logits carry no selection information and the reference declines to record them.
+- **★ The floats go through `js_number_to_string`** — `JSON.stringify` uses
+  `Number.prototype.toString`, and a `logW` is an unbounded log-weight, i.e. precisely the regime
+  where Rust's `Display` diverges.  This morning's `io/newick.rs` fix is what makes byte identity
+  reachable here at all.
+- **⚠ THE REFERENCE'S REFUSAL IS NOT COPIED BLINDLY.**  It refuses on
+  `replica || families || useAsdsf`; ✔ natively bare `--auto` is already refused and both
+  `--auto --target-ess` and `--replica --auto` leave `useAsdsf` false, so only the first two can
+  fire and the guard says so.  ⚠ The uniform-policy case WARNS rather than refusing — the
+  reference's choice and the right one, since the run is legitimate and simply has no per-candidate
+  logits; saying so beats a silently empty file.
+- **⛔⛔ AND THE RECORDER SHIPPED BELOW THE PRODUCTION CUT — THIRD RECORDED INSTANCE OF THAT TRAP.**
+  I APPENDED it at EOF, and `attach.rs` already had a `#[cfg(test)]` at line 470, so the whole
+  channel landed BELOW the truncation every source census applies
+  (`engine::source_census::production_src`).  ✔ It compiled and ran correctly — a `#[cfg(test)]`
+  governs its own item, not the rest of the file — so the unit tests passed and the cross-tier
+  bytes matched while the recorder was INVISIBLE to every census.  ★ `global_state::census` caught
+  it immediately and in the one direction that reads as impossible: it reported the row I had JUST
+  ADDED as **STALE**.  ⇒ moved above the cut, with the reason written at the site; the repair is
+  correct PLACEMENT, never a smarter predicate (the I7a remediation, applied again).
+- **⚠⚠ AND MY OWN CHECK OF THE REGISTER ROW NORMALISED AWAY THE DEFECT IT WAS RUN TO FIND.**  The
+  refusal census keys on the RAW `"{file} {message}"`, and its EXTRACTOR collapses whitespace while
+  a `Row` literal does not — so a row reading identically to its `die()` can still miss by one
+  space.  ✔ I diffed the two mechanically, normalising BOTH sides, and my script printed `EQUAL`
+  while the census was failing on exactly that pair.  ★ **Compare at the same normalisation the
+  consumer uses** — the sibling of the parse-and-subtract that once reported `|Δ| = 0.0` for a
+  ~5e-13 residual because the rendering had been truncated first.
+- **⚠ AND THE GATE FOUND TWO PRE-EXISTING REDS THAT ARE NOT THIS INCREMENT'S.**
+  `native-cli-flag-surface` pinned `--manifest` and `--auto` as REFUSED; ✔ `--manifest` was PORTED
+  on 2026-12-23 and `--auto` NARROWED earlier the same day as this, and neither commit re-ran that
+  tier — *a commit that lifts a refusal owes the tier that pins it*, paid twice in one run.
+  ★ The two are NOT the same repair, and conflating them would have lost a live guard: `--manifest`
+  is ported, so its row GOES; `--auto` is **needle DRIFT, not a port** — bare `--auto` still selects
+  the unported ASDSF stop and is still refused, only with a reworded message — so that row is
+  RE-POINTED.  Deleting it would have stopped pinning a refusal that is still live.
+- **GATES:** cargo · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` — see the commit.
+  ⛔ **ENGINE SOURCE MOVED** (`engine/topology/attach.rs`, `engine/run.rs`, `engine/state.rs`,
+  `engine/adapt.rs`, `engine/topology/moves.rs`) ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated
+  in the SAME commit, `test:wasm-tier` reproducing the FROZEN trajectory digests.  ★ The ~93-min
+  backstop is NOT owed, as a property of the change surface rather than a skipped step: the recorder
+  is additive, disarmed by default, consumes no rng and adds no float operation to any path — which
+  the frozen digests and the pure-sink cells measure directly.
+
 ### ★★ `--samples` v2 SHIPPED — the per-draw param block, and FOUR of the twelve slots have no owner (2026-12-25)
 The last of this flag's refusal, two days after it was found to be 16/21 over-broad.  **`port` 22 → 21.**
 - **★ WHAT THE REFERENCE WRITES:** on every Stockholm record, `#=GF param.<slot> <v1> <v2> …` for each
