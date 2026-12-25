@@ -385,6 +385,19 @@ pub fn trace_stop_ess_logl(logl: &[f64]) -> (f64, f64, usize, usize) {
     (ess_ll, r_hat_ll, burn_in, post_burn_in)
 }
 
+/// The `HistSig` of a THINNED RECORD, for a consumer that holds `HistoryRecord`s rather than a live
+/// `History` — the `--replica` cold-rung ESS stop, whose trace is assembled from per-block
+/// `MoveChainOut.sampled_histories` (`run_mcmc_native` builds its own sigs inline from `s.history`,
+/// which a block-structured driver has no access to after the block returns).
+///
+/// ⛔ It exists so there is ONE derivation of a record's signature.  This was a `#[cfg(test)]` helper
+/// (`hist_sig_of`) until the replica ESS stop needed it from the `[[bin]]` crate, where `pub(crate)
+/// history_signature` is unreachable; the test helper now delegates here rather than keeping a second
+/// copy, because a signature computed two ways is exactly the drift this estate keeps paying for.
+pub fn history_record_signature(r: &crate::engine::HistoryRecord) -> HistSig {
+    crate::engine::history_signature(&crate::engine::History::from_data(&r.to_history_data()))
+}
+
 /// `mixedAdaptScores` (ts/mcmc-runner.ts:1074-1092): `sumA/sumT` summed in `active` (= index) order;
 /// `invA = 1/max(alignESS,1)`, `invT = 1/max(topoESS,1)` (`alignESS=+∞ ⇒ invA = 1/∞ = 0`); per-move
 /// `out = (aShare·invA + tShare·invT)·prop`, `aShare = sumA>0 ? align[i]/sumA : 0`.  `align_esjd`/`topo_esjd`/
@@ -1303,19 +1316,9 @@ mod estimator_contrast_tests {
         (out.log_likelihood_thinned.clone(), out.sampled_histories.iter().map(hist_sig_of).collect())
     }
 
+    /// Delegates to the production `history_record_signature` — ONE derivation (see its doc).
     fn hist_sig_of(r: &crate::engine::HistoryRecord) -> HistSig {
-        let d = HistoryData {
-            edges: r.edges.clone(),
-            branch_length: r.branch_length.clone(),
-            seq_len: r.seq_len.clone(),
-            seqs: r.seqs.clone(),
-            pairwise: r
-                .pairwise
-                .iter()
-                .map(|(lo, hi, pairs)| PairwiseData { lo: *lo, hi: *hi, pairs: pairs.clone() })
-                .collect(),
-        };
-        crate::engine::history_signature(&crate::engine::History::from_data(&d))
+        super::history_record_signature(r)
     }
 
     /// `numIterations: 400`; with `thinning: 4` that is the reference's 100 thinned records.

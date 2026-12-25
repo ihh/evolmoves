@@ -3840,15 +3840,34 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             //    read as a native-only limitation and had the row classed `port`.
             die("--checkpoint / --resume is single-chain only (not --replica). The reference refuses the same pairing; a replica checkpoint would have to carry EVERY rung's state plus the swap rng, which neither tier does.".into());
         }
-        // ★ W6.B `--replica` × READOUTS (2026-12-21): `--trace` is PORTED — `run_replica_native` now
-        //   surfaces the COLD rung's accumulated thinned series.  ⚠ `--target-ess` is NOT: it has to
-        //   STOP the run mid-flight on an ESS check, and the replica driver's loop is blocked out by
-        //   `swap_interval`, so an ESS stop would have to interrupt a block and then decide what the
-        //   half-finished rungs mean for the next swap.  That is a different increment, so it stays
-        //   refused BY NAME rather than silently ignored.
-        if target_ess.is_some() {
-            die("--replica does not support --target-ess: the ESS stop has to interrupt a run mid-flight, but the replica driver advances in --swap-interval blocks, so stopping inside one leaves the rungs un-swapped — deferred-by-name. --trace IS supported.".into());
-        }
+        // ★★ W6.B `--replica` × `--target-ess` — PORTED 2026-12-25, and the refusal that stood here
+        //   asserted a FALSE fact about the other tier.  It read: *"the ESS stop has to interrupt a run
+        //   mid-flight, but the replica driver advances in --swap-interval blocks, so stopping inside one
+        //   leaves the rungs un-swapped"*.  ✔ The reference does no such thing: `ts/replica-mcmc.ts` puts
+        //   the check in the OUTER swap loop AFTER the swap attempts, its own comment says *"Checked after
+        //   each swap block"*, and the CLI prints that to the user — *"(checked after each swap block;
+        //   still capped by -n / --max-seconds)"*.  MEASURED: a reference run at `--swap-interval 10`
+        //   stops at iteration **60**, a block boundary.  See `replica::ReplicaEssStop`.
+        //
+        //   ⚠ `--target-ess` IMPLIES `--auto-burn-in` (the `auto_burn_in || target_ess.is_some()`
+        //   rule above, ported from TS `autoBurn = (cfg.autoBurnIn || autoMode) && !useAsdsf`), so
+        //   lifting this refusal alone would have made EVERY `--target-ess` replica run die on the
+        //   `--auto-burn-in` refusal below instead — one refusal hiding behind another.  That member is
+        //   lifted in the same change, and on its own merits: ✔ MEASURED, the reference HONOURS
+        //   `--replica --auto-burn-in`, printing *"Auto burn-in: discarding first 3 of 60 thinned
+        //   records (post-cut chain starts at iteration 4)"* and writing 57 trace rows from iteration 4
+        //   against the no-flag control's 60 from iteration 1.  So classing it a NATIVE-ONLY readout
+        //   *"with no reference behaviour under --replica"* was measurably false.
+        let replica_ess_stop = target_ess.map(|t| crate::replica::ReplicaEssStop {
+            target: t,
+            // TS `essMetric: targetESS !== undefined ? essMetric : undefined` → `?? 'alignment'`; the
+            // native clap default for `--ess-metric` is the same `"alignment"`, so this is the CLI value.
+            metric: ess_metric.clone(),
+            // TS `essCheckIntervalSamples: targetESS !== undefined ? diagnosticInterval : undefined`.
+            check_interval: diagnostic_interval,
+            // TS `config.essMinSamples ?? 50` — the reference exposes no CLI flag for it.
+            min_samples: 50,
+        });
         // ★ 2026-11-01 — THE REST OF THE READOUT FLAGS, which were SILENTLY DROPPED.  The `--replica`
         // branch writes `-o` and `return`s BEFORE every readout writer, so `--samples` (a TS flag TS DOES
         // honour under `--replica`, from the cold rung — measured: TS writes 200 lines / 20 records with
@@ -3868,10 +3887,12 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             ("--sample-histories", sample_histories.is_some()),
             ("--move-stats", move_stats.is_some()),
             ("--trajectory-hash", trajectory_hash.is_some()),
-            ("--auto-burn-in", auto_burn_in),
+            // ⛔ `--auto-burn-in` was HERE, classed "NATIVE-ONLY … with no reference behaviour under
+            //    --replica".  ✔ MEASURED FALSE (2026-12-25) — see the note at the `--target-ess` port
+            //    above.  It is a spec flag the reference honours on this path, so it was a D-C gap.
         ].iter().filter(|(_, on)| *on).map(|(f, _)| *f).collect();
         if !dropped_readouts.is_empty() {
-            die(format!("--replica does not support {} (these are NATIVE-ONLY readouts with no reference behaviour under --replica, and --trajectory-hash additionally cannot be concatenated across swap blocks — a per-move running digest over N blocks is not the digest of one N-iteration chain; deferred-by-name). --trace and --samples ARE supported.",
+            die(format!("--replica does not support {} (these are NATIVE-ONLY readouts with no reference behaviour under --replica, and --trajectory-hash additionally cannot be concatenated across swap blocks — a per-move running digest over N blocks is not the digest of one N-iteration chain; deferred-by-name). --trace, --samples, --target-ess and --auto-burn-in ARE supported.",
                 dropped_readouts.join("/")));
         }
         // Base-TKF92-only gate: no sampled params / mixture / owner model / Mode-2 / trait / electric-monk
@@ -3925,17 +3946,32 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         };
         let cold = run_replica_native(
             &parsed.history, &q, &pi, &cfg, rungs, hot_temp, swap_interval, indel_temper_fraction, iterations, seed,
-            adapt_ladder,
+            adapt_ladder, replica_ess_stop,
         );
         let sto = render(&cold.final_history, &[]);
         fs::write(&output, sto).unwrap_or_else(|e| die(format!("write {output}: {e}")));
+        // ★ `--auto-burn-in` (and therefore `--target-ess`, which implies it) — the post-run slice.
+        //   Port of TS `abCut = Math.min(autoBurnIn(allLL).burnIn, allLL.length)` with `prevRecs` empty
+        //   (`--resume` is refused under `--replica` on BOTH tiers, so the combined-trace branch of
+        //   TS's rule is unreachable here).  The CHAIN is untouched — this drops records from the
+        //   readouts only, exactly as the single-chain path does.
+        //   ⚠ The kept rows keep their ORIGINAL iteration labels: ✔ MEASURED on the reference, a cut
+        //   of 3 at thinning 1 yields rows numbered 4..60, NOT a renumbered 1..57 — TS writes
+        //   `(i + 1) * thinning + burnIn` for `i` from `abCut`, i.e. the label is a function of the
+        //   record's own index in the UNCUT array.
+        let ab_cut: usize = if auto_burn_in {
+            evolmoves::analysis::trace_diag::auto_burn_in(&cold.log_likelihood_thinned)
+                .min(cold.log_likelihood_thinned.len())
+        } else {
+            0
+        };
         // ★ W6.B `--replica` × READOUTS — the cold rung's trace and samples, written through the SAME
         //   renderers the single-chain path uses, so a divergence can only come from the DATA and not
         //   from a second copy of the formatting.
         if let Some(trace_path) = &trace {
             let mut t = String::new();
             t.push_str("iteration\tlog_likelihood\ttree_height\ttotal_tree_length\talignment_length\ttree_distance\talignment_distance\twall_clock_ms\n");
-            for i in 0..cold.thinned_iters.len() {
+            for i in ab_cut..cold.thinned_iters.len() {
                 t.push_str(&format!(
                     "{}\t{}\t{}\t{}\t{}\t0\t0\t0\n",
                     // ⛔⛔ THE REFERENCE RE-NUMBERS ON A GLOBAL GRID, and the per-block offsets are
@@ -3961,7 +3997,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             let unsimulable_payload =
                 evolmoves::cli::plugin_descriptors::unsimulable_factor_flags(&active_factor_flags).join(",");
             let mut blob = String::new();
-            for (i, rec) in cold.sampled_histories.iter().enumerate() {
+            for (i, rec) in cold.sampled_histories.iter().enumerate().skip(ab_cut) {
                 let data = rec.to_history_data();
                 let ll = cold.log_likelihood_thinned.get(i).copied().unwrap_or(f64::NAN);
                 let mut gf: Vec<(String, String)> =

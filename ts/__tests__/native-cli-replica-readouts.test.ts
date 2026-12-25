@@ -24,9 +24,15 @@
  * (10/2, 20/2, 40/5) passed while 5/2 did not.  **A gate that only tried aligned intervals would have
  * certified the wrong numbering**, so the misaligned cuts below are the load-bearing ones.
  *
+ * ⛔ **STALE AS OF 2026-12-25: `--target-ess` is PORTED** — and the reason recorded here was
+ * MEASURABLY FALSE.  The reference does NOT stop mid-flight: it checks AFTER each swap block and
+ * stops on a block boundary (its own stderr says *"checked after each swap block"*).  Kept as written
+ * because the gap between what a refusal claimed and what the other tier does is the thing worth
+ * reading; see `native-cli-replica-target-ess.test.ts`.  `--auto-burn-in` went with it, for the same
+ * kind of reason — it was classed NATIVE-ONLY and the reference honours it here.
+ *
  * ⚠ WHAT IS STILL REFUSED, and why each is NOT this increment:
- *   · `--target-ess` — the ESS stop must interrupt the run mid-flight, but the replica driver advances
- *     in `--swap-interval` blocks, so stopping inside one leaves the rungs un-swapped.
+ *   · `--target-ess` — ⛔ RETIRED, see above.
  *   · `--sample-histories` / `--move-stats` / `--trajectory-hash` — NATIVE-ONLY flags with no reference
  *     behaviour under `--replica`, so porting them would ADD capability rather than restore it.
  *     `--trajectory-hash` additionally cannot be concatenated: a per-move running digest over N blocks
@@ -109,14 +115,20 @@ function run(tier: 'native' | 'ts', c: { si: number; thin: number; seed: number 
     }, 1_800_000);
   }
 
-  test('--target-ess is still refused BY NAME, and the message says --trace is not', () => {
+  // ★★ RE-BASELINED 2026-12-25, which is the DESIGNED SIGNAL.  This cell pinned `--target-ess` as
+  //    REFUSED, and the refusal's stated reason — *"the ESS stop has to interrupt a run mid-flight"* —
+  //    was MEASURED FALSE (the reference checks AFTER each swap block and stops on a block boundary).
+  //    A refusal pin SHOULD fail the day its refusal is deliberately retired, so it is re-based to a
+  //    RUNS-CLEAN pin rather than loosened or deleted.  The byte-level cross-tier evidence lives in
+  //    `native-cli-replica-target-ess.test.ts`; what this cell keeps is the local guarantee that the
+  //    flag no longer dies here.
+  test('--target-ess RUNS under --replica (the refusal was retired, not loosened)', () => {
     const o = path.join(dir, 'tess.sto');
     const r = spawnSync(NATIVE, ['mcmc', '--reproducible', '-i', FIX, '-m', LG, '-n', '40', '-s', '3',
       '--replica', '--rungs', '3', '--target-ess', '50', '-o', o], { encoding: 'utf8', timeout: 300_000 });
-    expect(r.status).toBe(1);
-    // ⛔ Pinned on the MESSAGE, never the exit code — an exit code cannot say WHICH guard fired.
-    expect(r.stderr).toContain('--target-ess');
-    expect(r.stderr).toContain('swap-interval');
-    expect(r.stderr).toContain('--trace IS supported');
+    expect(r.status).toBe(0);
+    // ⛔ And it must not have become a SILENT DROP on the way: the run has to produce an output file.
+    expect(fs.existsSync(o)).toBe(true);
+    expect(fs.readFileSync(o, 'utf8').length).toBeGreaterThan(0);
   }, 300_000);
 });

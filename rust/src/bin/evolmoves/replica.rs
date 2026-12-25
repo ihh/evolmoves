@@ -52,6 +52,31 @@ pub(crate) struct ReplicaOut {
 /// carried here (indel λ/μ/r + the slide σ/window, GTR exch/freq+adapt, GY94 ω/κ, RASER ν/α, MutSel
 /// fitness/κ); +Γ/+I + Mode-2 (which DO draw sampleInitial rng ⇒ need the skip-on-resume guard) stay
 /// deferred-by-name in the --replica gate.
+/// W6.B `--replica` x `--target-ess` — the COLD-rung ESS auto-stop's configuration, a port of the
+/// `targetESS` / `essMetric` / `essCheckIntervalSamples` / `essMinSamples` fields of TS
+/// `ReplicaMCMCAsyncConfig`.  `None` => no stop => the driver is byte-identical to before.
+///
+/// ** THE REGISTER ROW'S STATED BLOCKER WAS FALSE, and the reference says so in its own stderr.**  It
+/// read: *"the ESS stop has to interrupt a run mid-flight, but the replica driver advances in
+/// `--swap-interval` blocks, so stopping inside one leaves the rungs un-swapped"*.  The reference does
+/// NOT stop mid-flight: `ts/replica-mcmc.ts` puts the check in the OUTER swap loop, AFTER the swap
+/// attempts and after the ladder adapt, and its own comment reads *"Checked after each swap block on a
+/// coarse cold-sample cadence"* -- which the CLI then prints to the user verbatim as
+/// *"(checked after each swap block; still capped by -n / --max-seconds)"*.  MEASURED: a
+/// `--replica --rungs 3 --swap-interval 10 --target-ess 20` reference run stops at iteration **60**, i.e.
+/// 6 x swap_interval -- a BLOCK BOUNDARY.  So there is no half-finished block to decide the meaning of,
+/// and the port is the check in the one place the reference puts it.
+#[derive(Clone)]
+pub(crate) struct ReplicaEssStop {
+    pub(crate) target: f64,
+    /// TS `config.essMetric ?? 'alignment'` -- the CLI default, NOT the `trace_stop_ess` logL fallback.
+    pub(crate) metric: String,
+    /// TS `config.essCheckIntervalSamples ?? 50` (the CLI passes `--diagnostic-interval`).
+    pub(crate) check_interval: usize,
+    /// TS `config.essMinSamples ?? 50`.
+    pub(crate) min_samples: usize,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct RungCarry {
     pub(crate) indel: Option<([f64; 3], [f64; 3], [(u32, u32); 3])>, // (λ/μ/r, slide σ, slide window) — --sample-indel only
@@ -91,6 +116,7 @@ pub(crate) fn run_replica_native(
     init: &HistoryData, q: &[f64], pi: &[f64], template: &NativeRunConfig,
     k: usize, hot: f64, swap_interval: usize, indel_temper_fraction: f64,
     num_iterations: usize, seed: u32, adapt_ladder: bool,
+    ess_stop: Option<ReplicaEssStop>,
 ) -> ReplicaOut {
     let mut cold = ReplicaOut {
         final_history: init.clone(),
@@ -120,6 +146,8 @@ pub(crate) fn run_replica_native(
     let mut win_prop = vec![0usize; k.saturating_sub(1)];
     let mut blocks_since_adapt = 0usize;
     let mut ladder_adapt_count = 0usize;
+    // TS `lastColdEssCheck` (replica-mcmc.ts) -- the cold-SAMPLE count at the previous ESS check.
+    let mut last_cold_ess_check = 0usize;
     // TS `config.ladderAdaptInterval ?? 4` / `ladderAdaptGain ?? 1.2` / `ladderAdaptGainFloor ?? 0`.
     const LADDER_ADAPT_INTERVAL: usize = 4;
     const LADDER_ADAPT_GAIN0: f64 = 1.2;
@@ -252,6 +280,50 @@ pub(crate) fn run_replica_native(
                 }
                 win_acc.iter_mut().for_each(|x| *x = 0);
                 win_prop.iter_mut().for_each(|x| *x = 0);
+            }
+        }
+        // W6.B `--replica` x `--target-ess` -- the hands-free COLD (T=1) ESS auto-stop, port of
+        // `ts/replica-mcmc.ts`'s block, term for term.
+        //
+        // ** POSITION IS THE WHOLE POINT.**  This sits AFTER the swap attempts and AFTER the ladder
+        // adapt, at the END of a block -- exactly where the reference puts it -- so the rungs are
+        // always fully swapped when the loop breaks.  The register row claimed the stop "has to
+        // interrupt a run mid-flight"; it does not, on either tier (see `ReplicaEssStop`'s doc for the
+        // measurement).  Stopping here is DB-neutral: the cold rung's target is T=1 at every block, so
+        // its accumulated trace is a valid posterior sample however many blocks ran, and the stop READS
+        // that trace without steering it.
+        //
+        // ** THE CADENCE RULE IS NOT THE SINGLE-CHAIN ONE, and copying that one is a silent no-op.**
+        // `engine/run.rs`'s single-chain stop fires at `nthin % ess_check_interval == 0`, which is sound
+        // there because the thinned count advances by ONE per recorded sample.  Here it advances by a
+        // whole BLOCK's worth (`block / thinning`) at a time, so an exact multiple can be stepped clean
+        // over and the stop would simply never fire.  TS uses `coldN - lastColdEssCheck >= cadence`, and
+        // so does this.
+        if let Some(es) = &ess_stop {
+            let cold_n = cold.log_likelihood_thinned.len();
+            if cold_n >= es.min_samples && cold_n - last_cold_ess_check >= es.check_interval {
+                last_cold_ess_check = cold_n;
+                // TS passes the cold rung's `sampledHistories`; the native accumulates the same records.
+                // The sigs are rebuilt per check rather than carried, which is what TS does too (its
+                // `traceStopESS` takes the whole array) -- at a 50-sample minimum and a coarse cadence
+                // this is a handful of rebuilds per run, not a per-iteration cost.
+                let sigs: Vec<evolmoves::analysis::trace_diag::HistSig> = cold
+                    .sampled_histories
+                    .iter()
+                    .map(evolmoves::analysis::trace_diag::history_record_signature)
+                    .collect();
+                // `also_compute_alignment` = TS `!!config.onColdEss`, which only forces `essAlignment`
+                // to be COMPUTED for the per-check stderr line.  MEASURED against `trace_stop_ess`:
+                // `ess_target` is a `match` on the METRIC alone and never reads `ess_alignment` unless
+                // the metric already asks for it, so the flag cannot move the stop.  The native prints
+                // nothing under `--replica` (its stderr is 0 bytes there, cross-tier-gated), so `false`.
+                let (_, _, _, _, ess_target, _, _) = evolmoves::analysis::trace_diag::trace_stop_ess(
+                    &cold.log_likelihood_thinned, &sigs, &es.metric, false, 200,
+                );
+                // TS: `Number.isFinite(ess.essTarget) && ess.essTarget >= config.targetESS`.
+                if ess_target.is_finite() && ess_target >= es.target {
+                    break;
+                }
             }
         }
     }

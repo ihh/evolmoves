@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-12-22)
+## Current state (last updated 2026-12-25)
 
 ★★ **WHERE THE WORK LIVES, ONE PLACE: `doc/plans/TODO.md`.**  The answer to *"what is
 outstanding"* had fragmented across a roadmap, forty plan files, twenty-two proposals, six GitHub
@@ -326,6 +326,87 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ⛔⛔ `--replica × --target-ess` PORTED — the blocker was FALSE, and a SECOND refusal was hiding behind it (2026-12-25)
+The W6.B `--replica` × readouts row, re-measured.  Four of its seven flags are now ported.
+**`port` 25 → 24.**
+- **⛔⛔ THE ROW'S BLOCKER WAS FALSE, AND THE REFERENCE REFUTES IT IN ITS OWN STDERR.**  It read: *"the
+  ESS stop has to interrupt a run mid-flight, but the replica driver advances in `--swap-interval`
+  blocks, so stopping inside one leaves the rungs un-swapped."*  ✔ `ts/replica-mcmc.ts` puts the check
+  in the **OUTER swap loop, AFTER the swap attempts and after the ladder adapt**; its own comment reads
+  *"Checked after each swap block on a coarse cold-sample cadence"*; and the CLI prints that to the
+  user verbatim — *"(checked after each swap block; still capped by -n / --max-seconds)"*.  MEASURED:
+  a reference run at `--swap-interval 10 --target-ess 20 --ess-metric logL` stops at iteration
+  **60 = 6 × swap-interval**, a BLOCK BOUNDARY.  There is no half-finished block whose meaning anyone
+  has to decide, so the port is the check in the one place the reference already puts it.
+- **⛔⛔ AND A SECOND REFUSAL WAS NESTED BEHIND IT, so lifting either alone would have died on the
+  other.**  `--target-ess` IMPLIES `--auto-burn-in` (TS `autoBurn = (cfg.autoBurnIn || autoMode) &&
+  !useAsdsf`, ported natively as `auto_burn_in || target_ess.is_some()`), and `--auto-burn-in` sat in
+  the native's *"NATIVE-ONLY readouts with no reference behaviour under `--replica`"* list.  ✔ That
+  classing is MEASURABLY FALSE: the reference HONOURS it there, printing *"Auto burn-in: discarding
+  first 3 of 60 thinned records (post-cut chain starts at iteration 4)"* and writing **57 trace rows
+  from iteration 4** against the no-flag control's **60 from iteration 1**.  ★ So it was a D-C gap
+  wearing a native-only label — and the two had to land together.
+- **⛔⛔ THE CADENCE RULE IS NOT THE SINGLE-CHAIN ONE, AND COPYING THAT ONE IS A SILENT NO-OP.**
+  `engine/run.rs`'s single-chain stop fires at `nthin % ess_check_interval == 0`, which is sound there
+  because the thinned count advances by ONE per recorded sample.  Under `--replica` it advances by a
+  whole BLOCK's worth (`block / thinning`), so the two rules coincide **only when the cadence DIVIDES
+  the per-block sample count**.  TS uses `coldN - lastColdEssCheck >= cadence`.  ✔ PROVEN TO BITE, and
+  the measurement matched the arithmetic exactly — at `--swap-interval 10 --thinning 1` (10 samples per
+  block) the `%` rule stops at **70** for cadence 7 and **80** for cadence 8, against the reference's
+  **60** for both:
+```text
+  rule                              cadence 7   cadence 8
+  reference  coldN - last >= cad       60          60
+  perturbed  coldN % cad == 0          70          80   ← both DIFFER ⇒ both cells bite
+```
+  ⚠ I first wrote the gate claiming cadence 8 was NON-discriminating.  That was arithmetic I had not
+  done: multiples of 10 that are ≡0 mod 8 are multiples of 40, so its first eligible check is 80.
+  Corrected in the comment rather than left as a flattering claim about the cell's design.
+- **✔ MEASURED byte-identical cross-tier on the TRACE, `--samples` AND `-o`** for all four
+  `--ess-metric` values (logL / alignment / topology / mixed), both cadences, plus an UNREACHABLE-target
+  control that must run the full `-n` (the stop must not fire spuriously) and an `--auto-burn-in`-alone
+  cut.  Every stopping cell is non-vacuous (the stop FIRED, records < `-n`, >3 distinct logL).
+- **★ THE `alignment` DEFAULT IS THE CELL THAT PROVES THE SIG PLUMBING, and its failure mode is
+  SILENT.**  `trace_stop_ess` scores the structure metrics over `sigs[cut..]` **iff `sigs.len() ==
+  logl.len()`**; if the cold rung's `sampled_histories` were not accumulated, `essTarget` would be
+  `NaN`, `is_finite()` would be false, and the stop would simply NEVER FIRE — exit 0, a full-length
+  run, a plausible output file.  So the default metric's non-vacuity leg is load-bearing, not decoration.
+- **★ ONE DERIVATION, NOT A SECOND COPY.**  Building a `HistSig` from a `HistoryRecord` already existed
+  — as a `#[cfg(test)]` helper (`hist_sig_of`) — because `run_mcmc_native` builds its sigs inline from
+  the live `History`, which a block-structured driver cannot reach after the block returns, and
+  `history_signature` is `pub(crate)` (invisible to the `[[bin]]`).  It is PROMOTED to production as
+  `trace_diag::history_record_signature` and the test helper now delegates, rather than the `[[bin]]`
+  growing a second spelling of a signature — the duplicated-derivation class this estate keeps paying
+  for.
+- **⛔⛔ AND MY `--auto-burn-in` CELL WAS GREEN-AND-VACUOUS AT THE SUITE'S OWN CHAIN LENGTH — caught by
+  its own non-vacuity leg, not by reading it.**  The Geweke cut is DATA-dependent and is legitimately
+  ZERO on an already-stationary trace.  ✔ MEASURED on this fixture at seed 42: `-n 60` cuts **3**,
+  while `-n 100 / 200 / 400` all cut **0** — and with a zero cut BOTH tiers write the full trace, so
+  the byte comparison passes **against a native binary that ignores the flag entirely**.  ⚠ It is
+  seed-dependent at the same length too (cut 0 / 6 / 9 / 3 for seeds 3 / 7 / 11 / 42), so seed 3 would
+  have been vacuous at `-n 60` as well.  ⇒ the cell runs at the MEASURED biting cut and PINS the cut
+  as a precondition, rather than assuming a flag named "burn-in" always burns something.
+  ★ The `--target-ess` cells are unaffected and were never at risk: their stops land at iteration
+  50-60, i.e. inside the regime where the cut IS non-zero (first kept row 4 and 8) — which is itself
+  worth knowing, because it means those cells exercise the implied cut and this one had to be made to.
+- **★ A REFUSAL PIN WENT RED, WHICH IS THE DESIGNED SIGNAL, and it was RE-BASELINED not loosened.**
+  `native-cli-replica-readouts` carried *"--target-ess is still refused BY NAME"*; it now requires the
+  flag to RUN CLEAN **and** to write a non-empty output, so it cannot be satisfied by a silent drop.
+  Its header's *"what is still refused"* list keeps the retired reason as written, with a correction
+  banner — the gap between what a refusal CLAIMED and what the other tier DOES is the thing worth reading.
+- **⚠ THE REMAINING THREE ARE NOT THIS INCREMENT, and the distinction is measured not asserted:**
+  `--sample-histories` / `--move-stats` / `--trajectory-hash` are NATIVE-ONLY flags with no reference
+  behaviour under `--replica`, so porting them would ADD capability rather than restore it; the refusal
+  message now NAMES the two that were lifted, so a reader is not sent to work that is already done.
+- **GATES:** cargo · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates
+  0 · typecheck 0 · the new `native-cli-replica-target-ess` suite + the re-based
+  `native-cli-replica-readouts`.  ⛔ **LIB SOURCE MOVED** (`analysis/trace_diag.rs`) ⇒ wasm rebuilt +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing the FROZEN
+  trajectory digests.  ★ The ~93-min backstop is NOT owed, and that is a property of the change surface
+  rather than a skipped step: the lib edit is one ADDITIVE `pub fn` with no production caller inside the
+  lib (its only consumer is the `[[bin]]` replica driver), so no float operation on any engine path
+  changed — which the frozen digests and the unmoved golden tier measure directly.
 
 ### ⛔⛔ `--final-target × --gtr` PORTED — and only TWO of the FIVE changed sites are DEMONSTRATED (2026-12-25)
 The first Port row re-measured this session whose gap is REAL.  `--final-target --gtr` is now
