@@ -219,19 +219,31 @@ d('W6.B S-rows: the mcmc front-door flags', () => {
     }
   }, 600000);
 
-  // ── The three rows in the same block that STAY refused, each with its measured reason.  These are
-  // pins, not aspirations: a future port must MOVE them, and the message is what says which gap.
-  const STILL_REFUSED: Array<{ flag: string[]; needle: string }> = [
-    { flag: ['--diagnostics-json', '/tmp/evm-nope.json'], needle: 'WALL-CLOCK' },
-    { flag: ['--manifest', '/tmp/evm-nope-manifest.json'], needle: '--manifest' },
-    { flag: ['--nn-log-trajectories', '/tmp/evm-nope.jsonl'], needle: '--nn-log-trajectories' },
+  // ★★ ALL THREE WERE REFUSAL PINS AND ALL THREE WERE RE-BASELINED 2026-12-26 — the designed
+  //    signal, three times over.  `--manifest` was PORTED 2026-12-23, `--nn-log-trajectories` and
+  //    `--diagnostics-json` on 2026-12-25, and none of those commits re-ran this tier, so the block
+  //    had been red at HEAD ever since.  A refusal pin SHOULD fail the day its refusal is
+  //    deliberately retired; the fix is to move the row, never to loosen it.
+  //    ⛔ The replacement is STRICTLY STRONGER than deleting the rows: each flag is a SINK, and a
+  //    port that accepted it and wrote nothing (the issue-#159 silent-drop class) would satisfy a
+  //    bare exit-0 check.  So each cell requires exit 0 AND a NON-EMPTY file at the named path.
+  //    ⚠ `--diagnostics-json` is additionally run WITHOUT `-q`: measured on BOTH tiers, the write
+  //    sits inside the reference's `if (!quiet)` acceptance-report block, so `-q` suppresses the
+  //    file entirely (reform row R-8).  A cell that passed `-q` would assert nothing.
+  const NOW_PORTED: Array<{ flag: string; arg: string }> = [
+    { flag: '--diagnostics-json', arg: 'fd-diag.json' },
+    { flag: '--manifest', arg: 'fd-manifest.json' },
+    { flag: '--nn-log-trajectories', arg: 'fd-nn.jsonl' },
   ];
-  for (const c of STILL_REFUSED) {
-    it(`${c.flag[0]} is refused by name with a reason that says which gap`, () => {
-      const r = runNative(['-i', input, '-m', LG, '-o', path.join(dir, 'x.sto'), '-n', '3', '-s', '42', ...c.flag]);
-      expect(r.status).toBe(1);
-      expect(r.stderr).toContain(c.needle);
+  for (const c of NOW_PORTED) {
+    it(`${c.flag} RUNS and WRITES a non-empty sink (the refusal was retired)`, () => {
+      const sink = path.join(dir, c.arg);
+      const r = runNative(['-i', input, '-m', LG, '-o', path.join(dir, 'x.sto'), '-n', '40', '-s', '42',
+        c.flag, sink]);
+      expect(r.status).toBe(0);
       expect(r.stderr).not.toContain('panicked at');
-    });
+      expect(fs.existsSync(sink)).toBe(true);
+      expect(fs.readFileSync(sink, 'utf-8').trim().length).toBeGreaterThan(0);
+    }, 300000);
   }
 });

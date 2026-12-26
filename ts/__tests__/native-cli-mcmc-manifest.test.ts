@@ -201,27 +201,37 @@ d('mcmc --manifest', () => {
     expect(rs.manifest.options).toEqual(ts.manifest.options);
   }, 900000);
 
-  // ⚠ `--leaf-annotations <feature=file...>` is the OTHER variadic flag.  It is refused by name
-  //    natively, and that refusal must be REACHABLE at either arity: a single-valued clap
-  //    declaration made two pairs exit 2 with a usage dump, so the user never saw the message
-  //    that says what is missing.  Pinned on the MESSAGE, because an exit code cannot say which
-  //    guard fired.
-  it('the second variadic flag reaches its REFUSAL at either arity', () => {
+  // ★★ RE-BASELINED 2026-12-26, and the red was the DESIGNED SIGNAL.  `--leaf-annotations
+  //    <feature=file...>` is the OTHER variadic flag, and this cell used to pin it as REFUSED —
+  //    the clap-arity half of that pin is what the original defect was about: a single-valued
+  //    declaration made two `feature=file` pairs exit 2 with a usage dump, so the user never saw
+  //    the message naming what was missing.  ✔ The flag was PORTED on 2026-12-24 and that commit
+  //    did not re-run this tier, so the pin sat red at HEAD.
+  //    ⛔ The replacement is STRICTLY STRONGER than the refusal it replaces, and it keeps the
+  //    ARITY claim — which is the part this cell exists for.  At BOTH arities the native must now
+  //    (a) exit 0, (b) never print clap's `unexpected argument` (the original defect), and
+  //    (c) record the flag in the manifest AS A JSON ARRAY of every pair supplied, matching the
+  //    reference key for key.  A single-valued port would satisfy (a) and (b) and fail (c) at the
+  //    two-pair arity — which is exactly the variadic defect this suite was written to catch.
+  it('the second variadic flag RUNS at either arity and records an ARRAY', () => {
     const a = path.join(root, 'ann1.tsv');
     const b = path.join(root, 'ann2.tsv');
     fs.writeFileSync(a, 'A\teurope\nB\teurope\nC\tasia\nD\tasia\n');
     fs.writeFileSync(b, 'A\t2000\nB\t2001\nC\t2002\nD\t2003\n');
-    for (const [tag, extra] of [
-      ['la1', ['-n', '5', '-s', '7', '--leaf-annotations', `phylogeography.deme=${a}`]],
-      ['la2', ['-n', '5', '-s', '7', '--leaf-annotations', `phylogeography.deme=${a}`, `sampling.date=${b}`]],
-    ] as Array<[string, string[]]>) {
+    for (const [tag, extra, pairs] of [
+      ['la1', ['-n', '5', '-s', '7', '--leaf-annotations', `phylogeography.deme=${a}`], 1],
+      ['la2', ['-n', '5', '-s', '7', '--leaf-annotations', `phylogeography.deme=${a}`, `sampling.date=${b}`], 2],
+    ] as Array<[string, string[], number]>) {
       const rs = run(true, tag, extra);
-      expect(rs.r.status).toBe(1);                              // the named refusal, not clap's 2
-      expect(rs.r.stderr).toMatch(/--leaf-annotations/);
-      expect(rs.r.stderr).not.toMatch(/unexpected argument/);
-      // ✔ and the reference RUNS it, so this is a declared narrowing rather than a mirrored one
+      expect(rs.r.status).toBe(0);
+      expect(rs.r.stderr).not.toMatch(/unexpected argument/);   // the original clap-arity defect
       const ts = run(false, `${tag}_ts`, extra);
       expect(ts.r.status).toBe(0);
+      // ★ THE VARIADIC CLAIM: an ARRAY of every pair, not the first one as a string.
+      const got = (rs.manifest.options as Record<string, unknown>).leafAnnotations;
+      expect(Array.isArray(got)).toBe(true);
+      expect((got as unknown[]).length).toBe(pairs);
+      expect(got).toEqual((ts.manifest.options as Record<string, unknown>).leafAnnotations);
     }
   }, 900000);
 });

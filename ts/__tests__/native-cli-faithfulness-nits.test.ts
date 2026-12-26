@@ -33,19 +33,35 @@ const ROWS = ['A ACGTACGTAC', 'B ACGTACGTTC', 'C AGGTACGTAC', 'D ACGTACCTAC'];
   });
   const base = (o: string, extra: string[]) => ['--input', stoIn, '-m', modelPath, '--seed', '42', '--iterations', '20', '-o', o, ...extra];
 
-  test('--bmtr-defer-pendant is refused with a graceful deferred-by-name message (exit 1, not a clap error)', () => {
-    const r = runNative(base(path.join(dir, 'a.sto'), ['--weight-batch-reattach', '1', '--bmtr-defer-pendant']));
-    expect(r.status).toBe(1);                              // exit 1 (graceful die), NOT clap's exit 2
-    expect(r.stderr.toLowerCase()).toContain('bmtr-defer-pendant');
-    expect(r.stderr.toLowerCase()).toContain('deferred-by-name');
-  });
+  // ★★ BOTH RE-BASELINED 2026-12-26, and the red was the DESIGNED SIGNAL.  These were REFUSAL
+  //    pins; `--bmtr-defer-pendant` (the M3b Rao-Blackwellised deferred-pendant variant) and the
+  //    CAT half of `tkfdpTopology` were BOTH PORTED on 2026-12-20, and that commit did not re-run
+  //    this tier, so the pair sat red at HEAD.
+  //    ⛔ Moved, never loosened: each cell now requires the run to COMPLETE *and* to DIFFER from the
+  //    same chain without the flag.  A port that accepted the flag and silently ignored it — the
+  //    issue-#159 class, and the exact failure the ORIGINAL refusals existed to prevent — passes a
+  //    bare exit-0 check and fails here.
+  //    ⚠ The clap-arity half of the old claim is preserved implicitly: an `unexpected argument`
+  //    would exit 2, which is neither 0 nor equal to the no-flag run.
+  test('--bmtr-defer-pendant RUNS and MOVES the chain (the refusal was retired)', () => {
+    const on = path.join(dir, 'a.sto'); const off = path.join(dir, 'a-off.sto');
+    const r = runNative(base(on, ['--weight-batch-reattach', '1', '--bmtr-defer-pendant']));
+    expect(r.status).toBe(0);
+    expect(r.stderr).not.toContain('panicked at');
+    const b = runNative(base(off, ['--weight-batch-reattach', '1']));
+    expect(b.status).toBe(0);
+    expect(fs.readFileSync(on, 'utf-8')).not.toBe(fs.readFileSync(off, 'utf-8'));
+  }, 300000);
 
-  test('--weight-cat-topology > 0 is refused with a graceful deferred-by-name message (exit 1)', () => {
-    const r = runNative(base(path.join(dir, 'b.sto'), ['--sample-cat', '--weight-cat-topology', '1']));
-    expect(r.status).toBe(1);
-    expect(r.stderr.toLowerCase()).toContain('cat-topology');
-    expect(r.stderr.toLowerCase()).toContain('deferred-by-name');
-  });
+  test('--weight-cat-topology > 0 RUNS and MOVES the chain (the refusal was retired)', () => {
+    const on = path.join(dir, 'b.sto'); const off = path.join(dir, 'b-off.sto');
+    const r = runNative(base(on, ['--sample-cat', '--weight-cat-topology', '1']));
+    expect(r.status).toBe(0);
+    expect(r.stderr).not.toContain('panicked at');
+    const b = runNative(base(off, ['--sample-cat', '--weight-cat-topology', '0']));
+    expect(b.status).toBe(0);
+    expect(fs.readFileSync(on, 'utf-8')).not.toBe(fs.readFileSync(off, 'utf-8'));
+  }, 300000);
 
   test('--weight-cat-topology 0 (default) does NOT trip the refusal (a plain --sample-cat run succeeds)', () => {
     const r = runNative(base(path.join(dir, 'c.sto'), ['--sample-cat', '--weight-cat-topology', '0']));

@@ -228,7 +228,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **452 suites / 5131 tests** (the SUM of the three tiers below — ✔ every one of the three FULLY MEASURED, so this total is exact rather than the ±a-few it carried while the native-cli tier's figure was inherited arithmetic), measured as three
+The MCMC kernel is validated and all three test tiers are green — **495 suites / 5597 tests** (✔ ALL THREE FULLY RE-MEASURED 2026-12-26: tier-1 **372 / 3288**, native-cli **122 / 1284**, backstop **1 / 1025**; the 452/5131 this line carried was stale by 43 suites because the native-cli tier had grown **86 → 122** since its last measurement and the headline was never moved) (the SUM of the three tiers below — ✔ every one of the three FULLY MEASURED, so this total is exact rather than the ±a-few it carried while the native-cli tier's figure was inherited arithmetic), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -285,7 +285,7 @@ the post-W6.A-9 engine, **every `maxHRΔ` exactly `0.00e+0`** — the certifying
 POSITION) and **§A5f** (6, trait × the K=1 topology movers — the reattach WEIGHT prior).
 ⛔ Never run it concurrently with other jest.  +7 on 2026-10-31 = the `P2 (+I) BLINDNESS REPAIR` describe,
 see the +I zero-generator landmark below);
-**(3)** `npx jest native-cli- --runInBand` — **86 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
+**(3)** `npm run test:native-cli` (= `npx jest native-cli- --runInBand`) — ✔ **FULLY RE-MEASURED 2026-12-26: 122 suites / 1284 tests / 4232 s (70.5 min), ZERO failures** after the six stale refusal pins below were repaired.  ⛔ It found **11 FAILING TESTS ACROSS 6 SUITES, ALL RED AT HEAD AND ALL ONE CLASS**: a refusal pin whose refusal an earlier increment deliberately RETIRED without re-running this tier (`--leaf-annotations`, `--diagnostics-json`, `--manifest`, `--nn-log-trajectories`, `--gtr`/`--sample-indel`/`--time-tree × --samples`, `--final-target × --gtr`, `marginal-likelihood --reattach-attach nn`, `--bmtr-defer-pendant`, `--weight-cat-topology`).  ★ Every one was RE-BASELINED STRICTLY STRONGER — runs-and-writes / runs-and-differs / byte-identical to the reference — never deleted and never loosened.  ⚠ The tier had grown **86 → 122 suites** since its last full measurement (36 added in 8 days), which is why it takes 70 min rather than the 40 recorded below; budget for that.  The stale arithmetic that follows is retained for its history only: — **86 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
 seconds; 73 → 75 over the W8 flip batch, 75 → 76 on 2026-12-02 with `native-cli-clock-validation`, 76 → 77 on 2026-12-03 with `native-cli-rate-guards` (the
 `--clock-sd 0` and prior-rate cross-tier refusal pins), and 77 → **78** on 2026-12-07 with `native-cli-front-door-flags` (21 tests, the W6.B S-row batch), and 78 → **79** on 2026-12-16 with `native-cli-marginal-likelihood-cross-tier` (6 tests, the port-debt I-1 cross-tier log p(D) cell) ⚠ **FULLY RE-MEASURED 2026-12-18 (I8a): 86 suites / 920 tests**, which RETIRES the arithmetic below — ⚠ and SUITES HAVE BEEN ADDED SINCE without the headline moving (`native-cli-electric-monk-owners` 2026-12-25, `native-cli-resume-model-coverage` 2026-12-26), so treat 86/920 as the last MEASURED figure and re-measure rather than adding to it — the tier had grown by 8 suites / 115 tests since the 2026-12-07 measurement and this headline was never moved. ⛔ It also found TWO suites RED at HEAD (`native-cli-mutsel-topology`, `native-cli-latent-state-refusals`), both attributed to earlier increments and repaired in I8a — see that landmark. The stale arithmetic: ⇒ **811** tests by ARITHMETIC over the 2026-12-07 full measurement — that suite is MEASURED at 5/5, the TOTAL is not re-measured) **/ 805 tests, 39.7 min** — ✔ **FULLY RE-MEASURED 2026-12-07** (78/78 suites, 805/805 tests, 2383 s) at the
 end of the W6.B S-row batch, which RETIRES the long-standing *"the TEST count is INHERITED-ARITHMETIC … re-measure
@@ -326,6 +326,49 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ⛔⛔ THE FULL `native-cli` TIER WAS RED AT HEAD — 11 TESTS, 6 SUITES, ONE CLASS, AND THE TIER HAD GROWN 86 → 122 (2026-12-26)
+Three stale refusal pins turned up in one session while burning down W6.B rows, so the whole tier was
+run rather than guessed at.  ✔ **FULLY MEASURED: 122 suites / 1284 tests / 4232 s (70.5 min)** — and
+**11 tests across 6 suites were FAILING AT HEAD**, every one the same class.
+- **⛔⛔ THE CLASS: a refusal pin whose refusal an earlier increment deliberately RETIRED, in a commit
+  that did not re-run the tier that pins it.**  Not one is a regression; every one is a capability that
+  SHIPPED and a gate that still asserted its absence.  ★ That failure IS the designed signal — a
+  refusal pin should go red the day its refusal is retired — but only if somebody runs it.
+```text
+  --leaf-annotations (variadic)                 PORTED 2026-12-24   native-cli-mcmc-manifest
+  --diagnostics-json / --manifest /
+  --nn-log-trajectories                         PORTED 12-23/12-25  native-cli-front-door-flags
+  --gtr / --sample-indel / --time-tree
+    composed with --samples                     v2 SHIPPED 12-25    native-cli-samples
+  --final-target x --gtr                        PORTED 2026-12-25   native-cli-final-target
+  marginal-likelihood --reattach-attach nn      RETIRED 2026-12-23  native-cli-marginal-likelihood-chain
+  --bmtr-defer-pendant / --weight-cat-topology  PORTED 2026-12-20   native-cli-faithfulness-nits
+```
+- **★ EVERY ONE RE-BASELINED STRICTLY STRONGER, never deleted and never loosened**, and the stronger
+  form is the same in each case: a lifted flag is a SINK or a LEVER, so a port that accepted it and
+  did nothing (the issue-#159 silent-drop class — precisely what the original refusals existed to
+  prevent) would satisfy a bare exit-0 check.  ⇒ runs-AND-WRITES-a-non-empty-file (the three
+  front-door sinks), runs-AND-DIFFERS-from-the-no-flag-run (`--final-target`, `--bmtr-defer-pendant`,
+  `--weight-cat-topology`), or BYTE-IDENTICAL-to-the-reference (`--samples` v2, which is the whole
+  content of v2 — a v1-shaped file with no `#=GF param.<slot>` block passes exit-0 and fails here).
+  `--leaf-annotations` keeps its ARITY claim as an ARRAY-shape assertion, so a single-valued port
+  still fails at the two-pair arity.  `--reattach-attach nn` keeps a refusal but is re-pointed and
+  additionally asserts the message does NOT say *"not ported"* — a sentence that would send a reader
+  to work measured not to exist.
+- **⚠ THE TIER HAD GROWN 86 → 122 SUITES since its last full measurement** (✔ `git log --diff-filter=A`:
+  36 added in 8 days), so it now costs **70 min, not the 40** this file recorded — which is part of why
+  nobody ran it.  The headline total moves **452 / 5131 → 495 / 5597**, all three tiers re-measured.
+- **★ THE REUSABLE RULE, now paid for the seventh time in one session:** *a commit that rewords, lifts
+  or retires a refusal owes the tier that pins it.*  ⛔ And the cheap partial defence is not a targeted
+  `-t` run: four of these six suites have nothing to do with the flag that changed (a `--samples`
+  reword broke `front-door-flags`; a `--final-target` port broke `tranche0-guards`).  What finds them
+  is running the tier, and at 70 min that is a deliberate cost to budget rather than a reflex.
+- **GATES:** the six repaired suites **127/127** · tier-1 **372 suites / 3288 tests** (⚠ ONE red on the
+  first pass, the documented TIMING-FLAKY `smide-forward-shim` RSS-delta assertion, **15/15 on the
+  uncontended re-run** — the case this file already warns about) · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · typecheck 0.  ⛔ **TEST-ONLY plus one `#[cfg(test)]` prose edit**
+  (`refusals.rs`) ⇒ no wasm rebuild and no backstop are owed.
 
 ### ⛔⛔ `--trait-ctmc × OWNER` — A NARROWING WHOSE "TS RUNS IT" CLAIM LIVED IN A TEST TITLE, AND SIX PINS THAT WERE RED AT HEAD (2026-12-26)
 The fourth templated W6.B row re-measured.  It SURVIVES — `port` stays 18, size stays L — but two of

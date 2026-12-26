@@ -96,8 +96,17 @@ describe('marginal-likelihood accepts the reference chain-tuning surface', () =>
       if (ok) {
         expect(`${policy} :: exit ${r.status}`).toBe(`${policy} :: exit 0`);
       } else {
+        // ★ NEEDLE RE-POINTED 2026-12-26: the `is not ported` refusal was RETIRED on 2026-12-23,
+        //   when `--reattach-attach nn` was measured NOT to be a capability at all — the reference's
+        //   `coerceOption` validates enums against the spec's own `choices` and FAILS SOFT to the
+        //   default, so no `nn` attachment chain is reachable from either CLI by any route.  The
+        //   native refusal survives as a DELIBERATE native-stricter divergence (it refuses the
+        //   VALUE where the reference silently substitutes), which is what this needle now pins.
+        //   ⛔ It must NOT read `not ported`: that sentence would send a reader to work that was
+        //   measured not to exist, which is exactly why the message was changed.
         expect(r.status).toBe(1);
-        expect(r.stderr ?? '').toMatch(/not ported/);
+        expect(r.stderr ?? '').toMatch(/--reattach-attach must be likelihood\|uniform/);
+        expect(r.stderr ?? '').not.toMatch(/not ported/);
       }
     }, 120000);
   }

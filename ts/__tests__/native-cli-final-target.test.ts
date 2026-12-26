@@ -129,11 +129,22 @@ const ready = fs.existsSync(NATIVE);
   });
 
   describe('faithful refusals (exit 1)', () => {
-    test('--final-target with --gtr (shared resident generator; by-name defer)', () => {
+    // ★★ RE-BASELINED 2026-12-26: this was a REFUSAL pin and `--final-target × --gtr` was PORTED
+    //    on 2026-12-25 (the row's stated blocker — "the resident generator + rate mixture are shared
+    //    by the proposal and target" — was measured WRONG; the split already existed and five small
+    //    coupled sites were what was broken).  That commit did not re-run this tier, so the pin sat
+    //    red at HEAD.  ⛔ It is moved, not loosened: the cell now requires the run to COMPLETE and to
+    //    DIFFER from the same run without `--final-target`, so a port that accepted the flag and
+    //    silently ignored it (the issue-#159 class) fails here where a bare exit-0 check would pass.
+    //    ⚠ The remaining three refusals in this block are untouched and still pin real narrowings.
+    test('--final-target with --gtr RUNS and is not inert (the refusal was retired)', () => {
       const n = runNative([...common('rGtr', modelA), '--final-target', modelB, '--gtr']);
-      expect(n.status).toBe(1);
-      expect((n.stderr ?? '').toLowerCase()).toContain('final-target');
-    });
+      expect(n.status).toBe(0);
+      expect(n.stderr ?? '').not.toContain('panicked at');
+      const base = runNative([...common('rGtrBase', modelA), '--gtr']);
+      expect(base.status).toBe(0);
+      expect(read('rGtr')).not.toBe(read('rGtrBase'));
+    }, 300000);
     test('--final-target with --sample-cat (double substitution-factor claim)', () => {
       const n = runNative([...common('rCat', modelA), '--final-target', modelB, '--sample-cat']);
       expect(n.status).toBe(1);

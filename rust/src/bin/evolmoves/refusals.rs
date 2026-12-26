@@ -1368,7 +1368,22 @@ pub(crate) mod register {
             w6b: Some("W6.B table row — `--auto`/`--chains`/`--asdsf`. ★ NARROWED 2026-12-25 from `if auto` to the \
                 BARE-`--auto` case; the ASDSF stop itself is still the gap, so the row and its L sizing stand."),
             size: Some(PortSize::L),
-            why: Some("★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ⚠ WHAT SURVIVES HERE is a real capability: \
+            why: Some("★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ★★ SIZING FINDING, 2026-12-26, by READING `ts/multichain-mcmc.ts` (245 lines) rather than by \
+                guessing: the DRIVER is a thin BLOCK-WISE orchestrator over `runMCMC` and maps onto the \
+                replica driver this binary already has — per-chain per-block seed \
+                `seed + k*1_000_003 + totalIter*31`, `burnIn: 0` and every single-chain stop DISABLED per \
+                block, a sliding 0.25 burn-in fraction re-applied at each check, a `minPost` floor of 20, \
+                and a pooled `primary` result. ⛔ WHAT MAKES IT L IS NOT THE DRIVER, IT IS BIT-IDENTITY OF \
+                THE STOP: `averageStdDevSplitFrequencies` sums `sqrt(variance)` over a JS `Set` of split \
+                keys in FIRST-SEEN order, and that order is itself built from two more insertion-ordered \
+                Sets (each chain's `freq.keys()`, and `historySplits`/`bipartitions`' BFS+postorder \
+                traversal). ⇒ three nested build-history-dependent orders feed one float sum — the \
+                canonical-enumeration class, in the REFERENCE, on the quantity that decides when the chain \
+                stops. A canonically-sorted native sum would differ by ~1 ULP and fire at the same block \
+                except on a measure-zero boundary, but it would not be byte-identical, so the port owes \
+                either a faithful reproduction of those three orders or an owner decision to diverge. \
+                ⚠ The SPLIT PARTITION itself is order-free, so an independent Rust bipartition encoding is \
+                fine; it is only the SUM that carries the hazard. ⚠ WHAT SURVIVES HERE is a real capability: \
                 `numChains = max(2, chains || 2)` forces even `--chains 1` to 2, so the multi-chain path is \
                 unavoidable for a bare `--auto` and cannot be faked single-chain."),
         },
@@ -1383,7 +1398,22 @@ pub(crate) mod register {
             w6b: Some("W6.B table row — `--auto`/`--chains`/`--asdsf`. ⚠ Message corrected 2026-12-25: outside the \
                 ASDSF path the REFERENCE ignores this flag too, so the refusal is a posture, not only a gap."),
             size: Some(PortSize::L),
-            why: Some("★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ⚠ UNLIKE `--auto` this stays refused UNCONDITIONALLY, and \
+            why: Some("★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ★★ SIZING FINDING, 2026-12-26, by READING `ts/multichain-mcmc.ts` (245 lines) rather than by \
+                guessing: the DRIVER is a thin BLOCK-WISE orchestrator over `runMCMC` and maps onto the \
+                replica driver this binary already has — per-chain per-block seed \
+                `seed + k*1_000_003 + totalIter*31`, `burnIn: 0` and every single-chain stop DISABLED per \
+                block, a sliding 0.25 burn-in fraction re-applied at each check, a `minPost` floor of 20, \
+                and a pooled `primary` result. ⛔ WHAT MAKES IT L IS NOT THE DRIVER, IT IS BIT-IDENTITY OF \
+                THE STOP: `averageStdDevSplitFrequencies` sums `sqrt(variance)` over a JS `Set` of split \
+                keys in FIRST-SEEN order, and that order is itself built from two more insertion-ordered \
+                Sets (each chain's `freq.keys()`, and `historySplits`/`bipartitions`' BFS+postorder \
+                traversal). ⇒ three nested build-history-dependent orders feed one float sum — the \
+                canonical-enumeration class, in the REFERENCE, on the quantity that decides when the chain \
+                stops. A canonically-sorted native sum would differ by ~1 ULP and fire at the same block \
+                except on a measure-zero boundary, but it would not be byte-identical, so the port owes \
+                either a faithful reproduction of those three orders or an owner decision to diverge. \
+                ⚠ The SPLIT PARTITION itself is order-free, so an independent Rust bipartition encoding is \
+                fine; it is only the SUM that carries the hazard. ⚠ UNLIKE `--auto` this stays refused UNCONDITIONALLY, and \
                 that is a posture call: a user who writes `--chains 7` asked for seven chains and would get \
                 one on EITHER tier, so refusing is the louder direction and matching the reference would mean \
                 running a chain whose flag did nothing (issue #159). Same shape as `--shared-tree` alone."),
@@ -1399,7 +1429,22 @@ pub(crate) mod register {
             w6b: Some("W6.B table row — `--auto`/`--chains`/`--asdsf`. ⚠ Message corrected 2026-12-25: outside the \
                 ASDSF path the REFERENCE ignores this flag too, so the refusal is a posture, not only a gap."),
             size: Some(PortSize::L),
-            why: Some("★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ⚠ UNLIKE `--auto` this stays refused UNCONDITIONALLY, for the \
+            why: Some("★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ★★ SIZING FINDING, 2026-12-26, by READING `ts/multichain-mcmc.ts` (245 lines) rather than by \
+                guessing: the DRIVER is a thin BLOCK-WISE orchestrator over `runMCMC` and maps onto the \
+                replica driver this binary already has — per-chain per-block seed \
+                `seed + k*1_000_003 + totalIter*31`, `burnIn: 0` and every single-chain stop DISABLED per \
+                block, a sliding 0.25 burn-in fraction re-applied at each check, a `minPost` floor of 20, \
+                and a pooled `primary` result. ⛔ WHAT MAKES IT L IS NOT THE DRIVER, IT IS BIT-IDENTITY OF \
+                THE STOP: `averageStdDevSplitFrequencies` sums `sqrt(variance)` over a JS `Set` of split \
+                keys in FIRST-SEEN order, and that order is itself built from two more insertion-ordered \
+                Sets (each chain's `freq.keys()`, and `historySplits`/`bipartitions`' BFS+postorder \
+                traversal). ⇒ three nested build-history-dependent orders feed one float sum — the \
+                canonical-enumeration class, in the REFERENCE, on the quantity that decides when the chain \
+                stops. A canonically-sorted native sum would differ by ~1 ULP and fire at the same block \
+                except on a measure-zero boundary, but it would not be byte-identical, so the port owes \
+                either a faithful reproduction of those three orders or an owner decision to diverge. \
+                ⚠ The SPLIT PARTITION itself is order-free, so an independent Rust bipartition encoding is \
+                fine; it is only the SUM that carries the hazard. ⚠ UNLIKE `--auto` this stays refused UNCONDITIONALLY, for the \
                 same posture reason as `--chains`: outside the ASDSF path the threshold is read by nothing on \
                 either tier."),
         },

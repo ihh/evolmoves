@@ -53,13 +53,30 @@ const ready = fs.existsSync(NATIVE);
     });
   }
 
-  // v1 refuses sampled-param / dated runs (would need the per-draw param GFs).
+  // ★★ RE-BASELINED 2026-12-26, and the red was the DESIGNED SIGNAL.  These three were REFUSAL
+  //    pins for the v1 limitation ("would need the per-draw param GFs"); `--samples` v2 SHIPPED on
+  //    2026-12-25 and emits exactly that per-draw `#=GF param.<slot>` block, so all three now RUN —
+  //    and that commit did not re-run this tier, so the block sat red at HEAD.
+  //    ⛔ The replacement is STRICTLY STRONGER than deleting the rows, and it is the v2 CLAIM rather
+  //    than a bare exit code: each run must be BYTE-IDENTICAL to the reference's own `--samples`
+  //    file.  A port that accepted the flag and wrote a v1-shaped file (no param block) would pass
+  //    an exit-0 check and fail here, which is the whole content of v2.
+  //    ⚠ `--time-tree` is kept in the list deliberately even though it owns no listed slot: it was
+  //    refused for the same v1 reason, and its cell is what proves the DATED path reaches the writer
+  //    at all.
   for (const [tag, flag] of [['--gtr', ['--gtr']], ['--sample-indel', ['--sample-indel']], ['--time-tree', ['--time-tree']]] as const) {
-    test(`${tag} + --samples is refused (exit 1, v2 deferred)`, () => {
-      const r = runNative(['--input', stoIn, '--alphabet', 'dna', '--seed', '42', '--iterations', '10',
-        ...flag, '-o', path.join(dir, `ref-${tag}.sto`), '--samples', path.join(dir, `ref-${tag}.samples`)]);
-      expect(r.status).toBe(1);
-      expect((r.stderr ?? '').toLowerCase()).toContain('samples');
-    });
+    test(`${tag} + --samples RUNS and matches the reference byte-for-byte (v2 shipped)`, () => {
+      const safe = tag.replace(/\W+/g, '_');
+      const nS = path.join(dir, `v2n-${safe}.samples`); const tS = path.join(dir, `v2t-${safe}.samples`);
+      const common = (s: string) => ['--input', stoIn, '--alphabet', 'dna', '--seed', '42', '--iterations', '40',
+        ...flag, '-o', path.join(dir, `v2-${safe}.sto`), '--samples', s];
+      const n = runNative(common(nS));
+      const t = runTS(common(tS));
+      expect(n.status).toBe(0);
+      expect(t.status).toBe(0);
+      const nB = fs.readFileSync(nS, 'utf-8');
+      expect(nB.length).toBeGreaterThan(0);
+      expect(nB).toBe(fs.readFileSync(tS, 'utf-8'));
+    }, 600000);
   }
 });
