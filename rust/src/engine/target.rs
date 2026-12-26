@@ -509,33 +509,33 @@ pub(crate) enum SubFactor<'a> {
     /// codon-site-ω (`--sample-site-omega`): the per-COLUMN ω-mixture override — `Σ_col ColumnLogProb(col |
     /// Q^(z_col))` reading the resident's coord-key→cell z-map (the TS `codonSiteOmegaPrior` subOverride).
     /// Distinct from Folded (no single q; per-column grid dispatch); the `table` arg is unused (codon default).
-    SiteOmega(&'a SiteOmegaResident),
+    SiteOmega(&'a SiteOmegaResident, f64),
     /// branch-ω (`--branch-omega`): the per-BRANCH ω-model override — the masked Felsenstein peel where each
     /// branch uses its class's GY94 generator (the TS `branchOmegaPrior` subOverride / `computeLogSubBranchwise`).
-    BranchOmega(&'a BranchOmegaResident),
+    BranchOmega(&'a BranchOmegaResident, f64),
     /// branch-site-ω (`--branch-site-omega`): the per-COLUMN 4-class × per-BRANCH masked override — the assigned
     /// site-class's masked Felsenstein peel per column (the TS `branchSiteOmegaPrior` subOverride).
-    BranchSiteOmega(&'a BranchSiteOmegaResident),
+    BranchSiteOmega(&'a BranchSiteOmegaResident, f64),
     /// MutSel-sites (`--sample-mutsel-sites`): the per-COLUMN K-class profile mixture — `Σ_col ColumnLogProb(col |
     /// Q(F^{(z_col)}))` over the K SAMPLED AA fitness profiles (the TS `mutSelSitesPrior` subOverride).
-    MutSelSites(&'a MutSelSitesResident),
+    MutSelSites(&'a MutSelSitesResident, f64),
     /// CAT (`--sample-cat`): the per-COLUMN growable-K DP profile mixture — `Σ_col ColumnLogProb(col |
     /// Q^(z_col))` over the occupied class profiles (the TS `catPoissonPrior` subOverride).
-    Cat(&'a CatResident),
+    Cat(&'a CatResident, f64),
     /// Partitions (`--partition`): the GIVEN-label per-column category selector — each column peeled under its
     /// category's generator (base Q [linked] or Q_k [unlinked]) with r_k-scaled branch lengths (TS `partitionRatePrior`).
-    Partition(&'a PartitionResident),
+    Partition(&'a PartitionResident, f64),
     /// C-mixture (`--sample-cmixture`): the immutable site-class PROFILE mixture (LG+C) — the C-block
     /// augmented peel `Σ_col log Σ_c w_c·f_c` over per-class Q_c=ρ·π^c (the TS folded BlockyRateMatrix).
-    CMixture(&'a CMixtureResident),
+    CMixture(&'a CMixtureResident, f64),
     /// TKF-DP cap-2 (`--sample-tkfdp`): the Potts column-clustering cluster-aware sub likelihood — per cluster
     /// `fSub` (profile-mixture singleton peel) + `fCoupExcess` (pair pPmarg − Σ singletons) under the FIXED
     /// partition (the TS `clusterAwareSubstitutionLogL`; §A1 Inc 2).
-    TkfDp(&'a TkfDpResident),
+    TkfDp(&'a TkfDpResident, f64),
     /// RASER per-site ν (`--sample-raser-persite`): the per-COLUMN ν-mixture override — `Σ_col ColumnLogProb(col |
     /// Q^(z_col))` over the FIXED ν-grid of m·A COMPOUND generators, reading the resident's coord-key→cell z-map
     /// (the TS `raserPerSitePrior` subOverride).  Twin of SiteOmega; `table` is the m·A leaf-broadcast CSR.
-    SiteNu(&'a SiteNuResident),
+    SiteNu(&'a SiteNuResident, f64),
 }
 impl SubFactor<'_> {
     #[inline]
@@ -561,18 +561,26 @@ impl SubFactor<'_> {
             // `--sample-gy-omega`) are exactly the three that own the generator by MUTATING `q`/
             // `pi`, so they take THIS arm and are tempered correctly.
             //
-            // ⛔ IF YOU LIFT EITHER REFUSAL for one of the nine, you must temper its arm in the
-            // same change — the guard above will go red until you do.
+            // ★★ CORRECTED 2026-12-25: ALL TEN arms now apply `temper_logsub`, so the obligation this
+            // comment used to carry ("if you lift either refusal … you must temper its arm in the same
+            // change") is DISCHARGED — the nine owner arms carry `mix.t_sub` from `sub_factor` and
+            // temper their result exactly as `Folded` does.  ✔ That is the REFERENCE'S own shape:
+            // `ts/mcmc.ts:1148` applies `temperSubLogL(invT_sub, subOverride(…))` to an OVERRIDE's
+            // result identically to Felsenstein's, at ONE uniform site — tempering only the folded arm
+            // was the deviation.  ⚠ BYTE-NEUTRAL for every currently-reachable config BY CONSTRUCTION,
+            // not by measurement: `temper_logsub` early-returns at `t_sub == 1.0` with no float
+            // operation, and the reachability guard proves no owner can reach a non-1 `T_sub` today.
+            // ⇒ what this UNBLOCKS is lifting those refusals; it does not change any chain that runs.
             SubFactor::Folded { q, pi, mix } => temper_logsub(log_sub_history_mix(h, q, pi, *mix, table), mix.t_sub),
-            SubFactor::SiteOmega(rs) => rs.log_sub(h, table),
-            SubFactor::BranchOmega(rs) => rs.log_sub(h, table),
-            SubFactor::BranchSiteOmega(rs) => rs.log_sub(h, table),
-            SubFactor::MutSelSites(rs) => rs.log_sub(h, table),
-            SubFactor::Cat(rs) => rs.log_sub(h, table),
-            SubFactor::Partition(rs) => rs.log_sub(h, table),
-            SubFactor::CMixture(rs) => rs.log_sub(h, table),
-            SubFactor::TkfDp(rs) => rs.log_sub(h), // cap-2 cluster-aware sub (table unused — profile mixture, canonical residues)
-            SubFactor::SiteNu(rs) => rs.log_sub(h, table),
+            SubFactor::SiteOmega(rs, t) => temper_logsub(rs.log_sub(h, table), *t),
+            SubFactor::BranchOmega(rs, t) => temper_logsub(rs.log_sub(h, table), *t),
+            SubFactor::BranchSiteOmega(rs, t) => temper_logsub(rs.log_sub(h, table), *t),
+            SubFactor::MutSelSites(rs, t) => temper_logsub(rs.log_sub(h, table), *t),
+            SubFactor::Cat(rs, t) => temper_logsub(rs.log_sub(h, table), *t),
+            SubFactor::Partition(rs, t) => temper_logsub(rs.log_sub(h, table), *t),
+            SubFactor::CMixture(rs, t) => temper_logsub(rs.log_sub(h, table), *t),
+            SubFactor::TkfDp(rs, t) => temper_logsub(rs.log_sub(h), *t), // cap-2 cluster-aware sub (table unused — profile mixture, canonical residues)
+            SubFactor::SiteNu(rs, t) => temper_logsub(rs.log_sub(h, table), *t),
         }
     }
 }
@@ -619,15 +627,15 @@ impl<'a> SubOwnerRef<'a> {
             self.tkfdp,
             self.site_nu,
         ) {
-            (Some(rs), _, _, _, _, _, _, _, _) => SubFactor::SiteOmega(rs),
-            (_, Some(rs), _, _, _, _, _, _, _) => SubFactor::BranchOmega(rs),
-            (_, _, Some(rs), _, _, _, _, _, _) => SubFactor::BranchSiteOmega(rs),
-            (_, _, _, Some(rs), _, _, _, _, _) => SubFactor::MutSelSites(rs),
-            (_, _, _, _, Some(rs), _, _, _, _) => SubFactor::Cat(rs),
-            (_, _, _, _, _, Some(rs), _, _, _) => SubFactor::Partition(rs),
-            (_, _, _, _, _, _, Some(rs), _, _) => SubFactor::CMixture(rs),
-            (_, _, _, _, _, _, _, Some(rs), _) => SubFactor::TkfDp(rs),
-            (_, _, _, _, _, _, _, _, Some(rs)) => SubFactor::SiteNu(rs),
+            (Some(rs), _, _, _, _, _, _, _, _) => SubFactor::SiteOmega(rs, mix.t_sub),
+            (_, Some(rs), _, _, _, _, _, _, _) => SubFactor::BranchOmega(rs, mix.t_sub),
+            (_, _, Some(rs), _, _, _, _, _, _) => SubFactor::BranchSiteOmega(rs, mix.t_sub),
+            (_, _, _, Some(rs), _, _, _, _, _) => SubFactor::MutSelSites(rs, mix.t_sub),
+            (_, _, _, _, Some(rs), _, _, _, _) => SubFactor::Cat(rs, mix.t_sub),
+            (_, _, _, _, _, Some(rs), _, _, _) => SubFactor::Partition(rs, mix.t_sub),
+            (_, _, _, _, _, _, Some(rs), _, _) => SubFactor::CMixture(rs, mix.t_sub),
+            (_, _, _, _, _, _, _, Some(rs), _) => SubFactor::TkfDp(rs, mix.t_sub),
+            (_, _, _, _, _, _, _, _, Some(rs)) => SubFactor::SiteNu(rs, mix.t_sub),
             (None, None, None, None, None, None, None, None, None) => SubFactor::Folded { q, pi, mix },
         }
     }

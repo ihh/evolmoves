@@ -1311,7 +1311,7 @@ pub(crate) fn tkfdp_topology_move_cat(
     //    so the region's contents are unused on both tiers and there is nothing to pass.
     let (log_a, accepted) = cat_repair_accept_fold(
         history, cur_ll, rs, child, bd.h_prime, pga_log_hr + log_length_correction,
-        q, pi, bl_prior_rate, mode2, caps, table, indel_factor, trait_ref, prior_terms,
+        q, pi, spaces.target().mix().t_sub, bl_prior_rate, mode2, caps, table, indel_factor, trait_ref, prior_terms,
     );
     (MT, log_a, accepted)
 }

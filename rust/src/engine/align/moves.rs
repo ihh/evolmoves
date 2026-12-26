@@ -832,7 +832,7 @@ pub(crate) fn cat_realign_fold(
     if !proposal_finite {
         kernel_log_hr = f64::NEG_INFINITY;
     }
-    cat_repair_accept_fold(history, cur_ll, rs, child, h_prime, kernel_log_hr, q, pi,
+    cat_repair_accept_fold(history, cur_ll, rs, child, h_prime, kernel_log_hr, q, pi, sub_snap.mix.t_sub,
         bl_prior_rate, mode2, caps, table, indel_factor, trait_ref, prior_terms)
 }
 
@@ -852,6 +852,10 @@ pub(crate) fn cat_repair_accept_fold(
     history: &mut History, cur_ll: &mut f64, rs: &mut CatResident, child: &mut MersenneTwister,
     h_prime: History, kernel_log_hr: f64,
     q: &[f64], pi: &[f64],
+    // The chain's substitution temperature.  ⚠ Threaded rather than assumed 1.0: these folds run
+    // with the OWNER resident, and an owner that becomes replica-carried would otherwise silently
+    // drop the tempering the reference applies (`ts/mcmc.ts:1148` tempers an override's result).
+    t_sub: f64,
     bl_prior_rate: Option<f64>, mode2: Option<&Mode2State>,
     caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor, trait_ref: Option<&TraitModel>, prior_terms: PriorTerms,
 ) -> (f64, bool) {
@@ -874,7 +878,7 @@ pub(crate) fn cat_repair_accept_fold(
     let accept_draw = child.random().dln();
     let accepted = kernel_accept(accept_draw, log_accept, &h_prime, &caps);
     if accepted {
-        let new_cat_ll = engine_likelihood(&h_prime, &SubFactor::Cat(&patched), indel_factor, table, trait_ref);
+        let new_cat_ll = engine_likelihood(&h_prime, &SubFactor::Cat(&patched, t_sub), indel_factor, table, trait_ref);
         *history = h_prime;
         *cur_ll = new_cat_ll;
         rs.sampled.z_map = rep.new_z_map;
@@ -1028,7 +1032,7 @@ pub(crate) fn branch_site_realign_fold(
     let accept_draw = child.random().dln();
     let accepted = kernel_accept(accept_draw, log_accept, &h_prime, &caps);
     if accepted {
-        let new_bs_ll = engine_likelihood(&h_prime, &SubFactor::BranchSiteOmega(&patched), indel_factor, table, trait_ref);
+        let new_bs_ll = engine_likelihood(&h_prime, &SubFactor::BranchSiteOmega(&patched, sub_snap.mix.t_sub), indel_factor, table, trait_ref);
         *history = h_prime;
         *cur_ll = new_bs_ll;
         rs.sampled.z_map = rep.new_z_map;

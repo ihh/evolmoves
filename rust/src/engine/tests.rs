@@ -3083,7 +3083,7 @@ fn tkfdp_and_mixfrag_own_separate_factors_and_compose_orthogonally() {
                  prior: TkfDpPrior { alphaz_shape: 1.0, alphaz_rate: 1.0 },
                  cfg: TkfDpCfg { leaf_names: None, sigma_h: 1.0, alphaz_weight: 0.0, w_reassign: 0.0, w_potts: 0.0, w_alphaz: 0.0, subsample_fraction: 1.0, alphaz_slice_width: 1.0 },
              };
-    let dp_sub = SubFactor::TkfDp(&dp);
+    let dp_sub = SubFactor::TkfDp(&dp, 1.0);
     let rates = IndelFactor::Rates { lambda: 0.05, mu: 0.06, r: 0.4, temp_indel: 1.0 };
     let mf = crate::models::mixfrag::MixFragMixture { exts: vec![0.2, 0.7], weights: vec![0.6, 0.4] };
     let mix_indel = IndelFactor::Override { lambda: 0.05, mu: 0.06, mixture: &mf, temp_indel: 1.0 };

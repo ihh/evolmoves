@@ -742,11 +742,19 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         //    whole run is SHORTER THAN ONE SWAP BLOCK, so the carry is barely exercised and no hot
         //    history reaches the cold rung.  ⇒ the byte gate was green against a configuration in
         //    which the defect cannot express itself.
-        //    ★ The REAL blocker is therefore named: `SubFactor::TkfDp` must apply `t_sub` (the
-        //    reference's `temperSubLogL` on the subOverride) before this can flip.  The carry
-        //    plumbing itself (`RungCarry.adapt`) is correct and SHIPS — it is what the OTHER
-        //    adapt-carrying owners will need — but tkfdp stays out of replica until the arm is
-        //    tempered.
+        //    ★★ UPDATED 2026-12-25 — THAT BLOCKER IS DISCHARGED.  `SubFactor::TkfDp` now applies
+        //    `t_sub`, as do all nine owner arms (`engine/target.rs`), matching the reference's
+        //    uniform `temperSubLogL(invT_sub, subOverride(…))` at `ts/mcmc.ts:1148`.  ✔ Byte-neutral
+        //    for every currently-reachable config — `temper_logsub` early-returns at `t_sub == 1.0`
+        //    and a 13-owner pre/post A/B is byte-identical on `-o` AND the full trace.
+        //    ⛔ WHAT REMAINS IS THE GATE, NOT THE CODE, and it is NOT a formality: the only honest
+        //    cross-tier cut must run PAST a swap block.  ✔ MEASURED — the five cuts that once looked
+        //    green here ran `-n 6` against a `--swap-interval` of 10, i.e. the whole run was SHORTER
+        //    THAN ONE BLOCK, so the carry was barely exercised and no hot history reached the cold
+        //    rung.  ⚠ And it is expensive: `--rungs 3` cuts take ~1.8 s while `--rungs 4` takes
+        //    742 s (the documented hot-rung length runaway).  ⇒ flipping this bit owes a gate at a
+        //    real block count, and until that gate exists the bit stays `false` — the refusal is now
+        //    a statement about MISSING EVIDENCE, not about missing code.
         carried_across_replica_blocks: false,
         captured_in_snapshot: true, // ADAPT CHANNEL: the `adapt` half now travels (Snapshot.adapt)
         composes_with_trait: true,
@@ -1647,11 +1655,21 @@ mod sub_tempering_reachability {
     /// exotic — it is FENCED, here.  Lifting either refusal for one of these owners must ALSO
     /// temper its arm, and this cell is what turns that into a red test instead of a wrong number.
     #[test]
-    fn every_untempered_sub_owner_is_refused_by_replica() {
-        // SubFactor arm → the OWNER_CAPS flag(s) that select it.  ⛔ An arm added without a row
-        // here is a HARD failure, not a silent pass: a new owner that forgets to temper and is
-        // also replica-carried is exactly the defect this cell exists to catch.
-        const UNTEMPERED_ARMS: &[(&str, &[&str])] = &[
+    fn every_sub_owner_arm_either_temperS_or_is_kept_out_of_replica() {
+        // ⛔⛔ THE PREDICATE IS DERIVED FROM `target.rs`, NOT DECLARED.  This cell used to carry a
+        //    hand-written `UNTEMPERED_ARMS` list and assert only that each arm's NAME still existed
+        //    plus that its owner was not replica-carried.  ✔ MEASURED 2026-12-25: when all nine arms
+        //    were given `temper_logsub`, the list became a NINE-ROW LIE and this test stayed GREEN —
+        //    `src.contains(arm)` is true either way, so the one fact the row claimed (that the arm is
+        //    UNTEMPERED) was the one fact nothing checked.  Its own staleness message promised to
+        //    catch exactly that ("it now temper_logsub's (drop the row)") and could not.
+        //    ⇒ the tempering status is now READ off the source, so the list cannot drift from it.
+        //
+        // The invariant this protects is unchanged and outlives the current arm set: an owner whose
+        // arm does NOT apply `T_sub` must never be replica-carried, or a rung at
+        // `temperature_sub != 1` silently ignores the tempering the reference applies
+        // (`ts/mcmc.ts:1148` tempers an OVERRIDE's result exactly as it tempers Felsenstein's).
+        const OWNER_ARMS: &[(&str, &[&str])] = &[
             ("SubFactor::SiteOmega",        &["--sample-site-omega"]),
             ("SubFactor::BranchOmega",      &["--branch-omega"]),
             ("SubFactor::BranchSiteOmega",  &["--branch-site-omega", "--branch-site-omega-moving"]),
@@ -1663,28 +1681,47 @@ mod sub_tempering_reachability {
             ("SubFactor::SiteNu",           &["--sample-raser-persite"]),
         ];
         let src = include_str!("target.rs");
-        for (arm, flags) in UNTEMPERED_ARMS {
-            assert!(src.contains(arm), "{arm} is gone from target.rs — this census is STALE; \
-                either the arm was renamed (update the row) or it now temper_logsub's (drop the row)");
+        /// Does this arm's `log_sub` match apply `temper_logsub`?  Read from the arm's own line, so
+        /// a neighbouring arm's tempering cannot vouch for it — the window hazard this estate has
+        /// already paid for twice (a 22-line sort window, a 1600-character census window).
+        fn arm_tempers(src: &str, arm: &str) -> bool {
+            src.lines()
+                .filter(|l| l.trim_start().starts_with(arm) && l.contains("=>"))
+                .any(|l| l.contains("temper_logsub("))
+        }
+        let mut tempered = 0usize;
+        for (arm, flags) in OWNER_ARMS {
+            assert!(src.contains(arm), "{arm} is gone from target.rs — this census is STALE; the arm \
+                was renamed or removed, so update the row rather than deleting the check");
+            let t = arm_tempers(src, arm);
+            if t { tempered += 1; }
             for flag in *flags {
                 let caps = OWNER_CAPS.iter().find(|c| c.flag == *flag)
                     .unwrap_or_else(|| panic!("no OWNER_CAPS row for {flag}"));
-                assert!(!caps.carried_across_replica_blocks,
-                    "{flag} takes the UNTEMPERED {arm} but is replica-carried: a rung at \
-                     temperature_sub != 1 would silently ignore it, where the reference \
-                     (ts/mcmc.ts temperSubLogL on the subOverride) does not.  Either temper \
-                     that arm or keep the owner out of replica.");
+                assert!(t || !caps.carried_across_replica_blocks,
+                    "{flag} takes {arm}, which does NOT apply temper_logsub, yet is replica-carried: \
+                     a rung at temperature_sub != 1 would silently ignore it, where the reference \
+                     (ts/mcmc.ts temperSubLogL on the subOverride) does not.  Either temper that arm \
+                     or keep the owner out of replica.");
             }
         }
-        // ⛔ NON-VACUITY: the three owners replica DOES carry must all take the Folded arm, which
-        //   IS tempered.  Without this the cell would pass on a build where replica carried
-        //   nothing at all, asserting a fence around an empty set.
+        // ⛔ NON-VACUITY (a): the detector must actually FIND tempering somewhere, or `arm_tempers`
+        //    returning false everywhere would make the implication above vacuously satisfiable by
+        //    keeping every owner out of replica — which is what it looked like before this change.
+        assert!(tempered > 0,
+            "arm_tempers() found NO tempered owner arm — the detector is broken (it has been wrong \
+             before: matching the arm NAME alone cannot see whether the arm tempers)");
+        // ⛔ NON-VACUITY (b): the three owners replica DOES carry must take the Folded arm, which IS
+        //    tempered.  Without this the cell would pass on a build where replica carried nothing at
+        //    all, asserting a fence around an empty set.
         for flag in ["--sample-raser", "--sample-mutsel", "--sample-gy-omega"] {
             let caps = OWNER_CAPS.iter().find(|c| c.flag == flag).expect("row");
             assert!(caps.carried_across_replica_blocks,
                 "{flag} is no longer replica-carried — this cell's non-vacuity premise is stale");
-            assert!(!UNTEMPERED_ARMS.iter().any(|(_, fs)| fs.contains(&flag)),
-                "{flag} is replica-carried AND takes an untempered arm");
+            assert!(!OWNER_ARMS.iter().any(|(_, fs)| fs.contains(&flag)),
+                "{flag} is replica-carried but now takes an OWNER arm — check that arm temperS");
         }
+        assert!(src.contains("SubFactor::Folded { q, pi, mix } => temper_logsub("),
+            "the Folded arm no longer temperS — the three replica-carried owners rely on it");
     }
 }

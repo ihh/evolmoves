@@ -327,6 +327,60 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ THE NINE OWNER ARMS NOW TEMPER — and the guard that fenced them COULD NOT SEE IT (2026-12-25)
+`SubFactor::log_sub` applied `temper_logsub` in the `Folded` arm ONLY; the nine substitution-OWNER
+arms dropped `T_sub` silently.  All ten now temper, at **21 construction sites**.
+- **★ IT IS THE REFERENCE'S OWN SHAPE, not a workaround.**  ✔ `ts/mcmc.ts:1148` applies
+  `temperSubLogL(invT_sub, subOverride(…))` to an OVERRIDE's result IDENTICALLY to Felsenstein's, at
+  ONE uniform site — so tempering only the folded arm was the DEVIATION, and the nine owner arms were
+  a latent wrong answer waiting for the first refusal to be lifted.
+- **⛔⛔ THE BLAST RADIUS WAS 3× THE ROW'S FRAMING, and that is the finding: 21 sites construct
+  `SubFactor::X(rs)` DIRECTLY, bypassing `sub_factor` entirely.**  Those are the per-owner term-op
+  accept arms in `state.rs` — they never consulted a mixture at all, so a fix confined to "the arm"
+  (which is what the guard named) would have looked complete while leaving every term-op accept
+  untempered.  Same shape as the `--adapt-weights` defect: a correct value computed in one place and
+  silently discarded where it is consumed.  ⚠ Every site already carried the mixture it needed
+  (`sub` / `sub_snap` / `spaces`); exactly ONE signature grew.
+- **✔ BYTE-NEUTRAL, MEASURED NOT ARGUED: a 13-owner pre/post A/B is byte-identical** on `-o` AND the
+  full `--trace --thinning 1` (site-ω, branch-ω, branch-site-ω, mutsel-sites, CAT, partition,
+  C-mixture, TKF-DP, site-ν + folded/control).  Structural, because `temper_logsub` early-returns at
+  `t_sub == 1.0` with NO float operation and the reachability guard proves no owner reaches a non-1
+  `T_sub` today — but a 21-site dispatch edit is exactly where "structural" deserves measuring: one
+  site threading the WRONG mixture is invisible to reasoning and loud in the comparison.
+- **⛔⛔ THE GUARD THAT FENCED THIS COULD NOT SEE THE CHANGE — the larger half.**  It declared a
+  nine-row `UNTEMPERED_ARMS` list and asserted only (a) the arm NAME still occurs in `target.rs` and
+  (b) the owner is not replica-carried.  ✔ MEASURED: after all nine gained `temper_logsub` the list
+  became a NINE-ROW LIE and the test stayed GREEN — `src.contains(arm)` is true either way, so the
+  ONE fact each row asserted (that the arm is UNTEMPERED) was the one fact nothing checked.  Its own
+  staleness message promised to catch exactly that (*"it now temper_logsub's (drop the row)"*) and
+  structurally could not.
+  ★ **REPLACED BY A DERIVATION**: `arm_tempers()` reads each arm's OWN LINE (not a window — the
+  hazard this estate paid for twice), and the invariant asserted is the one that outlives the current
+  arm set: *an owner whose arm does not apply `T_sub` must never be replica-carried*.
+  ✅ **PROVEN TO BITE, twice, each with its own message**: the REAL defect (tkfdp untempered AND
+  replica-carried) names the flag, the arm, the reference line and BOTH remedies; and stripping every
+  arm's tempering trips a NON-VACUITY leg — without it the implication is satisfiable by keeping every
+  owner out of replica, which is precisely how the old version looked correct.  Sources restored
+  BYTE-EXACT (`cmp` clean on both).
+- **⚠ WHAT THIS DOES AND DOES NOT UNBLOCK.**  `--sample-tkfdp × --replica`'s named blocker is
+  DISCHARGED; the row's comment is updated so it no longer asserts an expired reason.  ⛔ The bit
+  stays `false` because **what remains is the GATE, not the code** — and the cheap version is
+  invalid: ✔ the five cuts that once looked green ran `-n 6` against `--swap-interval 10`, i.e.
+  SHORTER THAN ONE BLOCK, so no hot history reached the cold rung; and `--rungs 4` measures 742 s.
+  ⇒ the refusal is now a statement about MISSING EVIDENCE, not missing code.
+- **⚠ AND MY OWN A/B REPORTED A FALSE DIFFERENCE — the duplicate-argument trap, TWICE in one night.**
+  The tkfdp cut read DIFFERS because the harness hardcoded `-n 60` and the cut appended `-n 3`:
+  clap refuses `--iterations` twice, NO files are written, and `cmp -s` on two missing files returns
+  non-zero — indistinguishable from a real divergence.  ✔ Re-run with a valid argv: BYTE-IDENTICAL,
+  both tiers exit 0, 3 distinct logL.  ⇒ the harness's `ab()` now TAKES the iteration count, so a
+  future cut needing a different one cannot silently report a regression.
+- **GATES:** 13-owner A/B byte-identical · cargo **1021 passed / 0 failed / 73 ignored** ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0.
+  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit,
+  `test:wasm-tier` reproducing the FROZEN trajectory digests.  ★ The ~93-min backstop is NOT owed, as
+  a property of the surface: `temper_logsub(x, 1.0)` is an early-return identity adding no float
+  operation on any reachable path, which the A/B and the frozen digests measure directly.
+
 ### ★★★ THE SHARED-TOPOLOGY MOVE SHIPPED — and TWO of my own hypotheses were wrong (2026-12-25)
 F2.8 increment 6c: ONE interchange on the `--shared-tree` topology per move, applied to EVERY family
 through the validated realigning prune-and-regraft, accepted over the pooled `Σ_f`.  ✔ **ELEVEN

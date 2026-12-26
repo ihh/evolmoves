@@ -3744,7 +3744,7 @@ impl EngineState {
                 // z-INDEPENDENT (bl unchanged by the sweep) ⇒ cancels ⇒ byte-identical when bl/indel off.
                 let cur_prior_so = full_prior_from_param(prior_terms.with_sub_owner(site_omega_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 site_omega_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (two-phase rng order)
-                let new_ll = engine_likelihood(history, &SubFactor::SiteOmega(rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::SiteOmega(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior_so = full_prior_from_param(prior_terms.with_sub_owner(site_omega_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 let log_hr = (new_ll - *cur_ll) + (new_prior_so - cur_prior_so);
                 *cur_ll = new_ll;
@@ -3775,7 +3775,7 @@ impl EngineState {
                 // z-INDEPENDENT (bl unchanged by the sweep) ⇒ cancels ⇒ byte-identical when bl/indel off.
                 let cur_prior_sn = full_prior_from_param(prior_terms.with_sub_owner(site_nu_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 site_nu_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (two-phase rng order)
-                let new_ll = engine_likelihood(history, &SubFactor::SiteNu(rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::SiteNu(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior_sn = full_prior_from_param(prior_terms.with_sub_owner(site_nu_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 let log_hr = (new_ll - *cur_ll) + (new_prior_sn - cur_prior_sn);
                 *cur_ll = new_ll;
@@ -3887,7 +3887,7 @@ impl EngineState {
                 // correct when they are on — the shared prior no longer FP-fails to cancel).  branch-ω owns sub ⇒ gtr/gy94 None.
                 let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(branch_omega_log_prior(rs)), *bl_prior_rate, history, mode2.as_ref());
                 rs.sampled.grid_omegas[c] = new_omega;
-                let new_ll = engine_likelihood(history, &SubFactor::BranchOmega(rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::BranchOmega(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_sub_owner(branch_omega_log_prior(rs)), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
@@ -3906,7 +3906,7 @@ impl EngineState {
                 let rs = branch_site_omega.as_mut().unwrap();
                 let cur_prior_bs = full_prior_from_param(prior_terms.with_sub_owner(branch_site_omega_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 branch_site_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (two-phase rng)
-                let new_ll = engine_likelihood(history, &SubFactor::BranchSiteOmega(rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::BranchSiteOmega(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior_bs = full_prior_from_param(prior_terms.with_sub_owner(branch_site_omega_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 let log_hr = (new_ll - *cur_ll) + (new_prior_bs - cur_prior_bs);
                 *cur_ll = new_ll;
@@ -3936,7 +3936,7 @@ impl EngineState {
                 let op_log_hr = new.dln() - cur.dln();
                 let cur_prior_bs = full_prior_from_param(prior_terms.with_sub_owner(branch_site_omega_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 if is_omega2 { rs.sampled.omega2 = new; } else { rs.sampled.omega0 = new; }
-                let new_ll = engine_likelihood(history, &SubFactor::BranchSiteOmega(rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::BranchSiteOmega(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior_bs = full_prior_from_param(prior_terms.with_sub_owner(branch_site_omega_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref()); // −∞ if new ω2<1
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior_bs - cur_prior_bs);
                 let accept_draw = rng.random().dln();
@@ -3958,7 +3958,7 @@ impl EngineState {
                 let rs = mutsel_sites.as_mut().unwrap();
                 let cur_prior_ms = full_prior_from_param(prior_terms.with_sub_owner(mutsel_sites_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 mutsel_sites_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (one draw/column, build_msa order)
-                let new_ll = engine_likelihood(history, &SubFactor::MutSelSites(rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::MutSelSites(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior_ms = full_prior_from_param(prior_terms.with_sub_owner(mutsel_sites_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 let log_hr = (new_ll - *cur_ll) + (new_prior_ms - cur_prior_ms);
                 *cur_ll = new_ll;
@@ -3994,7 +3994,7 @@ impl EngineState {
                 // engine_prior cancels ⇒ byte-identical when bl/indel off.
                 let cur_prior_ms = full_prior_from_param(prior_terms.with_sub_owner(mutsel_sites_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 rs.sampled.profiles[kk][a] = cur_val + sigma * z;
-                let new_ll = engine_likelihood(history, &SubFactor::MutSelSites(rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::MutSelSites(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior_ms = full_prior_from_param(prior_terms.with_sub_owner(mutsel_sites_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = (new_ll - *cur_ll) + (new_prior_ms - cur_prior_ms); // op logHR 0 (additive symmetric)
                 let accept_draw = rng.random().dln();
@@ -4014,7 +4014,7 @@ impl EngineState {
                 let rs = cat.as_mut().unwrap();
                 let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(cat_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 cat_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map + rs.profiles (Neal Alg-8 rng order)
-                let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::Cat(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_sub_owner(cat_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                 let log_hr = (new_ll - *cur_ll) + (new_prior - cur_prior);
                 *cur_ll = new_ll;
@@ -4071,7 +4071,7 @@ impl EngineState {
                     } else {
                         let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(cat_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                         rs.sampled.profiles[c] = pi_new;
-                        let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table, trait_model.as_ref());
+                        let new_ll = engine_likelihood(history, &SubFactor::Cat(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                         let new_prior = full_prior_from_param(prior_terms.with_sub_owner(cat_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                         let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                         let ad = rng.random().dln();
@@ -4138,7 +4138,7 @@ impl EngineState {
                         } else {
                             let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(cat_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                             rs.sampled.profiles[c] = pi_new;
-                            let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table, trait_model.as_ref());
+                            let new_ll = engine_likelihood(history, &SubFactor::Cat(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                             let new_prior = full_prior_from_param(prior_terms.with_sub_owner(cat_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                             let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                             let ad = rng.random().dln();
@@ -4176,7 +4176,7 @@ impl EngineState {
                         } else {
                             let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(cat_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                             rs.sampled.rho = Some(s_new);
-                            let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table, trait_model.as_ref());
+                            let new_ll = engine_likelihood(history, &SubFactor::Cat(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                             let new_prior = full_prior_from_param(prior_terms.with_sub_owner(cat_log_prior(rs, history)), *bl_prior_rate, history, mode2.as_ref());
                             let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                             let ad = rng.random().dln();
@@ -4212,7 +4212,7 @@ impl EngineState {
                     } else {
                         let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(partition_log_prior(rs)), *bl_prior_rate, history, mode2.as_ref());
                         rs.sampled.q = q_new;
-                        let new_ll = engine_likelihood(history, &SubFactor::Partition(rs), &indel_factor, obs_table, trait_model.as_ref());
+                        let new_ll = engine_likelihood(history, &SubFactor::Partition(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                         let new_prior = full_prior_from_param(prior_terms.with_sub_owner(partition_log_prior(rs)), *bl_prior_rate, history, mode2.as_ref());
                         let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                         let ad = rng.random().dln();
@@ -4257,7 +4257,7 @@ impl EngineState {
                         } else {
                             let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(partition_log_prior(rs)), *bl_prior_rate, history, mode2.as_ref());
                             if is_exch { rs.sampled.exch[kk] = v_new; } else { rs.sampled.freqs[kk] = v_new; }
-                            let new_ll = engine_likelihood(history, &SubFactor::Partition(rs), &indel_factor, obs_table, trait_model.as_ref());
+                            let new_ll = engine_likelihood(history, &SubFactor::Partition(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                             let new_prior = full_prior_from_param(prior_terms.with_sub_owner(partition_log_prior(rs)), *bl_prior_rate, history, mode2.as_ref());
                             let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                             let ad = rng.random().dln();
@@ -4292,7 +4292,7 @@ impl EngineState {
                 let op_raw = crate::kernels::block_gibbs::log_dirichlet_density(&w_old, &a_r)
                     - crate::kernels::block_gibbs::log_dirichlet_density(&w_new, &a_f);
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
-                let new_ll = engine_likelihood(history, &SubFactor::CMixture(rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::CMixture(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_sub_owner(cmixture_log_prior(rs)), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
@@ -4333,7 +4333,7 @@ impl EngineState {
                 let op_raw = crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_cur, &blk, s_conc, &alpha_rev)
                     - crate::kernels::block_gibbs::freq_sub_simplex_log_q(&q_new, &blk, s_conc, &alpha_fwd);
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
-                let new_ll = engine_likelihood(history, &SubFactor::CMixture(rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::CMixture(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_sub_owner(cmixture_log_prior(rs)), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
@@ -4394,7 +4394,7 @@ impl EngineState {
                 let log_q_rev = crate::kernels::block_gibbs::gamma_block_log_q(&blk, &e_old, |e| cond_rev[e]);
                 let op_raw = log_q_rev - log_q_fwd;
                 let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
-                let new_ll = engine_likelihood(history, &SubFactor::CMixture(rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::CMixture(rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_sub_owner(cmixture_log_prior(rs)), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
@@ -5361,7 +5361,7 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(prior_terms.with_sub_owner(rs.owner_log_prior(history)), *bl_prior_rate, history, mode2.as_ref());
                 tkfdp_reassign_sweep(history, &rs.cmix, &mut rs.sampled.partition, &rs.sampled.potts_slot, rs.sampled.alpha_z, rs.cfg.leaf_names.as_ref(), rs.cfg.subsample_fraction, rng);
                 let new_prior = full_prior_from_param(prior_terms.with_sub_owner(rs.owner_log_prior(history)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = engine_likelihood(history, &SubFactor::TkfDp(&*rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::TkfDp(&*rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                 let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior);
                 *cur_ll = new_ll; // gibbs ⇒ deterministic accept
                 (109, log_accept, true)
@@ -5383,7 +5383,7 @@ impl EngineState {
                 let z = rs.adapt.potts_sigma * sample_normal(rng);
                 rs.sampled.potts_slot[idx] = old + z;
                 let new_prior = full_prior_from_param(prior_terms.with_sub_owner(rs.owner_log_prior(history)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = engine_likelihood(history, &SubFactor::TkfDp(&*rs), &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = engine_likelihood(history, &SubFactor::TkfDp(&*rs, sub.mix.t_sub), &indel_factor, obs_table, trait_model.as_ref());
                 let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (symmetric)
                 let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if accepted {
