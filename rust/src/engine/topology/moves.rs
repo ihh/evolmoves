@@ -1770,6 +1770,15 @@ pub struct MoveChainOut {
     /// `engine::topology::attach::attach_rows_move_types` for the DECLARED arm census.
     #[allow(clippy::type_complexity)]
     pub attach_selections: Vec<(usize, u8, bool, f64, Node, Node, Vec<BranchKey>, Vec<f64>, usize)>,
+    /// `--diagnostics-json` — per-move-type observations, `(move_type, sum_esjd, sum_rf_jump,
+    /// topo_changes)`, one entry per move code that FIRED.  Empty unless
+    /// `NativeRunConfig::record_move_obs`.
+    ///
+    /// ⚠ `sum_esjd` runs over every PROPOSAL (a reject contributes exactly 0, because the target is
+    /// unchanged); `sum_rf_jump` / `topo_changes` only over ACCEPTED moves whose code is in
+    /// `runner::topology_move_codes`.  That split is the reference's
+    /// (`ts/mcmc-runner.ts:4849,4913`), not a convenience.
+    pub move_obs: Vec<(u8, f64, f64, usize)>,
     pub state_key_trace: Vec<String>,
     /// W5-21 — the MOVE TYPE that produced each transition: `state_key_move_type[i]` is the move
     /// that took `state_key_trace[i]` to `state_key_trace[i + 1]`, so this is ONE SHORTER than the

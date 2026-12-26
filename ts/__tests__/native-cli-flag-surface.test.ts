@@ -86,7 +86,6 @@ const REFUSED: Array<{ argv: string[]; needle: string; precondition?: boolean }>
   //   tier, so this row had been RED at HEAD ever since — *a commit that lifts a refusal owes the
   //   tier that pins it*, paid again.  Gate: `native-cli-manifest.test.ts`.
 
-  { argv: ['--diagnostics-json', 'd.json'], needle: '--diagnostics-json is not ported yet' },
   { argv: ['--trace-dashboard', 'd.html'], needle: '--trace-dashboard (write the standalone HTML trace dashboard)' },
 ];
 

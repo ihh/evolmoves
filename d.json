@@ -1,0 +1,47 @@
+{
+  "samples": 0,
+  "iterations": 5,
+  "finalLogLikelihood": -84.23428134374598,
+  "stopReason": "iterations",
+  "moves": [
+    {
+      "type": "alignSubtree",
+      "proposed": 1,
+      "accepted": 0,
+      "acceptRate": 0,
+      "totalMs": 0,
+      "acceptsPerSec": 0,
+      "sumEsjd": 0,
+      "esjdPerSec": 0,
+      "topoChanges": 0,
+      "sumRfJump": 0,
+      "rfJumpPerSec": 0
+    },
+    {
+      "type": "alignNode",
+      "proposed": 1,
+      "accepted": 0,
+      "acceptRate": 0,
+      "totalMs": 7,
+      "acceptsPerSec": 0,
+      "sumEsjd": 0,
+      "esjdPerSec": 0,
+      "topoChanges": 0,
+      "sumRfJump": 0,
+      "rfJumpPerSec": 0
+    },
+    {
+      "type": "reattachMtm",
+      "proposed": 3,
+      "accepted": 2,
+      "acceptRate": 0.6666666666666666,
+      "totalMs": 98,
+      "acceptsPerSec": 20.408163265306122,
+      "sumEsjd": 496.7695961957977,
+      "esjdPerSec": 5069.077512202017,
+      "topoChanges": 2,
+      "sumRfJump": 4,
+      "rfJumpPerSec": 40.816326530612244
+    }
+  ]
+}

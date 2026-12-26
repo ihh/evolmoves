@@ -98,7 +98,7 @@ pub fn run_mcmc_minimal(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, align_aux_uniform: false, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, state_key_branch_bin_edges: Vec::new(), record_proposals: false, record_attach_selections: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        summed_out_model: None, align_aux_uniform: false, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, state_key_branch_bin_edges: Vec::new(), record_proposals: false, record_attach_selections: false, record_move_obs: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma: false, gamma_k: 0, w_gamma_alpha: 0.0, gamma_alpha_sigma: 0.0, gamma_alpha_prior_rate: 0.0,
         has_invariable: false, w_pinv: 0.0, p_inv_sigma: 0.0, beta_a: 0.0, beta_b: 0.0,
         gtr: None,
@@ -404,6 +404,17 @@ pub struct NativeRunConfig {
     /// and W2-1's `SERIALISED_FIELD_COUNT` does not move — the `--align-aux uniform` lesson, where a
     /// bare `bool` always serialises and silently changed the dumped question for every run.
     #[serde(default, skip_serializing_if = "skip_false")] pub record_attach_selections: bool,
+    /// `--diagnostics-json` — accumulate the per-move-type OBSERVATIONS the reference's `moves[]`
+    /// profile reports: `sumEsjd` over every proposal, and `sumRfJump` / `topoChanges` over every
+    /// ACCEPTED topology move.
+    ///
+    /// ⛔ THE WALL-CLOCK HALF OF THAT PROFILE IS DELIBERATELY NOT HERE.  `run_mcmc_native_with_stop`
+    /// states the kernel-clock firewall as an absolute, and the harder fact under it is the TARGET:
+    /// this engine ships as the `wasm32-unknown-unknown` cdylib, where std has no monotonic clock
+    /// and this repo carries no shim.  Timing is a BOUNDARY concern — see
+    /// `run_mcmc_native_observed`, which lets the `[[bin]]` hold the clock exactly as
+    /// `--max-seconds` already does.
+    #[serde(default, skip_serializing_if = "skip_false")] pub record_move_obs: bool,
     // CO-5 S37 --adapt-weights: the §X4a/b/c adaptive-move-weight controller config, as the `adapt_json`
     // AdaptCfg ({objective, interval, gain0, count0, raw_weights:[(code,m_i)], class_weights:[(code,C)]}).
     // Empty ⇒ absent ⇒ byte-identical.  run_mcmc_native passes it verbatim to EngineState::new.  ★ The native
@@ -693,6 +704,23 @@ pub fn run_mcmc_native_with_stop(
     cfg: NativeRunConfig,
     should_stop: Option<&dyn Fn() -> bool>,
 ) -> MoveChainOut {
+    run_mcmc_native_observed(d, q_row_major, pi, cfg, should_stop, None)
+}
+
+/// The chain with BOTH boundary seams — the early stop and the per-move observer.
+///
+/// ⛔ `on_move` is how `--diagnostics-json` gets per-move WALL CLOCK without the engine owning one:
+/// it is called `f(None)` before each move and `f(Some(code))` after, so the CALLER holds the clock.
+/// See `engine_move_chain_inner_observed` for why that split is forced by the wasm target rather
+/// than chosen.  Passing `None` is byte-identical to `run_mcmc_native_with_stop`.
+pub fn run_mcmc_native_observed(
+    d: &HistoryData,
+    q_row_major: &[f64],
+    pi: &[f64],
+    cfg: NativeRunConfig,
+    should_stop: Option<&dyn Fn() -> bool>,
+    on_move: Option<&dyn Fn(Option<u8>)>,
+) -> MoveChainOut {
     // ── A RESUME must not RE-DRAW an owner's latent state.  `EngineState::new` draws the summed-out
     // ancestral overlay at CONSTRUCTION (`state.rs`, mirroring TS `withAncestralSeqs.sampleInitial`), and
     // unlike the +Γ/+I draws below there is no `resume_summed_out` to skip it on: a resumed summed-out chain
@@ -895,6 +923,9 @@ pub fn run_mcmc_native_with_stop(
     }
     if cfg.record_attach_selections {
         x5_parts.push(r#""record_attach_selections":true"#.to_string());
+    }
+    if cfg.record_move_obs {
+        x5_parts.push(r#""record_move_obs":true"#.to_string());
     }
     let ess_needs_sigs = cfg.target_ess.is_some() && cfg.ess_metric != "logL";
     if let Some(te) = cfg.target_ess {
@@ -1167,7 +1198,7 @@ pub fn run_mcmc_native_with_stop(
         derive_branch_lengths_into(&nt, &cr, &s.history.tree, root, &mut s.history.branch_length);
         s.recompute_cur_ll();
     }
-    engine_move_chain_inner_with_stop(s, cfg.n, should_stop)
+    engine_move_chain_inner_observed(s, cfg.n, should_stop, on_move)
 }
 
 /// §N7 native-CLI `--gamma K`: a base-TKF92 Mode-1 chain with a discretised-Γ rate mixture whose shape α is
@@ -1229,7 +1260,7 @@ pub fn run_mcmc_minimal_mix(
         w_prune_graft_align: 0.0, w_slice_branch: 0.0, w_slide_node: 0.0, w_slide_node_align: 0.0,
         indel_prior_h, indel_kappa_max: 1.0, w_indel_kappa, w_indel_rate, w_indel_r, bl_prior_rate,
         beta_power: 1.0, temperature_sub: 1.0, temperature_indel: 1.0, // F4.4 — legacy wrapper: no tempering (byte-neutral)
-        summed_out_model: None, align_aux_uniform: false, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, state_key_branch_bin_edges: Vec::new(), record_proposals: false, record_attach_selections: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
+        summed_out_model: None, align_aux_uniform: false, final_target_sub: None, w_resample_ancestral: 0.0, ancestral_onhp: false, record_state_keys: false, state_key_branch_bin_edges: Vec::new(), record_proposals: false, record_attach_selections: false, record_move_obs: false, adapt_json: String::new(), // CO-5 S40/S37: legacy wrappers never use --summed-out-msa / --adapt-weights
         has_gamma, gamma_k, w_gamma_alpha, gamma_alpha_sigma, gamma_alpha_prior_rate,
         has_invariable, w_pinv, p_inv_sigma, beta_a, beta_b,
         gtr: None,
@@ -1358,9 +1389,33 @@ pub(crate) fn engine_move_chain_inner(s: EngineState, n: usize) -> MoveChainOut 
 /// The chain loop, with the ONE caller-driven early stop.  See `run_mcmc_native_with_stop` for why the
 /// clock lives at the boundary and this takes a predicate rather than a config field.
 pub(crate) fn engine_move_chain_inner_with_stop(
+    s: EngineState,
+    n: usize,
+    should_stop: Option<&dyn Fn() -> bool>,
+) -> MoveChainOut {
+    engine_move_chain_inner_observed(s, n, should_stop, None)
+}
+
+/// The chain loop with BOTH caller-driven seams: the early stop, and the per-move boundary observer
+/// `--diagnostics-json` needs.
+///
+/// ⛔⛔ **`on_move` EXISTS BECAUSE THE ENGINE MUST NOT OWN A CLOCK, and that is a property of the
+/// TARGET, not a preference.**  The reference brackets each move with `Date.now()`
+/// (`ts/mcmc-runner.ts:4658,4795`) to fill `wallClockByMoveType`.  This engine ships as the
+/// `wasm32-unknown-unknown` cdylib, where std has no monotonic clock and this repo carries no shim,
+/// and `run_mcmc_native_with_stop` states the firewall as an absolute.  So the engine says only
+/// WHEN — `f(None)` before the move, `f(Some(code))` after — and whoever supplied the hook says how
+/// long.  Exactly the seam `--max-seconds` already uses, pointed the other way.
+///
+/// ⚠ The window therefore INCLUDES move selection, where the reference's starts just after it
+/// (`moveType` is known there; here it is not known until `step()` returns).  That is a declared
+/// difference and it is unobservable in the gate: `totalMs` is wall clock, so the two tiers could
+/// never be byte-compared on it anyway.
+pub(crate) fn engine_move_chain_inner_observed(
     mut s: EngineState,
     n: usize,
     should_stop: Option<&dyn Fn() -> bool>,
+    on_move: Option<&dyn Fn(Option<u8>)>,
 ) -> MoveChainOut {
     let mut trace = Vec::with_capacity(n);
     let mut log_likelihoods = Vec::with_capacity(n);
@@ -1423,6 +1478,8 @@ pub(crate) fn engine_move_chain_inner_with_stop(
     let need_ess_sigs = s.target_ess.is_some() && record_sampled && (s.ess_metric != "logL" || s.ess_also_compute_alignment);
     let mut sampled_sigs: Vec<crate::analysis::trace_diag::HistSig> = Vec::new();
     let cfg_record_state_keys = s.record_state_keys; // W5-18
+    let cfg_record_move_obs = s.record_move_obs; // `--diagnostics-json`
+    let mut move_obs_acc: rustc_hash::FxHashMap<u8, (f64, f64, usize)> = Default::default();
     let cfg_state_key_branch_bins = s.state_key_branch_bin_edges.clone(); // W5 brlen projection
     // ★ W5-57: arm the proposal recorder for this chain (and drop any rows a previous chain on this
     //   thread left behind).  Disarmed + drained after the loop.
@@ -1444,7 +1501,39 @@ pub(crate) fn engine_move_chain_inner_with_stop(
         if cfg_record_state_keys && iter == 0 {
             state_key_trace.push(lumped_state_key_with(&s.history, &cfg_state_key_branch_bins));
         }
+        // `--diagnostics-json`: snapshot what the observations are measured AGAINST.  ⚠ The tree
+        // clone is unconditional while armed because the move TYPE is not known until `step()`
+        // returns — selection happens inside it — so there is no way to clone only for a topology
+        // move.  Disarmed, none of this runs.
+        let obs_before: Option<(f64, Tree)> = if cfg_record_move_obs {
+            Some((s.cur_ll + s.log_prior_full(), s.history.tree.clone()))
+        } else {
+            None
+        };
+        // The BOUNDARY's timing window opens here.  ⛔ The engine never reads a clock (the firewall);
+        // it only says WHEN, and the `[[bin]]` that supplied the hook says how long.
+        if let Some(f) = on_move {
+            f(None);
+        }
         let (move_type, log_hr, accepted) = s.step();
+        if let Some(f) = on_move {
+            f(Some(move_type));
+        }
+        if let Some((t_before, pre_tree)) = obs_before {
+            let slot = move_obs_acc.entry(move_type).or_insert((0.0, 0.0, 0));
+            // ESJD over EVERY proposal — a reject contributes exactly 0 because the target is
+            // unchanged, which is the reference's own construction (`ts/mcmc-runner.ts:4913`).
+            let d = (s.cur_ll + s.log_prior_full()) - t_before;
+            slot.0 += d * d;
+            // RF only for an ACCEPTED topology move, pre-tree vs post-tree (`:4849`).
+            if accepted && crate::runner::topology_move_codes().contains(&move_type) {
+                let rf = robinson_foulds(&pre_tree, &s.history.tree) as f64;
+                slot.1 += rf;
+                if rf > 0.0 {
+                    slot.2 += 1;
+                }
+            }
+        }
         // `--nn-log-trajectories`: the move cannot know its own iteration index, so the rows it
         // just recorded are stamped here with the RAW 0-based loop index, which is what the
         // reference's `onProposal(iter, …)` passes.
@@ -1717,6 +1806,13 @@ pub(crate) fn engine_move_chain_inner_with_stop(
             .into_iter()
             .map(|r| (r.src, r.tgt, r.src_ll, r.tgt_ll, r.accepted, r.move_type))
             .collect(); // ★ W5-57 (port-debt H-9)
+    let move_obs: Vec<(u8, f64, f64, usize)> = {
+        // Canonical by move code — a map iteration order must never reach an output file.
+        let mut v: Vec<(u8, f64, f64, usize)> =
+            move_obs_acc.iter().map(|(k, t)| (*k, t.0, t.1, t.2)).collect();
+        v.sort_unstable_by_key(|r| r.0);
+        v
+    };
     #[allow(clippy::type_complexity)]
     let attach_selections: Vec<(usize, u8, bool, f64, Node, Node, Vec<BranchKey>, Vec<f64>, usize)> =
         attach_rec_take()
@@ -1851,7 +1947,7 @@ pub(crate) fn engine_move_chain_inner_with_stop(
         s.sub_owner().sub_factor(&s.q, &s.pi, mix_ut).log_sub(&s.history, &s.obs_table)
     };
     let final_log_indel_untempered = log_indel_history(&s.history, s.lambda, s.mu, s.r, 1.0);
-    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, sampled_psi, sampled_param_slots, state_key_trace, state_key_move_type, proposal_rows, attach_selections, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_extra: crate::engine::slots::serialize_extra(&s.capture_sampled_slots()).ok(), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma, final_adapt: Some(s.capture_adapt_state().to_string()) }
+    MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, sampled_psi, sampled_param_slots, state_key_trace, state_key_move_type, proposal_rows, attach_selections, move_obs, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_extra: crate::engine::slots::serialize_extra(&s.capture_sampled_slots()).ok(), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma, final_adapt: Some(s.capture_adapt_state().to_string()) }
 }
 
 /// ★★ **W2-1 — the `--dump-engine-config` round-trip contract.**

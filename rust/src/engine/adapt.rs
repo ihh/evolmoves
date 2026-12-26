@@ -403,6 +403,8 @@ pub(crate) struct X5Cfg {
     /// `--nn-log-trajectories` — see `NativeRunConfig::record_attach_selections`.  Default false ⇒
     /// byte-identical.
     #[serde(default)] pub(crate) record_attach_selections: bool,
+    /// `--diagnostics-json` — see `NativeRunConfig::record_move_obs`.  Default false ⇒ byte-identical.
+    #[serde(default)] pub(crate) record_move_obs: bool,
     // §I1 R4 — record per-iteration move-type + accept flag (TS `config.recordPerIter`, default false ⇒
     // the arrays stay empty ⇒ byte-identical).  lengthCapRejections is ALWAYS counted (free; via the
     // respects_length_cap thread-local) and needs no flag.
@@ -476,6 +478,7 @@ impl Default for X5Cfg {
             state_key_branch_bin_edges: Vec::new(),
             record_proposals: false,
             record_attach_selections: false,
+            record_move_obs: false,
             record_per_iter: false,
             target_ess: None,
             ess_metric: "alignment".to_string(),

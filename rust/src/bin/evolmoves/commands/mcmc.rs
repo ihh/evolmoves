@@ -474,42 +474,6 @@ pub(crate) fn run(cmd: Cmd) {
             eprintln!("Wrote run manifest to {mpath}");
         }
     }
-    if diagnostics_json.is_some() {
-        // ⛔⛔ RE-SIZED S → M, engine-touching, and the row's own sizing was WRONG about what this
-        // artifact contains.  ✔ MEASURED against the reference (`ts/cli/evolmoves.ts:2030`): the JSON is
-        // `{samples, iterations, finalLogLikelihood, stopReason, moves[]}`, and `moves[]` is a per-move
-        // PROFILE whose eleven fields are
-        //   type · proposed · accepted · acceptRate · totalMs · acceptsPerSec
-        //   · sumEsjd · esjdPerSec · topoChanges · sumRfJump · rfJumpPerSec.
-        // Four of the five top-level fields and four of the eleven per-move fields are available here
-        // TODAY (`summarize_acceptance`, `log_likelihood_thinned`, `log_likelihoods`, `stopped_reason`).
-        // The other seven are not, in two distinct ways:
-        //   (a) totalMs / acceptsPerSec need a PER-MOVE-TYPE wall-clock accumulator.  ⚠ The engine
-        //       measures NO wall clock at all: `MoveChainOut.wall_clock_ms` is a vector of ZEROS
-        //       (`run.rs:1694`, reproducing the reference's own `logLikelihoodThinned.map(()=>0)`), so
-        //       there is nothing to subdivide.  ⚠ This is NOT forbidden by the kernel-clock firewall —
-        //       the firewall bans a clock that INFLUENCES the chain, and a readout accumulator influences
-        //       nothing — but it is a new `MoveChainOut` channel.
-        //   (b) topoChanges / sumRfJump / rfJumpPerSec need the Robinson-Foulds distance between the
-        //       pre- and post-move trees for every ACCEPTED topology move.  `robinson_foulds` exists
-        //       (`engine/state.rs`), but nothing records it per move, and the native engine keeps only
-        //       THINNED histories, so it cannot be recovered after the fact.
-        //   (c) sumEsjd / esjdPerSec is `Σ (Δ(logL+logPrior))²` per move type, which IS derivable here
-        //       from `log_likelihoods` + `log_priors` + `per_iter_move_type` — except for iteration 0,
-        //       whose predecessor target the engine does not report.
-        // ⇒ emitting the deterministic subset would put a DIFFERENT artifact behind the same flag name:
-        // a consumer reading `esjdPerSec` would get `undefined` with no error anywhere.  Refused by name
-        // until the two channels in (a) and (b) exist; that is the whole of the remaining work.
-        // ⚠ Also measured, and load-bearing for whoever ports it: in the reference the JSON write sits
-        // INSIDE the acceptance-report block, so `--diagnostics-json -q` writes NO FILE AT ALL.
-        die(format!("--diagnostics-json is not ported yet — deferred-by-name: its `moves[]` profile \
-             carries per-move WALL-CLOCK \
-             (totalMs, acceptsPerSec) and per-move TOPOLOGY-JUMP (topoChanges, sumRfJump, rfJumpPerSec) \
-             fields that the native engine does not record, and the thinned-history trace cannot \
-             reconstruct them after the run. Emitting only the fields that are available would write a \
-             file with the same name and a different schema. The acceptance half is available now via \
-             --move-stats."));
-    }
     if trace_dashboard.is_some() {
         die("--trace-dashboard (write the standalone HTML trace dashboard) is not ported — deferred-by-name. Use --trace and render the dashboard with the TypeScript CLI.".to_string());
     }
@@ -3557,8 +3521,10 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         );
     }
     let record_attach_selections = nn_log_trajectories.is_some();
+    let record_move_obs = diagnostics_json.is_some();
     let mut cfg = NativeRunConfig {
         record_attach_selections,
+        record_move_obs,
         // loadModel: a dense model file's own λ/μ/r (TS params.indel); else the built-in defaults.
         lambda: init_lambda, mu: init_mu, r: init_r, seed, n: iterations,
         w_tree_scale: eff_tree_scale, w_branch_slide: eff_branch_slide, w_align_branch: eff_align_branch,
@@ -4141,10 +4107,29 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         );
         return;
     }
-    let out = match &stop_fn {
-        Some(f) => evolmoves::engine::run_mcmc_native_with_stop(&parsed.history, &q, &pi, cfg, Some(f)),
-        None => run_mcmc_native(&parsed.history, &q, &pi, cfg),
+    // `--diagnostics-json`: the BOUNDARY owns the clock.  The engine calls `None` before each move
+    // and `Some(code)` after; everything about time is computed HERE, so `rust/src/engine/` stays
+    // free of `Instant::now` (the kernel-clock firewall) and still works on the wasm target, where
+    // std has no monotonic clock.  ⚠ Milliseconds as INTEGERS, because the reference sums
+    // `Date.now()` differences and a sub-millisecond move legitimately contributes 0 there too.
+    let wall_t0 = std::cell::Cell::new(std::time::Instant::now());
+    let wall_acc: std::cell::RefCell<std::collections::BTreeMap<u8, (u128, usize)>> =
+        std::cell::RefCell::new(Default::default());
+    let on_move = |mt: Option<u8>| match mt {
+        None => wall_t0.set(std::time::Instant::now()),
+        Some(code) => {
+            let dt = wall_t0.get().elapsed().as_millis();
+            let mut m = wall_acc.borrow_mut();
+            let e = m.entry(code).or_insert((0u128, 0usize));
+            e.0 += dt;
+            e.1 += 1;
+        }
     };
+    let on_move_ref: Option<&dyn Fn(Option<u8>)> =
+        if record_move_obs { Some(&on_move) } else { None };
+    let out = evolmoves::engine::run_mcmc_native_observed(
+        &parsed.history, &q, &pi, cfg, stop_fn.as_ref().map(|f| f as &dyn Fn() -> bool), on_move_ref,
+    );
     // INC-O0b cross-engine trajectory-hash gate: fold the per-move trace + final MT state into a
     // deterministic FNV-1a digest (the SAME shared helper the wasm engine_run_mcmc_native_trajectory_hash
     // export uses), so the gate can prove native == wasm per-move.  Default-off ⇒ byte-neutral.
@@ -4358,6 +4343,78 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         fs::write(&trace_path, t).unwrap_or_else(|e| die(format!("write {trace_path}: {e}")));
     }
     write_nn_trajectories(nn_log_trajectories.as_deref(), quiet, &out.attach_selections);
+    // FAITHFUL-NOT-OPTIMAL (R-8): `-q` SUPPRESSES THE FILE ENTIRELY, because the reference's write
+    // sits INSIDE its `if (!quiet)` acceptance-report block (`ts/cli/evolmoves.ts:1936,2030`).
+    // ⚠ That is suboptimal and we match it anyway: a user who passed `--diagnostics-json` asked for
+    // a file, and `-q` is about STDERR noise — silently writing nothing is the issue-#159 silent-drop
+    // class pointed the other way.  Queued for the post-retirement reform sweep rather than fixed
+    // here, since diverging would make a `-q` run differ from the reference in a user-visible file.
+    if !quiet {
+        write_diagnostics_json(diagnostics_json.as_deref(), &out, &wall_acc.borrow());
+    }
+}
+
+/// `--diagnostics-json` — the reference's post-run move profile
+/// (`ts/cli/evolmoves.ts:2030`), emitted with `JSON.stringify(…, null, 2)`'s 2-space indent.
+///
+/// ⛔ THE KEY AND ROW ORDERS ARE THE REFERENCE'S, not choices: it builds an object literal and
+/// iterates its hand-written `moveNames`, so both orders ARE the emitted file.  See
+/// `runner::diagnostics_move_order`.
+///
+/// ⛔ THE FLOATS GO THROUGH `js_number_to_string` because `JSON.stringify` uses
+/// `Number.prototype.toString` — and `sumEsjd` is an unbounded squared log-target jump, i.e. exactly
+/// the regime where Rust's `Display` and JS's `toString` diverge.
+///
+/// ⚠ FOUR FIELDS ARE WALL CLOCK (`totalMs`, `acceptsPerSec`, `esjdPerSec`, `rfJumpPerSec`) and so
+/// are NOT cross-tier comparable — the gate pins their SHAPE and compares the rest, the treatment
+/// `marginal-likelihood`'s `elapsedSec` already gets.
+fn write_diagnostics_json(
+    path: Option<&str>,
+    out: &evolmoves::engine::MoveChainOut,
+    wall: &std::collections::BTreeMap<u8, (u128, usize)>,
+) {
+    let Some(path) = path else { return };
+    let num = |v: f64| {
+        if v.is_finite() { evolmoves::io::newick::js_number_to_string(v) } else { "null".to_string() }
+    };
+    let obs: std::collections::BTreeMap<u8, (f64, f64, usize)> =
+        out.move_obs.iter().map(|(c, e, r, t)| (*c, (*e, *r, *t))).collect();
+    let mut rows: Vec<String> = Vec::new();
+    for code in evolmoves::runner::diagnostics_move_order() {
+        let Some(name) = evolmoves::runner::builtin_move_name(*code) else { continue };
+        let Some([acc, prop]) = out.acceptance.builtin.get(name).copied() else { continue };
+        if prop == 0 {
+            continue; // the reference's own skip
+        }
+        let (sum_ms, _n) = wall.get(code).copied().unwrap_or((0, 0));
+        let sec = sum_ms as f64 / 1000.0;
+        let (sum_esjd, sum_rf, topo) = obs.get(code).copied().unwrap_or((0.0, 0.0, 0));
+        let per = |x: f64| if sec > 0.0 { x / sec } else { 0.0 };
+        let mut r = String::from("    {\n");
+        r.push_str(&format!("      \"type\": \"{name}\",\n"));
+        r.push_str(&format!("      \"proposed\": {prop},\n"));
+        r.push_str(&format!("      \"accepted\": {acc},\n"));
+        r.push_str(&format!("      \"acceptRate\": {},\n", num(acc as f64 / prop as f64)));
+        r.push_str(&format!("      \"totalMs\": {sum_ms},\n"));
+        r.push_str(&format!("      \"acceptsPerSec\": {},\n", num(per(acc as f64))));
+        r.push_str(&format!("      \"sumEsjd\": {},\n", num(sum_esjd)));
+        r.push_str(&format!("      \"esjdPerSec\": {},\n", num(per(sum_esjd))));
+        r.push_str(&format!("      \"topoChanges\": {topo},\n"));
+        r.push_str(&format!("      \"sumRfJump\": {},\n", num(sum_rf)));
+        r.push_str(&format!("      \"rfJumpPerSec\": {}\n", num(per(sum_rf))));
+        r.push_str("    }");
+        rows.push(r);
+    }
+    let final_ll = out.log_likelihoods.last().copied().unwrap_or(f64::NAN);
+    let mut body = String::from("{\n");
+    body.push_str(&format!("  \"samples\": {},\n", out.log_likelihood_thinned.len()));
+    body.push_str(&format!("  \"iterations\": {},\n", out.log_likelihoods.len()));
+    body.push_str(&format!("  \"finalLogLikelihood\": {},\n", num(final_ll)));
+    body.push_str(&format!("  \"stopReason\": \"{}\",\n", out.stopped_reason.as_deref().unwrap_or("iterations")));
+    body.push_str("  \"moves\": [\n");
+    body.push_str(&rows.join(",\n"));
+    body.push_str("\n  ]\n}");
+    fs::write(path, body).unwrap_or_else(|e| die(format!("write {path}: {e}")));
 }
 
 /// `--nn-log-trajectories` (EvolBrew 0D) — one versioned JSONL row per recorded FORWARD attachment

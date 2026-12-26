@@ -793,9 +793,9 @@ pub(crate) mod register {
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
         pub(crate) const STATED_SITES: usize = 361;
-        pub(crate) const STATED_ROWS: usize = 313;
+        pub(crate) const STATED_ROWS: usize = 312;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 20),
+        (C::Port, 19),
         (C::MirroredRefusal, 35),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
@@ -1434,33 +1434,6 @@ pub(crate) mod register {
             w6b: None,
             size: None,
             why: None,
-        },
-        Row {
-            file: "commands/mcmc.rs",
-            message: "--diagnostics-json is not ported yet — deferred-by-name: its `moves[]` profile carries per-move \
-                WALL-CLOCK (totalMs, acceptsPerSec) and per-move TOPOLOGY-JUMP (topoChanges, sumRfJump, \
-                rfJumpPerSec) fields that the native engine does not record, and the thinned-history trace cannot \
-                reconstruct them after the run. Emitting only the fields that are available would write a file with \
-                the same name and a different schema. The acceptance half is available now via --move-stats.",
-            cls: C::Port,
-            w6b: Some("W6.B RE-SIZED S → M, engine-touching (2026-12-07). ⛔ The S sizing rested on a FALSE premise — it \
-                said trace_diag.rs already carries every estimator the reference reports. ✔ MEASURED \
-                (ts/cli/evolmoves.ts:2030): the JSON contains NONE of them. It is {samples, iterations, \
-                finalLogLikelihood, stopReason, moves[]}, and moves[] is a per-move PROFILE of eleven fields. Four \
-                of five top-level fields and four of eleven per-move fields are available today; the rest need TWO \
-                new MoveChainOut channels — (a) a per-move-type wall-clock accumulator — and the engine measures NO \
-                wall clock at all today, MoveChainOut.wall_clock_ms being a vector of ZEROS reproducing the \
-                reference's own .map(()=>0), so there is nothing to subdivide (NOT firewall-barred either: the \
-                firewall bans a clock that INFLUENCES the chain, and a readout accumulator influences nothing), and \
-                (b) the Robinson-Foulds jump per ACCEPTED topology move, which cannot be recovered post hoc because \
-                only THINNED histories are kept. sumEsjd IS derivable from log_likelihoods + log_priors + \
-                per_iter_move_type, except at iteration 0."),
-            size: Some(PortSize::M),
-            why: Some("✔ MEASURED 2026-12-07: the reference JSON is a per-move PROFILE, not a convergence-diagnostics \
-                block, so emitting the deterministic subset would put a different schema behind the same flag name — \
-                a consumer reading `esjdPerSec` would get `undefined` with no error anywhere. ⚠ Also measured, and \
-                load-bearing for whoever ports it: the write sits INSIDE the acceptance-report block, so \
-                `--diagnostics-json -q` writes NO FILE AT ALL on the reference."),
         },
         Row {
             file: "commands/mcmc.rs",

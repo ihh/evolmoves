@@ -114,12 +114,27 @@ fn row_ids(txt: &str) -> Vec<String> {
 /// ⛔ Hand-written on purpose: a count computed from the sites always agrees with itself, so a marker
 /// added or removed would move the number with no diff and no failure — the `STATED_COUNTS` discipline
 /// this estate already uses in three registers.
-const STATED_PER_ROW: &[(&str, usize)] = &[("R-1", 2), ("R-2", 1)];
+const STATED_PER_ROW: &[(&str, usize)] = &[("R-1", 2), ("R-2", 1), ("R-8", 1)];
 
 /// Rows the plan's table carries that have NO marker in the source, each with the reason.
 ///
 /// ⛔ This is NOT an excuse list: a row here that ACQUIRES a marker FAILS as stale, so it empties
 /// itself as the tagging catches up.  Every entry must say why it is untagged.
+/// Row ids that were ALLOCATED and then RETIRED, with the reason — so the contiguity rule below
+/// stays satisfiable.
+///
+/// ⛔⛔ THE CONTIGUITY CHECK WAS UNSATISFIABLE WITHOUT THIS, AND NOBODY COULD HAVE KNOWN UNTIL THE
+/// NEXT ROW WAS ADDED.  It requires the declared ids to form R-1..R-N with no gap; a retired row
+/// leaves a hole that neither list fills, so the FIRST row added after a retirement fails no matter
+/// what id it takes — R-8 leaves the hole, and R-7 reuses an id the check's own message forbids
+/// reusing.  ✔ Measured 2026-12-25, when R-8 became the first row added since R-7 was deleted.
+///
+/// ⚠ A retirement therefore has to be DECLARED here, not merely written up in the plan.  That is
+/// the same lesson the seeded list already encodes: a census can only hold you to what it can read.
+const RETIRED: &[(&str, &str)] = &[
+    ("R-7", "written and then DELETED on checking — the increment it described had closed four days              earlier, so the row described work that no longer existed.  The id is NOT reused: a              reused id makes two different decisions share one name in the plan's history."),
+];
+
 const SEEDED_UNTAGGED: &[(&str, &str)] = &[
     ("R-3", "the lexicographic BranchKey sort in analysis/state_lumping.rs — SEEDED from a CLAUDE.md \
              landmark and NOT re-measured by the sweep; it is also PINNED by a shipped test, so the \
@@ -191,13 +206,28 @@ mod census {
         //   break on a re-wrap and teach everyone to weaken it.  What IS checked is that the two
         //   Rust-side lists together form a contiguous R-1..R-N with no gap, which is the property a
         //   dropped or renamed row would break.
+        for (id, _) in RETIRED {
+            assert!(!STATED_PER_ROW.iter().any(|(k, _)| k == id)
+                    && !SEEDED_UNTAGGED.iter().any(|(k, _)| k == id),
+                "row {id} is RETIRED and also live — a retired id must never be reused");
+        }
         let mut ids: Vec<usize> = STATED_PER_ROW.iter().map(|(k, _)| k[2..].parse().unwrap())
             .chain(SEEDED_UNTAGGED.iter().map(|(k, _)| k[2..].parse::<usize>().unwrap()))
+            .chain(RETIRED.iter().map(|(k, _)| k[2..].parse::<usize>().unwrap()))
             .collect();
         ids.sort_unstable();
         assert_eq!(ids, (1..=ids.len()).collect::<Vec<_>>(),
             "the row ids are not a contiguous R-1..R-N: {ids:?}.  A deleted row must be RETIRED in \
              the plan with its reason (as R-7 was), not silently dropped, or the next id reuses it.");
+    }
+
+    /// A RETIRED row owes its reason, for the same cause the seeded list does: a bare id is an
+    /// excuse, and the point of recording a retirement is that the id is never silently reused.
+    #[test]
+    fn every_retired_row_states_why() {
+        for (id, why) in RETIRED {
+            assert!(why.len() > 80, "the declaration for {id} is a placeholder, not a reason");
+        }
     }
 
     #[test]

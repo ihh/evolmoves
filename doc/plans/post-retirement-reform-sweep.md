@@ -77,3 +77,19 @@ the argument for R-0 being its first task.  Re-measure every row before acting o
 the native diverge and the F-7 gate would correctly go red. The sweep runs **immediately after**
 W10-8 (`git rm` of the attic), and its first act is R-0 so the population is known rather than
 remembered.
+
+**R-8 · `--diagnostics-json` is SUPPRESSED BY `-q`** — tagged in
+`bin/evolmoves/commands/mcmc.rs` (the `write_diagnostics_json` call site).  ✔ MEASURED: the
+reference's write sits INSIDE its `if (!quiet)` acceptance-report block
+(`ts/cli/evolmoves.ts:1936,2030`), so `--diagnostics-json out.json -q` writes NO FILE AT ALL.
+
+⛔ **Why it is matched rather than fixed now:** a user who passed `--diagnostics-json` asked for a
+file, and `-q` is about STDERR noise — silently writing nothing is the issue-#159 silent-drop class
+pointed the other way, and it is plainly the worse behaviour.  But diverging would make a `-q` run
+differ from the reference in a USER-VISIBLE FILE, which is exactly what the port is not allowed to
+do while TypeScript is the executable spec.
+
+★ **What the reform sweep should do:** write the file whenever the flag is given, independent of
+`-q`.  ⚠ No statistical gate will ever find this one — the chain is identical either way; only a
+cell that runs with `-q` and asserts the file EXISTS can see it, which is why the row exists.
+

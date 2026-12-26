@@ -55,6 +55,34 @@ pub fn builtin_move_name(code: u8) -> Option<&'static str> {
     })
 }
 
+/// The order `--diagnostics-json`'s `moves[]` array is emitted in, as `(code, name)`.
+///
+/// ⛔⛔ IT IS THE REFERENCE'S HAND-WRITTEN `moveNames` ORDER (`ts/cli/evolmoves.ts:1970`), NOT the
+/// move-code order and not alphabetical.  The reference iterates that list and skips any move with
+/// `proposed === 0`, so the list IS the emission order and sorting it would change every file.
+///
+/// ⛔ TWO ABSENCES ARE FAITHFUL, not oversights: `termOperator` is not a builtin and never appears,
+/// and `tkfdpTopology` (118) is missing from the reference's own list — the REFERENCE DEFECT recorded
+/// as port-debt **I-7**, where a move taking 39 % of a run's iterations is reported nowhere.  Adding
+/// either here would make the native emit a row the reference cannot.
+pub fn diagnostics_move_order() -> &'static [u8] {
+    &[7, 5, 6, 95, 8, 96, 97, 9, 116, 54, 55, 11, 10, 0, 1, 98]
+}
+
+/// The move codes the reference counts as TOPOLOGY moves for its `--diagnostics-json` profile
+/// (`ts/cli/evolmoves.ts` `_topoKeys`): the ones whose accepted proposals contribute an RF jump.
+///
+/// ⛔ `tkfdpTopology` (118) is DELIBERATELY ABSENT, and that is faithfulness rather than an
+/// oversight: the reference drives this report from its hand-written `moveNames` list, which omits
+/// `tkfdpTopology` entirely — the REFERENCE DEFECT recorded as port-debt **I-7**, where a move
+/// spending 39 % of a run's iterations prints nothing at all.  Adding it here would make the native
+/// report a row the reference cannot produce.
+pub fn topology_move_codes() -> &'static [u8] {
+    // pruneGraft, reattachMtm, nni, nniAlign, timeValidSlideMtm, timeValidSlide,
+    // pruneGraftAlign, slideNode, slideNodeAlign, batchReattach
+    &[8, 9, 10, 11, 54, 55, 95, 96, 97, 116]
+}
+
 /// Acceptance aggregation over an engine chain — the TS `result.{iterations, acceptanceCounts,
 /// acceptanceCounts.termOperator}` shape. `builtin` holds `name → [accepted, proposed]` for each
 /// builtin that fired; `term_operator` is the lumped `[accepted, proposed]` across all term-ops.

@@ -327,6 +327,63 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ `--diagnostics-json` PORTED — the clock lives at the BOUNDARY, because of the TARGET (2026-12-25)
+The reference's post-run move profile: `{samples, iterations, finalLogLikelihood, stopReason,
+moves[]}`, where `moves[]` joins the acceptance counts with per-move WALL CLOCK and per-move
+TOPOLOGY JUMP.  **`port` 20 → 19.**
+- **✔ FOUR cross-tier cuts, ZERO deterministic-field mismatches**, strongly non-vacuous in BOTH new
+  channels: `topoChanges` 9 / 20 / 19 / 31, `sumRfJump` 18 / 40 / 38 / 62, real `totalMs` 172-376,
+  one cut exercising `batchReattach`.
+- **⛔⛔ THE TWO HALVES HAVE DIFFERENT SHAPES, AND THE WALL-CLOCK ONE CANNOT BE AN ENGINE CHANNEL —
+  that is forced by the TARGET, not chosen.**  `engine/run.rs` states the kernel-clock firewall as an
+  absolute, and underneath it the engine ships as the `wasm32-unknown-unknown` cdylib, where std has
+  no monotonic clock and ✔ this repo carries NO shim.  ★ The answer is the seam `--max-seconds`
+  already established and that same doc endorses, pointed the other way: `run_mcmc_native_observed`
+  calls `f(None)` before each move and `f(Some(code))` after, and the `[[bin]]` holds the clock.  It
+  cost no churn — ✔ `run_mcmc_native_with_stop` has exactly ONE caller outside `run.rs`.  The
+  RF/ESJD half stays in the engine, where the pre- and post-move trees are visible.
+- **⚠ THE WINDOW INCLUDES MOVE SELECTION where the reference's starts just after it** (`moveType` is
+  known there; here it is not known until `step()` returns).  Declared rather than hidden, and
+  unobservable in the gate: `totalMs` is wall clock, so the tiers could never be byte-compared on it.
+- **★ THREE FAITHFULNESS DETAILS THAT WOULD EACH HAVE PRODUCED A PLAUSIBLE WRONG FILE.**  The
+  `moves[]` ROW ORDER is the reference's hand-written `moveNames` list — not move-code order, not
+  alphabetical — so it is declared in `runner::diagnostics_move_order`.  TWO absences from it are
+  FAITHFUL: `termOperator` is not a builtin, and `tkfdpTopology` is missing from the reference's own
+  list (port-debt **I-7**, where a move taking 39 % of a run's iterations is reported nowhere), so
+  emitting either would be a row the reference cannot produce.  And milliseconds are INTEGERS,
+  because the reference sums `Date.now()` differences and a sub-millisecond move contributes 0 there.
+- **⚠ `-q` SUPPRESSES THE FILE ON BOTH TIERS, and that is a WART we match and queue.**  ✔ MEASURED:
+  the reference's write sits inside its `if (!quiet)` acceptance-report block, so
+  `--diagnostics-json out.json -q` writes NOTHING — the issue-#159 silent-drop class pointed the
+  other way, since `-q` is about STDERR noise and the user plainly asked for a file.  Diverging would
+  make a `-q` run differ in a USER-VISIBLE FILE, so it is tagged `FAITHFUL-NOT-OPTIMAL` and queued as
+  reform row **R-8**, with a cell pinning the CURRENT agreement so the fix is deliberate on both
+  sides.  ★ No statistical gate could ever find it: the chain is identical either way.
+- **⛔⛔ AND THE REFORM CENSUS'S CONTIGUITY RULE WAS UNSATISFIABLE — nothing could have revealed it
+  until the next row was added.**  It requires the declared ids to form `R-1..R-N` with no gap; R-7
+  was allocated and then DELETED on checking, leaving a hole neither list fills, so the FIRST row
+  added after that retirement fails whichever id it takes — R-8 leaves the hole, R-7 reuses an id the
+  check's own message forbids reusing.  R-8 is that first row.  ★ Fixed with a declared `RETIRED`
+  list folded into the contiguity computation, plus guards that a retired id is never also live and
+  that each retirement states its reason.  **A census can only hold you to what it can READ** —
+  writing R-7's retirement up in the plan was not enough, because the check reads Rust, not markdown.
+- **⛔⛔ FOURTH INSTANCE OF [[never-edit-by-string-index]], AND THIS ONE WOULD HAVE SHIPPED A SILENT
+  CAPABILITY CHANGE.**  My removal of the refusal cut from the enclosing `if` to the next
+  `\n    }\n`, which SWALLOWED THE UNRELATED `--trace-dashboard` REFUSAL — that flag would then have
+  been accepted and silently ignored.  Nothing in the code looked wrong.  ★ What caught it was the
+  refusal census reporting **311 rows derived against 312 stated**, a one-off discrepancy I could
+  have "fixed" by typing 311 — which is exactly how the capability would have been lost.  *When a
+  checked count moves by one on a change you believe is inert, the question is WHY, not what to
+  type.*  ✔ Restored; the arithmetic then closes with a reason: sites 361 − 1 (retired refusal)
+  + 1 (the writer's `write {path}: {e}` die) = 361, rows 313 − 1 = 312 (the write KEY already
+  existed), port 20 → 19.
+- **GATES:** see the commit.  ⛔ **ENGINE SOURCE MOVED** (`engine/run.rs`, `engine/state.rs`,
+  `engine/adapt.rs`, `runner.rs`, `engine/topology/moves.rs`) ⇒ wasm rebuilt +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing the FROZEN
+  trajectory digests.  ★ The ~93-min backstop is NOT owed, as a property of the change surface: the
+  accumulator is opt-in (`record_move_obs` defaults false, `on_move` defaults `None`), reads no rng
+  and adds no float operation to any path a default run takes.
+
 ### ★★ `--nn-log-trajectories` PORTED — and a `BranchKey` IS NOT A WIRE FORMAT (2026-12-25)
 The EvolBrew-0D attachment-selection JSONL sink: one versioned row per recorded FORWARD regraft
 selection, the training data the neural-proposal programme replays offline.  **`port` 21 → 20.**
