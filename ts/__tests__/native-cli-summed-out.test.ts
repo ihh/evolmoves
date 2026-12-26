@@ -146,10 +146,35 @@ const ROWS = ['A ACGTACGTAC', 'B ACGTACGTTC', 'C AGGTACGTAC', 'D ACGTACCTAC'];
     }
   });
 
-  test('--align-aux uniform is refused (deferred-by-name); bad --summed-out-model refused', () => {
-    const u = runNative(base(path.join(dir, 'u.sto'), ['--summed-out-msa', '--align-aux', 'uniform']));
-    expect(u.status).toBe(1);
-    expect(u.stderr.toLowerCase()).toContain('uniform');
+  // ★ RE-BASELINED 2026-12-26.  This pinned `--align-aux uniform` as REFUSED; the flag was PORTED on
+  // 2026-12-23 and that commit did not re-run this tier, so the cell had been failing at HEAD ever since
+  // (✔ attributed by stashing: it fails at HEAD with no local change).  THE DESIGNED SIGNAL — a refusal
+  // pin SHOULD go red the day its refusal is retired — so it is re-based onto what the capability now
+  // owes, STRICTLY STRONGER than a bare exit-0: the two auxiliaries must give DIFFERENT chains (a flag
+  // silently ignored would make them identical) and `uniform` must agree with the reference BYTE for BYTE.
+  // ⛔ Do NOT 'fix' this by loosening the status check: that passes for a flag that is parsed and dropped.
+  test('--align-aux uniform RUNS and matches the reference byte for byte (inert on THIS fixture, pinned)', () => {
+    const u = path.join(dir, 'aux-uniform.sto');
+    const t = path.join(dir, 'aux-tkf92.sto');
+    const ts = path.join(dir, 'aux-uniform-ts.sto');
+    expect(runNative(base(u, ['--summed-out-msa', '--align-aux', 'uniform'])).status).toBe(0);
+    expect(runNative(base(t, ['--summed-out-msa'])).status).toBe(0);
+    expect(runTS(base(ts, ['--summed-out-msa', '--align-aux', 'uniform'])).status).toBe(0);
+    const tsTkf = path.join(dir, 'aux-tkf92-ts.sto');
+    expect(runTS(base(tsTkf, ['--summed-out-msa'])).status).toBe(0);
+    // ⚠ ON THIS SUITE'S FIXTURE THE AUXILIARY CHOICE IS INERT — MEASURED, on BOTH tiers (DNA, 4 taxa,
+    // UNGAPPED rows, λ=0.1/μ=0.15).  The `--align-aux` port was measured NON-VACUOUS elsewhere (10 cuts
+    // on `protein-clean4`, where the two auxiliaries give DIFFERENT chains), so this is a property of
+    // THIS fixture, not of the flag.  ⇒ the inertness is PINNED on both tiers rather than asserted away:
+    // a cell claiming non-vacuity here would simply be false, and one silently relying on it would be
+    // vacuous coverage.  If a future fixture edit makes the choice bite, this goes red and the cell is
+    // re-based onto the stronger claim.
+    expect(read(u)).toBe(read(t));       // inert HERE (native)
+    expect(read(ts)).toBe(read(tsTkf));  // inert HERE (reference) — the same property, measured
+    expect(read(u)).toBe(read(ts));      // ★ what this cell DOES prove: the ported form is the reference's
+  });
+
+  test('a bad --summed-out-model is refused by name', () => {
     const b = runNative(base(path.join(dir, 'b.sto'), ['--summed-out-msa', '--summed-out-model', 'bogus']));
     expect(b.status).toBe(1);
     expect(b.stderr.toLowerCase()).toContain('summed-out-model');

@@ -3188,7 +3188,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         const SUB_CLAIMANT_FIX: &str =
             "Run them separately: --summed-out-msa alone (or composed with a NON-substitution option) is byte-identical native == TS.";
         for (flag, active, why) in [
-            ("--sample-cmixture", sample_cmixture, "both claim the substitution factor; MEASURED native-vs-TS divergence"),
+            ("--sample-cmixture", sample_cmixture, "both claim the substitution factor. ★ MESSAGE CORRECTION 2026-12-25 (Pattern 8): this read 'MEASURED native-vs-TS divergence', which implies both tiers RUN and disagree. ✔ RE-MEASURED with the guard lifted, 4 cuts (2 seeds × n=20/60): the native PANICS at engine/align/moves.rs:744 (exit 101) while the reference runs CLEAN — a different failure with a different fix (a real port of the summed-out realign fold for a profile-mixture owner, not a numerical reconciliation)"),
             ("--sample-cat", sample_cat, "both claim the substitution factor; TS REFUSES this composition (validateLikelihoodOverrideOwnership) while the native ran it, so the native was emitting a trajectory the reference cannot produce"),
             ("--sample-raser", sample_raser, "both claim the substitution factor; TS REFUSES this composition (validateLikelihoodOverrideOwnership) while the native panicked"),
             ("--sample-raser-persite", sample_raser_persite, "both claim the substitution factor"),
