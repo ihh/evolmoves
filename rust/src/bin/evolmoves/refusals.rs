@@ -3233,8 +3233,15 @@ pub(crate) mod register {
                 same state scored differently; a control shows the identical argv WITHOUT `--replica` is \
                 byte-identical cross-tier); `--sample-mixfrag`'s TRACE diverges while `-o` stays SAME, the \
                 blind layer again; `--time-tree` is the Mode-2 dated carry, its own increment; and \
-                `--sample-tkfdp` is UNMEASURED and kept on COST (the 742 s / `--rungs 4` class), which is a \
-                different thing from kept on evidence and is recorded as such."),
+                `--sample-tkfdp` WAS kept on COST rather than evidence — ★ and on 2026-12-26 that cost figure \
+                turned out to be the wrong CONFIGURATION, not the wrong order of magnitude: the 742 s is a \
+                `--rungs 4` number, while at `--rungs 3 --swap-interval 10 -n 40` the reference takes **233 s**. \
+                ✔ MEASURED there, the two tiers are BYTE-IDENTICAL on the TRACE and `-o`, with swaps at \
+                100%/75% and BOTH halves of the TKF-DP latent accepted (`cluster.reassignColumns` 4/4, \
+                `cluster.pottsSlide` 4/4) ⇒ the member is LIFTED, leaving THREE. ⛔ A cheaper cut \
+                (`-n 20 --swap-interval 5`) is byte-identical too and was REJECTED: there `reassignColumns` \
+                never proposes, so the column partition never leaves its seed and 'silently reset to seed' is a \
+                NO-OP — the `--branch-omega` vacuity trap, one owner over."),
         },
         Row {
             file: "commands/mcmc.rs",

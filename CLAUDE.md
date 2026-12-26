@@ -327,6 +327,49 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ `--sample-tkfdp × --replica` LIFTED — the cost figure was the wrong CONFIGURATION (2026-12-26)
+The twelfth and last member of the `--replica` model-coverage row, and the only one that had been
+kept on **COST rather than on evidence**: *"UNMEASURED — kept on COST (the 742 s / `--rungs 4`
+class)"*.  ✔ Re-measured, it lifts.
+- **✔ MEASURED at `--rungs 3 --swap-interval 10 -n 40` (FOUR swap blocks), `lg-c10.json`:** the two
+  tiers are **BYTE-IDENTICAL on the per-iteration TRACE *and* `-o`**, and the reference takes
+  **233 s**, not 742.  ★ The 742 s is a `--rungs 4` number — the cost objection named the wrong
+  CONFIGURATION, not the wrong order of magnitude, and one rung was the whole difference.
+- **⛔ STRONGLY NON-VACUOUS, which is the half the eleven sibling lifts had to be re-run to get:**
+  swap acceptance **0↔1 100 %, 1↔2 75 %** (so hot history genuinely reaches the cold rung) and the
+  owner's OWN movers accepted — `cluster.reassignColumns` **4/4** and `cluster.pottsSlide` **4/4** —
+  with 26 distinct logL over 40 iterations.
+- **⛔⛔ A CHEAPER CUT WAS MEASURED AND REJECTED, and that is the reusable half.**  At
+  `-n 20 --swap-interval 5` the run is byte-identical too and **three times cheaper** (TS 38.8 s).
+  ✔ But the reference's acceptance table there shows `cluster.pottsSlide 1/2` and **NO
+  `cluster.reassignColumns` row at all** — the reference omits a move with zero proposals.  The
+  TKF-DP latent is BOTH the Potts matrix AND the column partition, and **a partition that never
+  moves from its seed makes "silently reset to seed" a NO-OP** — precisely the `--branch-omega`
+  vacuity trap this file recorded one increment earlier, one owner over.  ⇒ the gate pays the extra
+  ~6 minutes to exercise the whole latent.  ⚠ Raising `--weight-tkfdp-reassign`/
+  `--tkfdp-reassign-subsample` to force it at the short cut was tried and is NOT a cheap cut: it
+  made both tiers dramatically slower (the probe exceeded a 600 s budget).
+- **★ It is ALSO the first cross-tier evidence that `SubFactor::TkfDp` tempers correctly at
+  `temperature_sub != 1`.**  That arm gained `temper_logsub` on 2026-12-25 and shipped byte-neutral
+  with NO replica evidence — precisely because this owner was the one its reachability guard
+  fenced.  The fence is now gone and the invariant holds because the ARM tempers.
+- **★ TWO GUARDS FIRED ON THEIR OWN AND WERE RE-BASELINED, never loosened.**
+  `move_classes::uncarried_owner_predicates_follow_the_rows` used tkfdp as its
+  SNAPSHOT-but-not-REPLICA witness; it now asserts BOTH carries and keeps the CONFIG→presence half
+  (a `tkfdp_json` config must be SEEN as the tkfdp owner at all), which is the half the hand lists
+  it replaced used to get wrong.  And `native-cli-latent-state-refusals`' `carryCases` row flipped
+  `replica: 'refused' → 'runs'`.
+- **⚠ THREE MEMBERS SURVIVE** (`--sample-mixfrag`, `--mixdom`, `--summed-out-msa`, plus
+  `--time-tree`), each on its own MEASURED reason — see the row-17 landmark.
+- **GATES:** cargo **1021 passed / 0 failed / 73 ignored across 32 binaries** · the new parity cell
+  + `native-cli-latent-state-refusals` green · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved** · both clippy seam-gates 0 · typecheck 0.  ⛔ **ENGINE SOURCE MOVED**
+  (`engine/move_classes.rs` — the capability table is production data) ⇒ wasm rebuilt +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing **4 of 4**
+  FROZEN trajectory digests.  ★ The ~93-min backstop is NOT owed, as a property of the surface: the
+  engine diff is ONE declarative `bool` field plus doc comments, and no float operation changed —
+  which the four frozen digests measure directly.
+
 ### ⛔⛔ THE FULL `native-cli` TIER WAS RED AT HEAD — 11 TESTS, 6 SUITES, ONE CLASS, AND THE TIER HAD GROWN 86 → 122 (2026-12-26)
 Three stale refusal pins turned up in one session while burning down W6.B rows, so the whole tier was
 run rather than guessed at.  ✔ **FULLY MEASURED: 122 suites / 1284 tests / 4232 s (70.5 min)** — and

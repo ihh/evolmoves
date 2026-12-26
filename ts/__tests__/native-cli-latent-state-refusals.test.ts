@@ -162,10 +162,14 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
       // ★ RE-BASELINED by the ADAPT CHANNEL: this pin asserted the refusal, and a refusal pin SHOULD
       //   fail the day its refusal is deliberately retired.  Replaced by a STRICTLY STRONGER cell —
       //   runs clean AND the snapshot carries this owner's sampled slots AND its `adapt` group.
-      // ⚠ `--replica` stays REFUSED here on COST, not on evidence: `--sample-tkfdp × --replica` is
-      //   the 742 s / `--rungs 4` class, so it is the one member of this row that was never measured.
-      //   Its `extra` + `adapt` plumbing is identical to the eleven that lifted.
-      { flag: '--sample-tkfdp', model: LG_C10, input: 'mix', checkpoint: 'runs', replica: 'refused',
+      // ★ `--replica` LIFTED 2026-12-26 — this row had stayed `refused` on COST rather than on
+      //   evidence (*"the 742 s / `--rungs 4` class"*), and ✔ the cost figure was the wrong
+      //   CONFIGURATION: at `--rungs 3 --swap-interval 10 -n 40` the reference takes 233 s and the two
+      //   tiers are byte-identical on the trace and `-o`, with swaps at 100%/75% and BOTH TKF-DP
+      //   movers accepted 4/4.  The parity cell lives in `native-cli-replica-model-coverage.test.ts`
+      //   (it needs a biting cut this suite's short runs cannot afford); what this row now pins is
+      //   that the refusal is GONE and the run completes.
+      { flag: '--sample-tkfdp', model: LG_C10, input: 'mix', checkpoint: 'runs', replica: 'runs',
         slots: ['cluster.alphaZ', 'cluster.pottsMatrix', 'column.partition'], adaptKey: 'tkfdp' },
     ];
 

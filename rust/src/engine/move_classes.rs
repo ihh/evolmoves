@@ -755,7 +755,20 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         //    742 s (the documented hot-rung length runaway).  ⇒ flipping this bit owes a gate at a
         //    real block count, and until that gate exists the bit stays `false` — the refusal is now
         //    a statement about MISSING EVIDENCE, not about missing code.
-        carried_across_replica_blocks: false,
+        carried_across_replica_blocks: true,  // ★ LIFTED 2026-12-26 on a MEASURED cut — see below
+        // ★★ THIS BIT WAS `false` ON COST, NOT ON EVIDENCE, AND THE COST FIGURE WAS THE WRONG
+        //    CONFIGURATION.  The 2026-12-26 `--replica` row lifted ELEVEN of its twelve members and
+        //    kept this one with the reason written out: *"UNMEASURED — kept on COST (the 742 s /
+        //    `--rungs 4` class)"*.  ✔ RE-MEASURED at `--rungs 3 --swap-interval 10 -n 40` (FOUR swap
+        //    blocks) the reference takes **233 s**, not 742, and the two tiers are BYTE-IDENTICAL on
+        //    the per-iteration TRACE *and* `-o`.  ⛔ Strongly NON-VACUOUS, which is the half the
+        //    sibling lifts had to be re-run to get: swap acceptance **0↔1 100%, 1↔2 75%** (so hot
+        //    history genuinely reaches the cold rung) and the owner's OWN movers accepted —
+        //    `cluster.reassignColumns` 4/4 and `cluster.pottsSlide` 4/4, 26 distinct logL in 40
+        //    iterations.  ★ It is also the first cross-tier evidence that `SubFactor::TkfDp` tempers
+        //    correctly at `temperature_sub != 1`: that arm gained `temper_logsub` on 2026-12-25 and
+        //    shipped with NO replica evidence precisely because this owner was fenced.
+        
         captured_in_snapshot: true, // ADAPT CHANNEL: the `adapt` half now travels (Snapshot.adapt)
         composes_with_trait: true,
         composes_with_gaps_as_missing: false,
@@ -1190,12 +1203,14 @@ mod tests {
             //    re-scored through the wrong target.
             ("mixdom", false, true),                     // BESPOKE resume_mixdom — and no RungCarry twin
             ("summed-out", false, false),                // no resume_summed_out (the anc overlay is re-DRAWN)
-            // ⚠ UNMEASURED, and kept on cost rather than on evidence: `--sample-tkfdp × --replica`
-            //    is the 742 s / `--rungs 4` class this file records, which needs its own budgeted cut
-            //    rather than a parallel cell.  Its `extra` + `adapt` plumbing is identical to the
-            //    eleven rows above, so the expectation is that it lifts too — but an expectation is
-            //    not a measurement, and this register's job is to say which it is.
-            ("tkfdp", false, true),                      // ADAPT CHANNEL present; the CUT is what is missing
+            // ★ LIFTED 2026-12-26, and the expectation recorded here was RIGHT — which is exactly why
+            //    it had to be measured rather than acted on.  The row stood at `false` with the reason
+            //    *"UNMEASURED — kept on COST (the 742 s / `--rungs 4` class)"*; ✔ at `--rungs 3
+            //    --swap-interval 10 -n 40` the reference takes **233 s** and the two tiers are
+            //    BYTE-IDENTICAL on the TRACE and `-o`, with swaps at 100%/75% and the owner's own
+            //    movers accepted 4/4 and 4/4.  ⛔ The cost figure was the wrong CONFIGURATION, not a
+            //    wrong order of magnitude: `--rungs 4` is what costs 742 s.
+            ("tkfdp", true, true),                       // RungCarry.{extra,adapt} + `extra` + `Snapshot.adapt`
             ("gy94", true, true),                        // RungCarry.extra + `extra`
         ];
         assert_eq!(expected.len(), OWNER_CAPS.len(), "every owner row needs a carry expectation");
@@ -1301,12 +1316,19 @@ mod tests {
         // And the CONFIG→presence mapping reaches the three families the hand lists had omitted.
         let mut cfg = NativeRunConfig::default();
         cfg.tkfdp_json = Some(String::new());
-        assert_eq!(replica_uncarried_owner(&cfg), Some("--sample-tkfdp"));
-        // ★ SNAPSHOT but not REPLICA: the ADAPT CHANNEL (`Snapshot.adapt`) carries tkfdp's `adapt`
-        //   group through a checkpoint, so its resume refusal is lifted — while the replica carry
-        //   still has no adapt transport of its own, so THAT refusal stands.  The two carries are
-        //   different bits over different owner sets, which is why they are asserted separately.
+        // ★ RE-BASELINED 2026-12-26, and the red was this guard working.  tkfdp used to be the
+        //   SNAPSHOT-but-not-REPLICA example here; its replica carry was lifted on a MEASURED cut
+        //   (`--rungs 3 --swap-interval 10 -n 40`: byte-identical cross-tier, swaps 100%/75%, both
+        //   TKF-DP movers accepted 4/4), so it is now carried by BOTH mechanisms.  ⛔ What the case
+        //   still buys, and why it is kept rather than deleted, is the CONFIG→presence mapping: a
+        //   `tkfdp_json` config must be SEEN as the tkfdp owner at all, which is the half the hand
+        //   lists it replaced used to get wrong.
+        assert_eq!(replica_uncarried_owner(&cfg), None);
         assert_eq!(resume_uncarried_owner(&cfg), None);
+        // ★ The SNAPSHOT-vs-REPLICA asymmetry is still asserted — it just has a different witness.
+        //   `--sample-mixfrag` has no resident at all, so it is absent from BOTH; `--summed-out-msa`
+        //   below is absent from both for its own reason.  The two carries remain different bits over
+        //   different owner sets, which is why they are asserted separately rather than collapsed.
         let mut cfg = NativeRunConfig::default();
         cfg.summed_out_model = Some(0);
         assert_eq!(replica_uncarried_owner(&cfg), Some("--summed-out-msa"));

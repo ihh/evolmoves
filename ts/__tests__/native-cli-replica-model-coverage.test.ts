@@ -148,7 +148,6 @@ const SWAP = 10;
       { tag: '--sample-mixfrag', input: 'prot', model: LG, flags: () => ['--sample-mixfrag'], needle: 'has no RESIDENT' },
       { tag: '--summed-out-msa', input: 'prot', model: LG, flags: () => ['--summed-out-msa'], needle: 'not carried across an inter-swap block boundary' },
       { tag: '--mixdom', input: 'prot', model: LG, flags: () => ['--mixdom'], needle: 'not carried across an inter-swap block boundary' },
-      { tag: '--sample-tkfdp', input: 'mix', model: C10, flags: () => ['--sample-tkfdp'], needle: 'not carried across an inter-swap block boundary' },
       { tag: '--time-tree', input: 'prot', model: LG, flags: () => ['--time-tree'], needle: 'Mode-1 only' },
     ];
 
@@ -163,5 +162,49 @@ const SWAP = 10;
         expect(r.stderr).toContain(c.needle);
       });
     }
+
+    // ★★ `--sample-tkfdp` LIFTED 2026-12-26 — the twelfth member, and the only one that had been
+    //    kept on COST rather than on evidence.  The row read *"UNMEASURED — kept on COST (the 742 s /
+    //    `--rungs 4` class)"*; ✔ the cost figure was the wrong CONFIGURATION, not the wrong order of
+    //    magnitude: at `--rungs 3` the reference takes **233 s**, and the two tiers are byte-identical
+    //    on the TRACE and `-o`.
+    //
+    // ⛔⛔ THE CUT IS `-n 40 --swap-interval 10` AND A CHEAPER ONE WAS MEASURED AND REJECTED, which
+    //    is the reusable half.  At `-n 20 --swap-interval 5` the run is byte-identical too and three
+    //    times cheaper — but the reference's acceptance table shows `cluster.pottsSlide 1/2` and NO
+    //    `cluster.reassignColumns` row at all (the reference omits a move with zero proposals).  The
+    //    TKF-DP latent is BOTH the Potts matrix AND the column partition, and a partition that never
+    //    moves from its seed makes "silently reset to seed" a NO-OP — precisely the trap this suite's
+    //    `--branch-omega` cell documents.  ✔ At `-n 40 --swap-interval 10` BOTH movers fire and are
+    //    accepted **4/4 and 4/4**, with swaps at **100% / 75%**, so the cell is non-vacuous for the
+    //    whole latent.  The extra ~6 minutes buys exactly that.
+    //
+    // ★ It is ALSO the first cross-tier evidence that `SubFactor::TkfDp` tempers correctly at
+    //    `temperature_sub != 1`: that arm gained `temper_logsub` on 2026-12-25 and shipped with NO
+    //    replica evidence precisely because this owner was the one it fenced.
+    test('--replica × --sample-tkfdp: byte-identical cross-tier, with BOTH TKF-DP movers accepted', () => {
+      const argv = (trace: string, out: string) => ['-i', inputs.mix, '-m', C10,
+        '-n', '40', '-s', '1', '--replica', '--rungs', '3', '--swap-interval', String(SWAP),
+        '--trace', trace, '--thinning', '1', '--sample-tkfdp', '-o', out];
+      const n = spawnSync(NATIVE, ['mcmc', '--reproducible', ...argv(p('tk-n.tsv'), p('tk-n.sto'))],
+        { encoding: 'utf-8', timeout: 900_000, cwd: REPO });
+      expect(n.status).toBe(0);
+      expect(n.stderr).not.toContain('panicked at');
+      const t = spawnSync('npx', ['tsx', CLI, 'mcmc', ...argv(p('tk-t.tsv'), p('tk-t.sto'))],
+        { encoding: 'utf-8', timeout: 900_000, cwd: REPO });
+      expect(t.status).toBe(0);
+
+      // ⛔ NON-VACUITY, read off the REFERENCE's own acceptance table rather than assumed: the swap
+      //   ladder must genuinely move history between rungs, and BOTH halves of the TKF-DP latent must
+      //   have been accepted at least once.  Without these the byte comparison is green against a
+      //   latent that never moved.
+      expect(t.stderr).toMatch(/Swap acceptance \(adjacent pairs\):\s*0↔1:\s*(?!0%)/);
+      expect(t.stderr).toMatch(/cluster\.reassignColumns\s+[1-9]/);
+      expect(t.stderr).toMatch(/cluster\.pottsSlide\s+[1-9]/);
+
+      // THE assertion, on BOTH layers — `-o` is the known-blind one, which is why the trace leads.
+      expect(fs.readFileSync(p('tk-n.tsv'), 'utf-8')).toBe(fs.readFileSync(p('tk-t.tsv'), 'utf-8'));
+      expect(fs.readFileSync(p('tk-n.sto'), 'utf-8')).toBe(fs.readFileSync(p('tk-t.sto'), 'utf-8'));
+    }, 1_800_000);
   },
 );
