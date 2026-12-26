@@ -4,6 +4,61 @@
 and possible code improvements so that you can address them once we have a working port with a
 complete test base"*).
 
+### I-16 — THREE STALE REFUSAL PINS IN ONE SESSION, and nothing can see the fourth (2026-12-26)
+
+**MEASURED, not estimated:** `ts/__tests__/native-cli-*.test.ts` carries **164 refusal-exit
+assertions across 76 files** (`status===1` 113, `status!==0` 53; needles `stderr.toContain` 311,
+`stderr.toMatch` 78).
+
+⛔ **Three of them were stale at HEAD in a single session** — `--manifest`, `--auto` and
+`--align-aux uniform` — each left red by a commit that PORTED the capability without re-running the
+tier pinning its refusal. Every one was found by accident, days later, while working an unrelated
+row. The rule (*"a commit that lifts a refusal owes the tier that pins it"*) is written down and
+keeps being paid late because **nothing enforces it**.
+
+★ **Why a cheap STATIC check is available and was not obvious:** `bin/evolmoves/refusals.rs` already
+EXTRACTS every refusal message from the binary's own source (both the `die()` and the
+`eprintln!`+`exit(1)` idioms). So a census can ask *"does every jest refusal NEEDLE still appear in
+some extracted message?"* with **no spawning and no chain** — if a `die()` is deleted by a port, its
+needle stops matching and the census goes red AT THAT COMMIT.
+
+⚠ **TWO REASONS IT IS NOT BUILT HERE, both scope rather than effort.**
+(a) **Where it lives is an owner-level call.** The natural home is Rust (durable, next to the
+extractor), but its POPULATION is `ts/__tests__/native-cli-*.test.ts` — files that are themselves
+cross-tier and partly retire with TypeScript. A guard whose subject dies with the reference is the
+shape W2-5 exists to avoid.
+(b) **The needle→refusal relation is many-to-many and not yet measured.** A cell may pin a substring
+shared by several refusals, or a reworded fragment; the `--auto` case was NEEDLE DRIFT (still
+refused, reworded) where `--manifest` was a genuine PORT — opposite remedies. A census that cannot
+tell those apart would report drift as a lifted capability.
+
+⇒ **THE MEASUREMENT IS NOW DONE, and it says the guard is FEASIBLE BUT NOT YET WRITABLE.**
+Joining the needles against the 395 refusal messages the binary can emit:
+
+```text
+  stderr .toContain sites                283
+    NEGATIVE (.not.toContain)            102   excluded: a negative assertion is not a pin
+    TEMPLATE literal (${...})              8   excluded: unmatchable against a static string
+    too short (<12 chars)                 53   excluded: not identifying
+    CHECKABLE needles                    120
+      matching NO live refusal            43
+```
+
+⛔ **The naive predicate is UNUSABLE: 121 of 259 "misses" on the first pass were false
+positives** — `'panicked at'` is a NEGATIVE assertion (102 sites), eight are template literals, and
+many of the rest are ordinary SUCCESS-path stderr notes (`'Acceptance rates'`, `'bumping swap
+interval to 10'`, `'Shared (global) parameters: indel.rates'`, `'built WITHOUT the GPU host'`).
+Even after excluding those three classes, **most of the surviving 43 are still notes, not refusals**.
+
+★ **The discriminator that is actually needed:** a refusal needle is one asserted in a cell that
+ALSO asserts a NON-ZERO EXIT. That is per-CELL context, so the census must parse test blocks rather
+than scan a file — which is the real cost, and the reason this is a sized increment rather than a
+rider. Population to work with: **~120 checkable needles**.
+
+⚠ Do NOT build it from the file-level scan: at a 43/120 apparent-miss rate it would cry wolf on
+every run, and the predictable response to a noisy guard is to weaken or delete it — which is how
+the estate would end up with no check at all where it currently has three stale pins a year.
+
 ## What this file is for
 
 The Rust port has, by design, accumulated a class of item that is neither a bug report nor a
