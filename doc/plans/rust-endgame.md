@@ -1145,6 +1145,13 @@ reading allowed), ~~`adapt-weights` with an untracked move~~ (★ **CLOSED 2026-
 | ✔ **DONE 2026-12-07** — `--max-seconds`, `--ledger-tier`, `--trait-kind` | S | **PORTED**, gate `native-cli-front-door-flags.test.ts` (21 cells).  ⛔ `--max-seconds` is wired at the **BOUNDARY**, not in the loop as the row's sizing prescribed: a clock read inside the chain is what `ts/run-controls.ts` + `kernel-firewall-guard.test.ts` forbid, so the `[[bin]]` owns the `Instant` and `run_mcmc_native_with_stop` takes a predicate — exactly as `run-analysis.ts` converts the budget into `shouldStop`.  ⚠ `--ledger-tier` has EXACTLY ONE consumer in the reference (a stderr note under `--gpu`), so the whole of it is "accept the enum, warn where the reference warns".  ★ `--trait-kind`'s refusal claimed a measured gap; **re-measured, the flag is INERT ON BOTH TIERS** for the configuration it named and the tiers are byte-identical with it and without it — its one load-bearing use, the MASCO collision rule, was already keyed on it |
 | `--trace-dashboard` | — | ⛔ **NOT a loss** — a deliberate omission, see §0's table. Listed here only because it is a refused FLAG |
 
+> ★★★ **SHIPPED 2026-12-25 — the MOVE is ported; only `--shared-topology-beta > 0` and
+> `--shared-topology-mtm > 1` remain refused.  ✔ ELEVEN cross-tier cuts BYTE-IDENTICAL on every
+> family file with the acceptance tallies EQUAL (move counts 0/2/4/8, two and three families, DNA
+> and protein, 40/64/120 iterations), the move MEASURED live, and all three refusal probes correct.
+> The design notes below are RETAINED as the trail — two of their predictions were wrong and the
+> corrections are in the landmark.**
+>
 > ★★ **`--shared-topology-*` SIZED BY READING BOTH TIERS (2026-12-25) — and the row is re-sized by
 > LOCATION, not effort.**
 >
@@ -1179,6 +1186,36 @@ reading allowed), ~~`adapt-weights` with an untracked move~~ (★ **CLOSED 2026-
 > defaults to 0, `--shared-topology-mtm` to 1) ⇒ `selHR = 0` and no `pooledCarriedEdgeScores`.  The
 > data-guided β pick and the offset-only MTM are SEPARATE increments and must stay refused by name
 > until they land, or the flag would be accepted and silently ignored.
+>
+> ⛔⛔ **DO NOT ROUTE IT THROUGH `engine_prune_graft_align_forward` — that `pub` entry is a TRAP, and
+> it is the first thing a porter will find.**  ✔ READ (`engine/topology/regraft.rs:960`): it is a
+> wasm/TEST twin that hardcodes `MixtureCfg::trivial()` and `ObsTable::default()`.  ⇒ under `--gamma`
+> or `--invariable` it SILENTLY DROPS the mixture, and the empty table means LEGACY `obs + c·bs`
+> replication with no IUPAC expansion — one of the ~48 empty-table back-doors its own comment flags.
+> It also returns JSON, so it would round-trip per family per move.  The production kernel takes
+> `PeelSpaces` + `CarriedClvScorer` + `CapCfg`, none of which the `[[bin]]` can construct, which is
+> the same fact from the other side: **the move is lib work, and the only `pub` shortcut into it
+> produces a plausible wrong answer.**
+>
+> ★ **THE PER-FAMILY RATIO IS ASSEMBLABLE DIRECTLY — verified, not assumed.**  ✔ TS's top-level
+> `PruneGraftAlign` (`ts/mcmc.ts:2983`) returns EXACTLY
+> `(logProbSplitPrime − logProbSplit) + (logProbSampledPathsPrime − logProbSampledPaths) +
+> (logLHPrime − logLHistory)` — **no length Jacobian and no priors**, which is precisely WHY the
+> shared move adds those three ONCE.  ✔ All six fields already exist on the Rust `PgaBreakdown`
+> (`engine/topology/regraft.rs:107-125`), so the port re-derives nothing: it reads the same six and
+> forms the same three differences.  ⚠ And TS calls the forward with NO scorer and NO edge peel
+> ⇒ the Rust call takes `scorer: None, use_edge_peel: false`; passing either would score a
+> DIFFERENT weight than the reference.
+>
+> ★ **ARCHITECTURE:** the lib function builds its per-family peel context the way `EngineState::new`
+> does (so the obs table is DERIVED, never `ObsTable::default()` — that is the back-door above), and
+> the `[[bin]]` calls ONE `pub fn` passing `&[HistoryData]`, `b_e`, `rate`, the config and a
+> `&mut MersenneTwister` for the persistent `t_rng`.  ⚠ The reference's streams are THREE:
+> `gRng = MT(seed^0x9e3779b9)` and `bRng = MT(seed^0x55555555)` — both already matched natively —
+> plus `tRng = MT(seed^0x6c6c6c6c)`, and the per-move realignment seeds are
+> `aRngBase = seed ^ 0x6c6c6c6c ^ ((round·topoMoves + m + 1)·SEED_STRIDE)` with family `f` on
+> `aRngBase + (f+1)·SEED_STRIDE`.  ⛔ The move runs LAST in the round (alignment blocks → rate
+> moves → global sweep → topology), and that ORDER IS THE RNG ORDER.
 
 #### W6.C — stale-done items the old plan still lists as open
 

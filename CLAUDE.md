@@ -327,6 +327,67 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★★ THE SHARED-TOPOLOGY MOVE SHIPPED — and TWO of my own hypotheses were wrong (2026-12-25)
+F2.8 increment 6c: ONE interchange on the `--shared-tree` topology per move, applied to EVERY family
+through the validated realigning prune-and-regraft, accepted over the pooled `Σ_f`.  ✔ **ELEVEN
+cross-tier cuts BYTE-IDENTICAL on every family file with the acceptance tallies EQUAL** (move counts
+0/2/4/8, 2 and 3 families, DNA and protein, 40/64/120 iterations).
+- **⛔⛔ IT COULD NOT BE WRITTEN BESIDE THE REST OF THE DRIVER, and the one `pub` shortcut is a
+  TRAP.**  Every kernel it needs (`prune_graft_align_forward`, `enumerate_nni_moves`,
+  `propose_nni_point`) is `pub(crate)` and the `[[bin]]` is a SEPARATE crate; widening three
+  production kernels to serve one `[[bin]]` consumer is the move this estate declined by name
+  (W5-32).  ✔ And `engine_prune_graft_align_forward`, which LOOKS like the entry point, is a
+  wasm/test twin hardcoding `MixtureCfg::trivial()` and `ObsTable::default()` — routing through it
+  would SILENTLY DROP a `--gamma`/`--invariable` mixture and fall back to legacy replication with no
+  IUPAC expansion.  ⇒ the move is an ENGINE increment (`engine/topology/shared_topology.rs`).
+- **★ THE PORT RE-DERIVES NOTHING.**  ✔ TS's top-level `PruneGraftAlign` returns EXACTLY
+  `(ΔlogProbSplit) + (ΔlogProbSampledPaths) + (ΔlogLH)` — no length Jacobian, no priors, which is WHY
+  the shared move adds those three ONCE — and all six fields already exist on `PgaBreakdown`.
+  ⚠ TS calls the forward with NO scorer and NO edge peel, so the port does too; supplying either
+  would score a different weight than the tier it is matched against.
+- **⛔ THREE TERMS COUNTED ONCE, which is the whole correctness content:** the offset Jacobian in
+  SHARED coordinates (every `r_f` cancels) and both prior differences read off FAMILY 0 — sound only
+  because `r_0 ≡ 1` is pinned bitwise.  Counting any per family targets `prior^F`: a DIFFERENT
+  STATIONARY LAW, the silent-wrong-answer class the `GLOBAL_SLOTS_*` programme exists to prevent.
+- **⛔⛔ DEFECT 1 — THE INTERCHANGE IS DRAWN ON A FORK, AND I INFERRED THAT INSTEAD OF READING IT.**
+  The reference is `nnAttachmentProposal.sample(forkRng(tRng), …)`: a fork consumes exactly ONE
+  parent draw and takes the sample's own draws from the CHILD.  Drawing directly from `t_rng` left
+  the shared offset `u` and every later accept one draw out of phase.
+  ★ **THE SIGNATURE IS REUSABLE: PROPOSED counts MATCHING while accepts and topologies DIVERGE
+  localises a PHASE error, not a wrong accept** — a wrong accept assembly moves the tallies too.
+- **⛔⛔ DEFECT 2 — THE REPORTED HISTORY IS EACH FAMILY'S LAST BLOCK, not the end-of-run working
+  state, and the rule was ALREADY IN THE FILE.**  The driver documents it for the rate and sweep
+  moves (*"the final write … reports them as of the LAST BLOCK"*, with a measured note that an
+  earlier cut got it wrong and every branch length differed by the final round's scaling).  My move
+  advanced the working state after the block and reported THAT, so a run whose last round accepted
+  described a tree the family was never aligned against.  ⇒ `hist` keeps advancing (the next round
+  must align against the new tree) and a separate `block_hist` is what is reported.
+- **⚠⚠ AND TWO OF MY OWN READINGS WERE WRONG — both corrected by measurement, not by thinking
+  harder.**  (1) I reported a first probe as *"fam0 byte-identical, fam1 differs"* and began building
+  a hypothesis on the asymmetry; with the tally folded in BOTH families differed — a single run's
+  asymmetry is a hypothesis, never a finding.  (2) After fixing the reporting split I measured
+  results IDENTICAL IN EVERY DIGIT to the pre-fix run and nearly recorded the fix as inert.
+  ✔ The probe script had NO BUILD STEP — it measured the STALE binary.  **A result identical in
+  every digit to the pre-fix run is evidence the fix was not measured, not that it did nothing.**
+  ⇒ the build now lives INSIDE the script that consumes it.
+- **⚠ THE TALLY IS GATED, NOT JUST THE BYTES, and that is load-bearing:** a shared-topology move that
+  never accepted leaves every family's output IDENTICAL to the fixed-topology run, so a byte
+  comparison alone passes against a dead flag.  `topo_acc` is therefore its OWN field (the gate reads
+  it) while the PRINTED line sums all three tallies as the reference does.
+- **⚠ STILL REFUSED, and the predicate is on the VALUE not `is_some()`:** `--shared-topology-beta > 0`
+  (the data-guided pick owes a pooled importance ratio this port does not compute — honouring it
+  without that term would be a silently BIASED sampler, strictly worse than refusing) and
+  `--shared-topology-mtm > 1` (a different proposal).  ✔ Passing the reference's OWN defaults
+  explicitly (`--shared-topology-beta 0 --shared-topology-mtm 1`) still RUNS — refusing those would
+  reject a command line the port serves correctly.  The register row is RE-POINTED, not retired.
+- **⚠ FIXTURE PRECONDITION, gated:** a DEGREE-2 root yields ZERO interchanges, so the move would be a
+  permanent self-reject and every cell vacuous (the §A5f trap).  Both fixtures are TRIFURCATING and a
+  cell pins it, so a future fixture edit cannot silently kill the suite.
+- **GATES:** see the commit.  ⛔ **LIB SOURCE MOVED** ⇒ wasm rebuilt + `WASM-PROVENANCE.json`
+  regenerated in the SAME commit.  ★ Byte-neutrality for every existing run is STRUCTURAL —
+  `topology_moves_per_round` defaults to 0, so the new loop body never executes — and is MEASURED
+  rather than argued.
+
 ### ★★ `--diagnostics-json` PORTED — the clock lives at the BOUNDARY, because of the TARGET (2026-12-25)
 The reference's post-run move profile: `{samples, iterations, finalLogLikelihood, stopReason,
 moves[]}`, where `moves[]` joins the acceptance counts with per-move WALL CLOCK and per-move

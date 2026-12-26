@@ -175,17 +175,30 @@ const ready = fs.existsSync(NATIVE);
     expect(t.status).toBe(0); // the reference RUNS it — pinned, so the narrowing stays declared
   }, 600000);
 
-  // The shared-TOPOLOGY half (reference increment 6c) is NOT ported; its refusal must say which half.
-  test('--shared-topology-moves is refused BY NAME, naming the half that is missing', () => {
+  // ★★ RE-BASELINED 2026-12-25: `--shared-topology-moves` is PORTED (reference increment 6c), so the
+  //    refusal this cell pinned is GONE and the cell is re-pointed at what is STILL refused rather
+  //    than deleted — the two remaining halves are real capability gaps and must stay covered.
+  //    ⚠ The ported move's own cross-tier parity lives in `native-cli-shared-topology.test.ts`; this
+  //    cell asserts only that the SURVIVING refusal is correctly scoped.
+  test('only the beta / MTM halves are refused, and the message says the MOVE itself works', () => {
     const f0 = write('stm-f0', DNA_TREE, DNA.f0);
     const f1 = write('stm-f1', DNA_TREE, DNA.f1);
-    const n = runNative(['--input', f0, '--families', f1, '--alphabet', 'dna', '--seed', '42',
-      '--iterations', '10', '-o', path.join(dir, 'stm.sto'), '--shared-tree', '--shared-topology-moves', '2']);
-    expect(n.status).not.toBe(0);
-    expect(n.stderr).toContain('SHARED-TOPOLOGY half');
-    // ⛔ …and it must say the shared-tree sampler ITSELF works, or a reader concludes the whole
-    //    feature is missing and does not use what shipped.
-    expect(n.stderr).toContain('--shared-tree with --families');
-    expect(n.stderr).not.toContain('panicked at');
+    const base = ['--input', f0, '--families', f1, '--alphabet', 'dna', '--seed', '42',
+      '--iterations', '10', '-o', path.join(dir, 'stm.sto'), '--shared-tree', '--shared-topology-moves', '2'];
+    for (const extra of [['--shared-topology-beta', '0.5'], ['--shared-topology-mtm', '3']]) {
+      const n = runNative([...base, ...extra]);
+      expect(n.status).not.toBe(0);
+      expect(n.stderr).toMatch(/--shared-topology-beta|--shared-topology-mtm/);
+      // ⛔ …and it must say the MOVE itself is supported, or a reader concludes the whole feature is
+      //    missing and does not use what shipped.  (This is the same obligation the retired wording
+      //    carried for the sampler; only the half it points at has moved.)
+      expect(n.stderr).toContain('--shared-topology-moves ITSELF is supported');
+      expect(n.stderr).not.toContain('panicked at');
+    }
+    // ⛔ THE ANTI-OVER-REFUSAL LEG: the move at the reference's OWN defaults must RUN.  Without it a
+    //    future tightening to `is_some()` would reject a command line the port serves correctly and
+    //    nothing here would notice.
+    const ok = runNative(base);
+    expect(ok.status).toBe(0);
   }, 600000);
 });

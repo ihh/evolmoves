@@ -129,6 +129,13 @@ pub(crate) struct SharedTreeOpts {
     pub(crate) rate_scale_bound: f64,
     pub(crate) rate_sigma: f64,
     pub(crate) bl_prior_rate: f64,
+    /// F2.8 increment 6c — shared-TOPOLOGY moves per round (`--shared-topology-moves`).
+    ///
+    /// ⛔ DEFAULT 0, which is the REFERENCE'S default too, so a plain `--shared-tree` run is
+    /// byte-identical to the fixed-topology sampler on both tiers.  Each move applies ONE
+    /// interchange to the shared tree and realigns EVERY family; it runs LAST in the round, and
+    /// that position IS the rng order.
+    pub(crate) topology_moves_per_round: usize,
 }
 
 impl Default for SharedTreeOpts {
@@ -140,6 +147,7 @@ impl Default for SharedTreeOpts {
             rate_scale_bound: DEFAULT_RATE_SCALE_BOUND,
             rate_sigma: DEFAULT_RATE_SIGMA,
             bl_prior_rate: DEFAULT_BL_PRIOR_RATE,
+            topology_moves_per_round: 0,
         }
     }
 }
@@ -158,6 +166,11 @@ pub(crate) struct SharedTreeOut {
     pub(crate) rate_acc: (usize, usize),
     /// `(accepted, proposed)` for the shared-`b_e` + shared-parameter sweep.
     pub(crate) global_acc: (usize, usize),
+    /// `(accepted, proposed)` for the shared-TOPOLOGY moves.  ⚠ Reported SEPARATELY rather than
+    /// folded into `global_acc`: a shared-topology move that never accepts leaves every family's
+    /// output identical to the fixed-topology run, so a merged tally could not tell a live move
+    /// from a dead flag — which is exactly what its gate has to distinguish.
+    pub(crate) topo_acc: (usize, usize),
 }
 
 /// Per-family, per-round seed — the reference's `SEED_STRIDE` mixing.
@@ -192,6 +205,9 @@ pub(crate) fn run_shared_tree(
     // The SHARED branch lengths, anchored on the primary (family 0) at entry.
     let mut b_e: Vec<(u32, u32, f64)> = histories[0].branch_length.clone();
     let mut hist: Vec<HistoryData> = histories.to_vec();
+    // What each family was LAST ALIGNED AGAINST — the reported output.  Distinct from `hist`, which
+    // is the working state the rate / sweep / topology moves continue to advance after the block.
+    let mut block_hist: Vec<HistoryData> = histories.to_vec();
     // ⛔ r_0 ≡ 1 — the identifiability anchor (see the module doc).
     let mut rate: Vec<f64> = vec![1.0; n];
     let mut sub_mix: Vec<[f64; 2]> = vec![[0.0, 1.0]; n];
@@ -202,9 +218,13 @@ pub(crate) fn run_shared_tree(
     // every later draw the moment a round's move counts changed.
     let mut g_rng = MersenneTwister::new(cfg.seed ^ 0x9e37_79b9);
     let mut b_rng = MersenneTwister::new(cfg.seed ^ 0x5555_5555);
+    // The THIRD persistent stream, the reference's `tRng` (`ts/multifamily-sharedtree.ts:309`).
+    // ⚠ Constructed unconditionally, as there, so its existence cannot re-phase the other two.
+    let mut t_rng = MersenneTwister::new(cfg.seed ^ 0x6c6c_6c6c);
 
     let (mut r_acc, mut r_prop) = (0usize, 0usize);
     let (mut g_acc, mut g_prop) = (0usize, 0usize);
+    let (mut t_acc, mut t_prop) = (0usize, 0usize);
     // ⛔ `floor`, NOT `div_ceil`: TS `Math.max(1, Math.floor(numIterations / rounds))`.  ✔ MEASURED —
     //    at `-n 30` over 8 rounds that is 3, and `div_ceil` gives 4, i.e. ONE EXTRA align move per
     //    family per round.  ⚠ The MSAs still matched byte-for-byte; what exposed it was a 1-ULP
@@ -250,6 +270,15 @@ pub(crate) fn run_shared_tree(
             //    round's scaling (1.6 % on the probe).
             sub_mix[f] = out.final_sub_mix;
             hist[f] = out.final_history.to_history_data();
+            // ⛔⛔ THE REPORTED history is this BLOCK's, not the end-of-run working state.  The rule is
+            //    already stated above for the rate/sweep moves — "the final write ... reports them as of
+            //    the LAST BLOCK" — and the shared-TOPOLOGY move below is subject to it too: it mutates
+            //    the working `hist[f]` so the NEXT round aligns against the new tree, but a run whose
+            //    last round accepts a topology move must still report what the family was last ALIGNED
+            //    against.  ✔ MEASURED: without this split the tallies match the reference EXACTLY on all
+            //    12 cuts while 7 of 12 report a different final state — the signature of a reporting
+            //    divergence rather than a sampling one, since a wrong move would move the tallies too.
+            block_hist[f] = hist[f].clone();
             last[f] = Some(out);
         }
         // The alignments moved, so every cached likelihood is stale.
@@ -309,13 +338,43 @@ pub(crate) fn run_shared_tree(
                 g_acc += 1;
             }
         }
+
+        // ---- (d) shared-TOPOLOGY moves: ONE interchange on the shared tree, every family
+        //          realigned, accepted over Sum_f.  Runs LAST in the round, as the reference does
+        //          (alignment blocks -> rate moves -> global sweep -> topology), and that ORDER IS
+        //          THE RNG ORDER: moving it would re-phase every later draw.
+        for m in 0..opts.topology_moves_per_round {
+            let a_rng_base = cfg.seed
+                ^ 0x6c6c_6c6c
+                ^ (((round * opts.topology_moves_per_round + m + 1) as u32).wrapping_mul(SEED_STRIDE));
+            let mats: Vec<HistoryData> = (0..n)
+                .map(|f| materialize_effective_lengths(&hist[f], &b_e, rate[f]))
+                .collect();
+            let res = evolmoves::engine::engine_shared_topology_step(
+                &mats, &b_e, &rate, &sub_mix, q_row_major, pi, cfg, opts.bl_prior_rate,
+                &mut t_rng, a_rng_base,
+            );
+            // A SCORED step consumed an accept draw; a self-reject did not.  Only scored steps are
+            // counted as proposed, so the rate the gate reads is the rate the reference reports.
+            if res.scored {
+                t_prop += 1;
+                if res.accepted {
+                    t_acc += 1;
+                    // The proposed histories carry EFFECTIVE lengths; the shared b_e is family 0's
+                    // (r_0 == 1).  Both are adopted together or neither is.
+                    for (f, ph) in res.proposed.into_iter().enumerate() { hist[f] = ph; }
+                    b_e = res.new_b_e;
+                    cur_ll = ll_all(&hist, &sub_mix, &b_e, &rate);
+                }
+            }
+        }
     }
 
     let mut outs: Vec<MoveChainOut> = Vec::with_capacity(n);
     let mut finals: Vec<HistoryData> = Vec::with_capacity(n);
     for f in 0..n {
         let o = last[f].take().expect("every family ran at least one block");
-        finals.push(hist[f].clone());
+        finals.push(block_hist[f].clone());
         outs.push(o);
     }
     SharedTreeOut {
@@ -324,6 +383,7 @@ pub(crate) fn run_shared_tree(
         rates: rate,
         rate_acc: (r_acc, r_prop),
         global_acc: (g_acc, g_prop),
+        topo_acc: (t_acc, t_prop),
     }
 }
 
@@ -338,6 +398,9 @@ pub(crate) fn run_shared_tree_cli(
     pi: &[f64],
     cfg: &NativeRunConfig,
     out_alphabet: &[String],
+    // `--shared-topology-moves` (reference increment 6c).  0 = the reference's default = the
+    // shared topology is held FIXED, which is what both tiers do unless asked otherwise.
+    topology_moves: usize,
     output: Option<&str>,
     quiet: bool,
 ) {
@@ -356,7 +419,7 @@ pub(crate) fn run_shared_tree_cli(
         ));
     }
 
-    let opts = SharedTreeOpts::default();
+    let opts = SharedTreeOpts { topology_moves_per_round: topology_moves, ..SharedTreeOpts::default() };
     if !quiet {
         // The reference's own two notes, in its order.
         eprintln!(
@@ -366,9 +429,11 @@ pub(crate) fn run_shared_tree_cli(
         );
         eprintln!(
             "Mode-b shared tree: {} families on ONE tree ({} branches); per-locus rates + \
-             alignments; topology moves/round 0.",
+             alignments; topology moves/round {}{}.",
             histories.len(),
-            histories[0].branch_length.len()
+            histories[0].branch_length.len(),
+            topology_moves,
+            if topology_moves > 0 { " (MTM K=1)" } else { "" }
         );
     }
 
@@ -400,7 +465,15 @@ pub(crate) fn run_shared_tree_cli(
         }
     }
     if !quiet {
-        let (a, pr) = (res.global_acc.0 + res.rate_acc.0, res.global_acc.1 + res.rate_acc.1);
+        // ⛔ ALL THREE tallies, as the reference reports them (`gAccepted + rAccepted + tAccepted`).
+        //   ⚠ The topology half is kept as its OWN field on `SharedTreeOut` for the gate — a
+        //   shared-topology move that never accepts leaves every family's output identical to the
+        //   fixed-topology run, so a merged number alone cannot tell a live move from a dead flag —
+        //   but the PRINTED line is the reference's single combined figure.
+        let (a, pr) = (
+            res.global_acc.0 + res.rate_acc.0 + res.topo_acc.0,
+            res.global_acc.1 + res.rate_acc.1 + res.topo_acc.1,
+        );
         // ⚠ The reference's `toFixed(1)` rounds half-AWAY-from-zero where Rust's `{:.1}` rounds
         //   half-to-EVEN — the documented ~30-site tie-convention class.  This line exists to mirror
         //   the reference, so it rounds the reference's way.

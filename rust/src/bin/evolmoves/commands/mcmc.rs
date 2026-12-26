@@ -484,16 +484,27 @@ pub(crate) fn run(cmd: Cmd) {
     // (The remaining 26 undefined TS flags are the `--sample-dynfield` / `--dynfield-*` /
     // `--weight-dynfield-*` family, OMITTED FROM THE PORT BY STANDING DIRECTIVE — see the dynfield refusal
     // below, which names the whole family in one place.)
-    if shared_topology_moves.is_some() || shared_topology_beta.is_some() || shared_topology_mtm.is_some() {
+    // F2.8 increment 6c: `--shared-topology-moves` is PORTED (the uniform-NNI, K=1 corner, which is
+    // BOTH reference defaults).  The two REMAINING halves stay refused BY NAME rather than being
+    // accepted and silently ignored — each selects a different sampler:
+    //   * `--shared-topology-beta > 0` draws the interchange ∝ exp(Sum_f beta * carried-logSub_f) and
+    //     owes the pooled importance ratio `logQrev - logQfwd`; honouring the flag WITHOUT that term
+    //     would be a silently biased sampler, which is strictly worse than refusing.
+    //   * `--shared-topology-mtm > 1` is the offset-only multiple-try variant, a different proposal.
+    // ⚠ A ZERO/ONE value is the reference's own default, so it is accepted (and inert) rather than
+    //   refused — refusing it would reject a command line that asks for exactly what we do.
+    let st_topology_moves: usize = shared_topology_moves.unwrap_or(0).max(0) as usize;
+    if shared_topology_beta.is_some_and(|b| b > 0.0) || shared_topology_mtm.is_some_and(|k| k > 1) {
         // ⛔ The parenthetical here used to read "(it is single-family, like --families)", which is
         //    now false twice over: the binary runs multi-family, and `--families` is the proof.
-        die("--shared-topology-moves / --shared-topology-beta / --shared-topology-mtm configure the \
-             SHARED-TOPOLOGY half of --shared-tree (reference increment 6c): one NNI applied to the \
-             shared tree, EVERY family realigned, accepted over the pooled Sum_f. That half is not \
-             ported — deferred-by-name. The shared-tree sampler ITSELF is supported (--shared-tree \
-             with --families): it samples each family's alignment, the per-family rate multipliers \
-             and the shared branch lengths, with the shared TOPOLOGY held fixed — which is exactly \
-             what the reference does at the default --shared-topology-moves 0.".to_string());
+        die("--shared-topology-beta (data-guided interchange selection) and --shared-topology-mtm > 1 \
+             (the offset-only multiple-try variant) are not ported — deferred-by-name. Each selects a \
+             DIFFERENT proposal: beta draws the interchange proportional to exp(Sum_f beta * \
+             carried-logSub_f) and owes the pooled importance ratio, which this port does not compute, \
+             so honouring the flag without it would be a silently biased sampler. \
+             --shared-topology-moves ITSELF is supported at the reference's own defaults (beta 0, \
+             MTM K=1): one uniform NNI on the shared tree per move, EVERY family realigned, accepted \
+             over the pooled Sum_f.".to_string());
     }
     if allow_ts_fallback {
         die("--allow-ts-fallback permits the TypeScript kernel fallback when the WASM kernel fails to load; the native binary HAS no TypeScript tier, so the flag has no meaning here — refused rather than silently ignored. Drop it.".to_string());
@@ -4089,7 +4100,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         if shared_tree {
             crate::sharedtree::run_shared_tree_cli(
                 &family_histories, &family_names, &parsed.history, &parsed.node_names, &q, &pi,
-                &cfg, &out_alphabet, Some(output.as_str()), quiet,
+                &cfg, &out_alphabet, st_topology_moves, Some(output.as_str()), quiet,
             );
             return;
         }

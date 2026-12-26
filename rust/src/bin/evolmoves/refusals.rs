@@ -1449,13 +1449,7 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--shared-topology-moves / --shared-topology-beta / --shared-topology-mtm configure the \
-                SHARED-TOPOLOGY half of --shared-tree (reference increment 6c): one NNI applied to the \
-                shared tree, EVERY family realigned, accepted over the pooled Sum_f. That half is not \
-                ported — deferred-by-name. The shared-tree sampler ITSELF is supported (--shared-tree \
-                with --families): it samples each family's alignment, the per-family rate multipliers \
-                and the shared branch lengths, with the shared TOPOLOGY held fixed — which is exactly \
-                what the reference does at the default --shared-topology-moves 0.",
+            message: "--shared-topology-beta (data-guided interchange selection) and --shared-topology-mtm > 1 (the offset-only multiple-try variant) are not ported — deferred-by-name. Each selects a DIFFERENT proposal: beta draws the interchange proportional to exp(Sum_f beta * carried-logSub_f) and owes the pooled importance ratio, which this port does not compute, so honouring the flag without it would be a silently biased sampler. --shared-topology-moves ITSELF is supported at the reference's own defaults (beta 0, MTM K=1): one uniform NNI on the shared tree per move, EVERY family realigned, accepted over the pooled Sum_f.",
             cls: C::Port,
             w6b: Some("W6.B table row — `--shared-tree` increment 6c (the SHARED-TOPOLOGY half only)"),
             size: Some(PortSize::M),
