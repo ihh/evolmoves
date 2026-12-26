@@ -261,23 +261,45 @@ const ready = fs.existsSync(NATIVE);
   // ★ This test BREAKING is what told us the lift had landed — the designed signal, not an accident:
   // a refusal pin should fail the day its refusal is deliberately retired, and the fix is to move the
   // row from the refusal list to a parity gate, never to loosen the assertion.
-  const COMPOSITIONS: Array<[string, string[], string?]> = [
-    ['--gamma', ['--gamma', '4']],
-    ['--invariable', ['--invariable']],
-    ['--sample-indel', ['--sample-indel']],
-    ['--sample-cat', ['--sample-cat']],
-    ['--sample-raser', ['--sample-raser']],
-    ['--sample-cmixture', ['--sample-cmixture'], LG_C10],
+  // ⛔⛔ THESE SIX WERE ONE LIST ASSERTING ONE SENTENCE (`Deferred-by-name`) UNTIL 2026-12-26, and
+  //    two of them went RED that day — the designed signal again.  A both-tier re-measurement split
+  //    the `--summed-out-msa × claimant` guard in two: the REFERENCE REFUSES `--sample-cat` and
+  //    `--sample-raser` as well (`validateLikelihoodOverrideOwnership`), so those are MIRRORS and their
+  //    message deliberately no longer says "deferred-by-name" — nothing is deferred.  The repair is to
+  //    assert the member's OWN sentence, which is STRICTLY STRONGER than the shared one it replaced:
+  //    a mirror mis-filed as a port, or vice versa, now fails here.
+  //    ⚠ `--sample-cmixture` is the one claimant that is still a PORT, and the mechanism is why: a
+  //    C-mixture is `folded-exclusive`, so it FOLDS into `params.sub` instead of REGISTERING an
+  //    override, the reference's override-ownership check never fires, and the reference runs it.
+  //    (The full both-tier matrix, with the reference leg asserted, is
+  //    `native-cli-summed-out-claimants.test.ts`; these cells are the message pins.)
+  const COMPOSITIONS: Array<[string, string[], 'port' | 'mirror', string?]> = [
+    ['--gamma', ['--gamma', '4'], 'port'],
+    ['--invariable', ['--invariable'], 'port'],
+    ['--sample-indel', ['--sample-indel'], 'port'],
+    ['--sample-cat', ['--sample-cat'], 'mirror'],
+    ['--sample-raser', ['--sample-raser'], 'mirror'],
+    ['--sample-cmixture', ['--sample-cmixture'], 'port', LG_C10],
   ];
 
-  for (const [label, extra, model] of COMPOSITIONS) {
-    test(`--summed-out-msa × ${label}: clean exit 1, named, no panic`, () => {
+  for (const [label, extra, kind, model] of COMPOSITIONS) {
+    test(`--summed-out-msa × ${label}: clean exit 1, named ${kind}, no panic`, () => {
       const r = runNative(['--input', inp, '-m', model ?? LG, '--seed', '42', '--iterations', '10',
         '--summed-out-msa', ...extra, '-o', path.join(dir, 'o.sto')]);
       expect(r.stderr ?? '').not.toContain('panicked at');   // was exit 101 for gamma/indel/raser
       expect(r.status).toBe(1);                              // clean die(), never a panic
       expect(r.stderr).toContain(`--summed-out-msa × ${label} is refused by name`);
-      expect(r.stderr).toContain('Deferred-by-name');
+      if (kind === 'port') {
+        expect(r.stderr).toContain('Deferred-by-name');
+        expect(r.stderr).toContain('IS funded work under D-C');
+        // ⛔ and it must NOT claim the reference refuses too — that would send a reader to a mirror
+        //   and the port would never be done.
+        expect(r.stderr).not.toContain('so this is a MIRROR');
+      } else {
+        expect(r.stderr).toContain('so this is a MIRROR, not a capability this binary lacks');
+        // ⛔ the converse: a mirror must not advertise itself as deferred work.
+        expect(r.stderr).not.toContain('Deferred-by-name');
+      }
     });
   }
 
@@ -645,13 +667,33 @@ const SWEEP_CELLS: SweepCell[] = [
     ['--mixdom', ['--mixdom'], '--mixdom'],
     ['--summed-out-msa', ['--summed-out-msa'], '--summed-out-msa'],
   ];
+  // ⛔⛔ THE "TS RUNS IT" HALF USED TO LIVE IN THE TEST TITLE AND NOTHING CHECKED IT (fixed
+  //    2026-12-26).  A declared NARROWING rests on the reference being the WIDER tier; with that
+  //    unasserted, the day the reference started refusing too this cell would stay green while the
+  //    native kept a refusal that had quietly become a MIRROR — i.e. the register would keep calling
+  //    it funded work forever.  ✔ RE-MEASURED the same day with the guards lifted in a probe build:
+  //    the reference RUNS all three and the native RUNS them too, and the two tiers DISAGREE — so the
+  //    refusal replaced a SILENT WRONG ANSWER rather than an inability.
+  //    ⚠ AND THE RECORDED MAGNITUDES WERE STALE: the register said "a measured CONSTANT offset
+  //    (14.9491 nat for mixdom, ~100 nat for summed-out)".  At 20 iterations on the 4-taxon protein
+  //    fixture the native trace sits ~2.72 nat ABOVE the reference for `--mixdom`/`--sample-mixdom`
+  //    and 18-25 nat above for `--summed-out-msa`, and in neither case is it CONSTANT — it drifts
+  //    row to row.  The sign is the informative part and is what the mechanism predicts: the native is
+  //    HIGHER, i.e. it is missing a negative contribution, which is the trait factor being dropped
+  //    from the carried likelihood.
   for (const [label, extra, named] of TRAIT_REFUSED) {
-    test(`--trait-ctmc × ${label}: refused by name (declared narrowing — TS runs it)`, () => {
+    test(`--trait-ctmc × ${label}: refused by name, and the reference DOES run it`, () => {
       const r = nat([...extra, '--trait-ctmc', 'x,y', '--trait-data', demes]);
       expect(r.stderr ?? '').not.toContain('panicked at');
       expect(r.status).toBe(1);
       expect(r.stderr).toContain(`--trait-ctmc composed with ${named} is deferred-by-name`);
-    });
+      // ★ THE LOAD-BEARING LEG: the narrowing is only a narrowing while the reference is wider.
+      //   If this goes red the member has become a MIRROR and the register row must be re-classed,
+      //   NOT the assertion loosened.
+      const t = ts([...extra, '--trait-ctmc', 'x,y', '--trait-data', demes]);
+      expect(t.status).toBe(0);
+      expect(fs.existsSync(path.join(dir, 'ot.sto'))).toBe(true);
+    }, 300_000);
   }
 
   // ── UNFAITHFUL-PERMISSIVE: the native exited 0 with EMPTY stderr where TS refuses BY NAME.

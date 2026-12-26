@@ -327,6 +327,56 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ `--trait-ctmc × OWNER` — A NARROWING WHOSE "TS RUNS IT" CLAIM LIVED IN A TEST TITLE, AND SIX PINS THAT WERE RED AT HEAD (2026-12-26)
+The fourth templated W6.B row re-measured.  It SURVIVES — `port` stays 18, size stays L — but two of
+its three recorded facts did not, and the pass turned up six RED cells that were nobody's current work.
+- **✔ RE-MEASURED with BOTH guards lifted** (the CLI die AND the two `composes_with_trait: false`
+  capability rows), 20 iterations, `--trace --thinning 1`, 4-taxon protein: **both tiers RUN all three
+  compositions at exit 0 and DISAGREE on every trace row.**  ⇒ the refusal replaced a SILENT WRONG
+  ANSWER, not an inability, which is exactly why it must not simply be lifted — the row's central
+  claim HOLDS.
+- **⚠ THE RECORDED MAGNITUDES WERE STALE AND ONE WAS THE WRONG SHAPE.**  The row said *"a measured
+  CONSTANT offset (14.9491 nat for mixdom, ~100 nat for summed-out)"*.  Measured now the native sits
+  **~2.72 nat ABOVE** the reference for `--mixdom`/`--sample-mixdom` and **18-25 nat above** for
+  `--summed-out-msa`, and **neither is CONSTANT** — it drifts row to row, which is what a dropped
+  factor whose own parameters are being sampled has to do.  ★ The SIGN is what identifies the
+  mechanism and it survived: the native is HIGHER, i.e. missing a NEGATIVE contribution, and a
+  4-taxon 2-deme trait log-likelihood is a few nats negative — consistent with the trait factor being
+  dropped from `cur_ll`.  (Consistent with, not proven; the decomposition is what the port owes.)
+- **⛔⛔ THE GATE'S NARROWING CLAIM WAS IN THE TEST TITLE AND NOTHING CHECKED IT.**
+  `native-cli-combination-matrix`'s three cells read *"declared narrowing — TS runs it"* and asserted
+  only the native refusal.  ⇒ the day the reference started refusing too, the cells would have stayed
+  GREEN while the register kept calling a MIRROR funded work — the same hole the `--summed-out-msa`
+  row had, one increment earlier.  They now REQUIRE the reference to exit 0 and write output.
+- **★★ AND SIX CELLS WERE RED AT HEAD, none of them this increment's.**  ✔ Attributed by stashing and
+  re-running: 6 failed / 49 passed with my changes removed.  Every one is a REFUSAL PIN whose refusal
+  an earlier increment deliberately RETIRED without re-running the tier that pins it — *a commit that
+  rewords or lifts a refusal owes the tier that pins it*, now paid for the third time in this estate.
+```text
+  --final-target x --gamma 1     needle names "--gtr / --gamma / --invariable"; --gtr was PORTED 12-25
+  --adapt-weights x {slide-node, spra, slice-branch, batch-reattach}   all four now RUN (12-25: the
+                                 adapt table went from 9 move codes to 15 of the 17 reachable)
+  --replica x --samples          now RUNS (12-21 ported --trace/--samples from the cold rung)
+```
+  ⛔ All six are **RE-BASELINED STRICTLY STRONGER, never loosened**: the four `--adapt-weights` cells
+  and the `--samples` cell require exit 0 AND silent stderr AND a NON-EMPTY output file, so a binary
+  that accepted the flag and silently dropped it (the issue-#159 class) fails where a bare exit-0
+  check would pass; the `--replica` readout list SPLITS so the three genuinely NATIVE-ONLY readouts
+  keep their refusal pin, which a blanket deletion would have thrown away.
+- **⚠ AND I SHIPPED THE PREVIOUS COMMIT WITHOUT RUNNING THAT TIER EITHER** — row 14's reword turned
+  two `native-cli-combination-matrix` cells red for exactly the same reason.  Repaired here, and the
+  repair is the stronger form: each cell now asserts its member's OWN disposition sentence, so a
+  mirror mis-filed as a port (or the reverse) fails, where the shared `Deferred-by-name` needle it
+  replaced could not tell them apart.
+- **GATES:** cargo **1021 passed / 0 failed / 73 ignored across 32 binaries** ·
+  `native-cli-combination-matrix` **95/95** · `native-cli-tranche0-guards` **57/57** (was 55, +2 from
+  splitting the replica readout cells) · `native-cli-{cmixture-moves,owner-caps,summed-out,
+  summed-out-claimants}` green · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both
+  clippy seam-gates 0 · typecheck 0.  ⛔ **`[[bin]]`-only** (a comment in `commands/mcmc.rs`, plus
+  `refusals.rs` which is a `#[cfg(test)] mod`) ⇒ no wasm rebuild and no backstop are owed — a property
+  of the change surface, not a skipped step.  ✔ Both probe-perturbed sources were restored
+  **byte-exact** (`sha256sum -c` OK on each) and rebuilt before any gate ran.
+
 ### ⛔⛔ `--summed-out-msa × OWNER` — SIXTEEN "CAPABILITY GAPS", TWELVE OF THEM MIRRORS, AND THE GUARD IS LOAD-BEARING (2026-12-26)
 The third templated W6.B `Port` row re-measured in a row, and the first that INVERTS: the previous two
 LIFTED members, this one says twelve must STAY and the class was wrong.  **`mirrored-refusal` 36 → 37**;

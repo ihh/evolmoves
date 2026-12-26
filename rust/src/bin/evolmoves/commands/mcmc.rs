@@ -3758,8 +3758,21 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     }
     // ★ Likewise the §A5 trait composition: the two BOTH-FACTOR owners carry their own target, which has
     // no additive trait term, so a `--trait-ctmc` chain there would silently drop the trait contribution
-    // from `cur_ll` and then have the trait term-ops clobber the owner target (MEASURED: `--sample-mixdom
-    // --trait-ctmc` ran a trace a CONSTANT 14.9491 nat above TS; `--summed-out-msa --trait-ctmc` ~100 nat).
+    // from `cur_ll` and then have the trait term-ops clobber the owner target.
+    //
+    // ✔ RE-MEASURED 2026-12-26 with BOTH guards lifted (the CLI die and the two
+    // `composes_with_trait: false` rows), 20 iterations, `--trace --thinning 1`, 4-taxon protein:
+    // BOTH tiers RUN all three compositions at exit 0 and DISAGREE on every trace row — so this
+    // refusal replaced a SILENT WRONG ANSWER, not an inability, which is why it must not simply be
+    // lifted.  ⚠ The magnitudes recorded before today were STALE and one of them was the wrong SHAPE:
+    // the register said "a measured CONSTANT offset (14.9491 nat for mixdom, ~100 nat for
+    // summed-out)".  Measured here the native sits **~2.72 nat ABOVE** the reference for
+    // `--mixdom`/`--sample-mixdom` and **18-25 nat above** for `--summed-out-msa`, and in neither case
+    // is it CONSTANT — it drifts row to row, which is what a dropped factor whose own parameters are
+    // being sampled has to do.  ★ The SIGN is the part that identifies the mechanism: the native is
+    // HIGHER, i.e. missing a NEGATIVE contribution, and a 4-taxon 2-deme trait log-likelihood is a few
+    // nats negative — consistent with the trait factor being dropped from `cur_ll`.  (Consistent with,
+    // not proven: the exact decomposition is what the port owes.)
     if !cfg.trait_json.is_empty() {
         if let Some(flag) = evolmoves::engine::trait_uncomposed_owner(&cfg) {
             die(format!(

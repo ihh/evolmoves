@@ -2974,9 +2974,23 @@ pub(crate) mod register {
                 sites."),
             size: Some(PortSize::L),
             why: Some("`owner × trait-ctmc`: the owner's carried target is not the additive logSub+logIndel+logTrait sum, \
-                so the trait factor cannot be folded in. ★ Measured as a CONSTANT offset (14.9491 nat for mixdom, \
-                ~100 nat for summed-out) with exit 0 — i.e. the refusal replaced a SILENT WRONG ANSWER, which is why \
-                it must not simply be lifted."),
+                so the trait factor cannot be folded in. ✔ RE-MEASURED 2026-12-26 with BOTH guards lifted (the CLI \
+                die AND the two `composes_with_trait: false` capability rows), 20 iterations with \
+                `--trace --thinning 1` on a 4-taxon protein fixture: BOTH tiers RUN all three compositions at \
+                exit 0 and DISAGREE on every trace row, so the refusal replaced a SILENT WRONG ANSWER rather than \
+                an inability — which is why it must not simply be lifted. ⚠ THE RECORDED MAGNITUDES WERE STALE \
+                AND ONE WAS THE WRONG SHAPE: this row used to say 'a measured CONSTANT offset (14.9491 nat for \
+                mixdom, ~100 nat for summed-out)'. Measured now the native sits ~2.72 nat ABOVE the reference for \
+                `--mixdom`/`--sample-mixdom` and 18-25 nat above for `--summed-out-msa`, and NEITHER is constant — \
+                it drifts row to row, which is what a dropped factor whose own parameters are being sampled has to \
+                do. ★ The SIGN identifies the mechanism: the native is HIGHER, i.e. missing a NEGATIVE \
+                contribution, and a 4-taxon 2-deme trait log-likelihood is a few nats negative — consistent with \
+                the trait factor being dropped from `cur_ll` (consistent with, not proven; the exact decomposition \
+                is what the port owes). ⛔ AND THE GATE'S NARROWING CLAIM WAS UNCHECKED until the same day: \
+                `native-cli-combination-matrix`'s three cells carried 'declared narrowing — TS runs it' in the \
+                TEST TITLE with no assertion behind it, so the day the reference started refusing too the cells \
+                would have stayed green while this row kept calling a MIRROR funded work. They now require the \
+                reference to exit 0 and write output."),
         },
         Row {
             file: "commands/mcmc.rs",

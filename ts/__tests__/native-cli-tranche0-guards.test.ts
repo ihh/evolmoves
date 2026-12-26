@@ -167,7 +167,10 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG);
     // A named refusal is therefore the correct end-state, and these cells say so out loud.
     it.each([
       ['--summed-out-msa', ['--summed-out-msa'], /--summed-out-msa × --gamma is refused by name/],
-      ['--final-target', ['--final-target', LG], /--final-target with --gtr \/ --gamma \/ --invariable is deferred-by-name/],
+      // ⚠ NEEDLE RE-POINTED 2026-12-26: `--final-target × --gtr` was PORTED on 2026-12-25 and dropped
+      //   out of this refusal, so the old three-flag wording no longer exists.  The refusal itself is
+      //   LIVE for a rate mixture and this cell still pins it — what moved is the message, not the guard.
+      ['--final-target', ['--final-target', LG], /--final-target with --gamma \/ --invariable is deferred-by-name/],
     ])('%s x --gamma 1: the native refuses BY NAME (it used to drop the flag silently)', (_n, extra, msg) => {
       const r = runNative(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '2',
         '-o', '/dev/null', ...(extra as string[]), '--gamma', '1']);
@@ -322,13 +325,28 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG);
     // the per-class denominators diverge at the FIRST adapt interval (measured: first differing trace row
     // 101-127 across four moves).  The refusal predicate is DERIVED from the same `tracked` table, so
     // adding a code there removes it from the refusal list — the two cannot drift.
+    // ★★ RE-BASELINED 2026-12-26, and the red was the DESIGNED SIGNAL: these four were REFUSAL pins,
+    //    and the 2026-12-25 `--adapt-weights` increment extended the native adapt table from 9 move
+    //    codes to 15 of the 17 reachable ones — so all four now RUN.  A refusal pin SHOULD fail the day
+    //    its refusal is deliberately retired; the fix is to move the row, never to loosen it.
+    //    ⛔ The replacement is STRICTLY STRONGER than deletion: each cell requires exit 0 AND silent
+    //    stderr AND an output file, so a future regression that re-introduced the refusal — or that
+    //    accepted the flag and silently dropped it (the issue-#159 class) — fails here.
+    //    ⚠ The two DATED movers (`timeValidSlide`, `timeValidSlideMtm`) are still outside the table and
+    //    are covered by `native-cli-adapt-dated-movers.test.ts`, which is why this list is not the
+    //    whole `mwInitial` set.
     it.each([
       ['slide-node', ['--adapt-weights', '--weight-slide-node', '2']],
       ['spra', ['--adapt-weights', '--weight-spra', '2']],
       ['slice-branch', ['--adapt-weights', '--weight-slice-branch', '2']],
       ['batch-reattach', ['--adapt-weights', '--weight-batch-reattach', '2']],
-    ])('--adapt-weights x an untracked move (%s) refuses by name', (tag, flags) => {
-      nativeOnlyRefuse(`aw-${tag}`, flags as string[], /--adapt-weights does not yet cover/);
+    ])('--adapt-weights x a now-TRACKED move (%s) RUNS (the refusal was retired)', (tag, flags) => {
+      const out = path.join(dir, `aw-${tag}.sto`);
+      const r = runNative(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '200',
+        ...(flags as string[]), '-o', out]);
+      expect({ status: r.status, stderr: r.stderr }).toEqual({ status: 0, stderr: '' });
+      expect(fs.existsSync(out)).toBe(true);
+      expect(fs.readFileSync(out, 'utf-8').length).toBeGreaterThan(0);
     }, 300_000);
     it('--adapt-weights at DEFAULT move weights still RUNS (every untracked move defaults to 0)', () => {
       const r = runNative(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '200',
@@ -337,10 +355,28 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG);
     }, 300_000);
     // `--replica` writes `-o` and RETURNS before every readout writer, so these vanished with no
     // diagnostic.  TS DOES honour `--samples` under `--replica` (from the cold rung).
+    // ★ `--samples` SPLIT OFF 2026-12-26, the same designed signal: the 2026-12-21 `--replica ×
+    //   readouts` increment PORTED `--trace` and `--samples` from the cold rung, so that pin had to
+    //   fail.  It is re-based to a RUNS-AND-WRITES pin rather than deleted — a bare exit 0 would be
+    //   satisfied by a binary that accepted the flag and wrote nothing, which is the defect the
+    //   original refusal existed to prevent.
+    it('--replica x --samples RUNS and WRITES (the refusal was retired)', () => {
+      const out = path.join(dir, 'rp-samples.out');
+      const r = runNative(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '100',
+        '--replica', '--rungs', '2', '--swap-interval', '20', '--samples', out,
+        '-o', path.join(dir, 'rp-samples.sto')]);
+      expect(r.status).toBe(0);
+      expect(fs.existsSync(out)).toBe(true);
+      expect(fs.readFileSync(out, 'utf-8').length).toBeGreaterThan(0);
+    }, 300_000);
+    // ⚠ The NATIVE-ONLY readouts are still refused, and that is a different claim: they have no
+    //   reference behaviour under `--replica` at all, so porting them would ADD capability rather than
+    //   restore it.
     it.each([
-      ['samples', ['--samples']],
       ['move-stats', ['--move-stats']],
-    ])('--replica x a dropped readout (%s) refuses by name', (tag, flags) => {
+      ['sample-histories', ['--sample-histories']],
+      ['trajectory-hash', ['--trajectory-hash']],
+    ])('--replica x a NATIVE-ONLY readout (%s) still refuses by name', (tag, flags) => {
       nativeOnlyRefuse(`rp-${tag}`, ['--replica', '--rungs', '2', '--swap-interval', '20',
         ...(flags as string[]), path.join(dir, `rp-${tag}.out`)], /--replica does not support/);
     }, 300_000);
