@@ -1580,10 +1580,25 @@ pub(crate) mod register {
                 flags ALONE would be a declaration nothing reads (the `slot_names()` shape), and any gate written \
                 for them without `--sample-tkfdp` would be vacuous by construction. ★ That independently CONFIRMS \
                 the Phase-6 sizing note (I14's premise is FALSE: the decomposition is the THIRD constraint) \
-                from the opposite direction. The FIRST two constraints are now GONE — `--sample-tkfdp` × `--replica` \
-                ships (2026-12-21) — so what remains really is the T_coup decomposition: `tkfdp_sub_logl` already \
-                accumulates `f_sub` and `f_coup` SEPARATELY and returns their sum, so exposing the pair is small; \
-                the work is threading a THIRD temperature axis through the rung config and the swap term."),
+                from the opposite direction. ⚠ THE CLAIM THAT FOLLOWED WAS FALSE WHEN WRITTEN and is corrected here: \
+                it said `--sample-tkfdp` × `--replica` 'ships (2026-12-21)'. It did NOT — that composition stayed \
+                REFUSED until 2026-12-26, when it was lifted on a measured cut. ★ It ships NOW, so the first two \
+                constraints really are gone, and the row was re-measured on 2026-12-26 with the composition live. \
+                ⛔⛔ RESULT: `--s-coup` is STILL INERT on the reference, and the reason is MEASURED and is NOT \
+                'the axis is absent'. At `--sample-tkfdp --replica --rungs 3 --swap-interval 10 -n 40` the \
+                reference PRINTS 'coupling axis ON (T_coup 2^(0.7·c))' — the flag is read and the axis enabled — \
+                and yet the cold rung's TRACE and `-o` are BYTE-IDENTICAL with and without it, at `--s-coup 0.7` \
+                AND again at `--s-coup 1.0 --tkfdp-sigma-h 4` (a strong Potts prior). ★ The acceptance table says \
+                why, and it is the `--branch-omega` vacuity class one owner over: the chain is SATURATED — \
+                `cluster.reassignColumns` 4/4, `cluster.pottsSlide` 4/4 and swaps 0↔1 at 100 % — and at 100 % \
+                acceptance NO tempering axis can flip a decision, so the cut cannot express the feature whatever \
+                the axis does. ⇒ the flags are NOT measured useless; they are measured UNOBSERVABLE at every cut \
+                tried, and a gate written at any of them would be green against a completely unported axis. \
+                ⬜ WHAT A SIZING STILL NEEDS: a cut where the TKF-DP movers and the 0↔1 swap are BELOW 100 %, \
+                which at ~233 s per 40 iterations on `lg-c10` means a harder fixture rather than a longer chain. \
+                The implementation half is unchanged and small: `tkfdp_sub_logl` already accumulates `f_sub` and \
+                `f_coup` SEPARATELY and returns their sum, so exposing the pair is a line; the work is threading a \
+                THIRD temperature axis through the rung config and the swap term."),
         },
         Row {
             file: "commands/mcmc.rs",

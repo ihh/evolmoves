@@ -2375,3 +2375,33 @@ first trace row is blind to the substitution model entirely, and will report two
 agreeing.  I hit this twice in one sitting: once on a fixture whose leaves differed only by GAPS (no
 substitutions to score at all), and again on a substitution-bearing fixture, where only the CONTROL
 (`alt` vs `base`) showed the first row was the problem rather than the fixture.
+
+### I-18 — `--s-coup` / `--ladder-coup` are UNOBSERVABLE on every cut tried, because the chain SATURATES (2026-12-26)
+
+⛔ **The flags are not measured useless; they are measured UNMEASURABLE.**  ✔ With
+`--sample-tkfdp × --replica` live (lifted 2026-12-26) the reference PRINTS
+`coupling axis ON (T_coup 2^(0.7·c))` — so the flag is read and the third tempering axis is
+enabled — and yet the cold rung's TRACE and `-o` are **BYTE-IDENTICAL** with and without it:
+at `--s-coup 0.7`, and again at `--s-coup 1.0 --tkfdp-sigma-h 4` (a strong Potts prior).
+Cut: `lg-c10.json`, `--replica --rungs 3 --swap-interval 10 -n 40`.
+
+★ **The acceptance table says why, and it is the `--branch-omega` vacuity class one owner over:**
+`cluster.reassignColumns` **4/4**, `cluster.pottsSlide` **4/4**, swaps **0↔1 at 100 %**.
+**At 100 % acceptance no tempering axis can flip a decision** — every proposal and every swap is
+taken whatever the ratio — so the cut cannot express the feature however the axis behaves.
+⇒ a gate written at any of these cuts would be GREEN against a completely unported axis, which is
+why the row is NOT sized off these runs.
+
+⬜ **What a sizing still needs:** a cut where the TKF-DP movers AND the 0↔1 swap are below 100 %.
+At ~233 s per 40 iterations on `lg-c10` that means a HARDER FIXTURE, not a longer chain.
+⚠ Raising `--weight-tkfdp-reassign` / `--tkfdp-reassign-subsample` was tried and makes BOTH tiers
+dramatically slower (a probe exceeded a 600 s budget) without lowering acceptance.
+
+⚠ The implementation half is unchanged and small: `tkfdp_sub_logl` already accumulates `f_sub` and
+`f_coup` SEPARATELY and returns their sum, so exposing the pair is a line; the work is threading a
+THIRD temperature axis through the rung config and the swap term.
+
+⚠ **AND A STALE CLAIM CORRECTED IN THE SAME PASS:** the row's own `why` asserted that
+`--sample-tkfdp × --replica` *"ships (2026-12-21)"*.  ✔ It did NOT — that composition stayed
+REFUSED until 2026-12-26.  A register row that claims a blocker is already gone is how the next
+reader sizes work against a precondition that does not hold.
