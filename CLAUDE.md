@@ -327,6 +327,56 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ `--electric-monk × OWNER` — ONE ROW, TWO UNRELATED REFUSALS, AND A GAPLESS FIXTURE THAT HID BOTH (2026-12-25)
+A templated W6.B `Port` row refusing NINE owners.  ✔ Measured member by member: **ONE is a real gap
+(lifted), TWO are MIRRORED, and FOUR were never covered by the reason the row gives.**
+**`port` 19 → 18, `mirrored-refusal` 35 → 36.**
+- **⛔⛔ THE FIXTURE IS THE WHOLE FINDING, and my first sweep got the OPPOSITE answer.**
+  `--electric-monk` IS gaps-as-missing, so on a GAPLESS alignment it is a **NO-OP** and every
+  cross-tier comparison is byte-identical for a reason that has nothing to do with the composition.
+  ✔ The first sweep ran on `protein-clean4.stk` — four IDENTICAL ungapped sequences — and reported
+  **SEVEN "candidate over-refusals"**, with all three controls passing.  On a GAPPED fixture the
+  verdict **INVERTS** for two of them.  ★ *A control that passes on a fixture which cannot express
+  the feature tells you nothing about the feature* — the same class as the `-n 6` replica cuts
+  criticised one increment earlier, walked into while writing up a finding about it.
+- **★ WHAT IS REAL, measured on a gapped fixture with the wildcard as the ONLY extended index:**
+```text
+  --sample-cmixture        native REFUSED  reference RAN   => 6/6 BYTE-IDENTICAL when lifted  => LIFT
+  --sample-raser           native refuses  reference CRASHES (NaN logAccept, iter 0)          => MIRRORED
+  --sample-raser-persite   native refuses  reference CRASHES                                   => MIRRORED
+  --mixdom                 both refuse (indel-factor ownership — a DIFFERENT guard)            => mirrored
+  the four CODON owners    refused EARLIER by "multi-char (codon) fixed alignments"            => OTHER ROW
+```
+- **★★ THE ROW'S REASON WAS HALF FALSE, and the mechanism says exactly which half.**  It read
+  *"an m·A compound **/ profile-mixture** alphabet … the table is built over the BASE alphabet"*.
+  ✔ The m·A half is TRUE and load-bearing — lifting the guard on a gapped fixture **PANICS**.
+  ⛔ The profile-mixture half has been FALSE since **B3 Phase 1**: `rederive_blocks` derives the
+  table at `peel_blocks()`, which is exactly what a per-class profile mixture needs ⇒ cmixture was
+  refused for a mechanism that no longer exists.  ⇒ the reason is narrowed to the RASER
+  rate-class ⊗ residue tensor, with the measurement recorded AT the refusal.
+- **★ THE TWO RASER MEMBERS ARE THE `--weight-timevalid-slide` SHAPE:** both tiers fail and the
+  NATIVE IS THE BETTER ONE (one named line vs an uncaught NaN at iteration 0).  ✔ The CONTROL is
+  what makes the crash attributable to the COMPOSITION: `--sample-raser` WITHOUT `--electric-monk`
+  runs CLEAN on the same fixture.  ⇒ `Port` (work owed) was the wrong class; nothing is owed.
+- **⚠ READ `port: N` AS ROWS, NEVER AS CAPABILITIES — second recorded instance** (after
+  `--rate4site`).  This single decrement covers one gap CLOSED, two members RECLASSIFIED and four
+  that were always a different row's business.
+- **★ THE GATE ENCODES THE TRAP IT CAME FROM** (`native-cli-electric-monk-owners`, 7 cells): a
+  FIXTURE PRECONDITION (gaps present, no `*`/IUPAC — so a future fixture edit that makes the monk
+  inert fails LOUDLY instead of turning every cell green), a NON-VACUITY leg (the flag must MOVE the
+  cmixture chain), and the raser cells pin **the REFERENCE's crash** as well as the native refusal,
+  so a TS-side fix turns the gate red and the row is re-examined deliberately.
+- **⚠ SIX INSTRUMENT FAILURES AGAINST ONE CODE DEFECT, all the same signature: a green or silent
+  signal measuring something other than the claim.**  A duplicate `-n` (clap exit 2 ⇒ no files ⇒
+  `cmp` reports DIFFERS); a STALE BINARY (source restored, never rebuilt ⇒ the next probe measured
+  the perturbed build); `cargo build` passing while `cargo test` would not COMPILE (`ROWS` is behind
+  `#[cfg(test)]`); a `grep` filter swallowing the one `test result` line; a patch script that
+  ASSERTED AND DIED while the shell ran on and the census passed BECAUSE NOTHING CHANGED; and an
+  edit-by-string-index that spliced across a row boundary (40 compile errors) — the FIFTH instance
+  of [[never-edit-by-string-index]].  ★ Four bad patches in one row, each caught ONLY by an
+  exactly-once assert; the ONE edit that worked first time DERIVED its text from the `die()` source
+  instead of retyping it.
+
 ### ★★ THE NINE OWNER ARMS NOW TEMPER — and the guard that fenced them COULD NOT SEE IT (2026-12-25)
 `SubFactor::log_sub` applied `temper_logsub` in the `Folded` arm ONLY; the nine substitution-OWNER
 arms dropped `T_sub` silently.  All ten now temper, at **21 construction sites**.

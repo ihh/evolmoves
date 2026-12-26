@@ -3716,7 +3716,14 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     if cfg.gaps_as_missing {
         if let Some(flag) = evolmoves::engine::gaps_as_missing_uncomposed_owner(&cfg) {
             die(format!(
-                "--electric-monk gaps-as-missing wildcards composed with {flag} is deferred-by-name: that owner's substitution peel runs over an m·A compound / profile-mixture alphabet, and the extended observation table is built over the BASE alphabet (it is widened only for a FOLDED rate mixture), so the Felsenstein leaf fill would index outside it. --electric-monk composes with a single-class model, --gtr, the folded rate mixture (--gamma / --invariable), --sample-cat and --partition."
+                "--electric-monk gaps-as-missing wildcards composed with {flag} is deferred-by-name: that owner's substitution peel runs over an m·A COMPOUND alphabet (the RASER \
+             rate-class ⊗ residue tensor), and the extended observation table is built over the BASE \
+             alphabet, so the Felsenstein leaf fill would index outside it. ✔ MEASURED: lifting this \
+             guard on a GAPPED fixture PANICS, and the reference crashes on the same input \
+             (`BranchSliding returned NaN logAccept` at iteration 0) while running clean without \
+             --electric-monk ⇒ the composition is broken on BOTH tiers and the native is the better \
+             one. ⛔ A PROFILE mixture is NOT covered by this reason: B3's `rederive_blocks` derives \
+             the table at `peel_blocks()`, so --sample-cmixture is byte-identical and is NOT refused. --electric-monk composes with a single-class model, --gtr, the folded rate mixture (--gamma / --invariable), --sample-cat and --partition."
             ));
         }
     }

@@ -629,7 +629,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: false,
         captured_in_snapshot: true, // ADAPT CHANNEL: the `adapt` half now travels (Snapshot.adapt)
         composes_with_trait: true,
-        composes_with_gaps_as_missing: false,
+        composes_with_gaps_as_missing: true,
         composes_with_extended_leaf_obs: true,
         allows_local_envelope: true,
         msg: "engine: C-mixture × Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm) is not gated — deferred-by-name. C-mixture × align moves + every Mode-1 topology mover (reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode/batchReattach) + treeScale/branchSlide + mixWeightGibbs/mixProfileGibbs/mixExchGibbs ARE supported.",

@@ -795,8 +795,8 @@ pub(crate) mod register {
         pub(crate) const STATED_SITES: usize = 361;
         pub(crate) const STATED_ROWS: usize = 312;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 19),
-        (C::MirroredRefusal, 35),
+        (C::Port, 18),
+        (C::MirroredRefusal, 36),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
         (C::Precondition, 62),
@@ -2881,17 +2881,13 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--electric-monk gaps-as-missing wildcards composed with {flag} is deferred-by-name: that owner's \
-                substitution peel runs over an m·A compound / profile-mixture alphabet, and the extended observation \
-                table is built over the BASE alphabet (it is widened only for a FOLDED rate mixture), so the \
-                Felsenstein leaf fill would index outside it. --electric-monk composes with a single-class model, \
-                --gtr, the folded rate mixture (--gamma / --invariable), --sample-cat and --partition.",
-            cls: C::Port,
+            message: "--electric-monk gaps-as-missing wildcards composed with {flag} is deferred-by-name: that owner's substitution peel runs over an m·A COMPOUND alphabet (the RASER rate-class ⊗ residue tensor), and the extended observation table is built over the BASE alphabet, so the Felsenstein leaf fill would index outside it. ✔ MEASURED: lifting this guard on a GAPPED fixture PANICS, and the reference crashes on the same input (`BranchSliding returned NaN logAccept` at iteration 0) while running clean without --electric-monk ⇒ the composition is broken on BOTH tiers and the native is the better one. ⛔ A PROFILE mixture is NOT covered by this reason: B3's `rederive_blocks` derives the table at `peel_blocks()`, so --sample-cmixture is byte-identical and is NOT refused. --electric-monk composes with a single-class model, --gtr, the folded rate mixture (--gamma / --invariable), --sample-cat and --partition.",
+            cls: C::MirroredRefusal,
+            size: None,
             w6b: Some("W6.B SIZED L (2026-12-06 measurement pass) — MEASURED gap at --electric-monk --sample-tkfdp. ⚠ The \
                 guard is DECLARED over-broad at the site: --sample-raser / --sample-raser-persite are byte-identical \
                 native == TS on GAPLESS input and fail only when the fixed alignment really contains a gap, so part \
                 of this row is a NARROWING of the guard rather than a port."),
-            size: Some(PortSize::L),
             why: Some("`gaps-as-missing × m·A`: `--electric-monk` wildcards composed with an owner whose peel runs over a \
                 compound alphabet. Part of `owner-fixed-alignment-narrowings`."),
         },
