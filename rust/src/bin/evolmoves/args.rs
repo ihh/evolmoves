@@ -93,7 +93,9 @@ pub(crate) enum Cmd {
         /// --sample-raser (ν/α), --sample-mutsel (fitness/κ), the per-column mixtures (--sample-site-omega /
         /// --branch-omega / --branch-site-omega / --sample-mutsel-sites), --mixdom/--sample-mixdom (per-domain
         /// params + ψ) AND --time-tree (the whole dated Mode-2 state), I3b; --partition / C-mixture / MixFrag /
-        /// trait / electric-monk chains are refused (I3b, DEFERRED-BY-NAME).
+        /// trait / electric-monk refusals were LIFTED on 2026-12-19/26; what is still refused is
+        /// --summed-out-msa and the STRUCTURED dated tree priors (--masco / --bdmm / --seir-phydyn),
+        /// each by name.
         #[arg(long = "checkpoint")]
         checkpoint: Option<String>,
         #[arg(long = "resume")]

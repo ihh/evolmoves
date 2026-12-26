@@ -327,6 +327,37 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ ONE RESIDENT CLOSED TWO REFUSALS — `--replica × --sample-mixfrag` LIFTED AS A SIDE EFFECT (2026-12-26)
+Measured immediately after the MixFrag resident landed, because the two carries share a channel.
+**`--replica` is now refused for TWO members** (`--mixdom`, `--time-tree`), down from twelve this
+morning.
+- **★ THE MECHANISM IS THE POINT, NOT LUCK: `RungCarry.extra` and `Snapshot.extra` are the SAME
+  `capture_sampled_slots()` channel.**  So the ONE missing piece — MixFrag having no checkpoint
+  resident at all — was the ONE blocker for BOTH carries, and the replica refusal closed with no
+  replica-side work.  Its text said so without anyone acting on it: *"has no RESIDENT, so it is
+  absent from `RungCarry.extra` and resets at every swap-block boundary"*.  ⇒ when a resident lands,
+  **re-measure every refusal whose stated reason is "no resident"**, not just the one being worked.
+- **✔ MEASURED at `--rungs 3 --swap-interval 10 -n 200` (20 swap blocks): byte-identical to the
+  reference on the per-iteration TRACE *and* `-o`.**
+- **⛔⛔ THE CUT IS `-n 200`, NOT THE SUITE'S USUAL 40, AND THE ACCEPTANCE TABLE IS WHY.**  ✔ At 40
+  the run IS byte-identical — but only `mixfragExtSlide` proposes (1/2) and the WEIGHT slide never
+  fires, so the weight half of the latent never leaves its start value and *"silently reset at every
+  swap boundary"* is a **NO-OP for it**.  At 200 BOTH slides fire and accept (**ext 5/6, weight
+  7/7**) and swaps run at **30 %** rather than saturating, so a REJECTED swap is reachable too.
+  ★ Third time in one day that a byte-identical green had to be re-cut before it meant anything —
+  after `--branch-omega`'s move WEIGHT and `--sample-mixfrag`'s resume CUT POINT.
+- **⚠ AND A USER-FACING `--help` STRING WAS ASSERTING A FALSE FACT.**  `--checkpoint`'s help ended
+  *"--partition / C-mixture / MixFrag / trait / electric-monk chains are refused (I3b,
+  DEFERRED-BY-NAME)"* — every one of those was lifted on 2026-12-19/26.  Corrected to name what is
+  still refused (`--summed-out-msa` + the structured dated tree priors).  ★ A stale refusal in a
+  `--help` string is worse than one in a comment: it is the tier a user reads instead of trying.
+- **GATES:** cargo **1021 passed / 0 failed / 73 ignored** · `native-cli-replica-model-coverage` +
+  `native-cli-latent-state-refusals` + `native-cli-flag-surface` **50/50** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0.  ⛔ **`[[bin]]`-only**
+  (`commands/mcmc.rs`, `args.rs`, plus `refusals.rs` which is a `#[cfg(test)] mod`) ⇒ no wasm rebuild
+  and no backstop are owed — a property of the change surface, not a skipped step.  ✔ The probe
+  source was restored **byte-exact** (`sha256sum -c` OK) and rebuilt before any gate ran.
+
 ### ★★ MIXFRAG GETS A CHECKPOINT RESIDENT — the last resume gap, and it was STRUCTURAL not arithmetic (2026-12-26)
 The one item row 16 left owed, sized S with the recipe written out.  `--sample-mixfrag --resume` now
 reproduces a straight run BYTE-IDENTICALLY at the cut that was MEASURED to differ.

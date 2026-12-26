@@ -4064,9 +4064,16 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         let replica_blocker: Option<(&'static str, &'static str)> = if time_tree {
             Some(("--time-tree",
                 "the native --replica driver is Mode-1 only; carrying the dated tree state (node ages + clock rates + root + tree-prior params) across an inter-swap block boundary is its own increment. ⚠ The reference supports it, so this is a capability gap and not a mirrored refusal"))
-        } else if cfg.mixfrag.as_ref().is_some_and(|w| w.sample.is_some()) {
-            Some(("--sample-mixfrag",
-                "the SAMPLED fragtype mixture {(r_f, w_f)} has no RESIDENT, so it is absent from `RungCarry.extra` and resets at every swap-block boundary. ✔ MEASURED: the per-iteration TRACE DIFFERS from the reference while `-o` is SAME — the blind layer — with the two slides firing 3/3. The FIXED `--mixfrag` mixture IS supported: it is configuration rebuilt from the template, not sampled state"))
+        // ★ `--sample-mixfrag` LIFTED 2026-12-26, as a SIDE EFFECT of giving MixFrag a checkpoint
+        //   resident — and that is the point rather than luck: `RungCarry.extra` and `Snapshot.extra`
+        //   are the SAME `capture_sampled_slots()` channel, so the ONE missing resident was the ONE
+        //   blocker for BOTH carries.  The refusal that stood here said the mixture "has no RESIDENT,
+        //   so it is absent from `RungCarry.extra` and resets at every swap-block boundary" — true
+        //   when written, and closed by the resident rather than by any replica-side work.
+        //   ✔ MEASURED at `--rungs 3 --swap-interval 10 -n 200` (20 swap blocks): byte-identical to
+        //   the reference on the per-iteration TRACE *and* `-o`, with BOTH slides firing and
+        //   accepting (`mixfragExtSlide` 5/6, `mixfragWeightSlide` 7/7) and swaps at 30 % — i.e. NOT
+        //   saturated, so a rejected swap is reachable and the carry is genuinely exercised.
         } else if let Some(f) = uncarried_replica_owner {
             Some((f, "its latent state is not carried across an inter-swap block boundary, so it would silently reset at every swap interval"))
         } else {

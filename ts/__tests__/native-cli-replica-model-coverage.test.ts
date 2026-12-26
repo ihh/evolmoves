@@ -145,7 +145,6 @@ const SWAP = 10;
 
     // ── the members that SURVIVE, each pinned on its own named reason ──────────────────────────────
     const REFUSED: Array<{ tag: string; input: 'prot' | 'mix'; model: string; flags: () => string[]; needle: string }> = [
-      { tag: '--sample-mixfrag', input: 'prot', model: LG, flags: () => ['--sample-mixfrag'], needle: 'has no RESIDENT' },
       { tag: '--summed-out-msa', input: 'prot', model: LG, flags: () => ['--summed-out-msa'], needle: 'not carried across an inter-swap block boundary' },
       { tag: '--mixdom', input: 'prot', model: LG, flags: () => ['--mixdom'], needle: 'not carried across an inter-swap block boundary' },
       { tag: '--time-tree', input: 'prot', model: LG, flags: () => ['--time-tree'], needle: 'Mode-1 only' },
@@ -162,6 +161,42 @@ const SWAP = 10;
         expect(r.stderr).toContain(c.needle);
       });
     }
+
+    // ★★ `--sample-mixfrag` LIFTED 2026-12-26, and the mechanism is the point rather than luck:
+    //    `RungCarry.extra` and `Snapshot.extra` are the SAME `capture_sampled_slots()` channel, so
+    //    the ONE missing piece — MixFrag had no checkpoint RESIDENT at all — was the ONE blocker for
+    //    BOTH carries, and giving it one closed this refusal as a side effect of closing the resume
+    //    one.  The refusal that stood here said the mixture "has no RESIDENT, so it is absent from
+    //    `RungCarry.extra` and resets at every swap-block boundary": true when written.
+    //
+    // ⛔ THE CUT IS `-n 200`, NOT THE SUITE'S USUAL 40, and the acceptance table is why.  At 40 the
+    //    run IS byte-identical — but only `mixfragExtSlide` proposes (1/2) and the WEIGHT slide never
+    //    fires, so the weight half of the latent never leaves its start value and "silently reset at
+    //    every swap boundary" is a NO-OP for it.  ✔ At 200 BOTH slides fire and accept
+    //    (`mixfragExtSlide` 5/6, `mixfragWeightSlide` 7/7) and swaps run at 30 % rather than
+    //    saturating, so a REJECTED swap is reachable too.
+    test('--replica × --sample-mixfrag: byte-identical cross-tier, with BOTH mixture slides accepted', () => {
+      const argv = (trace: string, out: string) => ['-i', inputs.prot, '-m', LG,
+        '-n', '200', '-s', '7', '--replica', '--rungs', '3', '--swap-interval', String(SWAP),
+        '--trace', trace, '--thinning', '1', '--sample-mixfrag', '-o', out];
+      const n = spawnSync(NATIVE, ['mcmc', '--reproducible', ...argv(p('mf-n.tsv'), p('mf-n.sto'))],
+        { encoding: 'utf-8', timeout: 900_000, cwd: REPO });
+      expect(n.status).toBe(0);
+      expect(n.stderr).not.toContain('panicked at');
+      const t = spawnSync('npx', ['tsx', CLI, 'mcmc', ...argv(p('mf-t.tsv'), p('mf-t.sto'))],
+        { encoding: 'utf-8', timeout: 900_000, cwd: REPO });
+      expect(t.status).toBe(0);
+
+      // ⛔ NON-VACUITY, read off the REFERENCE's own acceptance table: both halves of the sampled
+      //   mixture must have been accepted at least once, and the ladder must genuinely be swapping.
+      //   Without these the byte comparison is green against a latent that never moved.
+      expect(t.stderr).toMatch(/mixfragExtSlide\s+[1-9]/);
+      expect(t.stderr).toMatch(/mixfragWeightSlide\s+[1-9]/);
+      expect(t.stderr).toMatch(/Swap acceptance \(adjacent pairs\):\s*0↔1:\s*(?!0%)/);
+
+      expect(fs.readFileSync(p('mf-n.tsv'), 'utf-8')).toBe(fs.readFileSync(p('mf-t.tsv'), 'utf-8'));
+      expect(fs.readFileSync(p('mf-n.sto'), 'utf-8')).toBe(fs.readFileSync(p('mf-t.sto'), 'utf-8'));
+    }, 1_800_000);
 
     // ★★ `--sample-tkfdp` LIFTED 2026-12-26 — the twelfth member, and the only one that had been
     //    kept on COST rather than on evidence.  The row read *"UNMEASURED — kept on COST (the 742 s /

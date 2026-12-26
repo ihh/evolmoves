@@ -3222,14 +3222,24 @@ pub(crate) mod register {
             message: "--replica is refused for {flag}: {why}. Deferred-by-name. Every other model this binary runs IS supported under --replica, including the per-column owners (--sample-cat / --partition / --sample-cmixture / --sample-raser-persite / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites), --mixfrag, --electric-monk and --trait-ctmc.",
             cls: C::Port,
             w6b: Some("W6.B table row - native `--replica` model coverage. \u{2605}\u{2605} RE-MEASURED 2026-12-26 and \
-                NARROWED from TWELVE refused members to FOUR; ELEVEN owners and conjuncts were lifted on a \
-                cross-tier byte comparison across four swap blocks."),
+                NARROWED from TWELVE refused members to FOUR, then to TWO LATER THE SAME DAY: \
+                `--sample-tkfdp` (kept on COST, and the cost figure was the wrong CONFIGURATION) and \
+                `--sample-mixfrag` (which had no checkpoint RESIDENT, and gaining one closed BOTH its \
+                resume refusal and this one, since `RungCarry.extra` and `Snapshot.extra` are the SAME \
+                `capture_sampled_slots()` channel). What survives is `--mixdom` and `--time-tree`."),
             size: Some(PortSize::M),
             why: Some("\u{26d4}\u{26d4} THE ROW'S STATED BLOCKER HAD BEEN DISCHARGED FOR ELEVEN OF ITS TWELVE MEMBERS \
                 AND NOBODY HAD RE-MEASURED IT. The refusal reads *'its latent state is not carried across an \
                 inter-swap block boundary, so it would silently reset at every swap interval'*; I6b gave \
                 `RungCarry` the generic `extra` slot channel and phase 3 gave it the sibling `adapt` channel, \
-                and both reach EVERY declared resident. \u{2714} MEASURED native-vs-reference, MATCHED argv, \
+                and both reach EVERY declared resident. \u{2605}\u{2605} TWO MORE LIFTED LATER THE SAME DAY, leaving TWO. `--sample-tkfdp`: the cost \
+                figure was `--rungs 4`; at `--rungs 3 --swap-interval 10 -n 40` the reference takes 233 s and \
+                the tiers are BYTE-IDENTICAL, with swaps 100%/75% and both TKF-DP movers accepted 4/4. \
+                `--sample-mixfrag`: byte-identical at `-n 200` (20 swap blocks) with BOTH slides accepted \
+                (ext 5/6, weight 7/7) and swaps at 30% - NOT saturated, so a rejected swap is reachable. \
+                \u{26d4} The `-n 200` cut is deliberate: at the suite's usual 40 the run is byte-identical too, \
+                but only the EXT slide proposes, so the weight half never leaves its start value and a \
+                'silently reset at every swap boundary' defect would be a NO-OP for it. \u{2714} MEASURED native-vs-reference, MATCHED argv, \
                 `--rungs 3 --swap-interval 10 -n 40` (FOUR swap blocks), comparing the per-iteration TRACE as \
                 well as `-o`: cat / partition / cmixture / site-nu / site-omega / branch-omega / \
                 branch-site-omega (\u{00b1} moving) / mutsel-sites are byte-identical on BOTH layers, as are the \
