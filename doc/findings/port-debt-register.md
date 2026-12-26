@@ -4,6 +4,49 @@
 and possible code improvements so that you can address them once we have a working port with a
 complete test base"*).
 
+### I-17 — `--mixdom × --replica` DIVERGES AT THE FIRST SWAP-BLOCK BOUNDARY, and the structural columns say it is a SCORING gap not a RESET (2026-12-26)
+
+**MEASURED, with a control.**  With the `--replica` model guard lifted, native vs reference at
+matched argv (`--rungs 3 --swap-interval 10 -n 40 --thinning 1`, `-m lg.json`, 4-taxon protein):
+
+```text
+  trace rows 1-11 (header + iterations 1-10, the WHOLE first swap block)   byte-identical
+  row 12 = iteration 11, the FIRST past the first boundary                 DIFFERS
+    native  11  -85.78960833775795  2.344767357222736  4.5  10  0 0 0
+    ref     11  -86.62050222434598  2.344767357222736  4.5  10  0 0 0
+  30 of the 40 data rows differ thereafter; `-o` differs in the branch lengths AND the alignment
+  (B reads `-adefgaikl` natively vs `a-defgaikl` on the reference)
+```
+
+★ **THE STRUCTURAL COLUMNS ARE IDENTICAL AT THE FIRST DIFFERING ROW** — tree height
+`2.344767357222736`, total tree length `4.5`, alignment length `10` — while `logL` moves **0.830894
+nats**.  That is *the same state scored differently*, which is the signature of a carried LIKELIHOOD
+being wrong, not of a latent being reset to its seed (a reset latent would move the state too).
+
+**CONTROL:** the identical argv WITHOUT `--replica` is byte-identical cross-tier on BOTH layers and
+is non-vacuous (11 distinct logL, every mover firing), so the divergence belongs to the replica
+block path and not to `--mixdom` scoring in general.  Reproduced independently twice.
+
+⬜ **CANDIDATE MECHANISM, stated as a candidate rather than a finding.**  `RungCarry` carries
+`indel` / `sub_mix` / `gtr` / `extra` / `adapt`, and has **no `mixdom` twin** for the bespoke
+`resume_mixdom` field; meanwhile `run.rs`'s MixDom post-restore is deliberately NOT
+`recompute_cur_ll` (it needs the ψ-ORDERED forward — one of the two documented non-uses of the
+shared re-score).  So the slots may well travel in `extra` while `cur_ll` is re-scored through the
+wrong target at each block start.  ⚠ Settling it needs instrumenting the per-block `cur_ll`; it was
+NOT done here, because the refusal fences it either way.
+
+**DISPOSITION: refused, not fixed.**  `OwnerCaps::carried_across_replica_blocks` stays `false` for
+`mixdom` alone among the twelve members re-measured on 2026-12-26, and the refusal now carries this
+measurement instead of the inherited reason.  Fixing it is a `RungCarry` increment: either give
+MixDom a replica twin of its bespoke carry, or route its post-restore through a channel the block
+loop already drives.
+
+⚠ **AND ONE MEMBER OF THAT ROW IS KEPT ON COST RATHER THAN ON EVIDENCE**, which is a different
+thing and is recorded as such: `--sample-tkfdp × --replica` is the 742 s / `--rungs 4` class, so it
+is the one member of the twelve that was never measured.  Its `extra` + `adapt` plumbing is identical
+to the eleven that lifted, so the expectation is that it lifts too — but an expectation is not a
+measurement.
+
 ### I-16 — THREE STALE REFUSAL PINS IN ONE SESSION, and nothing can see the fourth (2026-12-26)
 
 **MEASURED, not estimated:** `ts/__tests__/native-cli-*.test.ts` carries **164 refusal-exit
@@ -480,8 +523,10 @@ a deferral, and the point of the register is that the backlog be countable where
 down — but it is surprising while the doc promises less than the code does, so both are corrected.
 
 ⛔⛔ **THIS ROW'S OWN NUMBER WAS STALE BY 2.4× — the register failing in the way it warns about, inside
-the sentence proposing the fix.**  It said **54**.  ✔ MEASURED: **123 blocks across 23 files** (127 when D-9 was written; `--adapt-ladder` ported 2026-12-21, the coupled `--sample-mixdom` refusal LIFTED 2026-12-22) (174 raw
-line matches, of which 42 sit in test modules and 5 are continuation lines of a block already counted).
+the sentence proposing the fix.**  It said **54**.  ✔ MEASURED at the time: **123 blocks across 23 files** (127 when D-9 was written; `--adapt-ladder` ported 2026-12-21, the coupled `--sample-mixdom` refusal LIFTED 2026-12-22) (174 raw
+line matches, of which 42 sit in test modules and 5 are continuation lines of a block already counted).  ⚠ **Those figures are HISTORICAL and this prose is NOT the authority** — the live count is the census's own
+`STATED_TOTAL` (`rust/src/engine/deferral_census.rs`), **109 as of 2026-12-26**, which its test re-derives
+exactly; read it there rather than from this paragraph, which is hand-maintained and has already been stale once.
 
 ★ **The unit is a BLOCK and the key is a per-file COUNT, both on evidence.**  ✔ Keyed by LINE the
 population is 132 and the three shortest are `"(deferred-by-name)."`, `"are deferred-by-name."` and

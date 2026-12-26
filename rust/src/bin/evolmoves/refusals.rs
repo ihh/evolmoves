@@ -3103,19 +3103,38 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--replica (C2b) supports base TKF92 + the FOLDED sampled-param rungs (--sample-indel / --gtr / \
-                --sample-gy-omega / --sample-raser / --sample-mutsel) + the folded rate mixture (--gamma / \
-                --invariable) only; --time-tree (Mode-2), the per-column owner models (--sample-cat / \
-                --sample-cmixture / --sample-site-omega / --branch-omega / --branch-site-omega / \
-                --sample-mutsel-sites / --mixdom / --sample-mixdom / --partition), electric-monk, MixFrag and \
-                trait-ctmc replica rungs are deferred-by-name{} (refused here: {f} — its latent state is not carried \
-                across an inter-swap block boundary, so it would silently reset at every swap interval)",
+            message: "--replica is refused for {flag}: {why}. Deferred-by-name. Every other model this binary runs IS supported under --replica, including the per-column owners (--sample-cat / --partition / --sample-cmixture / --sample-raser-persite / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites), --mixfrag, --electric-monk and --trait-ctmc.",
             cls: C::Port,
-            w6b: Some("W6.B table row — native `--replica` model coverage (the 6 missing models)"),
-            size: Some(PortSize::L),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            w6b: Some("W6.B table row - native `--replica` model coverage. \u{2605}\u{2605} RE-MEASURED 2026-12-26 and \
+                NARROWED from TWELVE refused members to FOUR; ELEVEN owners and conjuncts were lifted on a \
+                cross-tier byte comparison across four swap blocks."),
+            size: Some(PortSize::M),
+            why: Some("\u{26d4}\u{26d4} THE ROW'S STATED BLOCKER HAD BEEN DISCHARGED FOR ELEVEN OF ITS TWELVE MEMBERS \
+                AND NOBODY HAD RE-MEASURED IT. The refusal reads *'its latent state is not carried across an \
+                inter-swap block boundary, so it would silently reset at every swap interval'*; I6b gave \
+                `RungCarry` the generic `extra` slot channel and phase 3 gave it the sibling `adapt` channel, \
+                and both reach EVERY declared resident. \u{2714} MEASURED native-vs-reference, MATCHED argv, \
+                `--rungs 3 --swap-interval 10 -n 40` (FOUR swap blocks), comparing the per-iteration TRACE as \
+                well as `-o`: cat / partition / cmixture / site-nu / site-omega / branch-omega / \
+                branch-site-omega (\u{00b1} moving) / mutsel-sites are byte-identical on BOTH layers, as are the \
+                three non-owner conjuncts `--mixfrag` (FIXED), `--electric-monk` and `--trait-ctmc`. \
+                \u{26a0} TWO greens were VACUOUS until a BITING CUT was found, which is the reusable half: at the \
+                DEFAULT weights `--branch-omega`'s only slide fired ONCE and AFTER the last boundary, so \
+                \u{03c9} sat at its SEED at every boundary the run crossed - and 'silently reset to seed' is a NO-OP \
+                under exactly that condition. Re-run at `--weight-branch-omega 8` (20 accepted \u{03c9} moves, swaps \
+                at 25%) it is still byte-identical; likewise `--trait-ctmc` at `--weight-trait-*` 6 over 120 \
+                iterations (40 accepted trait moves). \u{2605}\u{2605} AND THESE CUTS ARE THE CROSS-TIER EVIDENCE THE \
+                OWNER-ARM TEMPERING FIX COULD NOT BUY FOR ITSELF: a rung at `temperature_sub != 1` scores the \
+                owner's substitution factor through its `SubFactor` arm, those nine arms only gained \
+                `temper_logsub` on 2026-12-25, and that commit shipped with NO cross-tier replica evidence \
+                because the one owner it fenced (`--sample-tkfdp`) costs 742 s to gate. \u{26d4} WHAT SURVIVES: \
+                `--mixdom` is MEASURED TO DIVERGE (the trace separates at iteration 11, the FIRST past the \
+                first swap block, with the structural columns IDENTICAL and `logL` off 0.830894 nats - the \
+                same state scored differently; a control shows the identical argv WITHOUT `--replica` is \
+                byte-identical cross-tier); `--sample-mixfrag`'s TRACE diverges while `-o` stays SAME, the \
+                blind layer again; `--time-tree` is the Mode-2 dated carry, its own increment; and \
+                `--sample-tkfdp` is UNMEASURED and kept on COST (the 742 s / `--rungs 4` class), which is a \
+                different thing from kept on evidence and is recorded as such."),
         },
         Row {
             file: "commands/mcmc.rs",

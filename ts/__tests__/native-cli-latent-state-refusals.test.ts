@@ -150,27 +150,46 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
       /** The reference slot names the snapshot must carry for this owner (the SAMPLED half). */
       slots?: string[];
       /** The `Snapshot.adapt` key this owner must contribute (the ADAPTATION half), if it has one. */
-      adaptKey?: string }> = [
-      { flag: '--sample-raser-persite', model: LG, input: 'prot', checkpoint: 'runs',
+      adaptKey?: string;
+      /** Whether `--replica` is still refused for this owner, or now runs (the two carries are
+       *  SEPARATE bits over different owner sets — collapsing them re-introduces a narrowing). */
+      replica: 'refused' | 'runs' }> = [
+      // ★ RE-BASELINED AGAIN 2026-12-26: `--replica` was lifted for this owner too, on a cross-tier
+      //   byte comparison across four swap blocks.  Both of its carry bits are now `true`.
+      { flag: '--sample-raser-persite', model: LG, input: 'prot', checkpoint: 'runs', replica: 'runs',
         slots: ['site.nuClass', 'siteNu.weights'] },
-      { flag: '--summed-out-msa', model: LG, input: 'prot', checkpoint: 'refused' },
+      { flag: '--summed-out-msa', model: LG, input: 'prot', checkpoint: 'refused', replica: 'refused' },
       // ★ RE-BASELINED by the ADAPT CHANNEL: this pin asserted the refusal, and a refusal pin SHOULD
       //   fail the day its refusal is deliberately retired.  Replaced by a STRICTLY STRONGER cell —
       //   runs clean AND the snapshot carries this owner's sampled slots AND its `adapt` group.
-      { flag: '--sample-tkfdp', model: LG_C10, input: 'mix', checkpoint: 'runs',
+      // ⚠ `--replica` stays REFUSED here on COST, not on evidence: `--sample-tkfdp × --replica` is
+      //   the 742 s / `--rungs 4` class, so it is the one member of this row that was never measured.
+      //   Its `extra` + `adapt` plumbing is identical to the eleven that lifted.
+      { flag: '--sample-tkfdp', model: LG_C10, input: 'mix', checkpoint: 'runs', replica: 'refused',
         slots: ['cluster.alphaZ', 'cluster.pottsMatrix', 'column.partition'], adaptKey: 'tkfdp' },
     ];
 
     for (const c of carryCases) {
-      test(`--replica × ${c.flag}: refused BY NAME (state not carried across a block boundary)`, () => {
+      const repTitle = c.replica === 'refused'
+        ? `--replica × ${c.flag}: refused BY NAME (state not carried across a block boundary)`
+        : `--replica × ${c.flag}: RUNS (the refusal the 2026-12-26 cross-tier sweep lifted)`;
+      test(repTitle, () => {
+        const out = path.join(dir, `rep-${c.flag.replace(/\W+/g, '_')}.sto`);
         const r = runNative(['mcmc', '--input', c.input === 'mix' ? mixIn : protIn, '-m', c.model,
           '--seed', '1', '--iterations', '10', '--replica', '--rungs', '2', c.flag,
-          '-o', path.join(dir, 'rep.sto'), ...(c.extra ?? [])]);
-        expect(r.status).toBe(1);
+          '-o', out, ...(c.extra ?? [])]);
         expect(r.stderr).not.toContain('panicked at');
-        expect(r.stderr).toContain('--replica (C2b) supports base TKF92');
-        expect(r.stderr).toContain(`refused here: ${c.flag}`);
-        expect(r.stderr).toContain('not carried across an inter-swap block boundary');
+        if (c.replica === 'refused') {
+          expect(r.status).toBe(1);
+          expect(r.stderr).toContain('--replica is refused for');
+          expect(r.stderr).toContain(`refused for ${c.flag}`);
+          expect(r.stderr).toContain('not carried across an inter-swap block boundary');
+        } else {
+          if (r.status !== 0) { /* eslint-disable-next-line no-console */ console.error(`[rep ${c.flag}]`, r.stderr); }
+          expect(r.status).toBe(0);
+          expect(r.stderr).not.toContain('--replica is refused');
+          expect(fs.readFileSync(out, 'utf-8')).toContain('# STOCKHOLM 1.0');
+        }
       });
 
       const ckTitle = c.checkpoint === 'refused'
@@ -204,21 +223,31 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
       });
     }
 
-    // REGRESSION: the families the hand lists ALREADY refused must still be refused, with the original
-    // message — the derived predicate is a WIDENING, not a replacement.
-    test('--replica × --time-tree still refused with the original message (no owner named)', () => {
+    // REGRESSION: `--time-tree` is the one NON-OWNER conjunct that survives, and it must still fire
+    // with no owner named — the derived predicate is a NARROWING of the member list, not of the
+    // guard's reach.
+    test('--replica × --time-tree still refused, naming the flag and NOT an owner', () => {
       const r = runNative(['mcmc', '--input', protIn, '-m', LG, '--seed', '1', '--iterations', '10',
         '--replica', '--rungs', '2', '--time-tree', '-o', path.join(dir, 'rep2.sto')]);
       expect(r.status).toBe(1);
-      expect(r.stderr).toContain('deferred-by-name');
-      expect(r.stderr).not.toContain('refused here:'); // a non-owner conjunct fired
+      expect(r.stderr).toContain('--replica is refused for --time-tree');
+      expect(r.stderr).toContain('Mode-1 only');
+      expect(r.stderr).not.toContain('not carried across an inter-swap block boundary');
     });
 
-    test('--replica × --sample-cat still refused, now naming the owner', () => {
+    // ★ RE-BASELINED 2026-12-26, and this pin going red was the DESIGNED signal: it asserted that
+    //   `--replica × --sample-cat` is refused, and the cross-tier sweep LIFTED it — native and
+    //   reference are byte-identical on the per-iteration trace AND `-o` across four swap blocks with
+    //   `cat.reassignGibbs` / `cat.alphaZSlice` accepted.  ⛔ The fix is to move the row, never to
+    //   loosen the assertion, so it is now a RUNS pin with its own output check.
+    test('--replica × --sample-cat RUNS (the refusal the cross-tier sweep lifted)', () => {
+      const out = path.join(dir, 'rep3.sto');
       const r = runNative(['mcmc', '--input', protIn, '-m', LG, '--seed', '1', '--iterations', '10',
-        '--replica', '--rungs', '2', '--sample-cat', '-o', path.join(dir, 'rep3.sto')]);
-      expect(r.status).toBe(1);
-      expect(r.stderr).toContain('refused here: --sample-cat');
+        '--replica', '--rungs', '2', '--sample-cat', '-o', out]);
+      if (r.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[rep cat]', r.stderr); }
+      expect(r.status).toBe(0);
+      expect(r.stderr).not.toContain('--replica is refused');
+      expect(fs.readFileSync(out, 'utf-8')).toContain('# STOCKHOLM 1.0');
     });
 
     // SCOPING: a carried owner must still replica/resume.  `--sample-raser` IS in `RungCarry` and has a
@@ -227,7 +256,7 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
       const out = path.join(dir, 'rep-raser.sto');
       const r = runNative(['mcmc', '--input', protIn, '-m', LG, '--seed', '1', '--iterations', '10',
         '--replica', '--rungs', '2', '--sample-raser', '-o', out]);
-      expect(r.stderr).not.toContain('refused here:');
+      expect(r.stderr).not.toContain('--replica is refused');
       expect(r.status).toBe(0);
       expect(fs.readFileSync(out, 'utf-8')).toContain('# STOCKHOLM 1.0');
     });

@@ -306,7 +306,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
-        carried_across_replica_blocks: false,
+        carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
         composes_with_gaps_as_missing: false,
@@ -333,7 +333,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
-        carried_across_replica_blocks: false,
+        carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
         composes_with_gaps_as_missing: false,
@@ -359,7 +359,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
-        carried_across_replica_blocks: false,
+        carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
         composes_with_gaps_as_missing: false,
@@ -385,7 +385,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
-        carried_across_replica_blocks: false,
+        carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
         composes_with_gaps_as_missing: false,
@@ -410,7 +410,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
-        carried_across_replica_blocks: false,
+        carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
         composes_with_gaps_as_missing: false,
@@ -534,7 +534,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
-        carried_across_replica_blocks: false,
+        carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
         composes_with_gaps_as_missing: false,
@@ -560,7 +560,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
-        carried_across_replica_blocks: false,
+        carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
         composes_with_gaps_as_missing: true,
@@ -585,7 +585,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
-        carried_across_replica_blocks: false,
+        carried_across_replica_blocks: true,
         captured_in_snapshot: true, // ADAPT CHANNEL: the `adapt` half now travels (Snapshot.adapt)
         composes_with_trait: true,
         composes_with_gaps_as_missing: true,
@@ -626,7 +626,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
-        carried_across_replica_blocks: false,
+        carried_across_replica_blocks: true,
         captured_in_snapshot: true, // ADAPT CHANNEL: the `adapt` half now travels (Snapshot.adapt)
         composes_with_trait: true,
         composes_with_gaps_as_missing: true,
@@ -1159,20 +1159,43 @@ mod tests {
     fn declared_latent_state_carries_match_the_plumbing() {
         // (tag, carried_across_replica_blocks, captured_in_snapshot)
         let expected: &[(&str, bool, bool)] = &[
-            ("site-nu", false, true),                   // I6c: the FIRST refusal the generic channel lifted
-            ("branch-site-omega-moving", false, true),   // via `extra`
-            ("branch-site-omega", false, true),          // via `extra`
-            ("branch-omega", false, true),               // via `extra`
-            ("site-omega", false, true),                 // via `extra`
+            // ★★ NINE rows moved `false → true` on 2026-12-26, on a MEASURED cross-tier comparison
+            //    rather than on the shape of the plumbing: native vs reference, matched argv,
+            //    `--rungs 3 --swap-interval 10 -n 40` (FOUR swap blocks), byte-identical on the
+            //    per-iteration TRACE *and* `-o`, with each owner's OWN movers accepted on the cold
+            //    rung.  ⚠ Two needed a BITING CUT before the comparison meant anything — at the
+            //    default weights `branch-omega`'s only slide fired ONCE, AFTER the last boundary, so
+            //    ω sat at its SEED at every boundary the run crossed and "silently reset to seed"
+            //    is a NO-OP under exactly that condition.
+            ("site-nu", true, true),                     // RungCarry.extra + `extra`
+            ("branch-site-omega-moving", true, true),    // RungCarry.extra + `extra`
+            ("branch-site-omega", true, true),           // RungCarry.extra + `extra`
+            ("branch-omega", true, true),                // RungCarry.extra + `extra` (biting cut: --weight-branch-omega 8)
+            ("site-omega", true, true),                  // RungCarry.extra + `extra`
             ("raser", true, true),                       // RungCarry.extra + `extra`
             ("mutsel", true, true),                      // RungCarry.extra + `extra`
-            ("mutsel-sites", false, true),               // via `extra`
-            ("cat", false, true),                        // via `extra` (the first retirement)
-            ("partition", false, true),                    // ADAPT CHANNEL: `extra` + `Snapshot.adapt`
-            ("cmixture", false, true),                   // ADAPT CHANNEL: `extra` + `Snapshot.adapt`
-            ("mixdom", false, true),                     // BESPOKE resume_mixdom — carries K/S adaptation
+            ("mutsel-sites", true, true),                // RungCarry.extra + `extra`
+            ("cat", true, true),                         // RungCarry.extra + `extra`
+            ("partition", true, true),                   // RungCarry.{extra,adapt} + `extra` + `Snapshot.adapt`
+            ("cmixture", true, true),                    // RungCarry.{extra,adapt} + `extra` + `Snapshot.adapt`
+            // ⛔ MEASURED TO DIVERGE, which is why this one row stays `false` while its eleven
+            //    siblings move: the native trace separates at iteration 11 — the FIRST iteration past
+            //    the first swap block — with the structural columns (tree height, total length,
+            //    alignment length) IDENTICAL and `logL` off by 0.830894 nats, i.e. the same state
+            //    scored differently.  A CONTROL attributes it: the identical argv WITHOUT `--replica`
+            //    is byte-identical cross-tier on both layers.  ★ Candidate mechanism, stated as a
+            //    candidate: `RungCarry` has no `mixdom` twin for the bespoke `resume_mixdom` field,
+            //    and MixDom's post-restore is deliberately NOT `recompute_cur_ll` (it needs the
+            //    ψ-ORDERED forward), so the state may well be carried while the carried LIKELIHOOD is
+            //    re-scored through the wrong target.
+            ("mixdom", false, true),                     // BESPOKE resume_mixdom — and no RungCarry twin
             ("summed-out", false, false),                // no resume_summed_out (the anc overlay is re-DRAWN)
-            ("tkfdp", false, true),                      // ADAPT CHANNEL: `extra` + `Snapshot.adapt`
+            // ⚠ UNMEASURED, and kept on cost rather than on evidence: `--sample-tkfdp × --replica`
+            //    is the 742 s / `--rungs 4` class this file records, which needs its own budgeted cut
+            //    rather than a parallel cell.  Its `extra` + `adapt` plumbing is identical to the
+            //    eleven rows above, so the expectation is that it lifts too — but an expectation is
+            //    not a measurement, and this register's job is to say which it is.
+            ("tkfdp", false, true),                      // ADAPT CHANNEL present; the CUT is what is missing
             ("gy94", true, true),                        // RungCarry.extra + `extra`
         ];
         assert_eq!(expected.len(), OWNER_CAPS.len(), "every owner row needs a carry expectation");
@@ -1644,16 +1667,26 @@ mod sub_tempering_reachability {
     /// reach a non-1 `T_sub`, the native would silently ignore the tempering and the two tiers
     /// would disagree with no error anywhere.
     ///
-    /// ★ It is UNREACHABLE today, and that is a property worth CHECKING rather than commenting.
-    /// There are exactly two routes to a non-1 `T_sub`: `--replica` (per-rung `temperature_sub`)
-    /// and `betaPower` (the stepping-stone ladder, which writes the same axis since 2026-12-16).
-    /// Replica refuses all nine via `carried_across_replica_blocks: false`, and
-    /// `marginal-likelihood` accepts none of them ("advanced models … are deferred-by-name").
+    /// ⛔⛔ **THIS PARAGRAPH USED TO SAY THE CASE WAS UNREACHABLE, AND IT NO LONGER IS — BY
+    /// DESIGN.**  It read: *"Replica refuses all nine via `carried_across_replica_blocks: false`"*.
+    /// That was true while the nine arms were UNTEMPERED; all nine gained `temper_logsub` on
+    /// 2026-12-25, and on 2026-12-26 ELEVEN owners were measured byte-identical to the reference
+    /// under `--replica --rungs 3` — i.e. AT `temperature_sub != 1`, with swaps genuinely accepted
+    /// — and their carry bits were lifted.  ★ So the fence is gone and the arms carry the property
+    /// instead, which is the right place for it: that cross-tier byte-identity is exactly the
+    /// evidence the tempering fix could not obtain for itself, because the only owner it fenced
+    /// (`--sample-tkfdp`) costs 742 s to gate.
+    ///
+    /// ★ The INVARIANT below is unchanged and is what still binds: there remain exactly two routes
+    /// to a non-1 `T_sub` — `--replica` (per-rung `temperature_sub`) and `betaPower` (the
+    /// stepping-stone ladder, which writes the same axis since 2026-12-16) — and an owner whose arm
+    /// does NOT apply `T_sub` must never be replica-carried.  Today every owner arm temperS, so the
+    /// implication is satisfied on its LEFT side rather than by a refusal; a NEW owner arm written
+    /// without `temper_logsub` and given a carry bit is what this cell now catches.
     ///
     /// ⚠ The deferral comment on `SubFactor::log_sub` used to call this "an exotic combination",
-    /// which understates it and invites someone to lift a refusal without noticing.  It is not
-    /// exotic — it is FENCED, here.  Lifting either refusal for one of these owners must ALSO
-    /// temper its arm, and this cell is what turns that into a red test instead of a wrong number.
+    /// which understates it and invites someone to lift a refusal without noticing.  It was not
+    /// exotic — it was FENCED, here; the fence is now a CHECK that the arm temperS.
     #[test]
     fn every_sub_owner_arm_either_temperS_or_is_kept_out_of_replica() {
         // ⛔⛔ THE PREDICATE IS DERIVED FROM `target.rs`, NOT DECLARED.  This cell used to carry a
@@ -1711,9 +1744,12 @@ mod sub_tempering_reachability {
         assert!(tempered > 0,
             "arm_tempers() found NO tempered owner arm — the detector is broken (it has been wrong \
              before: matching the arm NAME alone cannot see whether the arm tempers)");
-        // ⛔ NON-VACUITY (b): the three owners replica DOES carry must take the Folded arm, which IS
-        //    tempered.  Without this the cell would pass on a build where replica carried nothing at
-        //    all, asserting a fence around an empty set.
+        // ⛔ NON-VACUITY (b): the three FOLDED-arm owners replica has always carried must still take
+        //    that arm, which IS tempered.  Without this the cell would pass on a build where replica
+        //    carried nothing at all, asserting a fence around an empty set.  ⚠ Replica now carries
+        //    TWELVE owners, not three — the other nine take OWNER arms and are covered by the
+        //    implication above, which since 2026-12-26 is satisfied on its LEFT side (the arm
+        //    temperS) rather than by a refusal.
         for flag in ["--sample-raser", "--sample-mutsel", "--sample-gy-omega"] {
             let caps = OWNER_CAPS.iter().find(|c| c.flag == flag).expect("row");
             assert!(caps.carried_across_replica_blocks,

@@ -907,9 +907,9 @@
       "note": "REFUSAL cell, SHARED-REFUSAL shape, and the first cell of the refusal family (W1-1/W1-2). `--sample-tkfdp --gamma 4` is two owners of the substitution-felsenstein factor; MEASURED 2026-11-23 both tiers exit 1 with the identical sentence. Before the exit-code/stderr layers existed `run_cell` reported ANY non-zero exit as `EngineChanged { layer: \"spawn\" }` before collecting a single layer, so the question 51 of the 73 native-cli-* suites ask could not be posed at all. The exit code is frozen byte-exact; the MESSAGE is RECORDED not compared, because a copy-edit across ~330 die() sites is a legitimate change that must not read as ENGINE CHANGED. History worth keeping: this pairing used to HANG on both tiers, and two validate_composition rows had drifted from the embedded TS registry -- which is why the cell pins the REASON and not just a non-zero status."
     },
     {
-      "id": "mcmc/narrow-replica-raser-persite",
+      "id": "mcmc/narrow-replica-mixdom",
       "family": "mcmc",
-      "file": "cells/mcmc/narrow-replica-raser-persite.json",
+      "file": "cells/mcmc/narrow-replica-mixdom.json",
       "argv": [
         "mcmc",
         "--input", "{{in:prot}}",
@@ -918,7 +918,7 @@
         "--iterations", "10",
         "--replica",
         "--rungs", "2",
-        "--sample-raser-persite",
+        "--mixdom",
         "-o", "{{out}}"
       ],
       "inputs": [
@@ -939,21 +939,21 @@
           {
             "check": "layer-min-occurrences",
             "layer": "stderr.txt",
-            "needle": "refused here: --sample-raser-persite",
+            "needle": "--replica is refused for --mixdom",
             "at_least": 1,
-            "why": "MEASURED present 1x at mint. The refusal must NAME the owner, not merely fail: the predicate is DERIVED from OWNER_CAPS.carried_across_replica_blocks, and the hand list it replaced had omitted exactly this owner (plus --sample-tkfdp and --summed-out-msa), which is how the silent-reset-at-every-swap-interval class shipped. A cell that only checked for a non-zero exit would have passed throughout that period."
+            "why": "MEASURED present 1x at mint. The refusal must NAME the owner, not merely fail: the predicate is DERIVED from OWNER_CAPS.carried_across_replica_blocks, and this cell was RE-POINTED here on 2026-12-26 when that table's re-measurement lifted ELEVEN of its twelve members (cat / partition / cmixture / site-nu / site-omega / branch-omega / branch-site-omega (+- moving) / mutsel-sites, plus --mixfrag, --electric-monk and --trait-ctmc -- all byte-identical to the reference across four swap blocks). --mixdom is the ONE owner measured to DIVERGE, so it is the member whose narrowing has to persist, and it is what this cell now pins."
           },
           {
             "check": "layer-min-occurrences",
             "layer": "stderr.txt",
             "needle": "not carried across an inter-swap block boundary",
             "at_least": 1,
-            "why": "MEASURED present 1x at mint. Pins the REASON, so a future refusal firing for a different cause (a generic --replica deferral, say) fails this cell instead of satisfying it. `An exit code cannot say WHICH guard fired` is this repo's own rule."
+            "why": "MEASURED present 1x at mint. Pins the REASON, so a future refusal firing for a different cause -- the --time-tree or --sample-mixfrag conjunct of the SAME guard, each of which now carries its own measured reason -- fails this cell instead of satisfying it. `An exit code cannot say WHICH guard fired` is this repo's own rule."
           }
         ]
       },
       "trust": "single-oracle",
-      "note": "REFUSAL cell, DECLARED-NARROWING shape -- and the measured counter-example to the plan's W1-1(c) rule that `exit-code` is TS-certified by equality of the CODE. MEASURED 2026-11-23: the reference CLI RUNS this configuration and exits 0 (2 rungs, treeScale 2/3, branchSlide 3/6, raserPerSite.siteNu.reassignGibbs 1/1), while the native binary refuses by name. So the frozen code CANNOT be certified by equality: it is `native-self` plus a CHECKED minted.declared_narrowing recording the reference's own measured code, and the writer refuses the declaration unless the two codes really do differ. Under the no-capability-losses directive this cell is TEMPORARY BY CONSTRUCTION -- when the RungCarry port lands the native exit moves to 0, this cell fails at its exit-code layer, and it must be re-minted as a parity cell. That failure is the point."
+      "note": "REFUSAL cell, DECLARED-NARROWING shape -- and the measured counter-example to the plan's W1-1(c) rule that `exit-code` is TS-certified by equality of the CODE. MEASURED 2026-12-26: the reference CLI RUNS this configuration and exits 0 (2 rungs, treeScale 1/1, branchSlide 2/2, mixdom.resampleOrdering 1/1), while the native binary refuses by name. So the frozen code CANNOT be certified by equality: it is `native-self` plus a CHECKED minted.declared_narrowing recording the reference's own measured code, and the writer refuses the declaration unless the two codes really do differ. ** RE-POINTED 2026-12-26, which is this cell`s own design working.** It used to ask --sample-raser-persite, and its note promised that when the RungCarry port landed the native exit would move to 0 and the cell would fail at its exit-code layer. It did exactly that. The lifted capability is now covered CROSS-TIER by ts/__tests__/native-cli-replica-model-coverage.test.ts (12 parity cells, compared on the per-iteration TRACE as well as -o), and this cell moves to the member whose narrowing SURVIVED rather than being deleted: the declared-narrowing list is the D-C instrument and must keep a golden pin while any member of it exists. --mixdom`s narrowing is MEASURED, not inherited -- the native trace separates from the reference at iteration 11, the FIRST past the first swap block, with the structural columns identical and logL off 0.830894 nats, and a CONTROL shows the identical argv WITHOUT --replica is byte-identical cross-tier."
     },
     {
       "id": "mcmc/narrow-profile-mixture-no-owner",

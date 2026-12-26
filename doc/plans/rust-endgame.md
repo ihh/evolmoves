@@ -362,7 +362,7 @@ outcome and the one PLAN CORRECTION they forced:
 | the 33 committed cells | `golden verify` lines **byte-identical line-for-line**, stderr **identical**, only the count line moved (`KNOWN DEFECT=3 OK=30` → `… OK=32`) ⇒ `input_digest` unmoved, as designed |
 | warnings | lib **27 before, 27 after** (measured by stashing the diff) |
 | gates | both det-math clippy gates exit 0; `npm run typecheck` clean |
-| cells frozen | **2**, one per provenance shape: `mcmc/refuse-tkfdp-gamma` (shared refusal) + `mcmc/narrow-replica-raser-persite` (declared narrowing) |
+| cells frozen | **2**, one per provenance shape: `mcmc/refuse-tkfdp-gamma` (shared refusal) + `mcmc/narrow-replica-raser-persite` (declared narrowing).  ⚠ The second was **RE-POINTED 2026-12-26** to `mcmc/narrow-replica-mixdom`: the W6.B `--replica` row's re-measurement lifted that owner's narrowing, the cell failed at its `exit-code` layer as its own note predicted, and the pin moved to the surviving member rather than being retired. |
 | review | 6 lenses × 3 refuters + a completeness critic (70 agents).  **6 CONFIRMED / 15 refuted**, all 6 fixed; ★ and the CRITIC found the one defect no lens could — a remediation that broke all 24 `kernel` cells, because it re-measured the tree AFTER the fixes rather than before |
 
 ⚠ **PLAN CORRECTION, MEASURED — W1-1(c)'s rule is right for a SUBSET, and the plan's named demo cell is

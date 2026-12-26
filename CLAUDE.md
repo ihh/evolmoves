@@ -327,6 +327,90 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ THE `--replica` MODEL-COVERAGE ROW — TWELVE REFUSED MEMBERS, ELEVEN LIFTED, AND TWO GREENS THAT PROVED NOTHING UNTIL A BITING CUT (2026-12-26)
+The sibling of the resume row above, re-measured the same way.  Its recorded blocker — *"its latent
+state is not carried across an inter-swap block boundary, so it would silently reset at every swap
+interval"* — had been DISCHARGED for eleven of the twelve and nobody had re-measured it: I6b gave
+`RungCarry` the generic `extra` slot channel and phase 3 gave it the sibling `adapt` channel, and
+both reach EVERY declared resident and ride accepted swaps.
+- **✔ MEASURED native-vs-reference, MATCHED argv, `--rungs 3 --swap-interval 10 -n 40` (FOUR swap
+  blocks), comparing the per-iteration TRACE as well as `-o`:**
+```text
+  cat · partition · cmixture · site-nu · site-omega · branch-omega ·
+  branch-site-omega (± moving) · mutsel-sites        byte-identical on BOTH layers  => LIFTED
+  --mixfrag (FIXED) · --electric-monk · --trait-ctmc byte-identical on BOTH layers  => LIFTED
+  --sample-mixfrag        TRACE DIFFERS while `-o` is SAME                          => KEPT
+  --mixdom                DIFFERS at iteration 11, the FIRST past the first block   => KEPT
+  --time-tree             the Mode-2 dated carry, its own increment                 => KEPT
+  --sample-tkfdp          UNMEASURED — kept on COST (742 s / --rungs 4)             => KEPT
+```
+- **⛔⛔ TWO GREENS WERE VACUOUS UNTIL A BITING CUT WAS FOUND, and that is the reusable half.**  At
+  the DEFAULT weights `--branch-omega`'s only slide fires ONCE and **AFTER the last block boundary**,
+  so ω sits at its SEED at every boundary the run crosses — and *"silently reset to seed"* is a
+  **NO-OP under exactly that condition**.  The cell was green and said nothing.  ✔ Re-run at
+  `--weight-branch-omega 8` (20 accepted ω moves, swaps at 25 %) it is still byte-identical.  Same
+  for `--trait-ctmc`, whose latent moved TWICE at the defaults and **forty** times at
+  `--weight-trait-{rate,exch,freq} 6`.  ⇒ every cell now asserts its owner's own movers ACCEPTED,
+  read off the reference's acceptance table.  [[check-the-move-actually-fired]], at the WEIGHT this
+  time rather than the cut point.
+- **★★ AND THESE CUTS ARE THE CROSS-TIER EVIDENCE THE OWNER-ARM TEMPERING FIX COULD NOT BUY FOR
+  ITSELF.**  A rung at `temperature_sub != 1` scores an owner's substitution factor through its
+  `SubFactor` arm, and those nine arms only gained `temper_logsub` on 2026-12-25 — shipped
+  byte-neutral, with its own reachability guard, and with **NO cross-tier replica evidence**, because
+  the single owner it fenced (`--sample-tkfdp`) costs 742 s to gate.  Byte-identity here, **with
+  swaps genuinely accepted** (25-100 % depending on the cut), is that evidence at seconds per cut.
+- **⛔ `--mixdom` IS THE ONE ROW THAT STAYS `false`, AND THE STRUCTURAL COLUMNS SAY WHY.**  The trace
+  separates at **iteration 11 — the first past the first swap block** — with tree height, total tree
+  length and alignment length **IDENTICAL** and `logL` off by **0.830894 nats**: *the same state
+  scored differently*, which is a carried-LIKELIHOOD signature, not a reset latent (a reset latent
+  moves the state too).  ✔ CONTROL: the identical argv WITHOUT `--replica` is byte-identical
+  cross-tier.  ⬜ Candidate mechanism, stated as a candidate: `RungCarry` has no `mixdom` twin for
+  the bespoke `resume_mixdom` field, and MixDom's post-restore is deliberately NOT
+  `recompute_cur_ll` (it needs the ψ-ORDERED forward).  Port-debt **I-17**.
+- **⚠ `--sample-tkfdp` IS KEPT ON COST, NOT ON EVIDENCE, and the register says so.**  Its `extra` +
+  `adapt` plumbing is identical to the eleven that lifted, so the expectation is that it lifts too —
+  but an expectation is not a measurement, and conflating the two is how a row's stated blocker goes
+  stale in the first place.
+- **⚠ THREE STALE CLAIMS CORRECTED IN PLACE, each of which this change falsifies.**  The tempering
+  guard's header said a non-1 `T_sub` is *"UNREACHABLE today … Replica refuses all nine via
+  `carried_across_replica_blocks: false`"* — lifting makes it REACHABLE, and the invariant now holds
+  because the ARMS temper rather than because of a fence.  `RungCarry.extra`'s doc argued that
+  carrying every resident *"is NOT a widening"* on exactly that premise — it is now load-bearing for
+  eleven owners.  And two CO-7 paragraphs enumerated the deferred families (*"+Γ/+I, Mode-2, the
+  per-column OWNER models …, electric-monk, MixFrag, trait"*; *"result-level `T_sub` owner tempering
+  is deferred"*), all overtaken.  ⇒ the refusal message is now DERIVED from the conjunct that fires,
+  as the resume one is.
+- **★ TWO MORE REFUSAL PINS WENT RED AND WERE RE-BASELINED, never loosened** — `--replica ×
+  --sample-raser-persite` and `× --sample-cat` both became RUNS pins with their own output checks,
+  and the `carryCases` table gained a `replica` column so the two carries stay SEPARATE bits over
+  different owner sets (collapsing them would re-introduce the narrowing I6c removed).
+- **★★ AND A GOLDEN CELL WENT RED — WHICH IS ITS OWN NOTE COMING TRUE, WORD FOR WORD.**
+  `mcmc/narrow-replica-raser-persite` is a DECLARED-NARROWING cell, and its committed
+  `declared_narrowing.why` ended: *"when the carry is ported the exit code moves to 0, this cell fails
+  at its exit-code layer, and it must be re-minted as a parity cell."*  ✔ It failed at exactly that
+  layer (`this cell asks for exit 1 (declared); the binary returned 0`) plus the regen control.
+  ⛔ It is **RE-POINTED, not re-minted as a parity cell and not deleted** — the prescription was
+  written when the author assumed the WHOLE refusal would go, and only ONE member of it did.  The
+  declared-narrowing list is **D-C's instrument**, so it must keep a golden pin while any member
+  survives; the lifted capability is covered CROSS-TIER by the new jest suite instead.  ★ The new
+  `mcmc/narrow-replica-mixdom` pins the member whose narrowing is MEASURED rather than inherited, and
+  the re-point travelled to all five places that name the cell (`INDEX.json`, `golden_mcmc.rs`'s regen
+  control, `scripts/golden/mint.ts`'s four per-cell tables, and the two historical W1 records).
+- **★ The D-9 deferral census fired on its own** — retiring the two CO-7 paragraphs moved
+  `commands/mcmc.rs` 42 → 41 and `STATED_TOTAL` 110 → 109, bumped in a deliberate visible edit.
+  ⚠ And the register's D-9 prose quoted **123** against a live 110, i.e. it was stale in the sentence
+  that proposes making it checkable; it now says the census is the authority and this prose is not.
+- **GATES:** cargo **1021 passed / 0 failed / 73 ignored across 32 binaries** (the carry census
+  `declared_latent_state_carries_match_the_plumbing` re-stated row by row, and the tempering invariant
+  still green because every owner arm temperS) · the new `native-cli-replica-model-coverage` + the
+  re-baselined `native-cli-latent-state-refusals` **36/36** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** after the re-point · both clippy seam-gates 0 · typecheck 0.
+  ⛔ **ENGINE SOURCE MOVED** (`engine/move_classes.rs` — the capability table is production data) ⇒
+  wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing
+  **4 of 4** FROZEN trajectory digests.  ★ The ~93-min backstop is NOT owed, as a property of the
+  surface: the engine diff is NINE declarative `bool` fields plus doc comments, and no float operation
+  changed — which the four frozen digests measure directly.
+
 ### ⛔⛔ THE RESUME MODEL-COVERAGE ROW — SEVEN REFUSED MEMBERS, ONE REAL, AND A MESSAGE NAMING TWO IT HAD SUPPORTED FOR DAYS (2026-12-26)
 A W6.B `Port` row sized **L** over seven `--checkpoint`/`--resume` members, re-measured member by
 member on BOTH tiers.  ✔ **Only ONE is work: `--sample-mixfrag`.**  Re-sized **L → S**.
@@ -9991,7 +10075,7 @@ by stashing the diff, not argued).
   directions.
 - **TWO demo cells, one per provenance shape**, both PATH-FREE: `mcmc/refuse-tkfdp-gamma` (shared refusal,
   `exit-code` `ts-cli`) and `mcmc/narrow-replica-raser-persite` (declared narrowing, `exit-code`
-  `native-self`). ⚠ **Deliberately NOT the plan's named mixture-deferral cell**, for two MEASURED reasons:
+  `native-self`). ⚠ **RE-POINTED 2026-12-26 to `mcmc/narrow-replica-mixdom`** — the row-#17 re-measurement LIFTED `--sample-raser-persite`'s narrowing, so that cell failed at its `exit-code` layer exactly as its own note predicted; the declared-narrowing pin moved to the one member measured to DIVERGE rather than being deleted. ⚠ **Deliberately NOT the plan's named mixture-deferral cell**, for two MEASURED reasons:
   its message embeds the model file's ABSOLUTE PATH (⇒ it needs **W1-3**), and the reference exits 0 for it.
   Both demo cells come from the suites §4.2 names, so the tranche is unaffected.
 - **Proven to BITE, all four of §6's acceptance proofs:** a changed exit code FAILS at the `exit-code`

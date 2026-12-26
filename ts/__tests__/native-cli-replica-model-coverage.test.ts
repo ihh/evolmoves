@@ -1,0 +1,167 @@
+/**
+ * ★★ **W6.B `--replica` MODEL COVERAGE — the row re-measured, TWELVE refused members narrowed to
+ * FOUR.**
+ *
+ * The refusal's recorded blocker was *"its latent state is not carried across an inter-swap block
+ * boundary, so it would silently reset at every swap interval"*.  ✔ Re-measured 2026-12-26 against
+ * the reference, that blocker had been DISCHARGED for eleven of the twelve: I6b gave `RungCarry` the
+ * generic `extra` slot channel and phase 3 gave it the sibling `adapt` channel, and both reach EVERY
+ * declared resident and ride accepted swaps.
+ *
+ * ⛔⛔ **THE DISCRIMINATING INSTRUMENT IS THE PER-ITERATION TRACE, NOT `-o`.**  ✔ MEASURED on the one
+ * member whose carry is genuinely absent: `--sample-mixfrag` has no resident at all, and its TRACE
+ * diverges from the reference while `-o` stays byte-identical.  Every cell here therefore compares
+ * `--trace --thinning 1` as well as the output history.
+ *
+ * ⛔⛔ **AND TWO GREENS WERE VACUOUS UNTIL A BITING CUT WAS FOUND.**  At the DEFAULT move weights
+ * `--branch-omega`'s only slide fires ONCE, and AFTER the last block boundary — so ω sits at its SEED
+ * at every boundary the run crosses, and *"silently reset to seed"* is a NO-OP under exactly that
+ * condition.  The same held for `--trait-ctmc`, whose latent moved twice.  Both cells therefore run
+ * at a raised weight, and EVERY cell asserts its owner's own movers were ACCEPTED on the cold rung,
+ * read off the reference's acceptance table.  *A green whose subject never moved is not evidence.*
+ *
+ * ★★ **THESE CUTS ARE ALSO THE CROSS-TIER EVIDENCE THE OWNER-ARM TEMPERING FIX COULD NOT BUY FOR
+ * ITSELF.**  A rung at `temperature_sub != 1` scores an owner's substitution factor through its
+ * `SubFactor` arm, and those nine arms only gained `temper_logsub` on 2026-12-25 — shipped
+ * byte-neutral, with its own reachability guard, and with NO cross-tier replica evidence, because the
+ * single owner it fenced (`--sample-tkfdp`) costs 742 s to gate.  Byte-identity here, at `--rungs 3`,
+ * is that evidence at seconds per cut.
+ *
+ * ⚠ The surviving refusals are pinned on the MESSAGE, never on `status !== 0`.
+ */
+import { spawnSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+const REPO = path.resolve(__dirname, '..', '..');
+const NATIVE = path.join(REPO, 'rust', 'target', 'release', 'evolmoves');
+const CLI = path.join(REPO, 'ts', 'cli', 'evolmoves.ts');
+const LG = path.join(__dirname, '__data__', 'lg.json');
+const C10 = path.join(__dirname, '__data__', 'lg-c10.json');
+const ECM = path.join(__dirname, '__data__', 'ecm-rest.json');
+const ready = [NATIVE, LG, C10, ECM].every(f => fs.existsSync(f));
+
+const PROT_NWK = '((A:0.8,B:1.0)P:0.7,(C:0.6,D:0.9)Q:0.5)R;';
+const PROT_ROWS = ['A ACDEFG-HIKL', 'B AD-EFGAIKL-', 'C ACDEWGHI-KM', 'D ACNEFG-HIKL'].join('\n');
+const CODON_NWK = '((A:0.35,B:0.4)P:0.25,(C:0.5,D:0.6)Q:0.2)R;';
+const CODON_ROWS = ['A TTTGGGAAACCCGAT', 'B TTCGGAAAGCCCGAC', 'C TTAGGGAATCCGGAT', 'D CTTGGGAAACCAGAA'].join('\n');
+const MIX_ROWS = ['A arndcqeghi', 'B ar-dcqeghi', 'C arnd-qeghi', 'D arndcqe-hi'].join('\n');
+
+// ⛔ The cut MUST cross several swap blocks.  A run shorter than one block cannot see this defect at
+//    all — the trap this estate already paid for with a `-n 6` cut against `--swap-interval 10`.
+const SWAP = 10;
+
+(ready ? describe : describe.skip)(
+  `native --replica model coverage [bin ${ready ? 'ok' : 'MISSING'}]`,
+  () => {
+    let dir!: string;
+    const inputs: Record<string, string> = {};
+    const p = (n: string) => path.join(dir, n);
+
+    beforeAll(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-rep-cov-'));
+      inputs.prot = p('prot.sto');
+      fs.writeFileSync(inputs.prot, `# STOCKHOLM 1.0\n#=GF NH ${PROT_NWK}\n${PROT_ROWS}\n//\n`);
+      inputs.codon = p('codon.sto');
+      fs.writeFileSync(inputs.codon, `# STOCKHOLM 1.0\n#=GF NH ${CODON_NWK}\n${CODON_ROWS}\n//\n`);
+      inputs.mix = p('mix.sto');
+      fs.writeFileSync(inputs.mix, `# STOCKHOLM 1.0\n#=GF NH ${PROT_NWK}\n${MIX_ROWS}\n//\n`);
+      inputs.demes = p('demes.tsv');
+      fs.writeFileSync(inputs.demes, '# taxon\tdeme\nA\tx\nB\tx\nC\ty\nD\ty\n');
+    });
+    afterAll(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } });
+
+    type Cell = {
+      tag: string; input: 'prot' | 'codon' | 'mix'; model: string; iters: number;
+      flags: () => string[];
+      /** Acceptance-table substrings the REFERENCE must print, proving this owner's latents MOVED. */
+      movers: string[];
+    };
+
+    const CELLS: Cell[] = [
+      { tag: 'cat', input: 'prot', model: LG, iters: 40, flags: () => ['--sample-cat'],
+        movers: ['cat.reassignGibbs', 'cat.alphaZSlice'] },
+      { tag: 'partition', input: 'prot', model: LG, iters: 40, flags: () => ['--partition', '1-6:A,7-12:B'],
+        movers: ['partition.rateSlide'] },
+      { tag: 'cmixture', input: 'mix', model: C10, iters: 40, flags: () => ['--sample-cmixture'],
+        movers: ['mixWeightGibbs'] },
+      { tag: 'site-nu', input: 'prot', model: LG, iters: 40, flags: () => ['--sample-raser-persite'],
+        movers: ['siteNu.weightGibbs', 'siteNu.reassignGibbs'] },
+      { tag: 'site-omega', input: 'codon', model: ECM, iters: 40, flags: () => ['--sample-site-omega'],
+        movers: ['siteOmega.weightGibbs', 'siteOmega.reassignGibbs'] },
+      // ⚠ BITING CUT: at the default weight this slide fires once, AFTER the last boundary.
+      { tag: 'branch-omega', input: 'codon', model: ECM, iters: 40,
+        flags: () => ['--branch-omega', 'A,B', '--weight-branch-omega', '8'],
+        movers: ['branchOmega.omegaSlide0'] },
+      { tag: 'branch-site-omega', input: 'codon', model: ECM, iters: 40,
+        flags: () => ['--branch-site-omega', 'A,B', '--weight-branch-site-omega', '8'],
+        movers: ['branchSiteOmega.omega0Slide'] },
+      { tag: 'branch-site-omega-moving', input: 'codon', model: ECM, iters: 40,
+        flags: () => ['--branch-site-omega', 'A,B', '--branch-site-omega-moving', '--weight-branch-site-omega', '8'],
+        movers: ['branchSiteOmega.omega0Slide'] },
+      { tag: 'mutsel-sites', input: 'codon', model: ECM, iters: 40, flags: () => ['--sample-mutsel-sites', '2'],
+        movers: ['siteMutsel.weightGibbs', 'siteMutsel.fitnessSlide'] },
+      { tag: 'mixfrag (FIXED)', input: 'prot', model: LG, iters: 40, flags: () => ['--mixfrag'],
+        movers: [] },  // a FIXED mixture has no mover; its non-vacuity is the distinct-logL floor below
+      { tag: 'electric-monk', input: 'prot', model: LG, iters: 40, flags: () => ['--electric-monk'],
+        movers: [] },
+      // ⚠ BITING CUT: at the default weights the trait latent moved twice over the whole run.
+      { tag: 'trait-ctmc', input: 'prot', model: LG, iters: 120,
+        flags: () => ['--trait-ctmc', 'x,y', '--trait-data', inputs.demes,
+          '--weight-trait-rate', '6', '--weight-trait-exch', '6', '--weight-trait-freq', '6'],
+        movers: ['trait.rateSlide', 'trait.exchMove'] },
+    ];
+
+    for (const c of CELLS) {
+      const tag = c.tag.replace(/\W+/g, '_');
+      test(`--replica × ${c.tag}: native == reference on the TRACE and -o across ${c.iters / SWAP} swap blocks`, () => {
+        const args = ['-i', inputs[c.input], '-m', c.model, '-n', String(c.iters), '-s', '3',
+          '--replica', '--rungs', '3', '--swap-interval', String(SWAP), '--thinning', '1', ...c.flags()];
+        const n = spawnSync(NATIVE, ['mcmc', '--reproducible', ...args,
+          '--trace', p(`${tag}-n.tsv`), '-o', p(`${tag}-n.sto`)],
+          { encoding: 'utf-8', timeout: 900_000, cwd: REPO });
+        const t = spawnSync('npx', ['tsx', CLI, 'mcmc', ...args,
+          '--trace', p(`${tag}-t.tsv`), '-o', p(`${tag}-t.sto`)],
+          { encoding: 'utf-8', timeout: 900_000, cwd: REPO });
+        if (n.status !== 0) { /* eslint-disable-next-line no-console */ console.error(`[native ${c.tag}]`, n.stderr); }
+        if (t.status !== 0) { /* eslint-disable-next-line no-console */ console.error(`[ts ${c.tag}]`, t.stderr); }
+        expect(n.status).toBe(0);
+        expect(t.status).toBe(0);
+        expect(n.stderr).not.toContain('--replica is refused');
+
+        const nTrace = fs.readFileSync(p(`${tag}-n.tsv`), 'utf-8');
+        // ⛔ NON-VACUITY FIRST.  A frozen chain is byte-identical for a reason that has nothing to do
+        //    with the carry, and an owner whose latent never moved cannot have been reset.
+        const logl = new Set(nTrace.trim().split('\n').slice(1).map(r => r.split('\t')[1]));
+        expect(logl.size).toBeGreaterThan(3);
+        for (const m of c.movers) expect(t.stderr).toContain(m);
+
+        // THE assertion, on BOTH layers — `-o` is the known-blind one, which is why the trace leads.
+        expect(nTrace).toBe(fs.readFileSync(p(`${tag}-t.tsv`), 'utf-8'));
+        expect(fs.readFileSync(p(`${tag}-n.sto`), 'utf-8')).toBe(fs.readFileSync(p(`${tag}-t.sto`), 'utf-8'));
+      });
+    }
+
+    // ── the members that SURVIVE, each pinned on its own named reason ──────────────────────────────
+    const REFUSED: Array<{ tag: string; input: 'prot' | 'mix'; model: string; flags: () => string[]; needle: string }> = [
+      { tag: '--sample-mixfrag', input: 'prot', model: LG, flags: () => ['--sample-mixfrag'], needle: 'has no RESIDENT' },
+      { tag: '--summed-out-msa', input: 'prot', model: LG, flags: () => ['--summed-out-msa'], needle: 'not carried across an inter-swap block boundary' },
+      { tag: '--mixdom', input: 'prot', model: LG, flags: () => ['--mixdom'], needle: 'not carried across an inter-swap block boundary' },
+      { tag: '--sample-tkfdp', input: 'mix', model: C10, flags: () => ['--sample-tkfdp'], needle: 'not carried across an inter-swap block boundary' },
+      { tag: '--time-tree', input: 'prot', model: LG, flags: () => ['--time-tree'], needle: 'Mode-1 only' },
+    ];
+
+    for (const c of REFUSED) {
+      test(`--replica × ${c.tag}: refused BY NAME`, () => {
+        const r = spawnSync(NATIVE, ['mcmc', '--reproducible', '-i', inputs[c.input], '-m', c.model,
+          '-n', '10', '-s', '1', '--replica', '--rungs', '2', '-o', p('x.sto'), ...c.flags()],
+          { encoding: 'utf-8', timeout: 300_000, cwd: REPO });
+        expect(r.status).toBe(1);
+        expect(r.stderr).not.toContain('panicked at');
+        expect(r.stderr).toContain(`--replica is refused for ${c.tag}`);
+        expect(r.stderr).toContain(c.needle);
+      });
+    }
+  },
+);

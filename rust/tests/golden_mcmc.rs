@@ -1221,7 +1221,7 @@ fn a_regen_of_a_declared_narrowing_cell_still_loads() {
     let spec = idx
         .cells
         .iter()
-        .find(|c| c.id == "mcmc/narrow-replica-raser-persite")
+        .find(|c| c.id == "mcmc/narrow-replica-mixdom")
         .expect("the declared-narrowing demo cell")
         .clone();
     let prior = load_cell(&root, &spec).expect("the committed cell must load");

@@ -93,10 +93,16 @@ pub(crate) struct RungCarry {
     /// second consumer is why `resume_*` could not simply be deleted: the wire is shared, and the
     /// snapshot is only one of the two things that writes it.
     ///
-    /// ⚠ Carrying ALL residents rather than three named ones is NOT a widening: an owner absent
-    /// from `OwnerCaps::carried_across_replica_blocks` is REFUSED for `--replica` upstream
-    /// (`replica_uncarried_owner`), so it can never be resident in a rung and contributes no
-    /// slots.  `gtr` keeps its bespoke field above because its carry includes the K/S block-Gibbs
+    /// ⚠ **This channel's reach was LATENT until 2026-12-26 and is now LOAD-BEARING.**  Its doc
+    /// used to argue that carrying ALL residents was "NOT a widening", because an owner absent from
+    /// `OwnerCaps::carried_across_replica_blocks` was REFUSED upstream and so could never be
+    /// resident in a rung.  ✔ That premise is GONE: eleven owners were measured byte-identical to
+    /// the reference across four swap blocks and had their carry bits lifted, so this payload now
+    /// carries real per-rung state for `cat` / `partition` / `cmixture` / `site-nu` / `site-omega` /
+    /// `branch-omega` / `branch-site-omega` (± moving) / `mutsel-sites` as well as the three folded
+    /// owners it was written for.  ⛔ It is therefore no longer safe to reason about this field as
+    /// "carries nothing that matters"; a defect here is a wrong chain for eleven owners.
+    /// `gtr` keeps its bespoke field above because its carry includes the K/S block-Gibbs
     /// ADAPTATION, which the slot channel does not reach.
     pub(crate) extra: Option<String>,
     /// ★★ THE ADAPTATION channel, the sibling of `extra` above — the SECOND consumer of the generic

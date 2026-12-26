@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "id": "mcmc/narrow-replica-mixdom",
+  "question": {
+    "argv": [
+      "mcmc",
+      "--input",
+      "{{in:prot}}",
+      "-m",
+      "{{in:lg}}",
+      "--seed",
+      "1",
+      "--iterations",
+      "10",
+      "--replica",
+      "--rungs",
+      "2",
+      "--mixdom",
+      "-o",
+      "{{out}}"
+    ],
+    "exec_mode": "Audit",
+    "inputs": [
+      {
+        "token": "prot",
+        "file": "inputs/57304b5cd247fbb7/prot4.sto",
+        "sha256": "57304b5cd247fbb7428e6065b1925a3055c32b87f500ffe8c701b643fe6b2c55"
+      },
+      {
+        "token": "lg",
+        "file": "inputs/cd3ecd72ca4320a3/lg.json",
+        "sha256": "cd3ecd72ca4320a3c7b4e5ce0fc8d6cdaeb87793a7ba2cfd7cae8057a5b62949"
+      }
+    ],
+    "expect_exit": 1,
+    "input_digest": "f6d1f1e6bb5af8a4dae6b019863c32a4e727239e9ad48603ed99101b58aaeb46"
+  },
+  "artifacts": [
+    {
+      "layer": "exit-code",
+      "file": null,
+      "value": "1",
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+      "bytes": 1,
+      "certified_by": "native-self"
+    },
+    {
+      "layer": "stderr.txt",
+      "file": "cells/mcmc/narrow-replica-mixdom.stderr.txt",
+      "value": null,
+      "sha256": "40aa558b1f2ba42d6419c62793deec59e034fa5a6ec13df60d058aedfd72499b",
+      "bytes": 562,
+      "certified_by": "native-self"
+    }
+  ],
+  "scalars": {
+    "log_likelihood_hex": []
+  },
+  "non_vacuity": [],
+  "minted": {
+    "date": "2026-12-26",
+    "oracle": "ts-cli",
+    "git_sha": "d34975e4aa03294177a8b11056e97d866b6d8781",
+    "gate_at_mint": "ts/__tests__/native-cli-replica-model-coverage.test.ts :: \"--replica × --mixdom: refused BY NAME\"",
+    "cross_checks": [
+      "ts-only",
+      "gate-argv-identical: this cell passes no native-only sink, and the gate spawns the SAME flags (it writes `-n 10 -s 1`, the short aliases of this cell`s `--iterations 10 --seed 1`); asserted by reading both, not assumed",
+      "reference-runs-this: MEASURED 2026-12-26, the reference CLI exits 0 here -- so this cell freezes a DECLARED NARROWING and its exit code is native-self, not reference-certified (see minted.declared_narrowing)"
+    ],
+    "non_vacuity_at_mint": "",
+    "declared_narrowing": {
+      "ts_exit_code": "0",
+      "why": "MEASURED 2026-12-26: the reference CLI runs this configuration and exits 0 (a 2-rung replica chain with the MixDom owner resident: treeScale 1/1, branchSlide 2/2, mixdom.resampleOrdering 1/1), while the native binary refuses by name. ** The narrowing is MEASURED, not inherited, and that is why it SURVIVED a re-measurement that lifted eleven of its twelve siblings.** With the guard lifted the native trace separates from the reference at iteration 11 -- the FIRST iteration past the first swap block -- with the structural columns (tree height, total tree length, alignment length) IDENTICAL and logL off by 0.830894 nats: the same state scored differently, which is a carried-LIKELIHOOD signature rather than a reset latent (a reset latent moves the state too). A CONTROL attributes it to the composition: the identical argv WITHOUT --replica is byte-identical cross-tier. Candidate mechanism, stated as a candidate: RungCarry has no mixdom twin for the bespoke resume_mixdom field, and MixDom`s post-restore is deliberately NOT recompute_cur_ll (it needs the psi-ORDERED forward). The native tier is NARROWER here on purpose: a declared refusal beats a silent wrong answer. This is W6.B work under the no-capability-losses directive (port-debt I-17), so this cell stays temporary by construction -- when the mixdom carry is ported the exit code moves to 0, this cell fails at its exit-code layer, and it must then be RE-POINTED to a surviving member or, if none survives, re-minted as a parity cell."
+    }
+  },
+  "build": {
+    "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+    "target_triple": "x86_64-unknown-linux-gnu",
+    "target_features": "fxsr,sse,sse2",
+    "fma_enabled": false,
+    "rustflags": "",
+    "profile": {
+      "name": "release",
+      "opt_level": "3",
+      "lto": "true",
+      "codegen_units": "1",
+      "debug_assertions": false,
+      "panic": "unwind"
+    },
+    "cargo_features": [
+      "cli"
+    ],
+    "exec_mode": "Audit",
+    "float_deps": [
+      "libm@0.2.16",
+      "wide@0.7.33",
+      "nalgebra@0.33.3",
+      "serde_json@1.0.150[float_roundtrip,preserve_order]"
+    ]
+  },
+  "history": []
+}

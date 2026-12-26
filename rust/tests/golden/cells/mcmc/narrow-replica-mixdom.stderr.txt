@@ -1,0 +1,2 @@
+note: the active owner disables topology move(s) (reattachMtm + pruneGraft)
+evolmoves: --replica is refused for --mixdom: its latent state is not carried across an inter-swap block boundary, so it would silently reset at every swap interval. Deferred-by-name. Every other model this binary runs IS supported under --replica, including the per-column owners (--sample-cat / --partition / --sample-cmixture / --sample-raser-persite / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites), --mixfrag, --electric-monk and --trait-ctmc.

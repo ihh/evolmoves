@@ -3981,21 +3981,14 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             die(format!("--replica does not support {} (these are NATIVE-ONLY readouts with no reference behaviour under --replica, and --trajectory-hash additionally cannot be concatenated across swap blocks — a per-move running digest over N blocks is not the digest of one N-iteration chain; deferred-by-name). --trace, --samples, --target-ess and --auto-burn-in ARE supported.",
                 dropped_readouts.join("/")));
         }
-        // Base-TKF92-only gate: no sampled params / mixture / owner model / Mode-2 / trait / electric-monk
-        // (those rungs need the resume-param carry across blocks — deferred-by-name).
-        // CO-7: --replica now carries the FOLDED sampled-param rungs (--sample-indel, --gtr,
-        // --sample-gy-omega, --sample-raser, --sample-mutsel) — their drifted state carries across
-        // blocks + swaps via RungCarry (TS chainExtras[c]), and C2a tempering is already correct for the
-        // Folded SubFactor.  STILL DEFERRED-BY-NAME (they DRAW sampleInitial rng ⇒ need the skip-on-resume
-        // guard, OR are result-level-untempered owners / Mode-2 / trait): +Γ/+I, Mode-2, the per-column
-        // OWNER models (site-ω/mutsel-sites/branch-ω/branch-site-ω/partition/cat/cmixture/mixdom),
-        // electric-monk, MixFrag, trait.
-        // CO-7: --replica carries the FOLDED sampled-param rungs — the substitution/indel param
-        // families (--sample-indel / --gtr / --sample-gy-omega / --sample-raser / --sample-mutsel) AND
-        // the folded rate mixture +Γ/+I (the α/p_inv sampleInitial draw is skipped on resume, so each
-        // rung's mixture carries across blocks/swaps bit-identically).  STILL DEFERRED-BY-NAME:
-        // --time-tree (Mode-2 — the tree-prior sampleInitial draws + the dated carry), the per-column
-        // OWNER models (result-level T_sub owner tempering is deferred), electric-monk, MixFrag, trait.
+        // ⚠ TWO CO-7 PARAGRAPHS STOOD HERE AND BOTH HAD EXPIRED.  They enumerated the deferred
+        // families — *"+Γ/+I, Mode-2, the per-column OWNER models …, electric-monk, MixFrag,
+        // trait"* and *"result-level T_sub owner tempering is deferred"* — and by 2026-12-26 the
+        // rate mixture had long since been carried, the owner arms HAD gained their tempering, and
+        // eleven of the listed owners were measured byte-identical to the reference under a real
+        // swap ladder.  A list of what is deferred is the thing that rots first; the one below is
+        // DERIVED from the conjunct that fires, and the capability table it reads is itself a
+        // checked census.
         // ★ The OWNER half is DERIVED from the engine's declarative capability table
         // (`OWNER_CAPS.carried_across_replica_blocks`) instead of a hand-maintained list of owner names.
         // The hand list had drifted: it OMITTED `--sample-raser-persite`, `--sample-tkfdp` and
@@ -4005,12 +3998,46 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // summed-out overlay is re-DRAWN from the block's fresh rng, which TS does not do ⇒ a full
         // move-SELECTION desync from block 2 onward).  Adding an owner now forces an answer on its row.
         let uncarried_replica_owner = evolmoves::engine::replica_uncarried_owner(&cfg);
-        let replica_unsupported = time_tree
-            || cfg.indel_off || cfg.mixfrag.is_some() || !cfg.trait_json.is_empty()
-            || uncarried_replica_owner.is_some();
-        if replica_unsupported {
-            die(format!("--replica (C2b) supports base TKF92 + the FOLDED sampled-param rungs (--sample-indel / --gtr / --sample-gy-omega / --sample-raser / --sample-mutsel) + the folded rate mixture (--gamma / --invariable) only; --time-tree (Mode-2), the per-column owner models (--sample-cat / --sample-cmixture / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites / --mixdom / --sample-mixdom / --partition), electric-monk, MixFrag and trait-ctmc replica rungs are deferred-by-name{}",
-                uncarried_replica_owner.map(|f| format!(" (refused here: {f} — its latent state is not carried across an inter-swap block boundary, so it would silently reset at every swap interval)")).unwrap_or_default()));
+        // ★★ W6.B `--replica` MODEL COVERAGE — RE-MEASURED 2026-12-26 and NARROWED from TWELVE
+        // refused members to FOUR.  The recorded blocker was *"its latent state is not carried
+        // across an inter-swap block boundary, so it would silently reset at every swap interval"*.
+        // ✔ MEASURED native-vs-reference with the guard lifted, MATCHED argv,
+        // `--rungs 3 --swap-interval 10 -n 40` (FOUR swap blocks), comparing the per-iteration TRACE
+        // as well as `-o`, with each owner's own movers accepted on the cold rung:
+        //
+        //     cat / partition / cmixture / site-nu / site-omega / branch-omega /
+        //     branch-site-omega (± moving) / mutsel-sites   → byte-identical on BOTH layers
+        //     --mixfrag (FIXED) / --electric-monk / --trait-ctmc  → byte-identical on BOTH layers
+        //     --sample-mixfrag  → TRACE DIFFERS (and `-o` is SAME — the blind layer, again)
+        //     --mixdom          → DIFFERS at iteration 11, the first past the first swap block
+        //
+        // ⚠ TWO of the nine needed a BITING CUT before their green meant anything: at the DEFAULT
+        // weights `--branch-omega`'s only slide fired ONCE and AFTER the last boundary, so ω sat at
+        // its SEED at every boundary the run crossed — and "silently reset to seed" is a NO-OP under
+        // exactly that condition.  Re-run at `--weight-branch-omega 8` (20 accepted ω moves, swaps
+        // at 25%) it is still byte-identical.  ★ Likewise `--trait-ctmc` at the default weights moved
+        // its latent twice; at `--weight-trait-{rate,exch,freq} 6` over 120 iterations it moves 40
+        // times and still agrees.  *A green whose subject never moved is not evidence.*
+        //
+        // ★★ AND THESE CUTS ARE THE CROSS-TIER EVIDENCE THE OWNER-ARM TEMPERING FIX COULD NOT BUY
+        // FOR ITSELF.  A rung at `temperature_sub != 1` scores the owner's substitution factor
+        // through its `SubFactor` arm, and those nine arms only gained `temper_logsub` on
+        // 2026-12-25 — shipped byte-neutral, with its own reachability guard, and with NO cross-tier
+        // replica evidence, because the single owner it fenced (`--sample-tkfdp`) costs 742 s to
+        // gate.  Byte-identity here, WITH swaps accepted, is that evidence at 1-2 s per cut.
+        let replica_blocker: Option<(&'static str, &'static str)> = if time_tree {
+            Some(("--time-tree",
+                "the native --replica driver is Mode-1 only; carrying the dated tree state (node ages + clock rates + root + tree-prior params) across an inter-swap block boundary is its own increment. ⚠ The reference supports it, so this is a capability gap and not a mirrored refusal"))
+        } else if cfg.mixfrag.as_ref().is_some_and(|w| w.sample.is_some()) {
+            Some(("--sample-mixfrag",
+                "the SAMPLED fragtype mixture {(r_f, w_f)} has no RESIDENT, so it is absent from `RungCarry.extra` and resets at every swap-block boundary. ✔ MEASURED: the per-iteration TRACE DIFFERS from the reference while `-o` is SAME — the blind layer — with the two slides firing 3/3. The FIXED `--mixfrag` mixture IS supported: it is configuration rebuilt from the template, not sampled state"))
+        } else if let Some(f) = uncarried_replica_owner {
+            Some((f, "its latent state is not carried across an inter-swap block boundary, so it would silently reset at every swap interval"))
+        } else {
+            None
+        };
+        if let Some((flag, why)) = replica_blocker {
+            die(format!("--replica is refused for {flag}: {why}. Deferred-by-name. Every other model this binary runs IS supported under --replica, including the per-column owners (--sample-cat / --partition / --sample-cmixture / --sample-raser-persite / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites), --mixfrag, --electric-monk and --trait-ctmc."));
         }
         // ★ The TS `replicaConfig` (ts/cli/evolmoves.ts) does NOT pass `reattachAttach`/`reattachAttachBeta`,
         // so each rung's `runMCMC` falls to the kernel DEFAULT = UNIFORM attach (mcmc-runner.ts:4123 needs
