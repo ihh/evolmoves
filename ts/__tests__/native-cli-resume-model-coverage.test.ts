@@ -10,13 +10,18 @@
  * DERIVED from the conjunct that fires, so there is no second list left to drift.
  *
  * ⛔⛔ **THE CUT POINT IS THE FINDING, and it is why every cell here uses 150 + 250 rather than the
- * obvious 100 + 100.**  ✔ MEASURED: `--sample-mixfrag` — which has NO checkpoint resident at all, so
- * its sampled fragtype mixture is absent from the snapshot entirely — is **byte-identical** on `-o`
- * AND on the whole checkpoint at straight-200 vs 100+100, and **DIFFERS on both** at straight-400 vs
- * 150+250.  At the earlier cut the mixture has not moved far enough for the missing transport to
- * express itself.  ⇒ a resume gate written at ONE arbitrary cut can be GREEN against a completely
- * absent carry — the [[check-the-move-actually-fired]] trap relocated from the move WEIGHT to the
- * CUT POINT.  Do not "simplify" these cells back to a shorter chain.
+ * obvious 100 + 100.**  ✔ MEASURED on 2026-12-26, while `--sample-mixfrag` STILL had no checkpoint
+ * resident and its sampled fragtype mixture was absent from the snapshot entirely: it was
+ * **byte-identical** on `-o` AND on the whole checkpoint at straight-200 vs 100+100, and **DIFFERED
+ * on both** at straight-400 vs 150+250.  At the earlier cut the mixture has not moved far enough for
+ * the missing transport to express itself.  ⇒ a resume gate written at ONE arbitrary cut can be
+ * GREEN against a completely absent carry — the [[check-the-move-actually-fired]] trap relocated
+ * from the move WEIGHT to the CUT POINT.  Do not "simplify" these cells back to a shorter chain.
+ *
+ * ★ That member is now a LIFTED row rather than a refused one (`MixFragResident` closed the gap the
+ * same day), so its cell is the one place this suite's cut point is pinned by the member it was
+ * derived from: at 150 + 250 it passes, and the measurement above records that at 100 + 100 it would
+ * have passed with the carry entirely missing.
  *
  * ⚠ **AND A FLAG CAN BE INERT ON THE FIXTURE.**  ✔ MEASURED: a bare `--mixfrag` (the bundled F=2
  * mixture) produces output BYTE-IDENTICAL to a run with no flag at all on this 4-taxon protein
@@ -100,6 +105,16 @@ const CUT = 150;
       //    conditional arm gets its own cell rather than riding on the unconditional one.
       { tag: 'trait-ctmc + bssvs', flags: () => ['--trait-ctmc', 'x,y', '--trait-data', demes, '--trait-bssvs'] },
       { tag: 'electric-monk', flags: () => ['--electric-monk'] },
+      // ★ LIFTED 2026-12-26 — the LAST member of this suite's refusal list, and the one this file's
+      //   own header names as the member whose cut point is the whole finding.  The gap was
+      //   STRUCTURAL rather than arithmetic: MixFrag's state lived as FOUR loose `EngineState`
+      //   fields, so there was no resident for `declare_checkpoint_residents!` to NAME, the generic
+      //   `capture_sampled_slots()` channel carried NOTHING for it, and a resume restarted the
+      //   mixture from the start value while the rng stream continued.
+      //   ⛔ This cell runs at the suite's 150+250 cut DELIBERATELY: ✔ MEASURED, the obvious
+      //   100+100 agreed even with the carry COMPLETELY ABSENT, because the mixture has not moved
+      //   far enough by then for the missing transport to express itself.
+      { tag: 'sample-mixfrag', flags: () => ['--sample-mixfrag', mixf] },
     ];
 
     for (const c of LIFTED) {
@@ -137,7 +152,6 @@ const CUT = 150;
 
     // ── the four members that SURVIVE, each pinned on its own named reason ──────────────────────────
     const REFUSED: Array<{ tag: string; flags: () => string[]; needle: string }> = [
-      { tag: '--sample-mixfrag', flags: () => ['--sample-mixfrag'], needle: 'no checkpoint RESIDENT' },
       { tag: '--summed-out-msa', flags: () => ['--summed-out-msa'], needle: 'not captured in the checkpoint snapshot' },
       { tag: '--masco', flags: () => ['--masco', '--masco-deme-data', demes, '--dates', dates], needle: 'STRUCTURED dated tree prior' },
       { tag: '--bdmm', flags: () => ['--bdmm', '--bdmm-deme-data', demes, '--dates', dates], needle: 'VACUOUS' },

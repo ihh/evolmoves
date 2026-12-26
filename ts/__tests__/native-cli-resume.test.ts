@@ -91,17 +91,39 @@ const CASES: { name: string; model: string; newick: string; rows: [string, strin
     execFileSync(BIN, ['--reproducible', ...base, '-o', join(dir, 'h.sto'), '-n', '10', '--checkpoint', ckpt]);
     expectExit1(['mcmc', '--input', stoIn, '-m', c.model, '--seed', '999', '-o', join(dir, 'o3.sto'), '-n', '10', '--resume', ckpt], /fingerprint mismatch/i);
     // A still-refused family is rejected.  ⚠ This cell must pick one of the GENUINELY-deferred
-    // families, and the set keeps shrinking: --gamma/--gtr/--sample-cat/--time-tree were already
-    // I3b-resumable, and the 2026-12-26 re-measurement of the model-coverage row ADDED --mixfrag
-    // (the FIXED mixture is configuration rebuilt from argv, not sampled state), --trait-ctmc and
-    // --electric-monk to that list.  ★ This pin going red was the DESIGNED signal and it is
-    // RE-BASELINED STRICTLY STRONGER rather than loosened: it now names the one member that
-    // survived, pins its OWN measured reason rather than the generic `deferred-by-name`, and
-    // ADDITIONALLY requires the lifted sibling to RUN — so the cell records the lift instead of
-    // quietly sliding off it.
-    expectExit1([...base, '-o', join(dir, 'o4.sto'), '-n', '10', '--sample-mixfrag', '--checkpoint', join(dir, 'g.json')],
-      /--checkpoint\/--resume is refused for --sample-mixfrag[\s\S]*no checkpoint RESIDENT/i);
+    // families, and the set keeps shrinking — which this comment already warned about, and which
+    // has now happened TWICE.  --gamma/--gtr/--sample-cat/--time-tree were already I3b-resumable;
+    // the 2026-12-26 model-coverage re-measurement ADDED --mixfrag (the FIXED mixture is
+    // configuration rebuilt from argv, not sampled state), --trait-ctmc and --electric-monk; and
+    // LATER THE SAME DAY `--sample-mixfrag` — which this cell had just been re-pointed AT — was
+    // itself lifted by giving MixFrag a checkpoint resident.
+    // ★ Red again, designed again, and RE-BASELINED STRICTLY STRONGER again rather than loosened:
+    //   it now names `--summed-out-msa`, the one surviving member reachable from THIS suite's base
+    //   config (the three others are structured DATED tree priors needing --dates + a deme map),
+    //   pins its OWN measured reason rather than the generic `deferred-by-name`, and ADDITIONALLY
+    //   requires BOTH lifted mixfrag forms to RUN — so the cell records the lift instead of
+    //   quietly sliding off it.
+    expectExit1([...base, '-o', join(dir, 'o4.sto'), '-n', '10', '--summed-out-msa', '--checkpoint', join(dir, 'g.json')],
+      /--checkpoint\/--resume is refused for --summed-out-msa[\s\S]*not captured in the checkpoint snapshot/i);
     execFileSync(BIN, ['--reproducible', ...base, '-o', join(dir, 'o5.sto'), '-n', '10',
       '--mixfrag', '--checkpoint', join(dir, 'mf.json')]);
+    // ★ THE LIFT, pinned: the SAMPLED mixture now round-trips too.  A bare exit-0 check would pass
+    //   against a binary that accepted `--checkpoint` and wrote a snapshot carrying nothing for
+    //   MixFrag — which is exactly what it did until the resident landed — so the snapshot's own
+    //   `extra` must carry `mixfrag.mixture`.
+    execFileSync(BIN, ['--reproducible', ...base, '-o', join(dir, 'o6.sto'), '-n', '10',
+      '--sample-mixfrag', '--checkpoint', join(dir, 'smf.json')]);
+    // ⚠ The KEY array form, not `toHaveProperty('mixfrag.mixture')` — jest reads a dotted string as a
+    //   PATH, so the dotted form looks for `extra.mixfrag.mixture` and fails on a present slot.
+    const smfExtra = JSON.parse(readFileSync(join(dir, 'smf.json'), 'utf-8')).extra as
+      Record<string, { kind: string; value: number[] }>;
+    expect(Object.keys(smfExtra)).toContain('mixfrag.mixture');
+    expect(smfExtra['mixfrag.mixture'].kind).toBe('RealArray');
+    // [r_1..r_F, w_1..w_F] — even, non-empty, and the weights must sum to 1 (a simplex-preserving slide).
+    const v = smfExtra['mixfrag.mixture'].value;
+    expect(v.length % 2).toBe(0);
+    expect(v.length).toBeGreaterThan(0);
+    const w = v.slice(v.length / 2);
+    expect(Math.abs(w.reduce((a, b) => a + b, 0) - 1)).toBeLessThan(1e-9);
   });
 });

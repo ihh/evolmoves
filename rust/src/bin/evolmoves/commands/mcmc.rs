@@ -3847,11 +3847,15 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // history`, and `CIGAR for child 0 (id A): child length 11 ≠ stored 10`).  Refusing what this tier does
     // correctly, to match a tier that writes an unresumable checkpoint at exit 0, would be a narrowing with
     // nothing behind it.
+    // ★ `--sample-mixfrag` LIFTED 2026-12-26 — it was the LAST member of this refusal and the one
+    //   row 16 of the W6.B burn-down sized S with the recipe written out.  The gap was STRUCTURAL,
+    //   not arithmetic: MixFrag's state lived as FOUR loose `EngineState` fields, so there was no
+    //   resident for `declare_checkpoint_residents!` to NAME, `capture_sampled_slots()` carried
+    //   nothing for it, and a resume restarted the mixture from the start value while the rng stream
+    //   continued.  `MixFragResident` (sampled / adapt / cfg) closes it; the slot is the reference's
+    //   own `mixfrag.mixture`, packed `[r_1..r_F, w_1..w_F]` exactly as `mixtureToSlot` does.
     let resume_blocker: Option<(&'static str, &'static str)> =
-        if cfg.mixfrag.as_ref().is_some_and(|w| w.sample.is_some()) {
-            Some(("--sample-mixfrag",
-                "the SAMPLED fragtype mixture {(r_f, w_f)} has no checkpoint RESIDENT, so it is absent from the snapshot's `extra` slot channel and a resume restarts it from the start mixture while the rng stream continues. \u{2714} MEASURED: straight-400 vs 150+250 DIFFERS on `-o` AND on the whole checkpoint, while straight-200 vs 100+100 agrees \u{2014} the earlier cut is VACUOUS because the mixture has not moved far enough yet. The FIXED `--mixfrag` mixture IS supported: it is configuration rebuilt from argv, not sampled state"))
-        } else if masco || seir_phydyn {
+        if masco || seir_phydyn {
             Some((if masco { "--masco" } else { "--seir-phydyn" },
                 "a STRUCTURED dated tree prior. \u{2714} MEASURED with the guard lifted: the run completes on both legs and the resumed chain DIVERGES \u{2014} `mode2.node_times` (and, for --seir-phydyn, `clock_rates`) differ by up to 2.5e-2 / 3.7%, FAR above a ULP, while `rng_hex` is IDENTICAL, so the same draw count was consumed and the values diverged. \u{26a0} The reference refuses this pairing too (`--checkpoint / --resume does not yet support --time-tree`), so nothing is lost; the SIMPLE dated tree priors ARE supported and gated"))
         } else if bdmm {

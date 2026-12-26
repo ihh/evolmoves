@@ -2380,6 +2380,88 @@ impl crate::engine::slots::SampledSlots for MutSelSitesResident {
     }
 }
 
+
+// ⛔ PLACEMENT IS LOAD-BEARING: this block sits ABOVE the file's first column-0 `#[cfg(test)]`.
+//   Every source census (`engine::source_census::production_src`) truncates a file there, so a
+//   resident declared below the cut compiles and runs correctly while being INVISIBLE to
+//   `every_checkpoint_resident_can_declare_its_state` and its siblings — the I7a trap, hit for the
+//   third time in this estate when this very block was first appended at EOF.  The repair is
+//   correct PLACEMENT, never a smarter predicate.
+/// ★ The MixFrag fragtype-mixture RESIDENT — added 2026-12-26 to close the last `--checkpoint`
+/// capability gap (row 16 of the W6.B burn-down).  Before it, MixFrag's state lived as FOUR loose
+/// `EngineState` fields (`mixfrag`, `mixfrag_sample`, `mixfrag_sigma`, `mixfrag_window`) with no
+/// resident to hang a `SampledSlots` impl on, so `capture_sampled_slots()` carried NOTHING for it
+/// and a `--sample-mixfrag` resume silently restarted the mixture from the start value while the
+/// rng stream continued.
+///
+/// ⛔ THE SLOT IS DECLARED ONLY WHEN THE MIXTURE IS SAMPLED, and that is the reference's own shape
+/// rather than a convenience: `mixfragSamplingTarget` owns `mixfrag.mixture`, while the FIXED
+/// `mixfragIndelTarget` (`--mixfrag`) registers NO slot at all.  A fixed mixture is CONFIGURATION
+/// rebuilt from argv, and adopting it from a checkpoint would let a checkpoint silently override
+/// the user's flags — the `gtr.normalize` distinction I7c drew, applied to an indel owner.
+pub struct MixFragResident {
+    /// The chain's POSITION: the mixture itself.  Sampled iff `cfg.sample.is_some()`.
+    pub sampled: MixFragSampled,
+    /// The two slides' adaptive widths + their acceptance windows (the iter-99 σ-adapt source).
+    pub adapt: MixFragAdapt,
+    /// Fixed configuration.  `sample: None` ⇒ the FIXED `--mixfrag` override (no slot, no slides).
+    pub cfg: MixFragResCfg,
+}
+
+/// `MixFragResident`'s sampler state — the chain's POSITION.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct MixFragSampled {
+    pub mixture: crate::models::mixfrag::MixFragMixture,
+}
+
+/// `MixFragResident`'s adaptation state: per-slide σ `[ext, weight]` + `[(proposed, accepted); 2]`.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct MixFragAdapt {
+    pub sigma: [f64; 2],
+    pub window: [(u32, u32); 2],
+}
+
+/// `MixFragResident`'s fixed configuration.
+#[derive(Clone)]
+pub struct MixFragResCfg {
+    pub sample: Option<MixFragSampleCfg>,
+}
+
+impl crate::engine::slots::SampledSlots for MixFragResident {
+    fn slot_names(&self) -> Vec<String> {
+        // ⛔ EMPTY for a FIXED `--mixfrag` — see the type doc.  Not a clamp: it is what the
+        //   reference's two terms do, and the census compares this list to `sampled_slots()`'s keys.
+        if self.cfg.sample.is_some() { vec!["mixfrag.mixture".into()] } else { Vec::new() }
+    }
+    fn sampled_slots(&self) -> crate::engine::slots::SlotList {
+        let mut out = crate::engine::slots::SlotList::new();
+        if self.cfg.sample.is_some() {
+            // The reference's own packing (`mixtureToSlot`): [r_1..r_F, w_1..w_F], length 2F.
+            let m = &self.sampled.mixture;
+            let mut v = m.exts.clone();
+            v.extend_from_slice(&m.weights);
+            out.push(("mixfrag.mixture".into(), crate::engine::slots::SlotValue::RealArray(v)));
+        }
+        out
+    }
+    fn restore_slots(&mut self, slots: &crate::engine::slots::SlotList) -> Result<(), String> {
+        if self.cfg.sample.is_none() { return Ok(()); }
+        for (name, val) in slots {
+            if name != "mixfrag.mixture" { continue; }
+            if let crate::engine::slots::SlotValue::RealArray(v) = val {
+                // `slotToMixture`: the first half are the extensions, the second the weights.
+                assert!(v.len() % 2 == 0 && !v.is_empty(),
+                    "mixfrag.mixture must be [r_1..r_F, w_1..w_F] (even, non-empty), got {}", v.len());
+                let f = v.len() / 2;
+                self.sampled.mixture.exts = v[..f].to_vec();
+                self.sampled.mixture.weights = v[f..].to_vec();
+            }
+        }
+        Ok(())
+    }
+    fn trace_entries(&self) -> Vec<(String, f64)> { Vec::new() }
+}
+
 #[cfg(test)]
 mod partition_spec_tests {
     use super::*;
@@ -2492,6 +2574,9 @@ crate::impl_resident_state!(CatResident, sampled);
 crate::impl_resident_state!(PartitionResident, sampled, adapt);
 crate::impl_resident_state!(CMixtureResident, sampled, adapt);
 crate::impl_resident_state!(SiteNuResident, sampled);
+crate::impl_resident_state!(MixFragResident, sampled, adapt);
+
+
 
 
 

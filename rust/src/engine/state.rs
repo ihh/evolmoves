@@ -332,14 +332,14 @@ pub struct EngineState {
     /// under `--mixfrag` (chain-constant); MUTATED by the two slides under `--sample-mixfrag` (so the next
     /// Override reads the current mixture — like the resident [λ,μ,r] under `--sample-indel`).  `None` ⇒
     /// base TKF92 / Electric Monk.  Takes precedence over `indel_off` if both set.
-    pub(crate) mixfrag: Option<crate::models::mixfrag::MixFragMixture>,
-    /// `--sample-mixfrag` config (`Some` ⇒ the two MH logit-slides mixfragExtSlide(114)/mixfragWeightSlide(115)
-    /// + the U(0,1)/Dir(α0) prior are active; the mixture above becomes sampled state).  `None` ⇒ fixed `--mixfrag`.
-    pub(crate) mixfrag_sample: Option<MixFragSampleCfg>,
-    /// Per-slide adaptive σ `[ext, weight]` (init from the cfg, default 0.3; adapted at iter 99, clamp[1e-3,5]
-    /// via `mfClampSigma`).  mixfrag_window `[(proposed,accepted); 2]` drives the adaptation (like indel_window).
-    pub(crate) mixfrag_sigma: [f64; 2],
-    pub(crate) mixfrag_window: [(u32, u32); 2],
+    /// ★ CONSOLIDATED 2026-12-26 into a RESIDENT.  This used to be FOUR loose fields
+    /// (`mixfrag` / `mixfrag_sample` / `mixfrag_sigma` / `mixfrag_window`), and the reason that
+    /// mattered is not tidiness: `declare_checkpoint_residents!` names FIELDS, so with the state
+    /// scattered there was nothing to hang a `SampledSlots` impl on ⇒ `capture_sampled_slots()`
+    /// carried NOTHING for MixFrag ⇒ a `--sample-mixfrag` resume silently restarted the mixture
+    /// from the start value while the rng stream continued.  The slide σ / windows live in the
+    /// resident's `adapt` group, which `Snapshot.adapt` already transports for every other owner.
+    pub(crate) mixfrag: Option<MixFragResident>,
     /// Proposal-length caps (forward `maxProposedNodeLen` guard + post-accept `respectsLengthCap`),
     /// derived once from the initial history — the runner's `maxInternalSeqLenRatio` / `maxSeqLength`
     /// / `maxBranchLength` machinery, applied to every move.
@@ -747,6 +747,7 @@ declare_checkpoint_residents!(
     mixdom_term,
     trait_model,
     summed_out,
+    mixfrag,
 );
 
 
@@ -1183,10 +1184,14 @@ impl EngineState {
                 (54, m2_w_tvs_mtm), (55, m2_w_tvs),
             ]),
             indel_off,
-            mixfrag_sigma: mixfrag_sample.as_ref().map(|c| [c.ext_sigma, c.weight_sigma]).unwrap_or([0.3, 0.3]),
-            mixfrag_window: [(0, 0); 2],
-            mixfrag_sample,
-            mixfrag,
+            mixfrag: mixfrag.map(|m| MixFragResident {
+                sampled: MixFragSampled { mixture: m },
+                adapt: MixFragAdapt {
+                    sigma: mixfrag_sample.as_ref().map(|c| [c.ext_sigma, c.weight_sigma]).unwrap_or([0.3, 0.3]),
+                    window: [(0, 0); 2],
+                },
+                cfg: MixFragResCfg { sample: mixfrag_sample },
+            }),
             caps,
             iter: 0,
             indel_sigma: [SIGMA_INDEL; 3],
@@ -1754,7 +1759,7 @@ impl EngineState {
     #[inline]
     pub(crate) fn indel_factor(&self) -> IndelFactor<'_> {
         if let Some(mf) = self.mixfrag.as_ref() {
-            IndelFactor::Override { lambda: self.lambda, mu: self.mu, mixture: mf, temp_indel: self.t_indel }
+            IndelFactor::Override { lambda: self.lambda, mu: self.mu, mixture: &mf.sampled.mixture, temp_indel: self.t_indel }
         } else if self.indel_off {
             IndelFactor::ConstantZero
         } else {
@@ -1867,9 +1872,12 @@ impl EngineState {
         // Cluster A: `owner_log_prior` is the SINGLE tag dispatch shared with `run_move` (it used to be a
         // verbatim thirteen-arm copy carrying a "KEEP IN SYNC" comment).
         let owner_prior = owner_log_prior(&self.sub_owner(), self.mutsel.as_ref(), self.raser.as_ref(), &self.history);
-        let mixfrag = match (self.mixfrag.as_ref(), self.mixfrag_sample.as_ref()) {
-            (Some(mf), Some(cfg)) => mixfrag_log_prior(mf, cfg.weight_conc),
-            _ => 0.0,
+        let mixfrag = match self.mixfrag.as_ref() {
+            Some(mf) => match mf.cfg.sample.as_ref() {
+                Some(cfg) => mixfrag_log_prior(&mf.sampled.mixture, cfg.weight_conc),
+                None => 0.0,
+            },
+            None => 0.0,
         };
         prior_terms_from_params(
             self.lambda, self.mu, self.r, indel_h, self.sub, gtr_args, gy94_args,
@@ -1946,9 +1954,11 @@ impl EngineState {
         // MixFrag slide acceptance windows (114 ext → 0, 115 weight → 1) — the iter-99 σ-adapt source.
         if out.0 == 114 || out.0 == 115 {
             let ax = (out.0 - 114) as usize;
-            self.mixfrag_window[ax].0 += 1;
-            if out.2 {
-                self.mixfrag_window[ax].1 += 1;
+            if let Some(mf) = self.mixfrag.as_mut() {
+                mf.adapt.window[ax].0 += 1;
+                if out.2 {
+                    mf.adapt.window[ax].1 += 1;
+                }
             }
         }
         // Accumulate the GTR freq(15)/exch(14) acceptance windows.
@@ -2152,15 +2162,15 @@ impl EngineState {
             // MixFrag slide σ-adapt (port of Mixfrag{Ext,Weight}SlideOperator.adapt): `σ ← clamp(σ·exp(acc−0.44),
             // 1e-3, 5)` — the SCALAR-slide `mfClampSigma` bound (5, NOT the 10 of indel/trait/MASCO).  Fires only
             // when sampling (mixfrag_window stays (0,0) otherwise ⇒ the `proposed==0` guard skips it).
-            if self.mixfrag_sample.is_some() {
+            if let Some(mf) = self.mixfrag.as_mut().filter(|m| m.cfg.sample.is_some()) {
                 for ax in 0..2 {
-                    let (proposed, accepted) = self.mixfrag_window[ax];
+                    let (proposed, accepted) = mf.adapt.window[ax];
                     if proposed == 0 {
                         continue;
                     }
                     let rate = accepted as f64 / proposed as f64;
-                    self.mixfrag_sigma[ax] = (self.mixfrag_sigma[ax] * (rate - 0.44).dexp()).clamp(1e-3, 5.0);
-                    self.mixfrag_window[ax] = (0, 0);
+                    mf.adapt.sigma[ax] = (mf.adapt.sigma[ax] * (rate - 0.44).dexp()).clamp(1e-3, 5.0);
+                    mf.adapt.window[ax] = (0, 0);
                 }
             }
             // GTR freq/exch adaptation (ports of gtr-blockgibbs.ts FreqBlockOperator.adapt /
@@ -2400,7 +2410,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     pub(crate) fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            branch_pick, history, rng, q, pi, scorer_q, scorer_pi, final_target, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, w_tkfdp_topology, bmtr_defer_pendant, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, mixfrag_sample, mixfrag_sigma, mixfrag_window: _, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_state_keys: _, state_key_branch_bin_edges: _, record_proposals: _, record_attach_selections: _, record_move_obs: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, t_sub: _, t_indel, base_memo,
+            branch_pick, history, rng, q, pi, scorer_q, scorer_pi, final_target, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_batch_reattach, w_tkfdp_topology, bmtr_defer_pendant, bmtr_candidates, bmtr_external_carried, bmtr_reach, bmtr_realign, bmtr_beta, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, w_prune_graft_align, spra_realign_only, spra_minimal_env, w_slide_node, w_slide_node_align, slide_reach, slide_decay, w_slice_branch, slice_width, slice_steps, w_resample_ancestral, ancestral_resident, ancestral_onhp, local_envelope, adapt: _, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, tkfdp, site_nu, thinning: _, burn_in_iters: _, record_sampled: _, record_state_keys: _, state_key_branch_bin_edges: _, record_proposals: _, record_attach_selections: _, record_move_obs: _, record_per_iter: _, target_ess: _, ess_metric: _, ess_check_interval: _, ess_min_samples: _, ess_also_compute_alignment: _, obs_table, scorer_table, mode2, mixdom_term, trait_model, summed_out, guarded_log_sigma, guarded_window: _, t_sub: _, t_indel, base_memo,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -2550,9 +2560,9 @@ impl EngineState {
         // position and the two mixfrag slides below SWAP that slot rather than doing a
         // `owner_prior − cur + new` subtract-and-add.  0 when not sampling ⇒ an exact `+0.0` at its slot.
         // (MixFrag owns the INDEL factor — orthogonal to the sub owner, so the two genuinely compose.)
-        let mixfrag_prior_cur: f64 = match (mixfrag.as_ref(), mixfrag_sample.as_ref()) {
-            (Some(mf), Some(cfg)) => mixfrag_log_prior(mf, cfg.weight_conc),
-            _ => 0.0,
+        let mixfrag_prior_cur: f64 = match mixfrag.as_ref().and_then(|m| m.cfg.sample.as_ref().map(|c| (m, c))) {
+            Some((mf, cfg)) => mixfrag_log_prior(&mf.sampled.mixture, cfg.weight_conc),
+            None => 0.0,
         };
         // The registry's `sub_owner` slot.  ★ I8b: the reattach WEIGHT fold now goes through the SAME
         // `full_prior_from_param`, so this value no longer has a second consumer with its own grouping.
@@ -2628,7 +2638,8 @@ impl EngineState {
         // prior / term-axes reads below.  Fixed `--mixfrag` never mutates `*mixfrag` ⇒ the clone is
         // value-identical ⇒ byte-identical; `--sample-mixfrag` mutates `*mixfrag` on accept and the NEXT
         // run_move re-clones (only one move fires per run_move ⇒ no intra-call staleness).
-        let mixfrag_cur: Option<crate::models::mixfrag::MixFragMixture> = mixfrag.as_ref().cloned();
+        let mixfrag_cur: Option<crate::models::mixfrag::MixFragMixture> =
+            mixfrag.as_ref().map(|m| m.sampled.mixture.clone());
         let indel_factor = if let Some(mf) = mixfrag_cur.as_ref() {
             IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: mf, temp_indel: *t_indel }
         } else if *indel_off {
@@ -2838,8 +2849,8 @@ impl EngineState {
         // so push here (after indel 2/3/4, before gy94 16/17 + all later owners).  Pushing it after an owner
         // (as the first cut did) desyncs selectMove for `--sample-mixfrag --sample-{gy-omega,raser,mutsel,
         // site-omega,raser-persite}` (#87/#88 term-op-order class).  `total` picks these up via `term_axes.sum()`.
-        if let Some(cfg) = mixfrag_sample {
-            let f_mf = mixfrag.as_ref().map(|m| m.exts.len()).unwrap_or(0);
+        if let Some(cfg) = mixfrag.as_ref().and_then(|m| m.cfg.sample.as_ref()) {
+            let f_mf = mixfrag.as_ref().map(|m| m.sampled.mixture.exts.len()).unwrap_or(0);
             if cfg.ext_weight > 0.0 {
                 term_axes.push((114, cfg.ext_weight));
             }
@@ -3800,13 +3811,15 @@ impl EngineState {
                 // logIndel changes; the sub factor dispatches via `sub_owner.sub_factor` so a composed sub owner cancels).
                 // new_prior SWAPS the registry's `mixfragSampling` slot current→proposed, at its own
                 // position in the fold (it used to be `owner_prior − cur + new`, i.e. after the owner).
-                let cfg = mixfrag_sample.as_ref().unwrap();
-                let cur = mixfrag.as_ref().unwrap().clone();
+                let mf_res = mixfrag.as_ref().unwrap();
+                let cfg = mf_res.cfg.sample.as_ref().unwrap().clone();
+                let mf_sigma = mf_res.adapt.sigma;
+                let cur = mf_res.sampled.mixture.clone();
                 let fcount = cur.exts.len();
                 let f = ((rng.random() * fcount as f64).floor() as usize).min(fcount - 1);
                 let r_f = cur.exts[f];
                 let z = sample_normal(rng);
-                let y = (r_f / (1.0 - r_f)).dln() + mixfrag_sigma[0] * z;
+                let y = (r_f / (1.0 - r_f)).dln() + mf_sigma[0] * z;
                 let r_n = 1.0 / (1.0 + (-y).dexp());
                 let op_log_hr = { let l = ((r_n * (1.0 - r_n)) / (r_f * (1.0 - r_f))).dln(); if l.is_finite() { l } else { f64::NEG_INFINITY } };
                 let mut proposed = cur.clone();
@@ -3819,7 +3832,7 @@ impl EngineState {
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if accepted {
-                    *mixfrag.as_mut().unwrap() = proposed;
+                    mixfrag.as_mut().unwrap().sampled.mixture = proposed;
                     *cur_ll = new_ll;
                 }
                 (114, log_accept, accepted)
@@ -3829,8 +3842,10 @@ impl EngineState {
                 // j=min(F-2,⌊rng·(F-1)⌋); if(j≥i)j++` (EXACTLY 2 rng draws before the Box-Muller — bit-critical
                 // lockstep), hold s=w_i+w_j, logit-slide p=w_i/s; w_i'=s·p', w_j'=s·(1−p').  Jacobian logHR
                 // `ln[p'(1−p')/(p(1−p))]`.  Simplex-preserving.  ΔLL + prior as in 114.
-                let cfg = mixfrag_sample.as_ref().unwrap();
-                let cur = mixfrag.as_ref().unwrap().clone();
+                let mf_res = mixfrag.as_ref().unwrap();
+                let cfg = mf_res.cfg.sample.as_ref().unwrap().clone();
+                let mf_sigma = mf_res.adapt.sigma;
+                let cur = mf_res.sampled.mixture.clone();
                 let fcount = cur.weights.len();
                 let i = ((rng.random() * fcount as f64).floor() as usize).min(fcount - 1);
                 let mut j = ((rng.random() * (fcount - 1) as f64).floor() as usize).min(fcount - 2);
@@ -3840,7 +3855,7 @@ impl EngineState {
                 let s = wi + wj;
                 let p = wi / s;
                 let z = sample_normal(rng);
-                let y = (p / (1.0 - p)).dln() + mixfrag_sigma[1] * z;
+                let y = (p / (1.0 - p)).dln() + mf_sigma[1] * z;
                 let p_n = 1.0 / (1.0 + (-y).dexp());
                 let op_log_hr = { let l = ((p_n * (1.0 - p_n)) / (p * (1.0 - p))).dln(); if l.is_finite() { l } else { f64::NEG_INFINITY } };
                 let mut proposed = cur.clone();
@@ -3854,7 +3869,7 @@ impl EngineState {
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if accepted {
-                    *mixfrag.as_mut().unwrap() = proposed;
+                    mixfrag.as_mut().unwrap().sampled.mixture = proposed;
                     *cur_ll = new_ll;
                 }
                 (115, log_accept, accepted)

@@ -3081,8 +3081,9 @@ pub(crate) mod register {
             message: "--checkpoint/--resume is refused for {flag}: {why}. Deferred-by-name. Every other model this binary runs IS resumable, including --mixfrag, --trait-ctmc, --electric-monk, --partition, --sample-cmixture, --sample-tkfdp, --sample-raser-persite and --time-tree with a SIMPLE tree prior.",
             cls: C::Port,
             w6b: Some("W6.B table row - native resume model coverage. \u{2605}\u{2605} RE-MEASURED 2026-12-26 and \
-                NARROWED from SEVEN refused members to FOUR; what survives is `--sample-mixfrag` (a real \
-                capability the reference has) plus three members the reference ALSO refuses or crashes on."),
+                NARROWED from SEVEN refused members to FOUR, and then LATER THE SAME DAY to THREE: \
+                `--sample-mixfrag`, the one real capability gap the probe had found, is PORTED. What \
+                survives (`--masco` / `--bdmm` / `--seir-phydyn`) are members the reference ALSO refuses."),
             size: Some(PortSize::S),
             why: Some("\u{26d4}\u{26d4} THE ROW USED TO BE SIZED L OVER SEVEN MEMBERS AND IS NOW S OVER ONE, and both \
                 halves of that came from measurement rather than reading. \u{2714} THE REFERENCE TIER, probed \
@@ -3099,7 +3100,7 @@ pub(crate) mod register {
                 `--sample-mixfrag` is SAME at the first cut and DIFFERS at the second. \u{2605} THAT SPLIT IS THE \
                 FINDING: a resume gate written at ONE arbitrary cut can be GREEN against a completely absent \
                 carry, because the sampled mixture has not moved far enough at 100 iterations for the missing \
-                transport to express itself. \u{26a0} `--masco` / `--seir-phydyn` genuinely DIVERGE natively \
+                transport to express itself. \u{2605}\u{2605} AND `--sample-mixfrag` IS NOW PORTED (same day): the gap was STRUCTURAL, not arithmetic. MixFrag's state lived as FOUR loose `EngineState` fields, so there was no resident for `declare_checkpoint_residents!` to NAME, the generic `capture_sampled_slots()` channel carried NOTHING for it, and the restore never fired. `MixFragResident` (sampled / adapt / cfg) closes it, declaring the reference's own `mixfrag.mixture` slot packed `[r_1..r_F, w_1..w_F]` exactly as `mixtureToSlot` does - and ONLY when the mixture is SAMPLED, because the FIXED `--mixfrag` term registers no slot and adopting a config value from a checkpoint would let a checkpoint override the user's flags. \u{2714} straight-400 vs 150+250 is now BYTE-IDENTICAL on `-o` AND the whole checkpoint, with both halves of the latent demonstrably moved (exts 0.05 -> 0.059, weights 0.35 -> 0.580) and the adapt group carrying an ADAPTED sigma (0.409 vs the 0.3 init). \u{2714} The consolidation is byte-neutral on 8 of 8 configurations against the pre-change binary, including BOTH mixfrag paths. \u{26a0} `--masco` / `--seir-phydyn` genuinely DIVERGE natively \
                 (`mode2.node_times` / `clock_rates` by up to 2.5e-2 / 3.7% with `rng_hex` IDENTICAL, i.e. the \
                 same draw count consumed and different values reached), and `--bdmm` reads SAME for a VACUOUS \
                 reason - no `bdmm_*` field exists in the checkpoint and every `mode2` tree-prior parameter is \

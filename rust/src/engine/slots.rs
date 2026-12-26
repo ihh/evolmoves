@@ -1699,8 +1699,11 @@ impl crate::engine::slots::SampledSlots for Bad1 {
     fn the_reference_slots_with_no_rust_owner_are_counted() {
         let rust = declared_slot_names();
         let unowned = REFERENCE_SLOT_NAMES.iter().filter(|n| !rust.contains(**n)).count();
-        assert_eq!(unowned, 31,
-            "the reference declares {unowned} slots this engine has no resident for (stated 31). Moving this literal is the deliberate edit that records a slot being \
+        // ★ 31 → 30 on 2026-12-26: `MixFragResident` adopted `mixfrag.mixture` — 31 - 1 = 30 EXACTLY.
+        //   It is declared only when the mixture is SAMPLED (`--sample-mixfrag`); a FIXED `--mixfrag`
+        //   run registers no slot, which is the reference's own shape (`mixfragIndelTarget` owns none).
+        assert_eq!(unowned, 30,
+            "the reference declares {unowned} slots this engine has no resident for (stated 30). Moving this literal is the deliberate edit that records a slot being \
              adopted — or a new one appearing in the reference's vocabulary.");
     }
 }

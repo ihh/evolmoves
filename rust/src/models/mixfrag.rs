@@ -24,7 +24,7 @@ const SM_E: usize = 4;
 
 /// A MixFrag fragment-type mixture: per-type extension prob `exts[f]` ∈ [0,1) and weight
 /// `weights[f]` ≥ 0 with `Σ weights = 1`.  `F = exts.len()`.  Mirrors TS `MixFragMixture`.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MixFragMixture {
     pub exts: Vec<f64>,
     pub weights: Vec<f64>,

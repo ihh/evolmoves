@@ -133,12 +133,17 @@ const NOT_A_RESIDENT: &[(&str, &str)] = &[
      "is the MOVE-WEIGHT adaptation state, not a term: it holds the runner's per-move-class weight \
       tuning, which is kernel machinery for the whole chain rather than any one term's parameters.  \
       It is adaptation ALL THE WAY DOWN, so there is no sampler state to separate from it."),
-    ("MixFragSampleCfg",
-     "is the MixFrag sampler's CONFIGURATION (selection weights, initial step sizes, the weight \
-      prior concentration).  ⚠ MixFrag's state is spread across FOUR `EngineState` fields: the \
-      sampled mixture is `mixfrag: Option<MixFragMixture>`, this is the config, and the live \
-      ADAPTATION is `mixfrag_sigma` / `mixfrag_window` — bare arrays on `EngineState`, the same \
-      shape as `guarded_log_sigma`.  So this type holds no sampler state to separate."),
+    ("MixFragResident",
+     "has no `prior` group, and that is DECLARED rather than silently omitted: MixFrag's one prior \
+      hyperparameter is the symmetric Dirichlet concentration α₀ of the weight prior, which the \
+      reference carries on the SAMPLING TERM's options (`weightConc`) rather than as a separate prior \
+      object.  It therefore lives in `cfg.sample.weight_conc` — the same place the selection weights \
+      and initial step sizes live — and inventing a one-field `prior` group to hold a copy would put \
+      the same number in two places.  ★ The entry that stood here named `MixFragSampleCfg` and said \
+      MixFrag's state was 'spread across FOUR `EngineState` fields', which was TRUE and was exactly \
+      the defect: with no resident there was nothing for `declare_checkpoint_residents!` to name, so \
+      `capture_sampled_slots()` carried NOTHING for MixFrag and a `--sample-mixfrag` resume silently \
+      restarted the mixture.  That is closed; this entry records what remains."),
     ("IndelMoveCfg",
      "is the indel SAMPLER's configuration (slide widths, prior mean, enable flag).  The indel \
       parameters it governs — lambda, mu, r — are not here: they live directly on `EngineState`, so \

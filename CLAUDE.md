@@ -327,6 +327,68 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ MIXFRAG GETS A CHECKPOINT RESIDENT — the last resume gap, and it was STRUCTURAL not arithmetic (2026-12-26)
+The one item row 16 left owed, sized S with the recipe written out.  `--sample-mixfrag --resume` now
+reproduces a straight run BYTE-IDENTICALLY at the cut that was MEASURED to differ.
+- **⛔⛔ THE GAP WAS THAT THERE WAS NOTHING TO NAME.**  `declare_checkpoint_residents!` names
+  **FIELDS**, and MixFrag's state lived as **FOUR loose `EngineState` fields** (`mixfrag` /
+  `mixfrag_sample` / `mixfrag_sigma` / `mixfrag_window`).  With no resident struct there was nowhere
+  to hang a `SampledSlots` impl ⇒ `capture_sampled_slots()` carried NOTHING for MixFrag ⇒ the restore
+  never fired ⇒ a resume restarted the mixture from the start value while the rng stream continued.
+  ★ So the fix is a CONSOLIDATION, not a serialisation: `MixFragResident { sampled, adapt, cfg }`.
+- **⛔ THE SLOT IS DECLARED ONLY WHEN THE MIXTURE IS SAMPLED, and that is the reference's own shape
+  rather than a convenience.**  `mixfragSamplingTarget` owns `mixfrag.mixture`; the FIXED
+  `mixfragIndelTarget` (`--mixfrag`) registers NO slot.  A fixed mixture is CONFIGURATION rebuilt
+  from argv, and adopting it from a checkpoint would let a checkpoint silently override the user's
+  flags — the `gtr.normalize` distinction I7c drew, applied to an indel owner.  The packing is the
+  reference's own `mixtureToSlot`: `[r_1..r_F, w_1..w_F]`, length 2F.
+- **✔ MEASURED at the cut row 16 recorded as DIFFERING:** straight-400 vs 150+250 is **byte-identical
+  on `-o` AND on the whole checkpoint**, and it is non-vacuous in the way that matters — BOTH halves
+  of the latent moved (exts `0.05 → 0.059`, weights `0.35 → 0.580`) and the `adapt` group carries a
+  genuinely ADAPTED σ (`0.409` against the `0.3` init) with live windows `[(17,13),(10,10)]`.
+- **✔ BYTE-NEUTRAL, MEASURED NOT ARGUED: 8 of 8 configurations** identical to the pre-change binary on
+  `-o` AND the full `--trace --thinning 1` (base · gtr · +Γ4 · sample-indel · cat · electric-monk ·
+  **mixfrag FIXED** · **mixfrag SAMPLED**).  A four-field consolidation reaching `run_move`'s
+  destructure, both slide arms and the σ-adapt is exactly where "structural" deserves measuring.
+- **⛔⛔ THIRD RECORDED INSTANCE OF THE I7a TRAP, and it cost a full census round.**  The resident was
+  first appended beside its `impl_resident_state!` siblings at line 2509 — **BELOW** the file's first
+  column-0 `#[cfg(test)]` at 2383.  It compiled and ran correctly, so the chain was right and the
+  resume worked, while **every source census was blind to it**: three guards failed at once reporting
+  the resident as not implementing `SampledSlots` and as "no longer carrying a `sampled` group".
+  ⇒ fixed by correct PLACEMENT (above the cut, with the reason written at the site), never a smarter
+  predicate — the I7a remediation, applied again.
+- **★ THREE MORE GUARDS FIRED ON THEIR OWN AND EACH NAMED ITS VALUE**, which is them working: the
+  unowned-slot literal **31 → 30** (`mixfrag.mixture` adopted — the arithmetic even);
+  `every_resident_separates_sampler_state_from_adaptation_state` demanded a DECLARED reason for the
+  missing `prior` group (MixFrag's one hyperparameter, α₀, is the sampling term's `weightConc` in the
+  reference, so it lives in `cfg.sample.weight_conc`; a one-field `prior` group would put the same
+  number in two places); and `SHAPE_EXCEPTIONS`' `MixFragSampleCfg` entry went STALE — ★ its own text
+  had DESCRIBED the defect (*"spread across FOUR `EngineState` fields … bare arrays, the same shape
+  as `guarded_log_sigma`"*) without anything acting on it.
+- **★★ AND A REFUSAL PIN WENT RED FOR THE SECOND TIME IN ONE DAY, in the cell whose own comment had
+  warned about exactly that.**  `native-cli-resume`'s clean-error contract needs a GENUINELY-deferred
+  family, and its comment already read *"the set keeps shrinking"* — it had been re-pointed AT
+  `--sample-mixfrag` that morning when `--mixfrag`/`--trait-ctmc`/`--electric-monk` lifted, and this
+  increment lifted the member it had just been pointed at.  ⛔ RE-BASELINED STRICTLY STRONGER: it now
+  names `--summed-out-msa` (the one survivor reachable from that suite's base config — the other
+  three are structured DATED priors needing `--dates` + a deme map), pins that member's OWN measured
+  reason rather than the generic `deferred-by-name`, and ADDITIONALLY requires both mixfrag forms to
+  RUN with the snapshot's `extra` carrying `mixfrag.mixture` as a `RealArray` whose weights sum to 1.
+  ⚠ A bare exit-0 check would pass against a binary that accepted `--checkpoint` and wrote a snapshot
+  carrying nothing for MixFrag — which is precisely what it did until this increment.
+- **⚠ A JEST GOTCHA WORTH KEEPING:** `toHaveProperty('mixfrag.mixture')` reads the dot as a PATH
+  separator, so it looks for `extra.mixfrag.mixture` and FAILS on a slot that is present.  The key
+  genuinely contains a dot — every reference slot name does — so these assertions must use
+  `Object.keys(...)` or the array form.
+- **GATES:** cargo **1021 passed / 0 failed / 73 ignored across 32 binaries** · the 14
+  `native-cli-resume*` / mixfrag / latent-state suites **83/83** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 · the 8-config
+  byte-neutrality A/B above.  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt + `WASM-PROVENANCE.json`
+  regenerated in the SAME commit, `test:wasm-tier` reproducing **4 of 4** FROZEN trajectory digests.
+  ★ The ~93-min backstop is NOT owed, as a property of the change surface: the consolidation moves
+  fields and adds a slot codec, changing no float operation on any path — which the 8-config A/B and
+  the four frozen digests measure directly.
+
 ### ★★ `--sample-tkfdp × --replica` LIFTED — the cost figure was the wrong CONFIGURATION (2026-12-26)
 The twelfth and last member of the `--replica` model-coverage row, and the only one that had been
 kept on **COST rather than on evidence**: *"UNMEASURED — kept on COST (the 742 s / `--rungs 4`

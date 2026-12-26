@@ -1849,8 +1849,8 @@ pub(crate) fn engine_move_chain_inner_observed(
         zm.sort_unstable();
         (zm, sn.sampled.weights.clone())
     });
-    let final_mixfrag = if s.mixfrag_sample.is_some() {
-        s.mixfrag.as_ref().map(|m| (m.exts.clone(), m.weights.clone()))
+    let final_mixfrag = if s.mixfrag.as_ref().is_some_and(|m| m.cfg.sample.is_some()) {
+        s.mixfrag.as_ref().map(|m| (m.sampled.mixture.exts.clone(), m.sampled.mixture.weights.clone()))
     } else {
         None
     };
