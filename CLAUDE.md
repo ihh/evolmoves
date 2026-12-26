@@ -374,6 +374,18 @@ arms dropped `T_sub` silently.  All ten now temper, at **21 construction sites**
   non-zero — indistinguishable from a real divergence.  ✔ Re-run with a valid argv: BYTE-IDENTICAL,
   both tiers exit 0, 3 distinct logL.  ⇒ the harness's `ab()` now TAKES the iteration count, so a
   future cut needing a different one cannot silently report a regression.
+- **⛔⛔ AND A MEASURED EXTENSION OF THE I6 RULE: a PLAIN `//` LINE COMMENT in a production file
+  MOVES THE WASM ARTIFACT TOO — it is not just doc comments.**  ✔ MEASURED here by accident and then
+  deliberately: the only Rust change after this increment's wasm build was ONE `//` comment inside a
+  `const` array in `move_classes.rs`, and the artifact moved `afc81be5…` → `7850fafd…`.  ★ The
+  CONTROL is what makes that attributable rather than a guess: a NO-CHANGE rebuild immediately after
+  reproduces `7850fafd…` EXACTLY, so the build is deterministic and the comment is the cause.  (Two
+  earlier no-change rebuilds the same night reproduced exactly as well.)
+  ⇒ **The safe rule is the simple one: ANY edit to a production file under `rust/src/` owes a wasm
+  rebuild + `WASM-PROVENANCE.json` in the SAME commit** — "it was only a comment" is not an exemption,
+  where "it was only a `#[cfg(test)]` edit" still is (I11 measured that one inert, and this increment
+  re-confirmed it).  ⚠ The behaviour claim is unchanged and is carried by the FROZEN trajectory
+  digests, not by the hash: the artifact moved and no bit of any chain did.
 - **GATES:** 13-owner A/B byte-identical · cargo **1021 passed / 0 failed / 73 ignored** ·
   `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0.
   ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit,
