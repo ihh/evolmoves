@@ -3184,47 +3184,66 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     //                           density at all.  A real PORT GAP, declared.
     //   --sample-indel          TS is the SUPERSET and is meaningful (λ/μ/r are live in `summed_out_ell`).
     //                           A real PORT GAP in the indel-slide ARM, declared.
+    // ★★ W6.B `--summed-out-msa × OWNER` — RE-MEASURED ON BOTH TIERS 2026-12-26, and the row INVERTS.
+    // It was ONE templated `C::Port` row over sixteen entries, i.e. sixteen capability gaps.  ✔ The
+    // measurement says FOUR are gaps and TWELVE entries (thirteen flags — one covers both MixDom forms)
+    // are MIRRORS, and — the part that matters — the mirror is LOAD-BEARING rather than redundant.
+    //
+    //   REFERENCE (npx tsx ts/cli/evolmoves.ts, -n 6, control run FIRST for every member):
+    //     11 members  REFUSE  — `validateLikelihoodOverrideOwnership` throws
+    //                           "Likelihood factor 'substitution-felsenstein' has overrides registered
+    //                           by multiple terms (summedOutFixedPairHMM, <owner>)", as an UNCAUGHT
+    //                           Node exception with a 5-frame stack trace and a `Node.js v20` footer.
+    //     --mixdom / --sample-mixdom  REFUSE too (and natively a DIFFERENT guard fires first: the
+    //                           `owns_indel` exclusivity check, since MixDom claims BOTH factors).
+    //     --sample-cmixture / --gamma / --invariable / --sample-indel   RUN, exit 0.
+    //
+    //   NATIVE, with THIS loop lifted (probe binary, same argv):
+    //     --sample-cat / --sample-site-omega / --sample-mutsel / --sample-mutsel-sites /
+    //     --sample-gy-omega / --branch-omega / --branch-site-omega / --partition / --sample-tkfdp
+    //                           RUN AT EXIT 0.  ⛔⛔ So for NINE of the eleven mirrored members this
+    //                           guard is the ONLY thing stopping the native emitting a trajectory the
+    //                           reference cannot produce.  Deleting it because "the reference refuses
+    //                           anyway" would be the defect, not the cleanup.
+    //     --sample-raser        PANICS (felsenstein_probspace.rs: "observed symbol 40 is outside the
+    //                           observation table (covers 0..20)")
+    //     --sample-raser-persite PANICS (the m·A compound obs-table coherence assert)
+    //     --sample-cmixture     PANICS (align/moves.rs:744, NaN acceptance ratio)
+    //
+    // ⇒ the die is SPLIT so the refusal states which of the two it is, and the register gets one row per
+    // class instead of calling thirteen mirrors "funded work".  ⚠ The reference's refusal is an uncaught
+    // throw and the native's is one named line, so this is the `--weight-timevalid-slide` shape: both
+    // tiers refuse and the native is the better one.
     if summed_out_msa {
         const SUB_CLAIMANT_FIX: &str =
             "Run them separately: --summed-out-msa alone (or composed with a NON-substitution option) is byte-identical native == TS.";
-        for (flag, active, why) in [
-            ("--sample-cmixture", sample_cmixture, "both claim the substitution factor. ★ MESSAGE CORRECTION 2026-12-25 (Pattern 8): this read 'MEASURED native-vs-TS divergence', which implies both tiers RUN and disagree. ✔ RE-MEASURED with the guard lifted, 4 cuts (2 seeds × n=20/60): the native PANICS at engine/align/moves.rs:744 (exit 101) while the reference runs CLEAN — a different failure with a different fix (a real port of the summed-out realign fold for a profile-mixture owner, not a numerical reconciliation)"),
-            ("--sample-cat", sample_cat, "both claim the substitution factor; TS REFUSES this composition (validateLikelihoodOverrideOwnership) while the native ran it, so the native was emitting a trajectory the reference cannot produce"),
-            ("--sample-raser", sample_raser, "both claim the substitution factor; TS REFUSES this composition (validateLikelihoodOverrideOwnership) while the native panicked"),
-            ("--sample-raser-persite", sample_raser_persite, "both claim the substitution factor"),
-            ("--sample-site-omega", sample_site_omega, "both claim the substitution factor"),
-            ("--sample-mutsel", mutsel_wire.is_some(), "both claim the substitution factor"),
-            ("--sample-mutsel-sites", mss_on, "both claim the substitution factor"),
-            ("--sample-gy-omega", gy94_wire.is_some(), "both claim the substitution factor"),
-            ("--branch-omega", branch_omega_on, "both claim the substitution factor"),
-            ("--branch-site-omega", bso_on, "both claim the substitution factor"),
-            ("--partition", partition_on, "both claim the substitution factor"),
-            ("--sample-tkfdp", sample_tkfdp, "both claim the substitution factor"),
-            ("--mixdom", mixdom || sample_mixdom, "both claim the substitution AND indel factors"),
-            ("--gamma", has_gamma, "the summed-out per-branch pairwise factorisation is single-class v1; a mixture ancestral density is deferred-by-name (the engine asserts this, previously as exit 101)"),
-            // ★ 2026-10-29 MESSAGE CORRECTION (Pattern 8 — a refusal reason asserting a stale fact).  This
-            // read "MEASURED SILENT native-vs-TS divergence (p_inv seeds at 0, so the engine's
-            // trivial-mixture guard does not fire at construction and p_inv then slides off zero)".  That
-            // described the PRE-Pattern-5 engine.  `mix_structurally_present` now keys off the STRUCTURE
-            // flags (`has_invariable`/`has_gamma`), so RE-MEASURED with this refusal lifted,
-            // `--summed-out-msa --invariable` PANICS at construction (state.rs:613, the `needs_trivial_mix`
-            // row) exactly like its `--gamma` sibling — it is the same single-class scope limit, not a
-            // silent divergence.
-            ("--invariable", invariable, "the summed-out per-branch pairwise factorisation is single-class v1; a mixture ancestral density is deferred-by-name (the engine asserts this at construction, previously as exit 101)"),
-            // ★ 2026-10-29 MESSAGE CORRECTION (Pattern 8).  This read "summed-out OWNS the indel factor (it
-            // overrides it to a constant 0), so there are no base TKF92 indel rates to sample" — a FALSE
-            // statement about the model.  `summed_out_ell` is `seq_ll + summed_out_aux_total(full, q, pi,
-            // lambda, mu, r)`: the `P(align|seqs)` half IS the TKF92 pair HMM, so λ/μ/r are LIVE parameters
-            // of the summed-out target and TS samples them meaningfully (measured non-vacuous).  The real
-            // blocker is the #86/#90D WRONG-FACTOR class: the engine's indel-slide arm scores `new_ll` via
-            // `engine_likelihood(...)`, whose value is NOT `summed_out_ell`, so `new_ll − cur_ll` would mix
-            // two different targets.  Supporting it needs an `apply_score_accept_summed_out`-shaped
-            // indel-slide arm (a real port), which is why the refusal stands rather than the guard lifting.
-            ("--sample-indel", sample_indel, "λ/μ/r ARE live in the summed-out target (`summed_out_aux_total`), but the engine's indel-slide arm scores via `engine_likelihood`, not `summed_out_ell`, so new_ll − cur_ll would mix two targets; a summed-out-aware indel-slide arm is deferred-by-name (the engine asserts this at construction, previously as exit 101)"),
+        // (flag, active, MIRRORED?, why)
+        for (flag, active, mirrored, why) in [
+            ("--sample-cmixture", sample_cmixture, false, "both claim the substitution factor. ★ MESSAGE CORRECTION 2026-12-25 (Pattern 8): this read 'MEASURED native-vs-TS divergence', which implies both tiers RUN and disagree. ✔ RE-MEASURED with the guard lifted, 4 cuts (2 seeds × n=20/60): the native PANICS at engine/align/moves.rs:744 (exit 101) while the reference runs CLEAN — a different failure with a different fix (a real port of the summed-out realign fold for a profile-mixture owner, not a numerical reconciliation). ⚠ It is the one member of this guard that CLAIMS the factor and is still a GAP, and the reason is structural: a C-mixture is `folded-exclusive`, so it folds into `params.sub` rather than registering an override, and the reference's override-ownership check never fires"),
+            ("--sample-cat", sample_cat, true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native RUNS at exit 0, so the refusal is what stops it emitting a trajectory the reference cannot produce"),
+            ("--sample-raser", sample_raser, true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native PANICS at kernels/felsenstein_probspace.rs ('observed symbol 40 is outside the observation table (covers 0..20)') — an incoherent (generator, table) pair, i.e. the native fails WORSE than the reference and the guard is the only clean exit"),
+            ("--sample-raser-persite", sample_raser_persite, true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native PANICS at the m·A compound obs-table coherence assert"),
+            ("--sample-site-omega", sample_site_omega, true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native RUNS at exit 0"),
+            ("--sample-mutsel", mutsel_wire.is_some(), true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native RUNS at exit 0"),
+            ("--sample-mutsel-sites", mss_on, true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native RUNS at exit 0"),
+            ("--sample-gy-omega", gy94_wire.is_some(), true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native RUNS at exit 0"),
+            ("--branch-omega", branch_omega_on, true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native RUNS at exit 0"),
+            ("--branch-site-omega", bso_on, true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native RUNS at exit 0"),
+            ("--partition", partition_on, true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native RUNS at exit 0"),
+            ("--sample-tkfdp", sample_tkfdp, true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native RUNS at exit 0"),
+            ("--mixdom", mixdom || sample_mixdom, true, "both claim the substitution AND indel factors. ⚠ This arm is UNREACHABLE in practice and is kept for completeness: the `owns_indel` exclusivity check fires FIRST natively (MixDom claims the indel factor too), so a user sees that message, not this one"),
+            ("--gamma", has_gamma, false, "the summed-out per-branch pairwise factorisation is single-class v1; a mixture ancestral density is deferred-by-name (the engine's `needs_trivial_mix` row asserts this at construction, previously as exit 101). ✔ MEASURED 2026-12-26: the reference RUNS it at exit 0, so this is a real capability gap"),
+            ("--invariable", invariable, false, "the summed-out per-branch pairwise factorisation is single-class v1; a mixture ancestral density is deferred-by-name (the engine's `needs_trivial_mix` row asserts this at construction, previously as exit 101). ✔ MEASURED 2026-12-26: the reference RUNS it at exit 0, so this is a real capability gap"),
+            ("--sample-indel", sample_indel, false, "λ/μ/r ARE live in the summed-out target (`summed_out_aux_total`), but the engine's indel-slide arm scores via `engine_likelihood`, not `summed_out_ell`, so new_ll − cur_ll would mix two targets; a summed-out-aware indel-slide arm is deferred-by-name (the engine's `owns_indel` row asserts this at construction, previously as exit 101). ✔ MEASURED 2026-12-26: the reference RUNS it at exit 0, so this is a real capability gap"),
         ] {
             if active {
+                if mirrored {
+                    die(format!(
+                        "--summed-out-msa × {flag} is refused by name: {why}. ✔ MEASURED 2026-12-26: the REFERENCE REFUSES this composition too — `validateLikelihoodOverrideOwnership` throws \"Likelihood factor 'substitution-felsenstein' has overrides registered by multiple terms\" — so this is a MIRROR, not a capability this binary lacks, and it is the better-worded tier (one named line against an uncaught Node stack trace). ⛔ The refusal is LOAD-BEARING, not decorative: with it lifted this binary RUNS most of these compositions at exit 0, i.e. it would emit a trajectory the reference cannot produce. {SUB_CLAIMANT_FIX}"
+                    ));
+                }
                 die(format!(
-                    "--summed-out-msa × {flag} is refused by name: {why}. Deferred-by-name. {SUB_CLAIMANT_FIX}"
+                    "--summed-out-msa × {flag} is refused by name: {why}. Deferred-by-name. ⛔ Unlike its mirrored siblings this one IS funded work under D-C: the REFERENCE RUNS it (MEASURED 2026-12-26, exit 0), so this binary is the narrower tier here. {SUB_CLAIMANT_FIX}"
                 ));
             }
         }

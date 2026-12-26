@@ -327,6 +327,62 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ `--summed-out-msa × OWNER` — SIXTEEN "CAPABILITY GAPS", TWELVE OF THEM MIRRORS, AND THE GUARD IS LOAD-BEARING (2026-12-26)
+The third templated W6.B `Port` row re-measured in a row, and the first that INVERTS: the previous two
+LIFTED members, this one says twelve must STAY and the class was wrong.  **`mirrored-refusal` 36 → 37**;
+`port` stays 18 (the row survives on four members, re-sized **L → M**).
+- **✔ MEASURED ON BOTH TIERS, with a CONTROL run first for every member** (a 17-agent workflow for the
+  reference side, a guard-lifted probe binary for the native side):
+```text
+  REFERENCE                                           NATIVE, this loop LIFTED
+  cat / site-omega / mutsel / mutsel-sites /          RUNS AT EXIT 0            => MIRRORED, and the
+  gy-omega / branch-omega / branch-site-omega /                                    guard is the only
+  partition / tkfdp            REFUSE (throw)                                      thing stopping it
+  raser / raser-persite        REFUSE (throw)         PANICS (obs-table assert) => MIRRORED
+  mixdom / sample-mixdom       REFUSE (throw)         a DIFFERENT guard fires   => MIRRORED
+  sample-cmixture              RUNS, exit 0           PANICS align/moves.rs:744 => PORT
+  gamma / invariable           RUNS, exit 0           engine needs_trivial_mix  => PORT
+  sample-indel                 RUNS, exit 0           engine owns_indel         => PORT
+```
+- **⛔⛔ THE MIRROR IS LOAD-BEARING, WHICH IS THE OPPOSITE OF WHAT THE CLASS IMPLIED.**  ✔ With the loop
+  lifted, **NINE of the mirrored members RUN AT EXIT 0 natively** — so *"the reference refuses anyway,
+  drop the guard"* would be the DEFECT, not the cleanup: the binary would emit a trajectory the
+  reference cannot produce.  Two more PANIC, so the guard is also their only clean exit.  ★ Previous
+  rows taught *re-measure a blocker before acting on it*; this one adds the other direction —
+  **re-measure before DELETING a refusal, because a mirror can be the only thing holding a permissive
+  tier in line.**
+- **★ THE REFERENCE REFUSES BY UNCAUGHT THROW, SO THIS IS THE `--weight-timevalid-slide` SHAPE.**
+  `validateLikelihoodOverrideOwnership` raises *"Likelihood factor 'substitution-felsenstein' has
+  overrides registered by multiple terms (summedOutFixedPairHMM, <owner>)"* with the `throw` source
+  line, five stack frames and a `Node.js v20` footer; the native prints ONE named sentence.  Both
+  tiers refuse and the native is the better one — pinned in the gate, so it cannot be "tidied" into a
+  mirrored throw.
+- **⚠ `--sample-cmixture` IS THE ONE CLAIMANT THAT IS STILL A GAP, and the mechanism says why.**  A
+  C-mixture is **`folded-exclusive`**: it folds into `params.sub` rather than REGISTERING an override,
+  so the reference's override-ownership check never fires and it runs.  ⛔ The native PANICS
+  (`align/moves.rs:744`, a NaN acceptance ratio), which is a real port of the summed-out realign fold
+  for a profile-mixture owner — not a numerical reconciliation.
+- **★ THE DIE IS SPLIT so the refusal states WHICH of the two it is**, and the register gets one row
+  per class instead of calling twelve mirrors funded work.  The message is DERIVED from the member's
+  own disposition, as the resume and replica rows now are.
+- **⛔ EVERY MIRRORED CELL ASSERTS THE REFERENCE'S OWN SENTENCE**, never merely "both exit non-zero":
+  on this fixture family a codon owner can fail for its own precondition, so two unrelated non-zero
+  exits would satisfy a weaker cell.  ✔ PROVEN TO BITE: flipping ONE member's disposition
+  (`--sample-cat` mirrored → port) turns exactly that cell red, naming the missing MIRROR sentence —
+  and the captured stderr shows the wrong claim *"the REFERENCE RUNS it"* being asserted about a
+  composition the reference refuses, which is the false fact the split exists to prevent.  Source
+  restored **byte-exact** (`sha256sum -c` OK) and rebuilt.
+- **⚠ AND A LESSON RE-PAID: `cargo build` DOES NOT COMPILE `#[cfg(test)]` CODE.**  The register edit
+  carried twelve bare `\uXXXX` escapes (Rust needs `\u{XXXX}`); `cargo build` was clean and
+  `cargo test` would not compile.  ★ `cargo check --tests` is the cheap check and is what caught it
+  the second time — [[verify-a-guard-compiles-with-tests]], now hit twice in one session.
+- **GATES:** cargo **1021 passed / 0 failed / 73 ignored across 32 binaries** (the refusal census green
+  after `sites 361→362`, `rows 312→313`, `mirrored-refusal 36→37`) · the new
+  `native-cli-summed-out-claimants` + the pre-existing `native-cli-summed-out` **24/24** ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0.
+  ⛔ **`[[bin]]`-only** (`commands/mcmc.rs`, plus `refusals.rs` which is a `#[cfg(test)] mod`) ⇒ no
+  wasm rebuild and no backstop are owed — a property of the change surface, not a skipped step.
+
 ### ⛔⛔ THE `--replica` MODEL-COVERAGE ROW — TWELVE REFUSED MEMBERS, ELEVEN LIFTED, AND TWO GREENS THAT PROVED NOTHING UNTIL A BITING CUT (2026-12-26)
 The sibling of the resume row above, re-measured the same way.  Its recorded blocker — *"its latent
 state is not carried across an inter-swap block boundary, so it would silently reset at every swap

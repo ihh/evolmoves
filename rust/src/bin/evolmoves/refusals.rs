@@ -792,11 +792,11 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 361;
-        pub(crate) const STATED_ROWS: usize = 312;
+        pub(crate) const STATED_SITES: usize = 362;
+        pub(crate) const STATED_ROWS: usize = 313;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
         (C::Port, 18),
-        (C::MirroredRefusal, 36),
+        (C::MirroredRefusal, 37),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
         (C::Precondition, 62),
@@ -2811,22 +2811,63 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--summed-out-msa × {flag} is refused by name: {why}. Deferred-by-name. {SUB_CLAIMANT_FIX}",
+            message: "--summed-out-msa × {flag} is refused by name: {why}. Deferred-by-name. ⛔ Unlike its mirrored siblings this one IS funded work under D-C: the REFERENCE RUNS it (MEASURED 2026-12-26, exit 0), so this binary is the narrower tier here. {SUB_CLAIMANT_FIX}",
             cls: C::Port,
-            w6b: Some("W6.B SIZED L (2026-12-06 measurement pass) — the summed-out ancestral overlay composed with a rate \
-                mixture / indel sampler / per-column owner. W6.A-2 fixed the --gtr case and BOTH defects it found \
-                were in the SCORING, so each remaining composition is a scoring question rather than plumbing. \
-                MEASURED gap at --summed-out-msa --gamma 4."),
-            size: Some(PortSize::L),
-            why: Some("`--summed-out-msa × <flag>`, the generic claimant refusal — part of the \
-                `owner-fixed-alignment-narrowings` XL family. ⛔ The XL bucket NAMES that family but the sized table \
-                has NO ROW for it, which is why this register exists.  ★ **W6.A-2 (shipped 2026-11-27) removed \
-                `--gtr` from this list and is the TEMPLATE for the rest**: the two defects it fixed were the §A7 \
-                term-op POOL POSITION and `summed_out_ell` evaluating the P_seq half at the LIVE rather than the \
-                BASE equilibrium, plus the GTR arms differencing `engine_likelihood` against a `summed_out_ell` \
-                `cur_ll`. ⚠ The `--weight-slice-branch` sibling (`move_classes.rs:160-175`) is the SAME wrong-factor \
-                shape — `slice_branch_move` scores the folded peel while the target is `summed_out_ell` — so it is a \
-                scoring fix of the same kind, not a new investigation."),
+            w6b: Some("W6.B table row — the summed-out ancestral overlay composed with a claimant. ★★ RE-MEASURED \
+                ON BOTH TIERS 2026-12-26 and NARROWED from SIXTEEN entries to FOUR: `--sample-cmixture`, `--gamma`, \
+                `--invariable`, `--sample-indel`. The other twelve entries (thirteen flags) are MIRRORS and moved to \
+                their own `mirrored-refusal` row. Re-sized L → M."),
+            size: Some(PortSize::M),
+            why: Some("\u{26d4}\u{26d4} THE ROW WAS ONE TEMPLATED `Port` OVER SIXTEEN ENTRIES AND ONLY FOUR ARE GAPS. \
+                \u{2714} MEASURED ON BOTH TIERS 2026-12-26, each with its own CONTROL run first. REFERENCE: twelve \
+                entries REFUSE \u{2014} `validateLikelihoodOverrideOwnership` throws 'Likelihood factor \
+                substitution-felsenstein has overrides registered by multiple terms (summedOutFixedPairHMM, \
+                <owner>)' as an UNCAUGHT Node exception with a 5-frame stack trace \u{2014} while `--sample-cmixture`, \
+                `--gamma`, `--invariable` and `--sample-indel` RUN at exit 0. NATIVE, with this loop lifted: \
+                `--sample-cat` / `--sample-site-omega` / `--sample-mutsel` / `--sample-mutsel-sites` / \
+                `--sample-gy-omega` / `--branch-omega` / `--branch-site-omega` / `--partition` / \
+                `--sample-tkfdp` RUN AT EXIT 0; `--sample-raser` and `--sample-raser-persite` PANIC on an \
+                obs-table coherence assert; `--sample-cmixture` PANICS at `align/moves.rs:744` (NaN acceptance \
+                ratio). \u{26d4}\u{26d4} SO THE MIRROR IS LOAD-BEARING, WHICH IS THE OPPOSITE OF WHAT THE ROW'S \
+                CLASS IMPLIED: for NINE of the mirrored members this guard is the ONLY thing stopping the native \
+                emitting a trajectory the reference cannot produce, so 'the reference refuses anyway, drop the \
+                guard' would be the defect rather than the cleanup. \u{2605} THE FOUR THAT SURVIVE each have a \
+                NAMED blocker: `--sample-cmixture` needs the summed-out realign fold for a profile-mixture owner \
+                (and is the one claimant that is still a gap, because a C-mixture is `folded-exclusive` \u{2014} it \
+                folds into `params.sub` rather than registering an override, so the reference's \
+                override-ownership check never fires); `--gamma` / `--invariable` need a MIXTURE ancestral \
+                density (the engine's `needs_trivial_mix` row); `--sample-indel` needs a summed-out-aware \
+                indel-slide arm (the #86/#90D wrong-factor class). \u{26a0} The W6.A-2 template still holds for \
+                all four \u{2014} its two defects were both in the SCORING \u{2014} but it is now FOUR scoring questions, \
+                not sixteen."),
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--summed-out-msa \u{d7} {flag} is refused by name: {why}. \u{2714} MEASURED 2026-12-26: the REFERENCE REFUSES this composition too \u{2014} `validateLikelihoodOverrideOwnership` throws \"Likelihood factor 'substitution-felsenstein' has overrides registered by multiple terms\" \u{2014} so this is a MIRROR, not a capability this binary lacks, and it is the better-worded tier (one named line against an uncaught Node stack trace). \u{26d4} The refusal is LOAD-BEARING, not decorative: with it lifted this binary RUNS most of these compositions at exit 0, i.e. it would emit a trajectory the reference cannot produce. {SUB_CLAIMANT_FIX}",
+            cls: C::MirroredRefusal,
+            w6b: Some("not a W6.B item \u{2014} SPLIT OUT of the `--summed-out-msa \u{d7} {flag}` Port row on 2026-12-26, when \
+                a both-tier re-measurement showed twelve of its sixteen entries are MIRRORS rather than capability \
+                gaps. Nothing is owed for these."),
+            size: None,
+            why: Some("\u{26d4}\u{26d4} THESE TWELVE ENTRIES (thirteen flags) WERE CLASSED `Port` \u{2014} i.e. FUNDED WORK \
+                \u{2014} FOR WEEKS, AND THE REFERENCE REFUSES EVERY ONE OF THEM. \u{2714} MEASURED 2026-12-26 with a \
+                CONTROL run first for each: `--sample-cat` / `--sample-raser` / `--sample-raser-persite` / \
+                `--sample-site-omega` / `--sample-mutsel` / `--sample-mutsel-sites` / `--sample-gy-omega` / \
+                `--branch-omega` / `--branch-site-omega` / `--partition` / `--sample-tkfdp` all exit 1 on the \
+                reference from `validateLikelihoodOverrideOwnership` (both terms claim the \
+                `substitution-felsenstein` override), and `--mixdom` / `--sample-mixdom` refuse there too. \
+                \u{2605} THE NATIVE IS THE BETTER TIER, the `--weight-timevalid-slide` shape: the reference's \
+                refusal is an UNCAUGHT Node exception \u{2014} the `throw` source line with a caret, five stack \
+                frames and a `Node.js v20` footer \u{2014} where this binary prints one named sentence. \
+                \u{26d4}\u{26d4} AND THE GUARD IS LOAD-BEARING RATHER THAN REDUNDANT, which is the half a reader \
+                would get wrong from the class alone: \u{2714} with the loop lifted, NINE of these members RUN \
+                AT EXIT 0 natively (cat / site-omega / mutsel / mutsel-sites / gy-omega / branch-omega / \
+                branch-site-omega / partition / tkfdp), so deleting the refusal on the ground that 'the \
+                reference refuses anyway' would let this binary emit a trajectory the reference cannot produce. \
+                Two more (`--sample-raser`, `--sample-raser-persite`) PANIC on an obs-table coherence assert, so \
+                the guard is also the only clean exit for them. \u{26a0} The `--mixdom` entry is UNREACHABLE in \
+                practice and kept for completeness: MixDom claims the INDEL factor too, so the `owns_indel` \
+                exclusivity check fires first and a user sees that message instead."),
         },
         Row {
             file: "commands/mcmc.rs",
