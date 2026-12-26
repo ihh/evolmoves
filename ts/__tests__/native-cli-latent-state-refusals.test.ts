@@ -184,8 +184,8 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
         expect(r.stderr).not.toContain('panicked at');
         if (c.checkpoint === 'refused') {
           expect(r.status).toBe(1);
-          expect(r.stderr).toContain('--checkpoint/--resume: supports base TKF92');
-          expect(r.stderr).toContain(`refused here: ${c.flag}`);
+          expect(r.stderr).toContain('--checkpoint/--resume is refused for');
+          expect(r.stderr).toContain(`refused for ${c.flag}`);
           expect(r.stderr).toContain('not captured in the checkpoint snapshot');
         } else {
           // I6c: the generic `extra` channel carries this owner's slots, so the run must COMPLETE and the
@@ -193,7 +193,7 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
           // wrote nothing for the owner, which is the failure mode the refusal existed to prevent.
           if (r.status !== 0) { /* eslint-disable-next-line no-console */ console.error(`[ck ${c.flag}]`, r.stderr); }
           expect(r.status).toBe(0);
-          expect(r.stderr).not.toContain('refused here:');
+          expect(r.stderr).not.toContain('--checkpoint/--resume is refused');
           const snap = JSON.parse(fs.readFileSync(ck, 'utf-8'));
           expect(Object.keys(snap.extra ?? {}).sort()).toEqual([...(c.slots ?? [])].sort());
           // ⛔ The ADAPTATION half rides a SEPARATE field, mirroring the reference's two channels.  An
@@ -236,7 +236,10 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
       const out = path.join(dir, 'ck-raser.sto');
       const r = runNative(['mcmc', '--input', protIn, '-m', LG, '--seed', '1', '--iterations', '10',
         '--checkpoint', path.join(dir, 'ck-raser.json'), '--sample-raser', '-o', out]);
-      expect(r.stderr).not.toContain('refused here:');
+      // ⚠ The negative needle is the CHECKPOINT path's own wording.  It used to read `refused here:`,
+      //    which the checkpoint guard no longer emits at all — leaving it there would have made this
+      //    assertion pass trivially rather than scope the refusal.
+      expect(r.stderr).not.toContain('--checkpoint/--resume is refused');
       expect(r.status).toBe(0);
       expect(fs.existsSync(path.join(dir, 'ck-raser.json'))).toBe(true);
     });

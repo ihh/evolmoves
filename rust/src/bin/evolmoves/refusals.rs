@@ -2963,19 +2963,37 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--checkpoint/--resume: supports base TKF92 + --sample-indel + --gamma/--invariable + --gtr + \
-                --sample-gy-omega + --sample-cat + --sample-raser + --sample-mutsel + the per-column mixtures \
-                (--sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites) + \
-                --mixdom/--sample-mixdom + --time-tree (dated, SIMPLE tree priors) only (no --partition / C-mixture \
-                / MixFrag / trait / electric-monk / --bdmm / --masco / --seir-phydyn); those resumes are I3b, \
-                deferred-by-name{} (refused here: {f} — its latent state is not captured in the checkpoint snapshot, \
-                so a resume would silently restart it from the initial value)",
+            message: "--checkpoint/--resume is refused for {flag}: {why}. Deferred-by-name. Every other model this binary runs IS resumable, including --mixfrag, --trait-ctmc, --electric-monk, --partition, --sample-cmixture, --sample-tkfdp, --sample-raser-persite and --time-tree with a SIMPLE tree prior.",
             cls: C::Port,
-            w6b: Some("W6.B table row — native resume model coverage (the 9 missing models)"),
-            size: Some(PortSize::L),
-            why: Some("COVERED: the refusal is one of the sites W6.B's sized table already names, so its disposition is \
-                that row. Listed here so the register is COMPLETE over the binary rather than over the subset \
-                someone remembered."),
+            w6b: Some("W6.B table row - native resume model coverage. \u{2605}\u{2605} RE-MEASURED 2026-12-26 and \
+                NARROWED from SEVEN refused members to FOUR; what survives is `--sample-mixfrag` (a real \
+                capability the reference has) plus three members the reference ALSO refuses or crashes on."),
+            size: Some(PortSize::S),
+            why: Some("\u{26d4}\u{26d4} THE ROW USED TO BE SIZED L OVER SEVEN MEMBERS AND IS NOW S OVER ONE, and both \
+                halves of that came from measurement rather than reading. \u{2714} THE REFERENCE TIER, probed \
+                member by member with a control for each: `--mixfrag` and `--sample-mixfrag` RUN and resume \
+                byte-identically (genuine capability gaps); `--masco` / `--bdmm` / `--seir-phydyn` are REFUSED \
+                BY NAME, transitively via `--checkpoint / --resume does not yet support --time-tree`, so \
+                nothing is owed for them under D-C; and `--trait-ctmc` / `--electric-monk` / `--summed-out-msa` \
+                ACCEPT the flag, write a checkpoint, exit 0 and then DIE on `--resume` with an uncaught Node \
+                exception - the `--weight-timevalid-slide` shape, where BOTH tiers fail and the native is the \
+                better one, since writing an unresumable checkpoint at exit 0 is worse than refusing. \
+                \u{2714} THE NATIVE TIER, with the guard lifted, at TWO cut points (straight-200 vs 100+100 AND \
+                straight-400 vs 150+250) comparing `-o` AND the whole checkpoint: `--mixfrag` SAME/SAME, \
+                `--trait-ctmc` SAME/SAME, `--electric-monk` SAME/SAME - all three LIFTED - while \
+                `--sample-mixfrag` is SAME at the first cut and DIFFERS at the second. \u{2605} THAT SPLIT IS THE \
+                FINDING: a resume gate written at ONE arbitrary cut can be GREEN against a completely absent \
+                carry, because the sampled mixture has not moved far enough at 100 iterations for the missing \
+                transport to express itself. \u{26a0} `--masco` / `--seir-phydyn` genuinely DIVERGE natively \
+                (`mode2.node_times` / `clock_rates` by up to 2.5e-2 / 3.7% with `rng_hex` IDENTICAL, i.e. the \
+                same draw count consumed and different values reached), and `--bdmm` reads SAME for a VACUOUS \
+                reason - no `bdmm_*` field exists in the checkpoint and every `mode2` tree-prior parameter is \
+                FROZEN across the cut, so what agreed was the dated-tree carry and not a BDMM-parameter carry. \
+                \u{26d4} WHAT IS STILL OWED is therefore ONE item and it is SIZED S: give MixFrag a checkpoint \
+                resident with a `SampledSlots` impl over `mixfrag.mixture` (the reference's own slot name, \
+                already in `REFERENCE_SLOT_NAMES`, and already what the reference's own checkpoint carries) \
+                and add it to `declare_checkpoint_residents!`; the transport, restore and adapt channels all \
+                exist and reach every other resident already."),
         },
         Row {
             file: "commands/mcmc.rs",

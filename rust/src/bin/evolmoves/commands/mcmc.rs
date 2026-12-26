@@ -3777,13 +3777,62 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     if (checkpoint.is_some() || resume.is_some()) && target_ess.is_some() {
         die("--checkpoint / --resume is not compatible with --auto / --target-ess (their early-stop makes the run length non-deterministic).".to_string());
     }
-    let is_resumable = cfg.mixfrag.is_none()
-        && cfg.trait_json.is_empty() && !cfg.indel_off
-        && !bdmm && !masco && !seir_phydyn
-        && uncarried_resume_owner.is_none();
-    if (checkpoint.is_some() || resume.is_some()) && !is_resumable {
-        die(format!("--checkpoint/--resume: supports base TKF92 + --sample-indel + --gamma/--invariable + --gtr + --sample-gy-omega + --sample-cat + --sample-raser + --sample-mutsel + the per-column mixtures (--sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites) + --mixdom/--sample-mixdom + --time-tree (dated, SIMPLE tree priors) only (no --partition / C-mixture / MixFrag / trait / electric-monk / --bdmm / --masco / --seir-phydyn); those resumes are I3b, deferred-by-name{}",
-            uncarried_resume_owner.map(|f| format!(" (refused here: {f} — its latent state is not captured in the checkpoint snapshot, so a resume would silently restart it from the initial value)")).unwrap_or_default()));
+    // ★★ W6.B `--checkpoint`/`--resume` MODEL COVERAGE — RE-MEASURED 2026-12-26 and NARROWED from
+    // SEVEN refused members to FOUR.  Two things were wrong with what stood here.
+    //
+    // ⛔⛔ (1) THE MESSAGE NAMED `--partition` AND C-MIXTURE AS UNSUPPORTED, AND BOTH HAD BEEN
+    // SUPPORTED FOR DAYS.  Phase 3's ADAPTATION CHANNEL flipped `captured_in_snapshot` to `true` for
+    // `partition` / `cmixture` / `tkfdp` and the sentence a user reads was never moved — a Pattern-8
+    // claim in the one place a reader cannot check against the code.  ⇒ the hand-maintained SUPPORTED
+    // LIST is GONE: the message is now DERIVED from the conjunct that actually fires, so there is no
+    // second list left to drift from the predicate.
+    //
+    // ⛔⛔ (2) THREE OF THE SEVEN MEMBERS WERE REFUSED FOR A BLOCKER THE GENERIC CHANNELS HAD ALREADY
+    // DISCHARGED.  ✔ MEASURED with the guard lifted, at TWO cut points (straight-200 vs 100+100 AND
+    // straight-400 vs 150+250), comparing `-o` AND the WHOLE checkpoint file:
+    //
+    //     --mixfrag (FIXED mixture)   SAME / SAME   ⇒ LIFTED (configuration rebuilt from argv, not state)
+    //     --trait-ctmc                SAME / SAME   ⇒ LIFTED (`trait_model` is a checkpoint resident with
+    //                                                BOTH a `sampled` and an `adapt` group; `trait.rate`
+    //                                                moved 0.6843 → 4.3965 across the cut and the resumed
+    //                                                chain reproduced it to the digit, so it is not vacuous)
+    //     --electric-monk             SAME / SAME   ⇒ LIFTED (an indel-factor override owning no sampled
+    //                                                slot; with realign + topology disabled the only
+    //                                                drifting state is `history.branch_length`, which the
+    //                                                snapshot already carries)
+    //     --sample-mixfrag            SAME / DIFFERS ⇒ KEPT — see the reason on its arm below
+    //
+    // ★★ AND THE CUT POINT IS THE WHOLE FINDING FOR `--sample-mixfrag`: at 100+100 it is byte-identical
+    // and at 150+250 it diverges, because the sampled mixture has not moved far enough at the earlier cut
+    // for the missing carry to express itself.  ⇒ a resume gate written at ONE arbitrary cut can be GREEN
+    // against a completely absent carry — the [[check-the-move-actually-fired]] trap relocated from the
+    // move WEIGHT to the CUT POINT.
+    //
+    // ⚠ Lifting `--trait-ctmc` and `--electric-monk` makes the native a deliberate SUPERSET, which is the
+    // disposition this file already records for `--checkpoint × --time-tree`: ✔ MEASURED, the REFERENCE
+    // accepts both flags with `--checkpoint`, writes a checkpoint, exits 0 — and then DIES on `--resume`
+    // with an uncaught Node exception (`traitCTMCTerm: no 'phylogeography.deme' leaf annotations on this
+    // history`, and `CIGAR for child 0 (id A): child length 11 ≠ stored 10`).  Refusing what this tier does
+    // correctly, to match a tier that writes an unresumable checkpoint at exit 0, would be a narrowing with
+    // nothing behind it.
+    let resume_blocker: Option<(&'static str, &'static str)> =
+        if cfg.mixfrag.as_ref().is_some_and(|w| w.sample.is_some()) {
+            Some(("--sample-mixfrag",
+                "the SAMPLED fragtype mixture {(r_f, w_f)} has no checkpoint RESIDENT, so it is absent from the snapshot's `extra` slot channel and a resume restarts it from the start mixture while the rng stream continues. \u{2714} MEASURED: straight-400 vs 150+250 DIFFERS on `-o` AND on the whole checkpoint, while straight-200 vs 100+100 agrees \u{2014} the earlier cut is VACUOUS because the mixture has not moved far enough yet. The FIXED `--mixfrag` mixture IS supported: it is configuration rebuilt from argv, not sampled state"))
+        } else if masco || seir_phydyn {
+            Some((if masco { "--masco" } else { "--seir-phydyn" },
+                "a STRUCTURED dated tree prior. \u{2714} MEASURED with the guard lifted: the run completes on both legs and the resumed chain DIVERGES \u{2014} `mode2.node_times` (and, for --seir-phydyn, `clock_rates`) differ by up to 2.5e-2 / 3.7%, FAR above a ULP, while `rng_hex` is IDENTICAL, so the same draw count was consumed and the values diverged. \u{26a0} The reference refuses this pairing too (`--checkpoint / --resume does not yet support --time-tree`), so nothing is lost; the SIMPLE dated tree priors ARE supported and gated"))
+        } else if bdmm {
+            Some(("--bdmm",
+                "a STRUCTURED dated tree prior. \u{26a0} Its straight-vs-resume comparison came back SAME and that evidence is VACUOUS, which is why the refusal stands: MEASURED, no `bdmm_*` field appears anywhere in the checkpoint and every tree-prior parameter in `mode2` is FROZEN across the cut, so what agreed was the DATED-TREE carry and not a BDMM-parameter carry. The reference refuses this pairing too"))
+        } else if let Some(f) = uncarried_resume_owner {
+            Some((f, "its latent state is not captured in the checkpoint snapshot, so a resume would silently restart it from the initial value"))
+        } else {
+            None
+        };
+    let resume_requested = checkpoint.is_some() || resume.is_some();
+    if let Some((flag, why)) = resume_blocker.filter(|_| resume_requested) {
+        die(format!("--checkpoint/--resume is refused for {flag}: {why}. Deferred-by-name. Every other model this binary runs IS resumable, including --mixfrag, --trait-ctmc, --electric-monk, --partition, --sample-cmixture, --sample-tkfdp, --sample-raser-persite and --time-tree with a SIMPLE tree prior."));
     }
     // (The run-identity fingerprint `run_fp` is DERIVED at the top of this function — see
     // `mcmc_run_fingerprint` — from the parsed `Cmd::Mcmc` minus a DENY list of per-invocation

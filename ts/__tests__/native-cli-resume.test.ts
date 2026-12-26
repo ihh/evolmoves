@@ -90,8 +90,18 @@ const CASES: { name: string; model: string; newick: string; rows: [string, strin
     const ckpt = join(dir, 'ck.json');
     execFileSync(BIN, ['--reproducible', ...base, '-o', join(dir, 'h.sto'), '-n', '10', '--checkpoint', ckpt]);
     expectExit1(['mcmc', '--input', stoIn, '-m', c.model, '--seed', '999', '-o', join(dir, 'o3.sto'), '-n', '10', '--resume', ckpt], /fingerprint mismatch/i);
-    // a still-refused family is rejected (--mixfrag owns the indel factor incompatibly; --gamma/--gtr/--sample-cat/
-    // --time-tree etc. are now I3b-resumable, so this must pick one of the genuinely-deferred families).
-    expectExit1([...base, '-o', join(dir, 'o4.sto'), '-n', '10', '--mixfrag', '--checkpoint', join(dir, 'g.json')], /deferred-by-name/i);
+    // A still-refused family is rejected.  ⚠ This cell must pick one of the GENUINELY-deferred
+    // families, and the set keeps shrinking: --gamma/--gtr/--sample-cat/--time-tree were already
+    // I3b-resumable, and the 2026-12-26 re-measurement of the model-coverage row ADDED --mixfrag
+    // (the FIXED mixture is configuration rebuilt from argv, not sampled state), --trait-ctmc and
+    // --electric-monk to that list.  ★ This pin going red was the DESIGNED signal and it is
+    // RE-BASELINED STRICTLY STRONGER rather than loosened: it now names the one member that
+    // survived, pins its OWN measured reason rather than the generic `deferred-by-name`, and
+    // ADDITIONALLY requires the lifted sibling to RUN — so the cell records the lift instead of
+    // quietly sliding off it.
+    expectExit1([...base, '-o', join(dir, 'o4.sto'), '-n', '10', '--sample-mixfrag', '--checkpoint', join(dir, 'g.json')],
+      /--checkpoint\/--resume is refused for --sample-mixfrag[\s\S]*no checkpoint RESIDENT/i);
+    execFileSync(BIN, ['--reproducible', ...base, '-o', join(dir, 'o5.sto'), '-n', '10',
+      '--mixfrag', '--checkpoint', join(dir, 'mf.json')]);
   });
 });

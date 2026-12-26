@@ -83,7 +83,7 @@ the one case that bit the TS↔Rust marshalling is handled by the direct-config 
 (`ts/mcmc-engine-driver.ts`) instead. **New code (TS or Rust) MUST comply:** config as fields/`params`,
 behaviour dispatched by tag. *A params value you cannot read off the object is a bug.*
 
-## Current state (last updated 2026-12-25)
+## Current state (last updated 2026-12-26)
 
 ★★ **WHERE THE WORK LIVES, ONE PLACE: `doc/plans/TODO.md`.**  The answer to *"what is
 outstanding"* had fragmented across a roadmap, forty plan files, twenty-two proposals, six GitHub
@@ -287,7 +287,7 @@ POSITION) and **§A5f** (6, trait × the K=1 topology movers — the reattach WE
 see the +I zero-generator landmark below);
 **(3)** `npx jest native-cli- --runInBand` — **86 suites** (✔ `ls ts/__tests__/native-cli-*.test.ts | wc -l`, verifiable in
 seconds; 73 → 75 over the W8 flip batch, 75 → 76 on 2026-12-02 with `native-cli-clock-validation`, 76 → 77 on 2026-12-03 with `native-cli-rate-guards` (the
-`--clock-sd 0` and prior-rate cross-tier refusal pins), and 77 → **78** on 2026-12-07 with `native-cli-front-door-flags` (21 tests, the W6.B S-row batch), and 78 → **79** on 2026-12-16 with `native-cli-marginal-likelihood-cross-tier` (6 tests, the port-debt I-1 cross-tier log p(D) cell) ⚠ **FULLY RE-MEASURED 2026-12-18 (I8a): 86 suites / 920 tests**, which RETIRES the arithmetic below — the tier had grown by 8 suites / 115 tests since the 2026-12-07 measurement and this headline was never moved. ⛔ It also found TWO suites RED at HEAD (`native-cli-mutsel-topology`, `native-cli-latent-state-refusals`), both attributed to earlier increments and repaired in I8a — see that landmark. The stale arithmetic: ⇒ **811** tests by ARITHMETIC over the 2026-12-07 full measurement — that suite is MEASURED at 5/5, the TOTAL is not re-measured) **/ 805 tests, 39.7 min** — ✔ **FULLY RE-MEASURED 2026-12-07** (78/78 suites, 805/805 tests, 2383 s) at the
+`--clock-sd 0` and prior-rate cross-tier refusal pins), and 77 → **78** on 2026-12-07 with `native-cli-front-door-flags` (21 tests, the W6.B S-row batch), and 78 → **79** on 2026-12-16 with `native-cli-marginal-likelihood-cross-tier` (6 tests, the port-debt I-1 cross-tier log p(D) cell) ⚠ **FULLY RE-MEASURED 2026-12-18 (I8a): 86 suites / 920 tests**, which RETIRES the arithmetic below — ⚠ and SUITES HAVE BEEN ADDED SINCE without the headline moving (`native-cli-electric-monk-owners` 2026-12-25, `native-cli-resume-model-coverage` 2026-12-26), so treat 86/920 as the last MEASURED figure and re-measure rather than adding to it — the tier had grown by 8 suites / 115 tests since the 2026-12-07 measurement and this headline was never moved. ⛔ It also found TWO suites RED at HEAD (`native-cli-mutsel-topology`, `native-cli-latent-state-refusals`), both attributed to earlier increments and repaired in I8a — see that landmark. The stale arithmetic: ⇒ **811** tests by ARITHMETIC over the 2026-12-07 full measurement — that suite is MEASURED at 5/5, the TOTAL is not re-measured) **/ 805 tests, 39.7 min** — ✔ **FULLY RE-MEASURED 2026-12-07** (78/78 suites, 805/805 tests, 2383 s) at the
 end of the W6.B S-row batch, which RETIRES the long-standing *"the TEST count is INHERITED-ARITHMETIC … re-measure
 before quoting it"* caveat this line carried: measured, it was **805** against an inherited 784, so every headline SUM
 quoting that figure was **21 low**.  (Previously fully re-measured 2026-11-27 at 73/73 suites, 759/759 tests, 2362 s as
@@ -326,6 +326,80 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ⛔⛔ THE RESUME MODEL-COVERAGE ROW — SEVEN REFUSED MEMBERS, ONE REAL, AND A MESSAGE NAMING TWO IT HAD SUPPORTED FOR DAYS (2026-12-26)
+A W6.B `Port` row sized **L** over seven `--checkpoint`/`--resume` members, re-measured member by
+member on BOTH tiers.  ✔ **Only ONE is work: `--sample-mixfrag`.**  Re-sized **L → S**.
+- **⛔⛔ THE MESSAGE ASSERTED A FALSE FACT, and it is the half a reader cannot check.**  Its
+  hand-written supported list named `--partition` and C-mixture as UNSUPPORTED — phase 3's
+  ADAPTATION CHANNEL flipped `captured_in_snapshot: true` for `partition` / `cmixture` / `tkfdp`
+  days earlier and the sentence was never moved.  ✔ MEASURED: both RUN and write a snapshot today.
+  ⇒ the supported list is **GONE**: the message is now DERIVED from the conjunct that fires, so
+  there is no second list left to drift from the predicate.  Pattern 8, in a refusal.
+- **★★ THE REFERENCE TIER SETTLES SIX OF THE SEVEN, and each verdict carries its own CONTROL.**
+```text
+  --mixfrag        reference RUNS, resume byte-identical          => a real capability gap
+  --sample-mixfrag reference RUNS, resume byte-identical          => a real capability gap
+  --masco          reference REFUSES BY NAME (via --time-tree)    => MIRRORED, nothing owed
+  --bdmm           reference REFUSES BY NAME                      => MIRRORED
+  --seir-phydyn    reference REFUSES BY NAME                      => MIRRORED
+  --trait-ctmc     reference accepts, writes a checkpoint, exit 0, then DIES on --resume
+  --electric-monk  ditto
+  --summed-out-msa ditto (issue #69)
+```
+  ★ The last three are the **`--weight-timevalid-slide` shape**: BOTH tiers fail and the NATIVE IS
+  THE BETTER ONE — it refuses BEFORE writing anything, where the reference leaves an unresumable
+  file behind at exit 0 and a user who believes they have a resumable run.  Two were unfiled and are
+  now **GitHub issues #74** (`--electric-monk`, `CIGAR for child 0 (id A): child length 11 ≠ stored
+  10`) and **#75** (`--trait-ctmc`, `no 'phylogeography.deme' leaf annotations on this history` — the
+  cigartree round-trip drops the per-leaf deme map, which the native keeps as a RESIDENT keyed by
+  node id so no surgery or serialisation step can touch it).
+- **★★ THREE MEMBERS LIFTED on a native measurement at TWO cut points**, comparing `-o` AND the WHOLE
+  checkpoint file: `--mixfrag` (FIXED mixture), `--trait-ctmc` and `--electric-monk` are
+  **SAME / SAME** at straight-200 vs 100+100 AND at straight-400 vs 150+250.  Non-vacuous: for trait,
+  `trait.rate` moved **0.6843 → 4.3965** across the cut and the resumed chain reproduced it to the
+  digit; the checkpoints match byte-for-byte including the 5000-hex-char MT19937 stream position.
+- **⛔⛔ AND THE CUT POINT IS THE WHOLE FINDING FOR THE ONE THAT SURVIVES.**  `--sample-mixfrag` has
+  NO checkpoint resident at all — its sampled fragtype mixture is absent from the snapshot entirely
+  — and it is **byte-identical at 100+100** and **DIFFERS on both layers at 150+250**.  At the
+  earlier cut the mixture has not moved far enough for the missing transport to express itself.
+  ⇒ **a resume gate written at ONE arbitrary cut can be GREEN against a completely absent carry** —
+  [[check-the-move-actually-fired]] relocated from the move WEIGHT to the CUT POINT, and the reason
+  every cell in the new gate runs 150+250 rather than the obvious 100+100.
+- **⚠ AND A FLAG CAN BE INERT ON THE FIXTURE.**  ✔ MEASURED: a bare `--mixfrag` (the bundled F=2
+  mixture) gives output BYTE-IDENTICAL to a run with no flag at all on the 4-taxon protein fixture,
+  so a straight-vs-resume comparison under it would be comparing two base-TKF92 chains.  Every
+  lifted member therefore carries a LIVENESS precondition against a no-flag control, and `--mixfrag`
+  is passed an explicit mixture that moves the chain.
+- **⚠ `--masco` / `--seir-phydyn` genuinely DIVERGE natively** (`mode2.node_times` / `clock_rates` by
+  up to 2.5e-2 / 3.7% with `rng_hex` IDENTICAL — the same draw count consumed, different values
+  reached), so their refusal is now MEASURED rather than inherited.  **`--bdmm` reads SAME for a
+  VACUOUS reason** and is kept on exactly that ground: no `bdmm_*` field exists anywhere in the
+  checkpoint and every `mode2` tree-prior parameter is FROZEN across the cut, so what agreed was the
+  DATED-TREE carry and not a BDMM-parameter carry.  *A green whose subject never moved is not
+  evidence.*
+- **⬜ WHAT IS STILL OWED is ONE item, sized S:** give MixFrag a checkpoint resident with a
+  `SampledSlots` impl over `mixfrag.mixture` — the reference's own slot name, already in
+  `REFERENCE_SLOT_NAMES` and already what the reference's checkpoint carries — and add it to
+  `declare_checkpoint_residents!`.  Transport, restore and the adapt channel all exist and reach
+  every other resident already.
+- **GATES:** the new `native-cli-resume-model-coverage` **15/15** (3 lifted members × {liveness
+  control, straight-400 vs 150+250 on both layers} + the BSSVS conditional-slot cell + 5 refusals
+  pinned on their own measured needle + 2 stale-sentence regressions) · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · typecheck 0 · **TWO refusal pins went RED, which is the
+  designed signal, and both were RE-BASELINED STRICTLY STRONGER rather than loosened.**
+  `native-cli-latent-state-refusals` pinned the retired message's wording; and
+  `native-cli-resume.test.ts`'s clean-error contract used `--mixfrag` as its *"a still-refused family
+  is rejected"* case — the very member this increment lifted.  ★ Its own comment had already
+  recorded the hazard (*"… are now I3b-resumable, so this must pick one of the genuinely-deferred
+  families"*), and the list had shrunk under it.  It now names `--sample-mixfrag`, pins that member's
+  OWN measured reason instead of the generic `deferred-by-name`, and ADDITIONALLY requires the lifted
+  sibling to RUN — so the cell records the lift instead of quietly sliding off it.  ⚠ A third
+  assertion was silently WEAKENED by the reword and is repaired in the same pass: a `--checkpoint`
+  cell's negative needle read `refused here:`, a string the checkpoint guard no longer emits at all,
+  so it would have passed trivially.
+  ⛔ **`[[bin]]`-only** (`commands/mcmc.rs`, plus `refusals.rs` which is a `#[cfg(test)] mod`) ⇒ no
+  wasm rebuild and no backstop are owed — a property of the change surface, not a skipped step.
 
 ### ⛔⛔ `--electric-monk × OWNER` — ONE ROW, TWO UNRELATED REFUSALS, AND A GAPLESS FIXTURE THAT HID BOTH (2026-12-25)
 A templated W6.B `Port` row refusing NINE owners.  ✔ Measured member by member: **ONE is a real gap
