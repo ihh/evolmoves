@@ -144,9 +144,27 @@ const SWAP = 10;
     }
 
     // ── the members that SURVIVE, each pinned on its own named reason ──────────────────────────────
-    const REFUSED: Array<{ tag: string; input: 'prot' | 'mix'; model: string; flags: () => string[]; needle: string }> = [
-      { tag: '--summed-out-msa', input: 'prot', model: LG, flags: () => ['--summed-out-msa'], needle: 'not carried across an inter-swap block boundary' },
-      { tag: '--time-tree', input: 'prot', model: LG, flags: () => ['--time-tree'], needle: 'Mode-1 only' },
+    // ⛔⛔ EACH ROW PINS ITS *OWN* REASON, and `retired` pins the reason it must NO LONGER give.
+    //    The two survivors now refuse for DIFFERENT reasons, so a shared needle would let either
+    //    row's message drift onto the other's — and `--summed-out-msa`'s reason has ALREADY moved
+    //    once (2026-12-27), which is exactly the event a shared needle cannot report.
+    const REFUSED: Array<{ tag: string; input: 'prot' | 'mix'; model: string; flags: () => string[]; needle: string; retired?: string }> = [
+      // ★★ RE-BASELINED 2026-12-27, STRICTLY STRONGER — the carry was BUILT and the refusal MOVED.
+      //    `--summed-out-msa`'s overlay now rides `RungCarry.extra` exactly as every other resident
+      //    does (`carried_across_replica_blocks: true`), it is pre-installed before
+      //    `EngineState::new`, `cur_ll` is re-scored through `summed_out_target` after a restore, the
+      //    swap energies take the both-factor arm, and `ell` is tempered at every accept site.
+      //    ⇒ the OLD needle — *"not carried across an inter-swap block boundary"* — became a FALSE
+      //    statement about this binary, which is why `retired` requires it to be GONE rather than
+      //    merely replacing the positive needle.  What refuses the composition now is a MEASURED
+      //    REFERENCE defect (GitHub issue #76): `ts/ancestral-target.ts`'s alignment auxiliary
+      //    divides a TEMPERED numerator by a normaliser memoised against the first (untempered)
+      //    params object, reporting `log q(a|x,y) = +103.80` where a log-conditional must be ≤ 0.
+      //    ⇒ a TS-side fix turns `native-cli-summed-out-tempered` red and THIS row is lifted then.
+      { tag: '--summed-out-msa', input: 'prot', model: LG, flags: () => ['--summed-out-msa'],
+        needle: 'GitHub issue #76', retired: 'not carried across an inter-swap block boundary' },
+      { tag: '--time-tree', input: 'prot', model: LG, flags: () => ['--time-tree'], needle: 'Mode-1 only',
+        retired: 'not carried across an inter-swap block boundary' },
     ];
 
     for (const c of REFUSED) {
@@ -158,6 +176,9 @@ const SWAP = 10;
         expect(r.stderr).not.toContain('panicked at');
         expect(r.stderr).toContain(`--replica is refused for ${c.tag}`);
         expect(r.stderr).toContain(c.needle);
+        // ⛔ A refusal that asserts a FALSE fact about this binary sends the next reader to work
+        //    that is already done — the Pattern-8 shape this estate keeps paying for.
+        if (c.retired) expect(r.stderr).not.toContain(c.retired);
       });
     }
 

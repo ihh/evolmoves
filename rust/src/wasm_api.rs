@@ -3145,6 +3145,8 @@ pub fn engine_handle_new(
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
                 &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu,
+                // ★ The wasm handle has no resume channel ⇒ the construction draw runs, exactly as before.
+                None,
             ),
         })
 }

@@ -2428,6 +2428,64 @@ agreeing.  I hit this twice in one sitting: once on a fixture whose leaves diffe
 substitutions to score at all), and again on a substitution-bearing fixture, where only the CONTROL
 (`alt` vs `base`) showed the first row was the problem rather than the fixture.
 
+### I-19 — `--summed-out-msa` × a TEMPERED target: the REFERENCE's alignment auxiliary is not normalised (GitHub #76, 2026-12-27)
+
+⛔⛔ **MEASURED REFERENCE DEFECT, not a port gap — and it was found by fixing the four NATIVE defects
+first and then having nothing left to blame.**  `--summed-out-msa` under `--replica` (hot rungs) or
+`--beta-power != 1` makes the reference report `log q(a | x, y)` of **+60.22 / +89.66 / +103.80** —
+a log-CONDITIONAL above zero.  Both compositions are REFUSED natively, by name, citing issue #76.
+
+**MECHANISM, two individually-correct facts that are jointly wrong.**  `TKF92JointPairHMM` tempers
+its substitution EMISSIONS by `T_sub` (`ts/tkf.ts:1264-1276`), so the auxiliary's NUMERATOR
+`logPairAlignProb` is tempered.  `withAncestralSeqs`'s `cacheFor(p)` is keyed on **`params.sub`
+object identity** and `AlignmentAuxiliaryForwardCache` stores the `params` object it was built with
+(`ts/alignment-auxiliary.ts:182-197`), and tempering does NOT change `params.sub` — so ONE cache,
+built by the first (untempered) evaluation, serves every rung and the DENOMINATOR is never tempered.
+`logTkf92AlignmentAux` returns `logJoint − logZ`, normalised against two different models.
+
+**MEASURED** (reference instrumented at the `cacheFor` construction site and inside `logServiceA`;
+`protein-clean4.stk`, `lg.json`, seed 3):
+
+```
+--replica --rungs 3 --hot-temp 4 --swap-interval 10 -n 20
+  CACHEBUILD tSub=undefined            <- exactly ONE build, at the untempered initial eval
+  49 evals at tSub=1, 44 at tSub=2, 40 at tSub=4
+  cached=+89.66   freshNormaliser=+1.42e-14    tSub=2
+  cached=+103.80  freshNormaliser=-0.0037575   tSub=2
+
+--beta-power 0.5 -n 1   (single chain, same defect via T_sub = 1/beta)
+  seq=-198.58575408715035  aux=+2.84e-14   tSub=undefined
+  seq=-198.58575408715035  aux=+60.22      tSub=2      <- `seq` CONSTANT: the whole shift is the aux
+```
+
+★ `freshNormaliser` is the identical computation with the normaliser recomputed from the LIVE params
+(`tkf92AlignmentAuxTotal(full, params, undefined)`); it is ≤ 0, as a conditional must be.  At
+`--beta-power 0.25` the reference prints a **POSITIVE final log-likelihood (+9.4674)**.
+⚠ The CONTROL is what makes this summed-out-specific: `--beta-power 0.5` is byte-identical
+cross-tier for base TKF92, `--gtr` and `--sample-indel`.
+⚠ `marginal-likelihood` is UNAFFECTED — it does not expose `--summed-out-msa`.
+
+**WHY REFUSE RATHER THAN MATCH.**  The value depends on WHICH `params` object reached the memo
+first, not only on the temperature, so it is not a well-defined quantity to reproduce.  Same
+disposition as `marginal-likelihood --bmtr-defer-pendant` (#72).
+⚠ The `--beta-power` half is a **NEW NARROWING** of a composition both tiers previously RAN; it is
+taken on the measured ground that the reference's answer is not a probability.  β = 1 is untouched.
+
+**WHAT THE NATIVE SIDE GAINED ANYWAY** (four fixes, each the `--mixdom` defect one owner over, all
+kept because each becomes wrong the day either refusal lifts and nothing would connect the changes):
+the post-restore `cur_ll` re-score through `summed_out_target` (the shared `recompute_cur_ll()`
+scores base TKF92 on the decoupled q/pi — summed-out is not a `SubOwnerRef` tag); the overlay
+PRE-INSTALL before `EngineState::new` (it was re-drawn every block, burning draws the reference does
+not consume); the both-factor swap-energy arm (`ell`, 0.0); and `temper_logsub` on `ell` at every
+accept site.  ✔ With all four the tiers are byte-identical on the TRACE *and* `-o` at
+`--hot-temp 1.0` and on THREE of the FIVE tempered cuts (⚠ **not** "four of six" — one of the six
+cuts IS the untempered `--hot-temp 1.0` one, and counting it as tempered would overstate the
+tempered evidence by a cut).
+
+**STILL OWED, NAMED:** even a FIXED reference would temper the auxiliary's emissions, and
+`summed_out_aux_total` builds its pair HMM at `T = 1`.  A real port gap — simply not measurable
+while the reference's own value is ill-formed.
+
 ### I-18 — `--s-coup` / `--ladder-coup` are UNOBSERVABLE on every cut tried, because the chain SATURATES (2026-12-26)
 
 ⛔ **The flags are not measured useless; they are measured UNMEASURABLE.**  ✔ With

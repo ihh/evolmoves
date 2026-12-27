@@ -153,12 +153,31 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
       adaptKey?: string;
       /** Whether `--replica` is still refused for this owner, or now runs (the two carries are
        *  SEPARATE bits over different owner sets — collapsing them re-introduces a narrowing). */
-      replica: 'refused' | 'runs' }> = [
+      replica: 'refused' | 'runs';
+      /** ⛔ The refusal's OWN needle, when it is not the generic carry one.  A shared needle
+       *  cannot report a refusal whose REASON moved — which is exactly what happened to
+       *  `--summed-out-msa` on 2026-12-27. */
+      replicaNeedle?: string;
+      /** The reason this refusal must NO LONGER give (a false fact about this binary). */
+      replicaRetired?: string }> = [
       // ★ RE-BASELINED AGAIN 2026-12-26: `--replica` was lifted for this owner too, on a cross-tier
       //   byte comparison across four swap blocks.  Both of its carry bits are now `true`.
       { flag: '--sample-raser-persite', model: LG, input: 'prot', checkpoint: 'runs', replica: 'runs',
         slots: ['site.nuClass', 'siteNu.weights'] },
-      { flag: '--summed-out-msa', model: LG, input: 'prot', checkpoint: 'refused', replica: 'refused' },
+      // ★★ RE-BASELINED 2026-12-27, STRICTLY STRONGER — the carry was BUILT and the refusal MOVED.
+      //   The overlay now rides `RungCarry.extra` (`carried_across_replica_blocks: true`), it is
+      //   PRE-INSTALLED before `EngineState::new` so no block burns a draw on it, `cur_ll` is
+      //   re-scored through `summed_out_target` after a restore, the swap energies take the
+      //   both-factor arm, and `ell` is tempered at every accept site.  ⇒ the generic needle
+      //   *"not carried across an inter-swap block boundary"* became a FALSE statement about this
+      //   binary, so this row pins its OWN reason AND requires the retired one to be GONE.
+      //   What refuses it now is a MEASURED REFERENCE defect (GitHub issue #76).
+      //   ⚠ The CHECKPOINT half is unchanged and refuses for its own reason: the reference writes
+      //   an UNRESUMABLE checkpoint here (issue #69), so lifting it would make the native a
+      //   superset with no cross-tier gate.
+      { flag: '--summed-out-msa', model: LG, input: 'prot', checkpoint: 'refused', replica: 'refused',
+        replicaNeedle: 'GitHub issue #76',
+        replicaRetired: 'not carried across an inter-swap block boundary' },
       // ★ RE-BASELINED by the ADAPT CHANNEL: this pin asserted the refusal, and a refusal pin SHOULD
       //   fail the day its refusal is deliberately retired.  Replaced by a STRICTLY STRONGER cell —
       //   runs clean AND the snapshot carries this owner's sampled slots AND its `adapt` group.
@@ -175,7 +194,7 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
 
     for (const c of carryCases) {
       const repTitle = c.replica === 'refused'
-        ? `--replica × ${c.flag}: refused BY NAME (state not carried across a block boundary)`
+        ? `--replica × ${c.flag}: refused BY NAME (${c.replicaNeedle ?? 'state not carried across a block boundary'})`
         : `--replica × ${c.flag}: RUNS (the refusal the 2026-12-26 cross-tier sweep lifted)`;
       test(repTitle, () => {
         const out = path.join(dir, `rep-${c.flag.replace(/\W+/g, '_')}.sto`);
@@ -187,7 +206,8 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
           expect(r.status).toBe(1);
           expect(r.stderr).toContain('--replica is refused for');
           expect(r.stderr).toContain(`refused for ${c.flag}`);
-          expect(r.stderr).toContain('not carried across an inter-swap block boundary');
+          expect(r.stderr).toContain(c.replicaNeedle ?? 'not carried across an inter-swap block boundary');
+          if (c.replicaRetired) expect(r.stderr).not.toContain(c.replicaRetired);
         } else {
           if (r.status !== 0) { /* eslint-disable-next-line no-console */ console.error(`[rep ${c.flag}]`, r.stderr); }
           expect(r.status).toBe(0);

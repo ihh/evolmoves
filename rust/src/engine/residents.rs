@@ -106,10 +106,24 @@ const OWNER_RESIDENT_FIELD: &[(&str, &str)] = &[
 /// rather than being something somebody has to remember to prune.
 #[cfg(test)]
 const SNAPSHOT_REFUSED: &[(&str, &str)] = &[
-    ("summed-out", "the summed-out ancestral overlay has no `resume_*` field and no restore block; \
-                    \u{26a0} it ALSO has a construction-time rng draw with no skip-on-resume guard, so \
-                    routing it needs that guard too, not only transport \u{2014} which is why the ADAPT \
-                    CHANNEL lifted its three siblings and NOT this one: transport was never its blocker"),
+    // \u{2605}\u{2605} REASON REPLACED 2026-12-27 \u{2014} BOTH halves of the old one are now FALSE, and a refusal
+    //    asserting a false fact is worse than none.  The overlay HAS a restore block (the generic
+    //    `restore_sampled_slots` \u{2014} this resident's `SampledSlots` impl \u{2014} plus a post-restore
+    //    `cur_ll` re-score through `summed_out_target` in `run.rs`), and the construction-time draw
+    //    IS skipped on a restore (`EngineState::new` takes a pre-decoded `resume_anc` and consumes
+    //    NO rng when one is supplied, which is what the reference does: `runMCMC` skips a term's
+    //    `sampleInitial` for a slot already in `resumeExtra`, and `withAncestralSeqs` declares
+    //    `ancestral.sequences` in its `stateSchema`).  Those two fixes are what lifted the REPLICA
+    //    carry bit the same day.
+    ("summed-out", "\u{2714} MEASURED 2026-12-26: the REFERENCE cannot resume this owner either \u{2014} it ACCEPTS \
+                    `--checkpoint`, exits 0 and WRITES a snapshot, then DIES on `--resume` with \
+                    `unknown StateSlot kind: AncestralSeqs` (GitHub issue #69).  \u{21d2} lifting the native \
+                    refusal would make this binary a SUPERSET with no cross-tier gate, and the native \
+                    is already the better tier: it refuses BEFORE writing anything, where the \
+                    reference leaves an unresumable file and a user who believes they have a \
+                    resumable run.  \u{26a0} NOT a transport gap any more \u{2014} the overlay now round-trips \
+                    through the generic slot channel and the construction draw is skipped on a \
+                    restore (both landed 2026-12-27 and lifted the REPLICA carry bit)"),
 ];
 
 /// ⛔ Residents NOT YET SPLIT.  This list is the remaining work, made COUNTABLE: an entry must say

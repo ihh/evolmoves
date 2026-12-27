@@ -778,6 +778,21 @@ impl EngineState {
         cmixture: Option<CMixtureResident>,
         mut mixdom_term: Option<MixDomResident>,
         site_nu: Option<SiteNuResident>,
+        // ★★ A RESTORED summed-out ancestral overlay, pre-decoded by the caller.
+        //
+        // ⛔⛔ **ITS ONLY JOB IS TO SKIP THE CONSTRUCTION DRAW, and that is a chain property
+        // rather than a value one.**  The overlay is also restored generically at the bottom of
+        // `run_mcmc_native_observed` (`restore_sampled_slots`), so the resident ends up identical
+        // either way — but by then `sample_ancestral_sequences` has already burned a variable
+        // number of draws seeding an overlay that is about to be thrown away, which RE-PHASES the
+        // move stream for every caller with no `resume_rng_hex` to overwrite it: each coupled
+        // `--families` block and each `--replica` block ≥ 1.
+        // ★ The reference consumes nothing here for the same reason: `runMCMC` skips a term's
+        // `sampleInitial` when its slot is already present in `resumeExtra`, and `withAncestralSeqs`
+        // declares `ancestral.sequences` in its `stateSchema` (`ts/ancestral-target.ts:196`).
+        // ⚠ This is the ψ pre-install one owner over — ψ could ride on the resident because MixDom's
+        // is CONSTRUCTED BY THE CALLER, while the summed-out resident is built here from `x5`.
+        resume_anc: Option<FxHashMap<Node, Vec<u32>>>,
     ) -> Self {
         // §X5: SPRA / slideNode / slideNodeAlign / sliceBranch config (empty JSON ⇒ all 0 / defaults).
         let mut x5 = parse_x5(x5_json);
@@ -1036,7 +1051,12 @@ impl EngineState {
             // them — `--gtr` is the only thing that can, and it moves the resident `q`/`pi`, not these.
             so.cfg.seq_q = q_res.clone();
             so.cfg.seq_pi = pi_res.clone();
-            so.sampled.anc = sample_ancestral_sequences(&history, &q_res, &pi_res, &obs_table, &mut rng);
+            // ★ A SUPPLIED overlay SKIPS the draw entirely (see `resume_anc`'s doc above) — absent
+            //   ⇒ the draw runs exactly as before, so every non-restored run is byte-identical.
+            so.sampled.anc = match resume_anc {
+                Some(anc) => anc,
+                None => sample_ancestral_sequences(&history, &q_res, &pi_res, &obs_table, &mut rng),
+            };
         }
         // cur_ll carries the LIKELIHOOD only (the runner's `currentLL`); the prior is recomputed per move.
         // MixDom ⇒ the ORDERED forward `mixdom_forward_logz_ordered(H, ψ)` (owns both factors).  Else the
@@ -1054,7 +1074,7 @@ impl EngineState {
         let m2_w_tvs = mode2.as_ref().map_or(0.0, |m| m.w_time_valid_slide);
         let cur_ll = if let Some(so) = &summed_out {
             // CO-3: the both-factors summed-out target `ell(h, anc0)` (overlay anc0 → seqLogLik + logServiceA).
-            summed_out_ell(&history, so, &so.sampled.anc, &q_res, &pi_res, lambda, mu, r)
+            summed_out_target(&history, so, &so.sampled.anc, &q_res, &pi_res, lambda, mu, r, sub.mix.t_sub)
         } else if let Some(md) = &mixdom_term {
             mixdom_target(&history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, &obs_table, sub.mix.t_sub)
         } else {
@@ -3199,7 +3219,7 @@ impl EngineState {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
             // CO-3 summed-out-MSA: the target is ell(h, anc) (anc unchanged by a bl move).
             if let Some(so) = summed_out.as_ref() {
-                let (nc, la, acc) = apply_score_accept_summed_out(history, &changes, hr, *cur_ll, rng, so, prior_terms, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps);
+                let (nc, la, acc) = apply_score_accept_summed_out(history, &changes, hr, *cur_ll, rng, so, prior_terms, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps, sub.mix.t_sub);
                 *cur_ll = nc;
                 return (0, la, acc);
             }
@@ -3220,7 +3240,7 @@ impl EngineState {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
                     // CO-3 summed-out-MSA: the target is ell(h, anc) (anc unchanged by a bl move).
                     if let Some(so) = summed_out.as_ref() {
-                        let (nc, la, a) = apply_score_accept_summed_out(history, &changes, 0.0, *cur_ll, rng, so, prior_terms, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps);
+                        let (nc, la, a) = apply_score_accept_summed_out(history, &changes, 0.0, *cur_ll, rng, so, prior_terms, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps, sub.mix.t_sub);
                         *cur_ll = nc;
                         return (1, la, a);
                     }
@@ -3483,7 +3503,7 @@ impl EngineState {
                     // the target never saw `q_prime` ⇒ the ratio is exactly 0 (no redundant peel).
                     *cur_ll
                 } else if let Some(so) = summed_out.as_ref() {
-                    summed_out_ell(history, so, &so.sampled.anc, &q_prime, pi, *lambda, *mu, *r)
+                    summed_out_target(history, so, &so.sampled.anc, &q_prime, pi, *lambda, *mu, *r, sub_snap.mix.t_sub)
                 } else {
                     engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref())
                 };
@@ -3532,7 +3552,7 @@ impl EngineState {
                 let new_ll = if *final_target {
                     *cur_ll // the target never saw (Q', pi') ⇒ the ratio is exactly 0
                 } else if let Some(so) = summed_out.as_ref() {
-                    summed_out_ell(history, so, &so.sampled.anc, &q_prime, &pi_new, *lambda, *mu, *r)
+                    summed_out_target(history, so, &so.sampled.anc, &q_prime, &pi_new, *lambda, *mu, *r, sub_snap.mix.t_sub)
                 } else {
                     engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_new, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref())
                 };
@@ -5345,7 +5365,7 @@ impl EngineState {
                     let log_q_old = log_ancestral_sequences_prob(history, &so.sampled.anc, q, pi, obs_table);
                     let new_anc = sample_ancestral_sequences(history, q, pi, obs_table, rng);
                     let log_q_new = log_ancestral_sequences_prob(history, &new_anc, q, pi, obs_table);
-                    let new_ll = summed_out_ell(history, so, &new_anc, q, pi, *lambda, *mu, *r);
+                    let new_ll = summed_out_target(history, so, &new_anc, q, pi, *lambda, *mu, *r, sub.mix.t_sub);
                     let log_accept = (log_q_old - log_q_new) + (new_ll - *cur_ll);
                     let accepted = rng.random().dln() < log_accept; // history unchanged ⇒ no length-cap flip
                     if accepted {
@@ -5820,7 +5840,7 @@ mod factor_source_guards {
         // config field instead would no longer match.  ⛔ Do NOT relax this to a bare
         // `summed_out_ell(` count: the proposal site at the resample arm legitimately passes a
         // FRESH `&new_anc`, and counting it would let the resident-reading sites disappear.
-        let owner_target = src.matches("summed_out_ell(history, so, &so.sampled.anc,").count();
+        let owner_target = src.matches("summed_out_target(history, so, &so.sampled.anc,").count();
         assert!(
             owner_target >= 2,
             "the summed-out dispatch must call `summed_out_ell` with the resident, found {owner_target} \

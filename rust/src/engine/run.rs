@@ -820,6 +820,24 @@ pub fn run_mcmc_native_observed(
                 .collect();
         }
     }
+    // ★★ THE SUMMED-OUT OVERLAY PRE-INSTALL — the ψ pre-install above, one owner over.
+    //
+    // ⛔⛔ **`--summed-out-msa` declares `ancestral.sequences` and `capture_sampled_slots()` writes
+    //    it, so a `RungCarry` block ALREADY had a supplied overlay — but it arrived at the RESTORE,
+    //    after `EngineState::new` had burned a variable number of `sample_ancestral_sequences` draws
+    //    seeding one that was about to be thrown away.**  That is the same re-phased-move-stream
+    //    defect the MixDom ψ gate had, reached through the one channel nothing consulted here.
+    //    ⚠ Decoded HERE rather than inside `new()` so `state.rs` takes a plain overlay and not the
+    //    slot vocabulary; the generic restore at the bottom of this function still runs, so the
+    //    resident ends up identical either way and only the DRAW ORDER moves.
+    let resume_anc: Option<rustc_hash::FxHashMap<crate::tree::Node, Vec<u32>>> = resume_slots
+        .as_ref()
+        .and_then(|sl| crate::engine::slots::ancestral_seqs(sl, "ancestral.sequences").ok())
+        .map(|rows| {
+            rows.iter()
+                .map(|(n, seq)| (*n as crate::tree::Node, seq.iter().map(|x| *x as u32).collect()))
+                .collect()
+        });
     let site_nu = cfg.site_nu.map(|w| w.to_resident()); // S34 RASER per-site
     // Mode-2 (dated time-tree): parse the Mode2Wire JSON → Mode2State ("" ⇒ None ⇒ Mode-1 byte-identical).
     let mode2 = parse_mode2_json(&cfg.mode2_json);
@@ -980,6 +998,7 @@ pub fn run_mcmc_native_observed(
         // mixfrag, mixfrag_sample, RASER, MUTSEL, site_omega, branch_omega, branch_site_omega,
         // mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu
         mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu,
+        resume_anc,
     );
     // §I1-WIRE — native --trace recording config (default false/1/0 ⇒ byte-identical to the pre-trace path).
     s.thinning = cfg.thinning.max(1);
@@ -1228,6 +1247,24 @@ pub fn run_mcmc_native_observed(
         };
         s.cur_ll = ll;
     }
+    // ★★ The SUMMED-OUT twin of the MixDom re-score above — same owner shape, same gate, same
+    //    reason.  `summed-out` OWNS BOTH likelihood factors (`ts/ancestral-target.ts:166-168`
+    //    registers its whole target as a `'substitution-felsenstein'` override with
+    //    `'indel-pairhmm'` overridden to a constant 0), so it is NOT a `SubOwnerRef` tag and
+    //    `recompute_cur_ll` would score BASE TKF92 on the decoupled `q`/`pi` instead of
+    //    `ell(h, anc)`.  ⛔ That is not hypothetical here: the `resume_adapt` block above ends in a
+    //    shared `recompute_cur_ll()`, so a `RungCarry` block restored the overlay correctly and then
+    //    OVERWROTE `cur_ll` with the wrong target — the same silent wrong chain the MixDom gate had.
+    //    ⚠ Gated on the UNION of the channels (summed-out has no bespoke `resume_*` field at all, so
+    //    for this owner the union IS the generic pair), so a future channel inherits the re-score.
+    if (cfg.resume_extra.is_some() || cfg.resume_adapt.is_some()) && s.summed_out.is_some() {
+        let ll = {
+            let so = s.summed_out.as_ref().expect("checked just above");
+            crate::engine::summed_out::summed_out_target(
+                &s.history, so, &so.sampled.anc, &s.q, &s.pi, s.lambda, s.mu, s.r, s.sub.mix.t_sub)
+        };
+        s.cur_ll = ll;
+    }
     // §I3b `--time-tree` resume: replace the WHOLE resident Mode2State with the snapshot's drifted state (node
     // ages + clock rates + root + sampled-prior params + adaptation; the sampleInitial prior draws from new()
     // are discarded by the snapshot rng overwrite).  Then RE-DERIVE branch lengths from the restored ages/rates
@@ -1383,7 +1420,7 @@ pub fn engine_move_chain(
     mixdom_term: Option<MixDomResident>,
     site_nu: Option<SiteNuResident>,
 ) -> MoveChainOut {
-    let s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu);
+    let s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, band_width, minimal_realign_envelope, minimal_env_flank_erode, local_envelope, adapt_json, x5_json, trait_json, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, mixfrag_sample, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term, site_nu, None);
     engine_move_chain_inner(s, n)
 }
 
@@ -2000,12 +2037,27 @@ pub(crate) fn engine_move_chain_inner_observed(
     //    ⚠ It is invisible to the per-iteration TRACE: a differing swap decision at the LAST block
     //    boundary moves only `-o`, which is why the measured symptom was a cold trace byte-identical
     //    to the reference beside a final history whose branch lengths were a different rung's.
-    let (final_log_sub_untempered, final_log_indel_untempered) = match s.mixdom_term.as_ref() {
-        Some(md) => (
+    //    ★ **`--summed-out-msa` IS THE SECOND BOTH-FACTOR OWNER AND TAKES THE IDENTICAL ARM**, and
+    //    that is read off its own registration rather than inferred from MixDom:
+    //    `ts/ancestral-target.ts:166-168` is the SAME split — `['substitution-felsenstein',
+    //    seqOverride]` plus `['indel-pairhmm', async () => 0]` — so the swap's untempered `logSub`
+    //    is the whole `ell(h, anc)` and its `logIndel` is identically 0.
+    //    ⚠ **UNREACHABLE TODAY, and kept anyway** — `final_log_*_untempered` has exactly ONE
+    //    consumer (`bin/evolmoves/replica.rs`), and `--summed-out-msa × --replica` is refused on a
+    //    MEASURED REFERENCE defect (GitHub issue #76).  So this arm costs nothing today and is
+    //    correct on the day that refusal lifts, which is the only time anything would connect the
+    //    two changes.  It is ALSO why the 22-config byte-neutrality A/B could not have seen it.
+    let (final_log_sub_untempered, final_log_indel_untempered) = match (s.mixdom_term.as_ref(), s.summed_out.as_ref()) {
+        (Some(md), _) => (
             mixdom_forward_logz_ordered(&s.history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, &s.obs_table),
             0.0,
         ),
-        None => {
+        (None, Some(so)) => (
+            crate::engine::summed_out::summed_out_ell(
+                &s.history, so, &so.sampled.anc, &s.q, &s.pi, s.lambda, s.mu, s.r),
+            0.0,
+        ),
+        (None, None) => {
             let mut mix_ut = s.sub.mix;
             mix_ut.t_sub = 1.0;
             (

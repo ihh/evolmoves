@@ -678,7 +678,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: false,
         allows_mode2: true,
         allows_slice_branch: false,
-        carried_across_replica_blocks: false,
+        carried_across_replica_blocks: true,
         captured_in_snapshot: false,
         composes_with_trait: false,
         composes_with_gaps_as_missing: false,
@@ -1214,7 +1214,28 @@ mod tests {
             //    `--sample-mixdom`), with swaps ACCEPTED at up to 100 %/75 % and all six MixDom param
             //    arms firing and accepting on the reference's own table.
             ("mixdom", true, true),                      // RungCarry.{extra,adapt} + `extra` + `Snapshot.adapt`
-            ("summed-out", false, false),                // no resume_summed_out (the anc overlay is re-DRAWN)
+            // ★★ THE REPLICA BIT MOVED `false → true` 2026-12-27, AND THE COMPOSITION IS STILL
+            //    REFUSED — which is exactly why this bit and the refusal are separate facts.  The
+            //    overlay now rides `RungCarry.extra` like every other resident: it is PRE-INSTALLED
+            //    before `EngineState::new` (so no block burns a `sample_ancestral_sequences` draw on
+            //    a value the restore is about to replace), `cur_ll` is re-scored through
+            //    `summed_out_target` after a restore (the shared `recompute_cur_ll()` would score
+            //    base TKF92 on the decoupled q/pi — summed-out is not a `SubOwnerRef` tag), the swap
+            //    energies take the both-factor arm (`ell`, 0.0 — read off the reference's own
+            //    `['substitution-felsenstein', seqOverride] + ['indel-pairhmm', () => 0]` split) and
+            //    `ell` is tempered at every accept site.  ✔ MEASURED byte-identical on the TRACE *and*
+            //    `-o` at `--hot-temp 1.0` and on THREE of the FIVE tempered cuts (⚠ not "four of
+            //    six": one of the six cuts IS the untempered one).
+            //    ⛔ What still refuses `--replica` here is a MEASURED REFERENCE DEFECT (GitHub issue
+            //    #76): the reference's alignment auxiliary divides a tempered numerator by an
+            //    untempered memoised normaliser, reporting `log q(a|x,y) = +103.80` on a hot rung.
+            //    The refusal therefore lives in its OWN arm in `commands/mcmc.rs`, ahead of the
+            //    generic carry check, so its message states the real blocker instead of a claim about
+            //    plumbing that is no longer true.
+            // ⚠ The SNAPSHOT bit stays `false`: the reference writes an UNRESUMABLE checkpoint for
+            //    this owner (issue #69), so lifting it would make the native a superset with no
+            //    cross-tier gate — the 2026-12-26 resume-row disposition.
+            ("summed-out", true, false),
             // ★ LIFTED 2026-12-26, and the expectation recorded here was RIGHT — which is exactly why
             //    it had to be measured rather than acted on.  The row stood at `false` with the reason
             //    *"UNMEASURED — kept on COST (the 742 s / `--rungs 4` class)"*; ✔ at `--rungs 3
@@ -1338,12 +1359,17 @@ mod tests {
         assert_eq!(replica_uncarried_owner(&cfg), None);
         assert_eq!(resume_uncarried_owner(&cfg), None);
         // ★ The SNAPSHOT-vs-REPLICA asymmetry is still asserted — it just has a different witness.
-        //   `--sample-mixfrag` has no resident at all, so it is absent from BOTH; `--summed-out-msa`
-        //   below is absent from both for its own reason.  The two carries remain different bits over
-        //   different owner sets, which is why they are asserted separately rather than collapsed.
+        //   `--sample-mixfrag` has no resident at all, so it is absent from BOTH.
+        //   ★★ `--summed-out-msa` IS NOW THE ASYMMETRY'S WITNESS, in the direction that makes the
+        //   point: its overlay rides `RungCarry.extra` (replica bit `true` ⇒ `None` here), while the
+        //   SNAPSHOT bit stays `false` because the reference writes an UNRESUMABLE checkpoint for it
+        //   (issue #69).  ⛔ `--replica × --summed-out-msa` is still refused — by its OWN arm in
+        //   `commands/mcmc.rs`, on a MEASURED REFERENCE defect (issue #76) — which is exactly why
+        //   this predicate must NOT be the thing refusing it: a carry bit reading `false` would make
+        //   the user-facing message assert a fact about plumbing that is no longer true.
         let mut cfg = NativeRunConfig::default();
         cfg.summed_out_model = Some(0);
-        assert_eq!(replica_uncarried_owner(&cfg), Some("--summed-out-msa"));
+        assert_eq!(replica_uncarried_owner(&cfg), None);
         assert_eq!(resume_uncarried_owner(&cfg), Some("--summed-out-msa"));
         let bare_cfg = NativeRunConfig::default();
         assert!(replica_uncarried_owner(&bare_cfg).is_none());
@@ -1799,7 +1825,8 @@ mod sub_tempering_reachability {
     /// SHIPPED.**  That census enumerates `SubFactor` ARMS, so it covers exactly the owners whose
     /// carried target IS an `engine_likelihood` call.  The two BOTH-FACTOR owners are not arms at
     /// all: `mixdom`'s target is `mixdom_forward_logz_ordered` and `summed-out`'s is
-    /// `summed_out_ell`.  ✔ MEASURED 2026-12-26: when `--replica × --mixdom` was lifted, its target
+    /// `summed_out_ell` — each now wrapped by a `*_target` helper that applies the tempering, and it
+    /// is the WRAPPER this census reads.  ✔ MEASURED 2026-12-26: when `--replica × --mixdom` was lifted, its target
     /// was scored UNTEMPERED at every accept site — cold-rung-correct, a DIFFERENT LAW on every hot
     /// rung — and the arm census was GREEN throughout, because MixDom has no arm for it to read.
     ///
@@ -1817,7 +1844,7 @@ mod sub_tempering_reachability {
         // (tag, the source file that defines the target, the target fn's signature prefix)
         const TARGETS: &[(&str, &str, &str)] = &[
             ("mixdom", include_str!("mixdom.rs"), "pub(crate) fn mixdom_target("),
-            ("summed-out", include_str!("summed_out.rs"), "pub(crate) fn summed_out_ell("),
+            ("summed-out", include_str!("summed_out.rs"), "pub(crate) fn summed_out_target("),
         ];
         /// The function body from its signature's opening `{` to the matching `}`.
         fn body<'a>(src: &'a str, sig: &str) -> &'a str {

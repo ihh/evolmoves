@@ -792,10 +792,10 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 362;
-        pub(crate) const STATED_ROWS: usize = 313;
+        pub(crate) const STATED_SITES: usize = 363;
+        pub(crate) const STATED_ROWS: usize = 314;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 17),
+        (C::Port, 18),
         (C::MirroredRefusal, 38),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
@@ -3216,16 +3216,54 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
+            message: "--beta-power {beta_power} is refused with --summed-out-msa: at any T_sub != 1 the REFERENCE's alignment auxiliary is not normalised \u{2014} `logServiceA` divides a TEMPERED numerator by a normaliser memoised against the first (untempered) params object, measured at `log q(a|x,y) = +60.22` where a log-conditional must be \u{2264} 0 (GitHub issue #76). Reproducing it would mean reproducing a value that depends on which params object reached a memo first. Deferred-by-name. Use --beta-power 1 (the default), which is byte-identical native == TS.",
+            // ⛔ `C::Port`, NOT `C::MirroredRefusal`, and the distinction is the whole point: that
+            //    class's disposition asserts *the reference refuses this too*, and it DOES NOT — it
+            //    RUNS the composition and returns a wrong answer.  Same shape, and the same class, as
+            //    `marginal-likelihood --bmtr-defer-pendant` (issue #72).
+            cls: C::Port,
+            w6b: Some("not a W6.B item \u{2014} a REFERENCE defect, GitHub issue #76; the SINGLE-CHAIN route to \
+                the same memoised-normaliser bug as the `--replica` row below. \u{26a0} It is a NEW NARROWING of \
+                a composition both tiers previously RAN, taken on the measured ground that the reference's \
+                answer is not a probability."),
+            size: Some(PortSize::S),
+            why: Some("\u{03b2} enters as `T_sub = 1/\u{03b2}` on BOTH tiers, so `--beta-power != 1` reaches the \
+                SAME memoised-normaliser defect as a hot `--replica` rung without any replica machinery. \
+                \u{2714} MEASURED on the reference at `--beta-power 0.5`: ONE cache build at the untempered \
+                initial evaluation, then `log q(a|x,y) = +60.22` for every later call against `+2.8e-14` \
+                from a normaliser recomputed with the live params \u{2014} and the `P_seq` half \
+                (`seq=-198.58575408715035`) is CONSTANT throughout, so the whole shift is the auxiliary. \
+                At `--beta-power 0.25` the reference prints a POSITIVE final log-likelihood (`+9.4674`). \
+                \u{26a0} The CONTROL is what makes this summed-out-specific rather than a `--beta-power` \
+                problem: `--beta-power 0.5` is byte-identical cross-tier for base TKF92, `--gtr` and \
+                `--sample-indel`. \u{26a0} \u{03b2} = 1 (the default) is untouched and remains byte-identical."),
+        },
+        Row {
+            file: "commands/mcmc.rs",
             message: "--replica is refused for {flag}: {why}. Deferred-by-name. Every other model this binary runs IS supported under --replica, including the per-column owners (--sample-cat / --partition / --sample-cmixture / --sample-raser-persite / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites), both MixDom forms (--mixdom / --sample-mixdom), --mixfrag / --sample-mixfrag, --electric-monk and --trait-ctmc.",
             cls: C::Port,
             w6b: Some("W6.B table row - native `--replica` model coverage. \u{2605}\u{2605} RE-MEASURED 2026-12-26 and \
-                NARROWED from TWELVE refused members to ONE over the course of that day: \
+                NARROWED from TWELVE refused members to TWO over the course of that day, then to \
+                ONE FUNDED member on 2026-12-27: \
                 `--sample-tkfdp` (kept on COST, and the cost figure was the wrong CONFIGURATION), \
                 `--sample-mixfrag` (which had no checkpoint RESIDENT, and gaining one closed BOTH its \
                 resume refusal and this one, since `RungCarry.extra` and `Snapshot.extra` are the SAME \
                 `capture_sampled_slots()` channel) and finally `--mixdom`, whose recorded candidate \
-                mechanism was RIGHT and INCOMPLETE - it named ONE of FOUR defects. \u{26d4} The SOLE survivor \
-                is `--time-tree`: the Mode-2 dated carry, its own increment."),
+                mechanism was RIGHT and INCOMPLETE - it named ONE of FOUR defects. \
+                \u{2605}\u{2605} `--summed-out-msa` FOLLOWED ON 2026-12-27 AND IS NO LONGER FUNDED WORK: the \
+                SAME four defects were fixed one owner over (post-restore re-score, overlay pre-install, \
+                swap energies, target tempering), after which the tiers are byte-identical at \
+                `--hot-temp 1.0` \u{2014} and the residual turned out to be a MEASURED REFERENCE DEFECT \
+                (GitHub issue #76: `logServiceA` divides a TEMPERED numerator by a normaliser memoised \
+                against the first, untempered, params object, reporting `log q(a|x,y) = +103.80` where \
+                a log-conditional must be \u{2264} 0).  It keeps a refusal \u{2014} emitted through THIS shared \
+                `die()`, from its own arm ahead of the generic carry check. \u{26a0} It is NOT a MIRRORED \
+                member: the reference RUNS the composition and returns a wrong answer, which is the \
+                `marginal-likelihood --bmtr-defer-pendant` (#72) shape, so what is owed is a REFERENCE \
+                fix rather than a native port. The `--beta-power` half of #76 carries that disposition \
+                as its own `Port` row; this member needs none, because the register is keyed on the \
+                FORMAT STRING and it is emitted through this one. \
+                \u{26d4} The SOLE FUNDED survivor is `--time-tree`: the Mode-2 dated carry, its own increment."),
             size: Some(PortSize::M),
             why: Some("\u{26d4}\u{26d4} THE ROW'S STATED BLOCKER HAD BEEN DISCHARGED FOR ELEVEN OF ITS TWELVE MEMBERS \
                 AND NOBODY HAD RE-MEASURED IT. The refusal reads *'its latent state is not carried across an \

@@ -1264,7 +1264,7 @@ pub(crate) fn apply_score_accept_mixdom(
 pub(crate) fn apply_score_accept_summed_out(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, so: &SummedOutResident, prior_terms: PriorTerms, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
-    bl_prior_rate: Option<f64>, caps: CapCfg,
+    bl_prior_rate: Option<f64>, caps: CapCfg, t_sub: f64,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     // ★★ PHASE 4: the one registry fold.  (The summed-out term's own `logProb ≡ 0`, so its owner slot is 0.)
@@ -1272,7 +1272,7 @@ pub(crate) fn apply_score_accept_summed_out(
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = summed_out_ell(h, so, &so.sampled.anc, q, pi, lambda, mu, r);
+    let new_ll = crate::engine::summed_out::summed_out_target(h, so, &so.sampled.anc, q, pi, lambda, mu, r, t_sub);
     let new_prior = full_prior_from_param(prior_terms, bl_prior_rate, h, None);
     // ⛔ β is NOT applied here any more.  It used to scale the TOTAL likelihood at this one site
     //    (and its two siblings), which tempered the INDEL model and reached only treeScale /

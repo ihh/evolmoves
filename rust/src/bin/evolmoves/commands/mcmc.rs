@@ -3214,6 +3214,24 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // class instead of calling thirteen mirrors "funded work".  ⚠ The reference's refusal is an uncaught
     // throw and the native's is one named line, so this is the `--weight-timevalid-slide` shape: both
     // tiers refuse and the native is the better one.
+    // ★★ **`--beta-power != 1` IS THE *OTHER* ROUTE TO A TEMPERED SUMMED-OUT TARGET, and it
+    //    reaches the SAME reference defect as a hot `--replica` rung** — so it is refused on the
+    //    same ground rather than left to produce a quietly different chain.  β enters as
+    //    `T_sub = 1/β` on BOTH tiers, and the reference's alignment auxiliary stops being a
+    //    conditional probability at `T_sub != 1`: `ts/ancestral-target.ts`'s
+    //    `AlignmentAuxiliaryForwardCache` is keyed on `params.sub` IDENTITY and captures the params
+    //    object that built it, while `TKF92JointPairHMM` tempers its substitution emissions by
+    //    `T_sub` (`ts/tkf.ts:1264-1276`) — so a tempered numerator is divided by an untempered
+    //    normaliser.  ✔ MEASURED on the reference at `--beta-power 0.5`: ONE cache build at the
+    //    untempered initial evaluation, then `log q(a|x,y) = +60.22` for every later call, against
+    //    `+2.8e-14` from a normaliser recomputed with the live params.  GitHub issue #76.
+    //    ⚠ THIS IS A NEW NARROWING of a composition both tiers previously RAN, and it is taken on
+    //    the measured ground that the reference's answer is not a probability — the
+    //    `marginal-likelihood --bmtr-defer-pendant` (issue #72) disposition.  β = 1 is untouched.
+    if summed_out_msa && beta_power != 1.0 {
+        die(format!(
+            "--beta-power {beta_power} is refused with --summed-out-msa: at any T_sub != 1 the REFERENCE's alignment auxiliary is not normalised — `logServiceA` divides a TEMPERED numerator by a normaliser memoised against the first (untempered) params object, measured at `log q(a|x,y) = +60.22` where a log-conditional must be ≤ 0 (GitHub issue #76). Reproducing it would mean reproducing a value that depends on which params object reached a memo first. Deferred-by-name. Use --beta-power 1 (the default), which is byte-identical native == TS."));
+    }
     if summed_out_msa {
         const SUB_CLAIMANT_FIX: &str =
             "Run them separately: --summed-out-msa alone (or composed with a NON-substitution option) is byte-identical native == TS.";
@@ -4087,6 +4105,40 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         //   the reference on the per-iteration TRACE *and* `-o`, with BOTH slides firing and
         //   accepting (`mixfragExtSlide` 5/6, `mixfragWeightSlide` 7/7) and swaps at 30 % — i.e. NOT
         //   saturated, so a rejected swap is reachable and the carry is genuinely exercised.
+        // ★★ **`--summed-out-msa` IS REFUSED ON A MEASURED *REFERENCE* DEFECT, NOT ON A MISSING
+        //    CARRY — and the carry WAS built, which is why this arm has to sit ahead of the generic
+        //    one.**  Its ancestral overlay now rides `RungCarry.extra` exactly as every other
+        //    resident does (`carried_across_replica_blocks` is `true`), the overlay is pre-installed
+        //    before `EngineState::new` so no block burns a draw on it, `cur_ll` is re-scored through
+        //    `summed_out_target` after a restore, the swap energies take the both-factor arm, and
+        //    `ell` is tempered at every accept site.  ✔ With all five in place the two tiers are
+        //    byte-identical on the TRACE *and* `-o` at `--hot-temp 1.0` (every rung at `T = 1`) and
+        //    on THREE of the FIVE tempered cuts (⚠ not "four of six": one of the six cuts IS the
+        //    untempered one).
+        //
+        //    ⛔⛔ WHAT REMAINS IS NOT OURS.  `ts/ancestral-target.ts`'s `logServiceA` divides a
+        //    TEMPERED numerator by an UNTEMPERED normaliser on every hot rung, so the alignment
+        //    auxiliary stops being a conditional probability: `AlignmentAuxiliaryForwardCache` is
+        //    keyed on `params.sub` IDENTITY and captures the `params` object that built it, while
+        //    `TKF92JointPairHMM` tempers its substitution EMISSIONS by `T_sub`
+        //    (`ts/tkf.ts:1264-1276`).  Tempering does not change `params.sub`, so one cache — built
+        //    by the first (untempered) evaluation — serves every rung.
+        //    ✔ MEASURED by instrumenting the reference (`--rungs 3 --hot-temp 4`, ONE cache build at
+        //    `tSub=undefined`, then 44 evaluations at `tSub=2` and 40 at `tSub=4`): the hot rungs
+        //    report `log q(a|x,y)` of **+89.66** and **+103.80** where a recomputed normaliser gives
+        //    **+1.4e-14** and **−0.0038**.  A log-CONDITIONAL above zero is not a rounding
+        //    question; the reference's own doc (`ts/alignment-auxiliary.ts:216`) states the value is
+        //    *"normalized over alignments"*.
+        //    ⇒ matching it would mean reproducing a quantity that depends on WHICH `params` object
+        //    reached a memo first, so the native refuses instead — the `marginal-likelihood
+        //    --bmtr-defer-pendant` (issue #72) disposition, one owner over.  GitHub issue #76.
+        //    ⚠ A SECOND, SMALLER item is named rather than hidden: even a FIXED reference would
+        //    temper the auxiliary's emissions, and `summed_out_aux_total` builds its pair HMM at
+        //    `T = 1`.  That is a real port gap — it is simply not measurable while the reference's
+        //    own value is ill-formed.
+        } else if summed_out_msa {
+            Some(("--summed-out-msa",
+                "the REFERENCE's alignment auxiliary is not normalised on a tempered rung — `logServiceA` divides a tempered numerator by a normaliser memoised against the first (untempered) params object, measured at `log q(a|x,y) = +103.80` where a log-conditional must be ≤ 0 (GitHub issue #76). The native's own carry, pre-install, swap energies and target tempering are all in place and agree byte-for-byte at --hot-temp 1.0; what is refused is reproducing an ill-formed reference value"))
         } else if let Some(f) = uncarried_replica_owner {
             Some((f, "its latent state is not carried across an inter-swap block boundary, so it would silently reset at every swap interval"))
         } else {

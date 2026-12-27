@@ -422,6 +422,37 @@ pub(crate) fn summed_out_ell(
     )
 }
 
+/// The chain TARGET `ell(h, anc) / T_sub` — [`summed_out_ell`] with the `'sub'`-axis tempering applied.
+///
+/// ⛔⛔ **THE TEMPERING IS NOT OPTIONAL AND IT IS THE REFERENCE'S OWN SHAPE.**  Summed-out registers
+/// its whole target as a `'substitution-felsenstein'` OVERRIDE (`ts/ancestral-target.ts:166`) with
+/// `'indel-pairhmm'` overridden to a constant 0, and `ts/mcmc.ts:1148` applies
+/// `temperSubLogL(invT_sub, subOverride(…))` to an override's RESULT exactly as to Felsenstein's.
+/// ⇒ on a rung at `T_sub != 1` the reference's target is `ell / T_sub`, and a port that scored `ell`
+/// raw would sample a DIFFERENT LAW on every hot rung — at exit 0, with a plausible output file.
+///
+/// ★ `temper_logsub` EARLY-RETURNS at `t_sub == 1.0`, so every REACHABLE run is byte-identical by
+/// construction rather than by measurement: the two routes to a non-1 `t_sub` for this owner — a hot
+/// `--replica` rung and `--beta-power != 1` — are BOTH refused on a measured REFERENCE defect
+/// (GitHub issue #76: the reference's alignment auxiliary divides a tempered numerator by an
+/// untempered memoised normaliser, reporting a log-conditional of +103.80).  ⚠ The tempering is
+/// fixed anyway, because it is the reference's own shape and it becomes wrong the day that refusal
+/// lifts — at which point nothing would connect the two changes.  ⚠ The indel half needs no counterpart — summed-out's `'indel-pairhmm'` override
+/// is identically 0, and `0 / T` is 0.
+pub(crate) fn summed_out_target(
+    h: &History,
+    so: &SummedOutResident,
+    anc: &FxHashMap<Node, Vec<u32>>,
+    q: &[f64],
+    pi: &[f64],
+    lambda: f64,
+    mu: f64,
+    r: f64,
+    t_sub: f64,
+) -> f64 {
+    crate::engine::adapt::temper_logsub(summed_out_ell(h, so, anc, q, pi, lambda, mu, r), t_sub)
+}
+
 /// CO-3 summed-out-MSA resident (`ts/ancestral-target.ts withAncestralSeqs`): owns the ancestral-sequence
 /// slot `anc` (NodeSeqMap) + the P_seq `model` selector (0 = fixed-pairhmm, 1 = tkf92-identity).  Like MixDom
 /// it OWNS BOTH likelihood factors — the chain TARGET is `ell(h, anc)` (NOT base TKF92), carried in `cur_ll`;
