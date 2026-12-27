@@ -727,6 +727,23 @@ pub(crate) enum IndelFactor<'a> {
     /// line 1060 `invT_indel·indelOverride`), NOT per-transition — the EvolMoves override convention.
     Override { lambda: f64, mu: f64, mixture: &'a crate::models::mixfrag::MixFragMixture, temp_indel: f64 },
 }
+impl<'a> IndelFactor<'a> {
+    /// The SAME factor with its indel-axis temperature pinned to 1 — the port of
+    /// `makeTKFLogLikelihoodComponents`, which builds its `untempered` params by forcing every
+    /// temperature to 1.  ⛔ Used ONLY where the reference asks for an untempered COMPONENT beside a
+    /// tempered target in the same expression (`withIndelOrdering`'s `baseOwnedLL`); it is NOT a
+    /// general "drop the tempering" helper.
+    #[inline]
+    pub(crate) fn untempered(&self) -> IndelFactor<'a> {
+        match *self {
+            IndelFactor::Rates { lambda, mu, r, .. } => IndelFactor::Rates { lambda, mu, r, temp_indel: 1.0 },
+            IndelFactor::ConstantZero => IndelFactor::ConstantZero,
+            IndelFactor::Override { lambda, mu, mixture, .. } =>
+                IndelFactor::Override { lambda, mu, mixture, temp_indel: 1.0 },
+        }
+    }
+}
+
 impl IndelFactor<'_> {
     #[inline]
     pub(crate) fn log_indel(&self, h: &(impl HistoryRead + ?Sized)) -> f64 {
@@ -1204,7 +1221,7 @@ pub(crate) fn apply_score_accept(
 pub(crate) fn apply_score_accept_mixdom(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, md: &MixDomResident, prior_terms: PriorTerms,
-    bl_prior_rate: Option<f64>, caps: CapCfg, table: &ObsTable,
+    bl_prior_rate: Option<f64>, caps: CapCfg, table: &ObsTable, t_sub: f64,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     // CLI order: mixdomTrain (owns the sub factor, registered ~975) BEFORE exponentialBranchLength (bl, 1159).
@@ -1219,7 +1236,7 @@ pub(crate) fn apply_score_accept_mixdom(
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = mixdom_forward_logz_ordered(h, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, table);
+    let new_ll = crate::engine::mixdom::mixdom_target(h, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, table, t_sub);
     let new_prior = full_prior_from_param(prior_terms, bl_prior_rate, h, None);
     // ⛔ β is NOT applied here any more.  It used to scale the TOTAL likelihood at this one site
     //    (and its two siblings), which tempered the INDEL model and reached only treeScale /

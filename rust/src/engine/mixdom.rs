@@ -527,6 +527,33 @@ pub(crate) fn mixdom_column_order(
     columns
 }
 
+/// ★★ **THE MixDom TARGET** — the ψ-ordered forward TEMPERED on the `'sub'` axis, i.e. the single
+/// quantity every MixDom accept scores against.  ⛔ MixDom is NOT a [`SubFactor`] arm, so the
+/// 2026-12-25 "the nine owner arms now temper" fix did not reach it and its target was scored
+/// UNTEMPERED at every site — which is correct on the cold rung (`t_sub == 1`) and a DIFFERENT LAW on
+/// every hot one.
+///
+/// ✔ The reference's shape is read off its own registration rather than inferred:
+/// `ts/substmodels/mixdom.ts` registers the ordered forward as a `'substitution-felsenstein'`
+/// override (with `'indel-pairhmm'` overridden to a constant 0), and `ts/mcmc.ts:1148` applies
+/// `temperSubLogL(invT_sub, subOverride(…))` to an override's RESULT exactly as it does to
+/// Felsenstein's — so the reference's MixDom target IS `orderedLogZ / T_sub`, with the indel half
+/// identically 0 at every temperature.
+///
+/// ⚠ **Byte-neutral for every currently-reachable run, BY CONSTRUCTION rather than by measurement:**
+/// [`temper_logsub`] early-returns at `t_sub == 1.0` with no float operation, and the only route to a
+/// non-1 `t_sub` for this owner is a hot `--replica` rung.
+pub(crate) fn mixdom_target(
+    h: &History,
+    p: &MixDomParamsR,
+    psi: &FxHashMap<BranchKey, Vec<u8>>,
+    leaf_names: &FxHashMap<Node, String>,
+    table: &ObsTable,
+    t_sub: f64,
+) -> f64 {
+    crate::engine::adapt::temper_logsub(mixdom_forward_logz_ordered(h, p, psi, leaf_names, table), t_sub)
+}
+
 /// MixDom partition Forward over the ψ-ORDERED columns — the engine port of TS
 /// `mixdomForwardLogZForOrdering`.  Orders the columns by `mixdom_column_order(h, ψ)` then runs the
 /// partition Forward precompute + DP on them.  The order-sensitive scorer the joint (H,ψ) sampler uses.

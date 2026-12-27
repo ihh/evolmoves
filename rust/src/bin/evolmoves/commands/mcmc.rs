@@ -4047,6 +4047,19 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         //     --sample-mixfrag  → TRACE DIFFERS (and `-o` is SAME — the blind layer, again)
         //     --mixdom          → DIFFERS at iteration 11, the first past the first swap block
         //
+        // ★★ BOTH SURVIVORS WERE THEN LIFTED THE SAME DAY, so the only member left is `--time-tree`.
+        // `--sample-mixfrag` fell out of giving MixFrag a checkpoint resident (same channel, see
+        // below).  `--mixdom` took FOUR fixes, and the row's recorded candidate mechanism named ONE
+        // of them: (1) the ordered-forward post-restore was gated on the BESPOKE `resume_mixdom`
+        // channel, so a `RungCarry` block fell through to `recompute_cur_ll()` — base TKF92 on the
+        // DECOUPLED q/pi, which IS the 0.830894 nats; (2) the supplied-ψ PRE-INSTALL was gated the
+        // same way, so `EngineState::new` burned SamplePaths draws seeding a ψ the restore replaced,
+        // re-phasing the move stream; (3) the swap criterion's untempered components were the base
+        // fold + base indel where the reference's overrides make them `orderedLogZ` and 0 — INVISIBLE
+        // to the trace, since a differing swap at the LAST boundary moves only `-o`; (4) MixDom's
+        // target was scored UNTEMPERED at every accept site, because it is not a `SubFactor` arm and
+        // the 2026-12-25 owner-arm tempering fix therefore did not reach it.
+        //
         // ⚠ TWO of the nine needed a BITING CUT before their green meant anything: at the DEFAULT
         // weights `--branch-omega`'s only slide fired ONCE and AFTER the last boundary, so ω sat at
         // its SEED at every boundary the run crossed — and "silently reset to seed" is a NO-OP under
@@ -4080,7 +4093,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             None
         };
         if let Some((flag, why)) = replica_blocker {
-            die(format!("--replica is refused for {flag}: {why}. Deferred-by-name. Every other model this binary runs IS supported under --replica, including the per-column owners (--sample-cat / --partition / --sample-cmixture / --sample-raser-persite / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites), --mixfrag, --electric-monk and --trait-ctmc."));
+            die(format!("--replica is refused for {flag}: {why}. Deferred-by-name. Every other model this binary runs IS supported under --replica, including the per-column owners (--sample-cat / --partition / --sample-cmixture / --sample-raser-persite / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites), both MixDom forms (--mixdom / --sample-mixdom), --mixfrag / --sample-mixfrag, --electric-monk and --trait-ctmc."));
         }
         // ★ The TS `replicaConfig` (ts/cli/evolmoves.ts) does NOT pass `reattachAttach`/`reattachAttachBeta`,
         // so each rung's `runMCMC` falls to the kernel DEFAULT = UNIFORM attach (mcmc-runner.ts:4123 needs

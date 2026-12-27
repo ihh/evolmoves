@@ -112,8 +112,8 @@ const GATES: Record<string, string> = {
     'ts/__tests__/native-cli-init.test.ts :: "unaligned DNA, --aligner viterbi-sl, byte-identical Stockholm"',
   'mcmc/refuse-tkfdp-gamma':
     'ts/__tests__/native-cli-combination-matrix.test.ts :: "--sample-tkfdp \u00d7 --gamma: mutually-exclusive message, no panic, TS-identical" (the MIX_CONFLICT row, which asserts the native exit 1 + the message + the absence of a panic AND the same message in the TS stderr)',
-  'mcmc/narrow-replica-mixdom':
-    'ts/__tests__/native-cli-replica-model-coverage.test.ts :: "--replica \u00d7 --mixdom: refused BY NAME"',
+  'mcmc/narrow-replica-time-tree':
+    'ts/__tests__/native-cli-replica-model-coverage.test.ts :: "--replica \u00d7 --time-tree: refused BY NAME"',
   'cli/import-manifest':
     'ts/__tests__/native-cli-import-manifest.test.ts :: "--no-provenance: the two tiers\' manifest.json is byte-identical with ONLY the out-dir substituted" (the W1-5 cell\'s own question: no redaction of the three provenance fields, because they are no longer stamped). \u26a0 The 13 pre-existing per-XML rows in that suite compare the manifest through a FOUR-ENTRY REDACTION NORMALISER, which is the shape plan 4.5 refuses by name and which is BLIND to a divergence in any field it rewrites (measured: it hides evolmovesVersion 1.0.0 native vs 0.0.0 reference) -- so they are not this cell\'s evidence.',
   'cli/import-sidecars':
@@ -188,7 +188,7 @@ const CROSS_CHECKS: Record<string, string[]> = {
     'reference-runs-this: MEASURED, the reference CLI exits 0 here (it loads the file as a 200-state BlockyRateMatrix) -- so this cell freezes a DECLARED NARROWING and its exit code is native-self, not reference-certified',
     "path-normalised: the refusal echoes the -m argument, so stderr is frozen with every rendered path replaced by the ARGV TOKEN that produced it (W1-3); the frozen bytes contain no absolute path, which `a_normalised_cell_verifies_from_a_different_work_dir` re-proves on every run",
   ],
-  'mcmc/narrow-replica-mixdom': [
+  'mcmc/narrow-replica-time-tree': [
     'ts-only',
     "gate-argv-identical: this cell passes no native-only sink, and the gate spawns the SAME flags (it writes `-n 10 -s 1`, the short aliases of this cell's `--iterations 10 --seed 1`); asserted by reading both, not assumed",
     'reference-runs-this: MEASURED 2026-12-26, the reference CLI exits 0 here -- so this cell freezes a DECLARED NARROWING and its exit code is native-self, not reference-certified (see minted.declared_narrowing)',
@@ -208,7 +208,7 @@ const TS_UNSUPPORTED_FLAGS: Record<string, string[]> = {
   'cli/model-finder': [],
   'cli/init': [],
   'mcmc/refuse-tkfdp-gamma': [],
-  'mcmc/narrow-replica-mixdom': [],
+  'mcmc/narrow-replica-time-tree': [],
   'mcmc/narrow-profile-mixture-no-owner': [],
   'cli/import-sidecars': [],
   'cli/import-manifest': [],
@@ -257,22 +257,22 @@ const DECLARED_NARROWINGS: Record<string, string> = {
     '(Q_c, pi_c) PROPOSAL seam, which MixtureCfg (a RATE mixture, one shared pi) cannot express.  So ' +
     'this cell is temporary by construction under the no-capability-losses directive: when that seam ' +
     'is built the native exit moves to 0 and this cell fails at its exit-code layer.',
-  'mcmc/narrow-replica-mixdom':
+  'mcmc/narrow-replica-time-tree':
     'MEASURED 2026-12-26: the reference CLI runs this configuration and exits 0 (a 2-rung replica chain ' +
-    'with the MixDom owner resident: treeScale 1/1, branchSlide 2/2, mixdom.resampleOrdering 1/1), while ' +
-    'the native binary refuses by name.  ★★ The narrowing is MEASURED, not inherited, and that is why it ' +
-    'SURVIVED a re-measurement that lifted ELEVEN of its twelve siblings.  With the guard lifted the ' +
-    'native trace separates from the reference at iteration 11 — the FIRST past the first swap block — ' +
-    'with the structural columns (tree height, total tree length, alignment length) IDENTICAL and logL ' +
-    'off by 0.830894 nats: the same state scored differently, a carried-LIKELIHOOD signature rather than ' +
-    'a reset latent (a reset latent moves the state too).  A CONTROL attributes it to the composition: ' +
-    'the identical argv WITHOUT --replica is byte-identical cross-tier.  The native tier is NARROWER ' +
-    'here on purpose: a declared refusal beats a silent wrong answer.  This is W6.B work under the ' +
-    'no-capability-losses directive (port-debt I-17), so this cell stays temporary by construction — ' +
-    'when the mixdom carry is ported the exit code moves to 0, this cell fails at its exit-code layer, ' +
-    'and it must then be RE-POINTED to a surviving member or, if none survives, re-minted as a parity ' +
-    'cell.  ⚠ This cell was itself RE-POINTED here from --sample-raser-persite on 2026-12-26, which is ' +
-    "exactly that mechanism firing: the old cell's own note predicted the failure and it happened.",
+    'with the dated coalescent × UCLN prior and the time/rate movers registered), while the native ' +
+    'binary refuses by name — its `--replica` driver is Mode-1 only and carries no dated tree state ' +
+    '(node ages + clock rates + root + tree-prior params) across an inter-swap block boundary.  ' +
+    '★★ This cell has been RE-POINTED TWICE IN ONE DAY, and that is its design working rather than ' +
+    'churn.  It asked --sample-raser-persite until the RungCarry re-measurement lifted that owner; ' +
+    'then --mixdom until that owner`s FOUR defects were fixed (a post-restore re-score gated on the ' +
+    'bespoke resume_mixdom channel; a supplied-ψ pre-install gated the same way; swap energies that ' +
+    'were the base fold + base indel where the reference`s overrides make them the ordered logZ and 0; ' +
+    'and a target scored UNTEMPERED at every accept site, because MixDom is not a SubFactor arm).  ' +
+    'Each time the cell failed at its exit-code layer exactly as its own note predicted.  --time-tree ' +
+    'is the SOLE surviving member of the W6.B --replica model-coverage row, so under the ' +
+    'no-capability-losses directive this cell stays temporary by construction: when the dated carry is ' +
+    'ported the native exit moves to 0, this cell fails at its exit-code layer, and with no member ' +
+    'left it must then be re-minted as a PARITY cell rather than re-pointed again.',
 };
 
 /** Flags stripped for the GATE-shaped re-run, i.e. the invocation shape the named jest test uses.  When
@@ -289,7 +289,7 @@ const GATE_STRIP_FLAGS: Record<string, string[]> = {
   'cli/model-finder': [],
   'cli/init': [],
   'mcmc/refuse-tkfdp-gamma': [],
-  'mcmc/narrow-replica-mixdom': [],
+  'mcmc/narrow-replica-time-tree': [],
   'mcmc/narrow-profile-mixture-no-owner': [],
   'cli/import-sidecars': [],
   'cli/import-manifest': [],

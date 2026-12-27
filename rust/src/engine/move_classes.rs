@@ -652,7 +652,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
-        carried_across_replica_blocks: false,
+        carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: false,
         composes_with_gaps_as_missing: false,
@@ -1191,17 +1191,29 @@ mod tests {
             ("cat", true, true),                         // RungCarry.extra + `extra`
             ("partition", true, true),                   // RungCarry.{extra,adapt} + `extra` + `Snapshot.adapt`
             ("cmixture", true, true),                    // RungCarry.{extra,adapt} + `extra` + `Snapshot.adapt`
-            // ⛔ MEASURED TO DIVERGE, which is why this one row stays `false` while its eleven
-            //    siblings move: the native trace separates at iteration 11 — the FIRST iteration past
-            //    the first swap block — with the structural columns (tree height, total length,
-            //    alignment length) IDENTICAL and `logL` off by 0.830894 nats, i.e. the same state
-            //    scored differently.  A CONTROL attributes it: the identical argv WITHOUT `--replica`
-            //    is byte-identical cross-tier on both layers.  ★ Candidate mechanism, stated as a
-            //    candidate: `RungCarry` has no `mixdom` twin for the bespoke `resume_mixdom` field,
-            //    and MixDom's post-restore is deliberately NOT `recompute_cur_ll` (it needs the
-            //    ψ-ORDERED forward), so the state may well be carried while the carried LIKELIHOOD is
-            //    re-scored through the wrong target.
-            ("mixdom", false, true),                     // BESPOKE resume_mixdom — and no RungCarry twin
+            // ★★ LIFTED 2026-12-26 — and the row's recorded CANDIDATE mechanism was RIGHT, and
+            //    INCOMPLETE: it named ONE defect and there were FOUR, each of which had to be fixed
+            //    before the next became visible.  The recorded signature (separation at iteration 11,
+            //    the first past the first swap block, structural columns IDENTICAL and `logL` off by
+            //    0.830894 nats) reproduced EXACTLY, and the four are:
+            //      1. the post-restore ordered-forward re-score was gated on the BESPOKE
+            //         `resume_mixdom` channel, so a `RungCarry` block fell through to the shared
+            //         `recompute_cur_ll()` — base TKF92 on the DECOUPLED q/pi.  That is the 0.830894.
+            //      2. the supplied-ψ PRE-INSTALL was gated the same way, so `EngineState::new` burned
+            //         a variable number of SamplePaths draws seeding a ψ the restore then replaced —
+            //         a re-phased move stream (separation moved to iteration 13, the native REJECTING
+            //         a move the reference accepts).
+            //      3. the swap criterion's untempered components were the base-TKF92 fold + base
+            //         indel, where the reference's overrides make them `orderedLogZ` and **0**.
+            //         INVISIBLE to the trace — a differing swap at the LAST boundary moves only `-o`.
+            //      4. MixDom's target was scored UNTEMPERED at every accept site: it is not a
+            //         `SubFactor` arm, so the 2026-12-25 owner-arm tempering fix did not reach it.
+            //         Cold-rung-correct, a DIFFERENT LAW on every hot one.
+            //    ✔ MEASURED after all four: SIX cross-tier cuts byte-identical on the per-iteration
+            //    TRACE *and* `-o` (`--hot-temp` 1.5/2/4 × seeds 3/7/11 × n 40/80/120, `--mixdom` AND
+            //    `--sample-mixdom`), with swaps ACCEPTED at up to 100 %/75 % and all six MixDom param
+            //    arms firing and accepting on the reference's own table.
+            ("mixdom", true, true),                      // RungCarry.{extra,adapt} + `extra` + `Snapshot.adapt`
             ("summed-out", false, false),                // no resume_summed_out (the anc overlay is re-DRAWN)
             // ★ LIFTED 2026-12-26, and the expectation recorded here was RIGHT — which is exactly why
             //    it had to be measured rather than acted on.  The row stood at `false` with the reason
@@ -1781,5 +1793,76 @@ mod sub_tempering_reachability {
         }
         assert!(src.contains("SubFactor::Folded { q, pi, mix } => temper_logsub("),
             "the Folded arm no longer temperS — the three replica-carried owners rely on it");
+    }
+
+    /// ⛔⛔ **THE SIBLING POPULATION THE CELL ABOVE STRUCTURALLY CANNOT SEE — and the gap it leaves
+    /// SHIPPED.**  That census enumerates `SubFactor` ARMS, so it covers exactly the owners whose
+    /// carried target IS an `engine_likelihood` call.  The two BOTH-FACTOR owners are not arms at
+    /// all: `mixdom`'s target is `mixdom_forward_logz_ordered` and `summed-out`'s is
+    /// `summed_out_ell`.  ✔ MEASURED 2026-12-26: when `--replica × --mixdom` was lifted, its target
+    /// was scored UNTEMPERED at every accept site — cold-rung-correct, a DIFFERENT LAW on every hot
+    /// rung — and the arm census was GREEN throughout, because MixDom has no arm for it to read.
+    ///
+    /// ★ The POPULATION is DERIVED from the bit `declared_trait_composition_matches_the_target_shapes`
+    /// already pins (`composes_with_trait == false` is exactly *"this owner's carried target is not
+    /// an `engine_likelihood` call"*), so a third both-factor owner joins this census automatically
+    /// rather than by somebody remembering, and the mapping table is compared to it as a SET in
+    /// BOTH directions.
+    ///
+    /// ★ The tempering status is read from the target function's OWN brace-matched body, never a
+    /// line window — the hazard this estate has paid for twice (a 22-line sort window, a
+    /// 1600-character census window, each of which let a NEIGHBOUR vouch for the site under test).
+    #[test]
+    fn every_both_factor_owner_target_either_temperS_or_is_kept_out_of_replica() {
+        // (tag, the source file that defines the target, the target fn's signature prefix)
+        const TARGETS: &[(&str, &str, &str)] = &[
+            ("mixdom", include_str!("mixdom.rs"), "pub(crate) fn mixdom_target("),
+            ("summed-out", include_str!("summed_out.rs"), "pub(crate) fn summed_out_ell("),
+        ];
+        /// The function body from its signature's opening `{` to the matching `}`.
+        fn body<'a>(src: &'a str, sig: &str) -> &'a str {
+            let at = src.find(sig).unwrap_or_else(|| panic!("{sig} is gone — this census is STALE"));
+            let open = src[at..].find('{').expect("a fn signature with no body") + at;
+            let (mut depth, bytes) = (0i32, src.as_bytes());
+            for i in open..bytes.len() {
+                match bytes[i] {
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 { return &src[open..=i]; }
+                    }
+                    _ => {}
+                }
+            }
+            panic!("unbalanced braces after {sig}");
+        }
+        // The declared mapping must BE the derived population, both directions.
+        let derived: Vec<&str> = OWNER_CAPS.iter().filter(|c| !c.composes_with_trait).map(|c| c.tag).collect();
+        let declared: Vec<&str> = TARGETS.iter().map(|&(t, _, _)| t).collect();
+        assert_eq!(derived, declared,
+            "the both-factor owner set moved: a row's `composes_with_trait` flipped, or a new such \
+             owner was added without a target to check.  Add/remove its TARGETS row — do NOT delete \
+             the check.");
+        let mut tempered = 0usize;
+        for &(tag, src, sig) in TARGETS {
+            let caps = OWNER_CAPS.iter().find(|c| c.tag == tag).expect("row");
+            let t = body(src, sig).contains("temper_logsub(");
+            if t { tempered += 1; }
+            assert!(t || !caps.carried_across_replica_blocks,
+                "{tag}'s carried target ({sig}) does NOT apply temper_logsub, yet the owner is \
+                 replica-carried: a rung at temperature_sub != 1 would silently ignore the tempering \
+                 the reference applies (ts/mcmc.ts:1148 tempers an OVERRIDE's result exactly as it \
+                 tempers Felsenstein's).  Either temper that target or keep the owner out of replica.");
+        }
+        // ⛔ NON-VACUITY: the detector must FIND tempering somewhere, or the implication above is
+        //    satisfiable by every both-factor owner simply being refused — which is what it looked
+        //    like before `--replica × --mixdom` was lifted, and is exactly how the gap shipped.
+        assert!(tempered > 0,
+            "body()/temper_logsub found NO tempered both-factor target — the detector is broken");
+        // ⛔ And the one owner that IS carried must be the one that temperS, pinned by name so a
+        //    future lift of the OTHER row cannot satisfy this cell by accident.
+        let md = OWNER_CAPS.iter().find(|c| c.tag == "mixdom").expect("row");
+        assert!(md.carried_across_replica_blocks, "mixdom is no longer replica-carried — re-read the \
+            carry census row before weakening this cell");
     }
 }

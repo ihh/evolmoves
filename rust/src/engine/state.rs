@@ -1056,7 +1056,7 @@ impl EngineState {
             // CO-3: the both-factors summed-out target `ell(h, anc0)` (overlay anc0 → seqLogLik + logServiceA).
             summed_out_ell(&history, so, &so.sampled.anc, &q_res, &pi_res, lambda, mu, r)
         } else if let Some(md) = &mixdom_term {
-            mixdom_forward_logz_ordered(&history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, &obs_table)
+            mixdom_target(&history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, &obs_table, sub.mix.t_sub)
         } else {
             let init_indel = if let Some(mf) = &mixfrag {
                 IndelFactor::Override { lambda, mu, mixture: mf, temp_indel: x5.temperature_indel }
@@ -3205,7 +3205,7 @@ impl EngineState {
             }
             // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
             if let Some(md) = mixdom_term.as_ref() {
-                let (nc, la, acc) = apply_score_accept_mixdom(history, &changes, hr, *cur_ll, rng, md, prior_terms, *bl_prior_rate, caps, obs_table);
+                let (nc, la, acc) = apply_score_accept_mixdom(history, &changes, hr, *cur_ll, rng, md, prior_terms, *bl_prior_rate, caps, obs_table, sub.mix.t_sub);
                 *cur_ll = nc;
                 return (0, la, acc);
             }
@@ -3226,7 +3226,7 @@ impl EngineState {
                     }
                     // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
                     if let Some(md) = mixdom_term.as_ref() {
-                        let (nc, la, a) = apply_score_accept_mixdom(history, &changes, 0.0, *cur_ll, rng, md, prior_terms, *bl_prior_rate, caps, obs_table);
+                        let (nc, la, a) = apply_score_accept_mixdom(history, &changes, 0.0, *cur_ll, rng, md, prior_terms, *bl_prior_rate, caps, obs_table, sub.mix.t_sub);
                         *cur_ll = nc;
                         return (1, la, a);
                     }
@@ -4447,7 +4447,7 @@ impl EngineState {
                     let new_canon = orient_psi_path(&drawn[0].1, lo, anc_node);
                     let mut new_psi = md.sampled.psi.clone();
                     new_psi.insert(bk, new_canon);
-                    let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &new_psi, &md.cfg.leaf_names, obs_table);
+                    let new_ll = mixdom_target(history, &md.sampled.params, &new_psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub);
                     let log_accept = (log_q_old - log_q_new) + (new_ll - *cur_ll);
                     let ad = rng.random().dln();
                     // History structurally unchanged (ψ only) ⇒ respects_length_cap is the current state's
@@ -4482,7 +4482,7 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
                 md.sampled.params.domains[d].freq = pi_new;
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
+                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = kernel_accept(ad, log_accept, &history, &caps);
@@ -4514,7 +4514,7 @@ impl EngineState {
                     md.sampled.params.domains[dd].exch = ex;
                 }
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
+                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = kernel_accept(ad, log_accept, &history, &caps);
@@ -4555,7 +4555,7 @@ impl EngineState {
                 md.sampled.params.domains[d].ins_rate = lam_n;
                 md.sampled.params.domains[d].del_rate = mu_n;
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
+                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = kernel_accept(ad, log_accept, &history, &caps);
@@ -4583,7 +4583,7 @@ impl EngineState {
                 let nu_cur = md.sampled.params.dom_dist.clone();
                 md.sampled.params.dom_dist = nu_new;
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
+                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = kernel_accept(ad, log_accept, &history, &caps);
@@ -4610,7 +4610,7 @@ impl EngineState {
                 let kap_cur = md.sampled.params.kappa_main;
                 md.sampled.params.kappa_main = kap_new;
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table);
+                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub);
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = kernel_accept(ad, log_accept, &history, &caps);
@@ -5610,7 +5610,8 @@ mod factor_source_guards {
                     || c.text.contains("indel_factor,")
                     || c.text.contains("&new_indel")
                     || c.text.contains("&self.indel_factor()")
-                    || c.text.contains("&init_indel"))
+                    || c.text.contains("&init_indel")
+                    || c.text.contains("&indel_u"))
             })
             .map(Call::site)
             .collect();
@@ -5620,6 +5621,24 @@ mod factor_source_guards {
              (use EngineState::indel_factor() / the run_move `indel_factor` local):\n{}",
             bad.join("\n")
         );
+        // ⛔ `&indel_u` is permitted ONLY because it is DERIVED from the resident by a named
+        //    transformation, not spelled by hand — so the name is pinned to that derivation here.
+        //    Without this, adding the spelling to the list above would hand a future author a
+        //    four-character way to smuggle an `IndelFactor::Rates { .. }` literal past the guard,
+        //    which is the whole class it exists to catch.
+        for (file, src) in scanned_sources() {
+            for (i, line) in src.lines().enumerate() {
+                if line.contains("let indel_u") {
+                    assert!(
+                        line.contains("indel_factor.untempered()"),
+                        "{file}:{} binds `indel_u` to something other than \
+                         `indel_factor.untempered()`: {}",
+                        i + 1,
+                        line.trim()
+                    );
+                }
+            }
+        }
     }
 
     /// Every `engine_likelihood(` call reads its TRAIT factor from the resident value — a literal `None`

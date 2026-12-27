@@ -146,7 +146,6 @@ const SWAP = 10;
     // ── the members that SURVIVE, each pinned on its own named reason ──────────────────────────────
     const REFUSED: Array<{ tag: string; input: 'prot' | 'mix'; model: string; flags: () => string[]; needle: string }> = [
       { tag: '--summed-out-msa', input: 'prot', model: LG, flags: () => ['--summed-out-msa'], needle: 'not carried across an inter-swap block boundary' },
-      { tag: '--mixdom', input: 'prot', model: LG, flags: () => ['--mixdom'], needle: 'not carried across an inter-swap block boundary' },
       { tag: '--time-tree', input: 'prot', model: LG, flags: () => ['--time-tree'], needle: 'Mode-1 only' },
     ];
 
@@ -160,6 +159,65 @@ const SWAP = 10;
         expect(r.stderr).toContain(`--replica is refused for ${c.tag}`);
         expect(r.stderr).toContain(c.needle);
       });
+    }
+
+    // ★★ `--mixdom` / `--sample-mixdom` LIFTED 2026-12-26, and the row's recorded candidate mechanism
+    //    was RIGHT and INCOMPLETE — it named ONE defect and there were FOUR, each of which had to be
+    //    fixed before the next became visible:
+    //      1. the ordered-forward POST-RESTORE re-score was gated on the BESPOKE `resume_mixdom`
+    //         channel, so a `RungCarry` block fell through to the shared `recompute_cur_ll()` — base
+    //         TKF92 on the DECOUPLED q/pi.  That is the recorded 0.830894 nats, reproduced to the
+    //         digit at iteration 11 with the structural columns IDENTICAL.
+    //      2. the supplied-ψ PRE-INSTALL was gated the same way, so `EngineState::new` burned a
+    //         variable number of SamplePaths draws seeding a ψ the restore then replaced.  With (1)
+    //         fixed the separation MOVED to iteration 13 — a re-phased move stream, not a wrong value.
+    //      3. the swap criterion's untempered components were the base fold + base indel, where the
+    //         reference routes them through MixDom's own overrides ⇒ `logSub` is the whole ordered
+    //         logZ and `logIndel` is identically 0.
+    //      4. MixDom's TARGET was scored UNTEMPERED at every accept site: it is not a `SubFactor`
+    //         arm, so the 2026-12-25 owner-arm tempering fix did not reach it.
+    //
+    // ⛔ THE CUT IS `--hot-temp 1.5`, NOT THE SUITE'S DEFAULT LADDER, and that is load-bearing for
+    //    (3) and (4).  ✔ At the DEFAULT `--hot-temp` (4) this fixture's swap acceptance is 0 %/0 %,
+    //    so a differing swap decision — the ONLY symptom defect (3) has, since it moves `-o` alone —
+    //    cannot arise; at 1.5 the pairs swap at 50-100 %.  ✔ And a CONTROL separated (4) from the
+    //    rest before it was built: at `--hot-temp 1.0` (every rung at T=1) the tiers were ALREADY
+    //    byte-identical on both layers, which is what identified tempering as the sole remainder.
+    for (const [tag, flag, seed] of [['--mixdom', '--mixdom', '3'], ['--sample-mixdom', '--sample-mixdom', '11']] as const) {
+      test(`--replica × ${tag}: byte-identical cross-tier on a HOT ladder with swaps accepted`, () => {
+        const argv = (trace: string, out: string) => ['-i', inputs.prot, '-m', LG,
+          '-n', '40', '-s', seed, '--replica', '--rungs', '3', '--hot-temp', '1.5',
+          '--swap-interval', String(SWAP), '--trace', trace, '--thinning', '1', flag, '-o', out];
+        const stem = tag.replace(/\W+/g, '_');
+        const n = spawnSync(NATIVE, ['mcmc', '--reproducible', ...argv(p(`${stem}-n.tsv`), p(`${stem}-n.sto`))],
+          { encoding: 'utf-8', timeout: 900_000, cwd: REPO });
+        expect(n.status).toBe(0);
+        expect(n.stderr).not.toContain('panicked at');
+        const t = spawnSync('npx', ['tsx', CLI, 'mcmc', ...argv(p(`${stem}-t.tsv`), p(`${stem}-t.sto`))],
+          { encoding: 'utf-8', timeout: 900_000, cwd: REPO });
+        expect(t.status).toBe(0);
+
+        // ⛔ NON-VACUITY, read off the REFERENCE's own report.  (a) the ladder must genuinely be
+        //    SWAPPING — at the default `--hot-temp` it does not, and defect (3) is then unreachable;
+        //    (b) the chain must move; (c) for the training form, MixDom's own param arms must fire,
+        //    since those are the sites defect (4) tempered.
+        expect(t.stderr).toMatch(/Swap acceptance \(adjacent pairs\):\s*0↔1:\s*(?!0%)/);
+        const logl = new Set(fs.readFileSync(p(`${stem}-n.tsv`), 'utf-8').trim().split('\n').slice(1).map(r => r.split('\t')[1]));
+        expect(logl.size).toBeGreaterThan(10);
+        if (flag === '--sample-mixdom') {
+          expect(t.stderr).toMatch(/mixdomExchGibbs\s+[1-9]/);     // ACCEPTED at least once
+          expect(t.stderr).toMatch(/resampleOrdering\s+[1-9]/);    // ACCEPTED at least once (ψ moved)
+          // ⚠ `mixdomFreqGibbs` is asserted PROPOSED, not accepted, and that is a SHARED property
+          //   rather than a weakened cell: CLAUDE.md's F-7 landmark records `mixdomFreqGibbs` as
+          //   having an acceptance rate of ~0 on every fixture cheap enough to A/B, on BOTH tiers.
+          //   ✔ MEASURED at this cut: 0 / 2.  Requiring an accept here would make the cell flaky for
+          //   a reason that has nothing to do with the carry it exists to test.
+          expect(t.stderr).toMatch(/mixdomFreqGibbs\s+\d+\s+\/\s+[1-9]/);
+        }
+
+        expect(fs.readFileSync(p(`${stem}-n.tsv`), 'utf-8')).toBe(fs.readFileSync(p(`${stem}-t.tsv`), 'utf-8'));
+        expect(fs.readFileSync(p(`${stem}-n.sto`), 'utf-8')).toBe(fs.readFileSync(p(`${stem}-t.sto`), 'utf-8'));
+      }, 1_800_000);
     }
 
     // ★★ `--sample-mixfrag` LIFTED 2026-12-26, and the mechanism is the point rather than luck:

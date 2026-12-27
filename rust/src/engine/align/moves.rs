@@ -645,21 +645,53 @@ pub(crate) fn mixdom_realign_fold(
     if !proposal_finite {
         kernel_log_hr = f64::NEG_INFINITY;
     }
+    // ★★ **TEMPERING SPLITS THE ONE `base` EVAL INTO TWO, and on the cold rung it does not.**  The
+    //    KERNEL logHR above scores the decoupled base at the RUNG's temperature (TS strips the
+    //    overrides and evaluates `makeTargetLogLikelihood` with the rung's params), while the HOOK's
+    //    `baseOwnedLL` is `makeTKFLogLikelihoodComponents(p)`, which pins ALL THREE temperatures to 1
+    //    — so the two quantities coincide only at `T_sub = T_indel = 1`.  That is why this fold could
+    //    carry one `base` pair for both: it is the cold-rung corner.
+    //    ⚠ The reference's own note (`ts/indel-ordering.ts`) records that the resulting cancellation
+    //    is APPROXIMATE on a hot rung; the port reproduces that shape rather than improving on it,
+    //    because the target is the reference's chain, not a better one.
+    //    ⚠ `untempered` short-circuits to the values already computed, so an un-tempered run does ONE
+    //    base pair and ONE ordered forward exactly as before — byte-identical, not merely equal.
+    let untempered = mix.t_sub == 1.0 && mix.t_indel == 1.0;
+    let (base_new_u, base_old_u) = if untempered {
+        (base_new, base_old)
+    } else {
+        let mut mix_u = mix;
+        mix_u.t_sub = 1.0;
+        mix_u.t_indel = 1.0;
+        let fac_u = SubFactor::Folded { q, pi, mix: mix_u };
+        let indel_u = indel_factor.untempered();
+        (
+            engine_likelihood(&h_prime, &fac_u, &indel_u, table, None),
+            engine_likelihood(history, &fac_u, &indel_u, table, None),
+        )
+    };
     // Reconcile ψ (fresh draws — the hook's rng, AFTER the proposal draws, BEFORE the accept draw).
     let (new_psi, psi_hr) = reconcile_ordering(history, &md.sampled.psi, &h_prime, child, lambda, mu, r_frag, mix.t_indel);
+    // ⛔ The hook's `orderedLogLik` is UNTEMPERED on both tiers (`mixdomForwardLogZForOrdering` takes no
+    //    temperature), while `cur_ll` carries the TEMPERED target — so at `t_sub != 1` the old state's
+    //    ordered forward has to be recomputed rather than read off `cur_ll`.
     let mixdom_new = mixdom_forward_logz_ordered(&h_prime, &md.sampled.params, &new_psi, &md.cfg.leaf_names, table);
-    let mixdom_old = *cur_ll;
+    let mixdom_old = if mix.t_sub == 1.0 {
+        *cur_ll
+    } else {
+        mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, table)
+    };
     // hookLogHR = psiHR + (losNew − losOld), losNew = mixdom(h',ψ') − baseOwnedLL(h'), losOld = mixdom(h,ψ)
-    // − baseOwnedLL(h), baseOwnedLL = base_new/base_old.  logAccept = kernel + hook (priorDelta = 0.0).
-    let los_new = mixdom_new - base_new;
-    let los_old = mixdom_old - base_old;
+    // − baseOwnedLL(h), baseOwnedLL = base_new_u/base_old_u.  logAccept = kernel + hook (priorDelta = 0.0).
+    let los_new = mixdom_new - base_new_u;
+    let los_old = mixdom_old - base_old_u;
     let hook_log_hr = psi_hr + (los_new - los_old);
     let log_hr = kernel_log_hr + hook_log_hr;
     let accept_draw = child.random().dln();
     let accepted = kernel_accept(accept_draw, log_hr, &h_prime, &caps);
     if accepted {
         *history = h_prime;
-        *cur_ll = mixdom_new;
+        *cur_ll = crate::engine::adapt::temper_logsub(mixdom_new, mix.t_sub);
         md.sampled.psi = new_psi;
     }
     (log_hr, accepted)

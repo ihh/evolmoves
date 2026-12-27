@@ -3216,14 +3216,16 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--replica is refused for {flag}: {why}. Deferred-by-name. Every other model this binary runs IS supported under --replica, including the per-column owners (--sample-cat / --partition / --sample-cmixture / --sample-raser-persite / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites), --mixfrag, --electric-monk and --trait-ctmc.",
+            message: "--replica is refused for {flag}: {why}. Deferred-by-name. Every other model this binary runs IS supported under --replica, including the per-column owners (--sample-cat / --partition / --sample-cmixture / --sample-raser-persite / --sample-site-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites), both MixDom forms (--mixdom / --sample-mixdom), --mixfrag / --sample-mixfrag, --electric-monk and --trait-ctmc.",
             cls: C::Port,
             w6b: Some("W6.B table row - native `--replica` model coverage. \u{2605}\u{2605} RE-MEASURED 2026-12-26 and \
-                NARROWED from TWELVE refused members to FOUR, then to TWO LATER THE SAME DAY: \
-                `--sample-tkfdp` (kept on COST, and the cost figure was the wrong CONFIGURATION) and \
+                NARROWED from TWELVE refused members to ONE over the course of that day: \
+                `--sample-tkfdp` (kept on COST, and the cost figure was the wrong CONFIGURATION), \
                 `--sample-mixfrag` (which had no checkpoint RESIDENT, and gaining one closed BOTH its \
                 resume refusal and this one, since `RungCarry.extra` and `Snapshot.extra` are the SAME \
-                `capture_sampled_slots()` channel). What survives is `--mixdom` and `--time-tree`."),
+                `capture_sampled_slots()` channel) and finally `--mixdom`, whose recorded candidate \
+                mechanism was RIGHT and INCOMPLETE - it named ONE of FOUR defects. \u{26d4} The SOLE survivor \
+                is `--time-tree`: the Mode-2 dated carry, its own increment."),
             size: Some(PortSize::M),
             why: Some("\u{26d4}\u{26d4} THE ROW'S STATED BLOCKER HAD BEEN DISCHARGED FOR ELEVEN OF ITS TWELVE MEMBERS \
                 AND NOBODY HAD RE-MEASURED IT. The refusal reads *'its latent state is not carried across an \
@@ -3264,7 +3266,30 @@ pub(crate) mod register {
                 `cluster.pottsSlide` 4/4) ⇒ the member is LIFTED, leaving THREE. ⛔ A cheaper cut \
                 (`-n 20 --swap-interval 5`) is byte-identical too and was REJECTED: there `reassignColumns` \
                 never proposes, so the column partition never leaves its seed and 'silently reset to seed' is a \
-                NO-OP — the `--branch-omega` vacuity trap, one owner over."),
+                NO-OP — the `--branch-omega` vacuity trap, one owner over. \u{2605}\u{2605} AND THEN `--mixdom` \
+                LIFTED, WHICH LEAVES `--time-tree` ALONE. Its recorded candidate mechanism was RIGHT and \
+                INCOMPLETE: it named ONE defect and there were FOUR, each hidden behind the one before it. \
+                (1) the ordered-forward POST-RESTORE re-score was gated on the BESPOKE `resume_mixdom` \
+                channel, so a `RungCarry` block fell through to the shared `recompute_cur_ll()`, which scores \
+                base TKF92 on the DECOUPLED q/pi \u{2014} that IS the 0.830894 nats, reproduced to the digit. \
+                (2) the supplied-\u{03c8} PRE-INSTALL was gated the same way, so `EngineState::new` burned a \
+                variable number of SamplePaths draws seeding a \u{03c8} the restore then replaced; with (1) fixed \
+                the separation simply MOVED to iteration 13, the native REJECTING a move the reference \
+                accepts \u{2014} a re-phased move stream, not a wrong value. (3) the swap criterion's untempered \
+                components were the base fold + base indel, where the reference routes them through MixDom's \
+                OWN overrides (`orderedFactorKey: 'substitution-felsenstein'`, `ownedZeroFactors: \
+                ['indel-pairhmm']`) \u{21d2} `logSub` IS the whole ordered logZ and `logIndel` is identically 0. \
+                \u{26a0} That one is INVISIBLE to the per-iteration trace: a differing swap at the LAST block \
+                boundary moves only `-o`, so the measured symptom was a cold trace byte-identical to the \
+                reference beside a final history whose branch lengths were another rung's. (4) MixDom's TARGET \
+                was scored UNTEMPERED at every accept site \u{2014} it is not a `SubFactor` arm, so the \
+                2026-12-25 owner-arm tempering fix did not reach it, and the arm census could not see the gap \
+                because MixDom has no arm for it to read. \u{2714} A CONTROL separated (4) from the rest before \
+                it was built: at `--hot-temp 1.0` (every rung at T=1, no tempering anywhere) the two tiers \
+                were already byte-identical on BOTH layers with swaps at 100%/100%. \u{2714} AFTER all four: SIX \
+                cross-tier cuts byte-identical on the TRACE and `-o` (`--hot-temp` 1.5/2/4 \u{00d7} seeds 3/7/11 \
+                \u{00d7} n 40/80/120, `--mixdom` AND `--sample-mixdom`), swaps ACCEPTED up to 100%/75%, and all \
+                six MixDom param arms firing and accepting on the reference's own table."),
         },
         Row {
             file: "commands/mcmc.rs",

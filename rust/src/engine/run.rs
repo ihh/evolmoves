@@ -776,6 +776,15 @@ pub fn run_mcmc_native_observed(
         Some(w) => (Some(crate::models::mixfrag::MixFragMixture { exts: w.exts, weights: w.weights }), w.sample),
         None => (None, None),
     };
+    // ★★ THE GENERIC SLOT PAYLOAD, PARSED ONCE — here rather than at the restore site, because the
+    //    ψ pre-install below needs it BEFORE `EngineState::new` runs.  The restore at the bottom of
+    //    this function consumes this same parse, so there is one place the payload is decoded and
+    //    one place a malformed one is refused.
+    let resume_slots: Option<crate::engine::slots::SlotList> = cfg.resume_extra.as_ref().map(|json| {
+        let v: serde_json::Value = serde_json::from_str(json)
+            .unwrap_or_else(|e| panic!("resume: the slot payload is not JSON: {e}"));
+        crate::engine::slots::deserialize_extra(&v).unwrap_or_else(|e| panic!("resume: {e}"))
+    });
     // MixDom: wire → resident via the shared conversion (ψ left empty; EngineState::new seeds it by SamplePaths).
     let mut mixdom_term = cfg.mixdom_term.and_then(|w| w.to_resident());
     // ★ A SUPPLIED ψ is installed BEFORE construction so `EngineState::new` skips its seed draws
@@ -784,10 +793,32 @@ pub fn run_mcmc_native_observed(
     //   ⚠ The ORDER matters, not the value: installing ψ after construction (as the restore alone did)
     //   leaves the seed draws already burned, which re-phases the chain for any caller with no
     //   `resume_rng_hex` to overwrite the stream — i.e. every coupled `--families` block.
-    if let (Some(md), Some(ms)) = (mixdom_term.as_mut(), cfg.resume_mixdom.as_ref()) {
-        md.sampled.psi = ms.psi.iter()
-            .map(|(lo, hi, p)| (crate::tree::make_branch_key(*lo, *hi), p.clone()))
-            .collect();
+    //
+    // ⛔⛔ **BOTH CHANNELS SUPPLY ψ, AND KEYING THIS ON `resume_mixdom` ALONE WAS A SECOND SILENT
+    //    WRONG CHAIN for `--replica × --mixdom`** — the sibling of the re-score gate further down,
+    //    one channel over.  The generic `resume_extra` payload carries `indel.ordering` (MixDom
+    //    declares it, and `capture_sampled_slots()` writes it), so a `RungCarry` block ALREADY had a
+    //    supplied ψ — but it arrived at the RESTORE, after `EngineState::new` had burned a variable
+    //    number of SamplePaths draws seeding a ψ that was about to be thrown away.  ✔ MEASURED: with
+    //    only the re-score gate fixed, the two tiers agree through the first two iterations of block
+    //    2 and then separate at iteration 13, the native REJECTING a branch-length move the
+    //    reference accepts — the re-phased-move-stream signature, not a wrong value.
+    //    ★ The reference consumes nothing here for the same reason: `runMCMC` skips a term's
+    //    `sampleInitial` when its slot is already present in `resumeExtra`, and `indel.ordering` is.
+    if let Some(md) = mixdom_term.as_mut() {
+        if let Some(ms) = cfg.resume_mixdom.as_ref() {
+            md.sampled.psi = ms.psi.iter()
+                .map(|(lo, hi, p)| (crate::tree::make_branch_key(*lo, *hi), p.clone()))
+                .collect();
+        } else if let Some(psi) = resume_slots
+            .as_ref()
+            .and_then(|sl| crate::engine::slots::branch_paths(sl, "indel.ordering").ok())
+        {
+            md.sampled.psi = psi
+                .iter()
+                .map(|(k, path)| (*k as crate::tree::BranchKey, path.iter().map(|x| *x as u8).collect()))
+                .collect();
+        }
     }
     let site_nu = cfg.site_nu.map(|w| w.to_resident()); // S34 RASER per-site
     // Mode-2 (dated time-tree): parse the Mode2Wire JSON → Mode2State ("" ⇒ None ⇒ Mode-1 byte-identical).
@@ -1101,12 +1132,8 @@ pub fn run_mcmc_native_observed(
     // generically, but 10 of the 14 bespoke blocks ALSO rebuilt derived state (`q`/`pi`) or
     // re-scored `cur_ll`, and that half stays per-resident because it is per-resident arithmetic,
     // not serialisation.
-    if let Some(json) = cfg.resume_extra.as_ref() {
-        let v: serde_json::Value = serde_json::from_str(json)
-            .unwrap_or_else(|e| panic!("resume: the slot payload is not JSON: {e}"));
-        let slots = crate::engine::slots::deserialize_extra(&v)
-            .unwrap_or_else(|e| panic!("resume: {e}"));
-        s.restore_sampled_slots(&slots).unwrap_or_else(|e| panic!("{e}"));
+    if let Some(slots) = resume_slots.as_ref() {
+        s.restore_sampled_slots(slots).unwrap_or_else(|e| panic!("{e}"));
     }
     // ★ The ADAPTATION channel, restored AFTER the sampled slots and after every bespoke
     // `resume_*` block, so where a resident has BOTH a bespoke carry and an adapt group the generic
@@ -1171,13 +1198,33 @@ pub fn run_mcmc_native_observed(
     // owns BOTH factors + q/pi are the FIXED decoupled base (never rebuilt); re-score via the ORDERED forward
     // (NOT recompute_cur_ll: MixDom is not a `SubOwnerRef` tag, so that would score base-TKF92 on the
     // decoupled q/pi).  One of the two deliberate non-uses of the shared re-score.
+    //
+    // ⛔⛔ **THE RE-SCORE IS GATED ON "A RESTORE HAPPENED", NOT ON `resume_mixdom` BEING SET, and
+    // that distinction was a SILENT WRONG CHAIN for `--replica × --mixdom`.**  MixDom's state has
+    // THREE restore channels — the bespoke `resume_mixdom` (`--resume` + the coupled `--families`
+    // driver) and the GENERIC `resume_extra` / `resume_adapt` pair (`RungCarry`, which carries every
+    // declared resident).  ✔ MEASURED with the replica refusal lifted: the generic channel restores
+    // MixDom's six slots and its `adapt` group correctly, and then the `resume_adapt` block's shared
+    // `recompute_cur_ll()` OVERWRITES `cur_ll` with the base-TKF92 score on the decoupled `q`/`pi` —
+    // the exact mis-score this comment warns about, reached through the one channel the gate did not
+    // name.  The native trace separated at iteration 11 (the first past the first swap block) with
+    // tree height, total tree length and alignment length IDENTICAL and `logL` off by **0.830894
+    // nats** — *the same state scored differently*, which is why the structural columns could not see
+    // it.  ⇒ the condition is the UNION of the channels, so a fourth channel inherits the re-score
+    // instead of having to remember it.
+    let mixdom_restored =
+        cfg.resume_mixdom.is_some() || cfg.resume_extra.is_some() || cfg.resume_adapt.is_some();
     if let Some(ms) = cfg.resume_mixdom.as_ref() {
-        if let Some(md) = s.mixdom_term.as_mut() {
-            ms.apply_to(md);
-        }
+        let md = s.mixdom_term.as_mut().expect("resume_mixdom without a mixdom resident");
+        ms.apply_to(md);
+    }
+    if mixdom_restored && s.mixdom_term.is_some() {
         let ll = {
-            let md = s.mixdom_term.as_ref().expect("resume_mixdom without a mixdom resident");
-            mixdom_forward_logz_ordered(&s.history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, &s.obs_table)
+            let md = s.mixdom_term.as_ref().expect("checked just above");
+            // ⚠ The TARGET, i.e. TEMPERED on the `'sub'` axis — `cur_ll` carries what the accepts
+            //   compare against, and on a hot rung that is `orderedLogZ / T_sub`.
+            crate::engine::mixdom::mixdom_target(
+                &s.history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, &s.obs_table, s.sub.mix.t_sub)
         };
         s.cur_ll = ll;
     }
@@ -1941,12 +1988,32 @@ pub(crate) fn engine_move_chain_inner_observed(
     // BYTE-IDENTICAL to the old line for every case that did not panic (the Folded arm is
     // `temper_logsub(log_sub_history_mix(…), 1.0)` = `log_sub_history_mix(…)`, which ignores `t_sub`), and
     // the field is consumed only by the base-TKF92-only replica swap, so no non-replica gate compares it.
-    let final_log_sub_untempered = {
-        let mut mix_ut = s.sub.mix;
-        mix_ut.t_sub = 1.0;
-        s.sub_owner().sub_factor(&s.q, &s.pi, mix_ut).log_sub(&s.history, &s.obs_table)
+    // ⛔⛔ **MIXDOM OWNS BOTH FACTORS AND IS NOT A `SubOwnerRef` TAG, so the shared dispatch above
+    //    scores the WRONG ENERGIES for it** — the third face of the same gap the two blocks above
+    //    close.  ✔ The reference's split is read off its own override registration
+    //    (`ts/substmodels/mixdom.ts`: `orderedFactorKey: 'substitution-felsenstein'`,
+    //    `ownedZeroFactors: ['indel-pairhmm']`), and `makeTargetLogLikelihoodComponents` routes the
+    //    swap's untempered components THROUGH those overrides ⇒ `logSub` IS the whole ordered logZ
+    //    and `logIndel` is identically **0**.  The native was handing the swap criterion the
+    //    base-TKF92 fold on the DECOUPLED `q`/`pi` plus a base-TKF92 indel — two quantities MixDom's
+    //    target does not contain.
+    //    ⚠ It is invisible to the per-iteration TRACE: a differing swap decision at the LAST block
+    //    boundary moves only `-o`, which is why the measured symptom was a cold trace byte-identical
+    //    to the reference beside a final history whose branch lengths were a different rung's.
+    let (final_log_sub_untempered, final_log_indel_untempered) = match s.mixdom_term.as_ref() {
+        Some(md) => (
+            mixdom_forward_logz_ordered(&s.history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, &s.obs_table),
+            0.0,
+        ),
+        None => {
+            let mut mix_ut = s.sub.mix;
+            mix_ut.t_sub = 1.0;
+            (
+                s.sub_owner().sub_factor(&s.q, &s.pi, mix_ut).log_sub(&s.history, &s.obs_table),
+                log_indel_history(&s.history, s.lambda, s.mu, s.r, 1.0),
+            )
+        }
     };
-    let final_log_indel_untempered = log_indel_history(&s.history, s.lambda, s.mu, s.r, 1.0);
     MoveChainOut { trace, acceptance, log_likelihoods, log_priors, log_likelihood_thinned, log_prior_thinned, burn_in_records, sampled_histories, sampled_sub_mix, sampled_node_times, sampled_clock_rates, scalar_param_names, sampled_scalar_params, sampled_tree_prior_params, sampled_site_classes, sampled_psi, sampled_param_slots, state_key_trace, state_key_move_type, proposal_rows, attach_selections, move_obs, thinned_iters, thinned_tree_height, thinned_total_tree_length, thinned_alignment_length, length_cap_rejections, per_iter_move_type, per_iter_accepted, stopped_reason, ess_checks, iterations, total_seq_length, max_seq_length, wall_clock_ms, final_rng_state, final_log_sub_untempered, final_log_indel_untempered, final_branch_lengths: s.branch_lengths_sorted(), final_history: serialize_history_record(&s), final_indel_rates: [s.lambda, s.mu, s.r], final_indel_sigma: s.indel_sigma, final_indel_window: s.indel_window, final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gtr_resume: s.gtr.as_ref().map(GtrResumeState::from_model), final_gy94, final_raser, final_trait, final_ancestral, final_mutsel, final_site_omega, final_site_nu, final_mixfrag, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_tkfdp_potts, final_tkfdp_partition, final_tkfdp_alphaz, final_extra: crate::engine::slots::serialize_extra(&s.capture_sampled_slots()).ok(), final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_mode2: s.mode2.as_ref().map(Mode2ResumeState::from_resident), final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom, final_mixdom_resume: s.mixdom_term.as_ref().map(MixDomResumeState::from_resident), final_move_weights, move_weight_adapt_count, final_guarded_log_sigma, final_adapt: Some(s.capture_adapt_state().to_string()) }
 }
 

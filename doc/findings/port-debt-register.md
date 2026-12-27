@@ -35,11 +35,63 @@ shared re-score).  So the slots may well travel in `extra` while `cur_ll` is re-
 wrong target at each block start.  ⚠ Settling it needs instrumenting the per-block `cur_ll`; it was
 NOT done here, because the refusal fences it either way.
 
-**DISPOSITION: refused, not fixed.**  `OwnerCaps::carried_across_replica_blocks` stays `false` for
-`mixdom` alone among the twelve members re-measured on 2026-12-26, and the refusal now carries this
-measurement instead of the inherited reason.  Fixing it is a `RungCarry` increment: either give
-MixDom a replica twin of its bespoke carry, or route its post-restore through a channel the block
-loop already drives.
+**DISPOSITION: ~~refused, not fixed~~ — ★★ CLOSED 2026-12-26/27.  The candidate mechanism above was
+RIGHT and INCOMPLETE: it named ONE defect and there were FOUR, each hidden behind the one before
+it, so each had to be fixed before the next became visible.**
+
+```text
+  1. POST-RESTORE RE-SCORE gated on the bespoke `resume_mixdom` channel ⇒ a RungCarry block fell
+     through to the shared `recompute_cur_ll()` = base TKF92 on the DECOUPLED q/pi.
+     ⇒ THIS IS THE 0.830894 nats, reproduced to the digit at iteration 11.
+  2. SUPPLIED-ψ PRE-INSTALL gated the same way ⇒ `EngineState::new` burned a variable number of
+     SamplePaths draws seeding a ψ the restore then replaced.  With (1) fixed the separation simply
+     MOVED to iteration 13, the native REJECTING a move the reference accepts — a re-phased move
+     stream, not a wrong value.
+  3. SWAP ENERGIES: `final_log_sub_untempered` / `final_log_indel_untempered` were the base fold +
+     base indel, where the reference routes the swap's untempered components THROUGH MixDom's own
+     overrides (`orderedFactorKey: 'substitution-felsenstein'`, `ownedZeroFactors: ['indel-pairhmm']`)
+     ⇒ `logSub` IS the whole ordered logZ and `logIndel` is identically 0.
+  4. THE TARGET WAS SCORED UNTEMPERED at every accept site: MixDom is not a `SubFactor` arm, so the
+     2026-12-25 "the nine owner arms now temper" fix did not reach it.  Cold-rung-correct, a
+     DIFFERENT LAW on every hot rung.
+```
+
+⛔⛔ **(3) IS INVISIBLE TO THE PER-ITERATION TRACE, and that is the reusable half.**  A differing
+swap decision at the LAST block boundary moves only `-o`, so the measured symptom was a cold trace
+**byte-identical** to the reference sitting beside a final history whose branch lengths were another
+rung's.  The tell was arithmetic rather than a comparison: the trace's own last-row
+`total_tree_length` did not match the `-o` tree's, while two CONTROLS (`--sample-cat`, bare) matched
+exactly.
+
+★ **A CONTROL SEPARATED (4) FROM THE REST BEFORE IT WAS BUILT.**  At `--hot-temp 1.0` — every rung
+at `T = 1`, so no tempering anywhere — the two tiers were ALREADY byte-identical on BOTH layers with
+swap acceptance 100 %/100 %.  That is what identified tempering as the sole remainder rather than
+leaving it as a fourth hypothesis to chase.
+
+✔ **AFTER ALL FOUR: SIX cross-tier cuts byte-identical on the TRACE *and* `-o`** — `--hot-temp`
+1.5/2/4 × seeds 3/7/11 × n 40/80/120, for `--mixdom` AND `--sample-mixdom` — with swaps ACCEPTED at
+up to **100 %/75 %** and all six MixDom param arms firing and accepting on the reference's own table
+(`mixdomExchGibbs` 5/5, `mixdomKappaMainGibbs` 2/2, `resampleOrdering` 1/1, `mixdomFreqGibbs` 2/2,
+`mixdomIndelRateScale` 1/1, `mixdomNuGibbs` 1/1).  ⛔ The gate's cut is `--hot-temp 1.5`, NOT the
+DEFAULT ladder: at the default (4) this fixture's swaps accept **0 %/0 %**, so defect (3) — whose
+only symptom is a differing swap decision — is UNREACHABLE there.
+
+⚠ **BYTE-NEUTRAL for every previously-reachable run, MEASURED rather than argued:** 21 configs
+(base · gtr · +Γ4 · +I · sample-indel · cat · raser · raser-persite · partition · mixfrag ·
+electric-monk · summed-out · bl-prior · time-tree · mixdom · sample-mixdom · cmixture · tkfdp ·
+replica×{base,cat,raser}) byte-identical to the PRE-change binary on `-o`, the full
+`--trace --thinning 1`, stdout, stderr and the exit code; plus three `--checkpoint`/`--resume`
+cycles (mixdom / sample-mixdom / cat) identical including the CHECKPOINT BYTES, and the coupled
+`--families --sample-mixdom` driver identical on every family's output.  `temper_logsub` early-returns
+at `t_sub == 1.0`, and the only route to a non-1 `t_sub` for this owner was a hot `--replica` rung.
+
+★ **AND A CENSUS HOLE CLOSED WITH IT.**  `sub_tempering_reachability` enumerates `SubFactor` ARMS,
+so it was GREEN throughout defect (4) — MixDom has no arm for it to read.  The sibling
+`every_both_factor_owner_target_either_temperS_or_is_kept_out_of_replica` now covers the BOTH-FACTOR
+owners, with its population DERIVED from the `composes_with_trait == false` bit the trait census
+already pins (that bit means exactly *"this owner's carried target is not an `engine_likelihood`
+call"*), and the tempering status read from the target function's own BRACE-MATCHED body rather than
+a line window.  ✔ Proven to bite, naming the owner and its target.
 
 ⚠ **AND ONE MEMBER OF THAT ROW IS KEPT ON COST RATHER THAN ON EVIDENCE**, which is a different
 thing and is recorded as such: `--sample-tkfdp × --replica` is the 742 s / `--rungs 4` class, so it
