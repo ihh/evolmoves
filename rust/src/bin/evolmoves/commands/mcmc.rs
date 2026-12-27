@@ -3868,7 +3868,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         };
     let resume_requested = checkpoint.is_some() || resume.is_some();
     if let Some((flag, why)) = resume_blocker.filter(|_| resume_requested) {
-        die(format!("--checkpoint/--resume is refused for {flag}: {why}. Deferred-by-name. Every other model this binary runs IS resumable, including --mixfrag, --trait-ctmc, --electric-monk, --partition, --sample-cmixture, --sample-tkfdp, --sample-raser-persite and --time-tree with a SIMPLE tree prior."));
+        die(format!("--checkpoint/--resume is refused for {flag}: {why}. THE REFERENCE REFUSES IT TOO, by name (`--checkpoint / --resume does not yet support --time-tree / dated tree priors`), so this is a MIRRORED refusal and NOT a capability this port is missing - MEASURED 2026-12-26 for all three surviving members. Every other model this binary runs IS resumable, including --mixfrag, --sample-mixfrag, --trait-ctmc, --electric-monk, --partition, --sample-cmixture, --sample-tkfdp, --sample-raser-persite and --time-tree with a SIMPLE tree prior."));
     }
     // (The run-identity fingerprint `run_fp` is DERIVED at the top of this function — see
     // `mcmc_run_fingerprint` — from the parsed `Cmd::Mcmc` minus a DENY list of per-invocation

@@ -2405,3 +2405,22 @@ THIRD temperature axis through the rung config and the swap term.
 `--sample-tkfdp × --replica` *"ships (2026-12-21)"*.  ✔ It did NOT — that composition stayed
 REFUSED until 2026-12-26.  A register row that claims a blocker is already gone is how the next
 reader sizes work against a precondition that does not hold.
+
+### D-9 addendum (2026-12-26) — the census fired twice more, and the second one was a USER-FACING string
+
+Two deferrals retired in one change, taking `STATED_TOTAL` **109 → 107**:
+
+| file | was | now | what retired |
+|---|---|---|---|
+| `bin/evolmoves/commands/mcmc.rs` | 41 | 40 | the `--replica × --sample-mixfrag` refusal (lifted) |
+| `bin/evolmoves/args.rs` | 11 | 10 | the `--checkpoint` **`--help` STRING** |
+
+⛔ The second is the one worth recording.  `--checkpoint`'s help ended *"--partition / C-mixture /
+MixFrag / trait / electric-monk chains are refused (I3b, DEFERRED-BY-NAME)"* — and every one of
+those had been lifted (the first four on 2026-12-19, MixFrag on 2026-12-26).  ★ **A stale refusal in
+a `--help` string is worse than one in a comment: it is the tier a user reads INSTEAD of trying the
+flag**, so it does not merely mislead a maintainer, it suppresses a shipped capability at the point
+of use.  ✔ The census found it only because `DEFERRED-BY-NAME` happened to appear in the sentence —
+i.e. the catch was incidental, and a stale help string carrying no marker would still be invisible.
+⬜ Worth considering as a follow-up: a check that no `--help` text claims a refusal the refusal
+register does not carry a live row for.

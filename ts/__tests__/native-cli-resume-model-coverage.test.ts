@@ -80,6 +80,11 @@ const CUT = 150;
     const run = (a: string[]) =>
       spawnSync(NATIVE, ['--reproducible', 'mcmc', '-i', input, '-m', LG, '-s', '42', ...a],
         { encoding: 'utf-8', timeout: 900_000, cwd: REPO });
+    /** The same argv on the REFERENCE tier — used only to assert the MIRROR claim, never for parity. */
+    const runTs = (a: string[]) =>
+      spawnSync('npx', ['tsx', path.join(REPO, 'ts/cli/evolmoves.ts'), 'mcmc',
+        '-i', input, '-m', LG, '-s', '42', ...a],
+        { encoding: 'utf-8', timeout: 900_000, cwd: REPO });
 
     beforeAll(() => {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-resume-cov-'));
@@ -165,7 +170,41 @@ const CUT = 150;
         expect(r.stderr).not.toContain('panicked at');
         expect(r.stderr).toContain(`--checkpoint/--resume is refused for ${c.tag}`);
         expect(r.stderr).toContain(c.needle);
+        // ★ THE ROW IS A **MIRROR** AS OF 2026-12-26, and the message must say so.  With
+        //   `--sample-mixfrag` ported, every surviving member is one the REFERENCE also refuses, so
+        //   the register row moved `Port` → `MirroredRefusal` and the shared message gained the
+        //   reference's own sentence.  ⛔ Pinned here because a refusal that reads as a PORT GAP
+        //   sends the next reader to work that was measured not to exist.
+        expect(r.stderr).toContain('THE REFERENCE REFUSES IT TOO');
       });
+
+      // ⛔⛔ THE MIRROR CLAIM IS ASSERTED AGAINST THE REFERENCE, never merely inferred from the
+      //   native message — the row-14 discipline.  Two non-zero exits are NOT evidence of a mirror:
+      //   on this fixture a dated owner can fail for its own precondition, so the cell requires the
+      //   reference's OWN refusal sentence.  If the reference ever gains dated resume, this goes red
+      //   and the row must be re-classed back to `Port` deliberately.
+      //
+      // ⚠⚠ AND THE TWO MEMBERS FAIL ON DIFFERENT LEGS, which is why this cell runs BOTH.  The three
+      //   DATED members are refused at `--checkpoint`, up front.  `--summed-out-msa` is NOT: ✔
+      //   MEASURED, the reference ACCEPTS `--checkpoint`, exits 0 and writes a snapshot, then DIES on
+      //   `--resume` with `unknown StateSlot kind: 'AncestralSeqs'` (GitHub issue #69) — i.e. it
+      //   leaves an UNRESUMABLE file behind and a user who believes they have a resumable run.  A
+      //   cell that only probed the checkpoint leg would report it as a port gap; this one caught
+      //   exactly that and is why the leg is per-member rather than shared.
+      test(`${c.tag}: the REFERENCE fails too, on its own leg and by its own name`, () => {
+        const ck = p(`ts-${c.tag.replace(/\W+/g, '_')}.json`);
+        const r1 = runTs(['-n', '10', '-o', p('ts-x.sto'), '--checkpoint', ck, ...c.flags()]);
+        if (c.tag === '--summed-out-msa') {
+          // The checkpoint leg SUCCEEDS on the reference — that is the defect, so it is pinned.
+          expect(r1.status).toBe(0);
+          const r2 = runTs(['-n', '10', '-o', p('ts-y.sto'), '--resume', ck, ...c.flags()]);
+          expect(r2.status).not.toBe(0);
+          expect(r2.stderr).toMatch(/unknown StateSlot kind: 'AncestralSeqs'/);
+        } else {
+          expect(r1.status).not.toBe(0);
+          expect(r1.stderr).toMatch(/--checkpoint \/ --resume does not yet support --time-tree/);
+        }
+      }, 600_000);
     }
 
     // ── the STALE-SENTENCE regression ──────────────────────────────────────────────────────────────

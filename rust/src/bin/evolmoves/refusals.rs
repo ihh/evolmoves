@@ -795,8 +795,8 @@ pub(crate) mod register {
         pub(crate) const STATED_SITES: usize = 362;
         pub(crate) const STATED_ROWS: usize = 313;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 18),
-        (C::MirroredRefusal, 37),
+        (C::Port, 17),
+        (C::MirroredRefusal, 38),
         (C::CompositionGuard, 8),
         (C::DroppedBecause, 3),
         (C::Precondition, 62),
@@ -3078,13 +3078,10 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--checkpoint/--resume is refused for {flag}: {why}. Deferred-by-name. Every other model this binary runs IS resumable, including --mixfrag, --trait-ctmc, --electric-monk, --partition, --sample-cmixture, --sample-tkfdp, --sample-raser-persite and --time-tree with a SIMPLE tree prior.",
-            cls: C::Port,
-            w6b: Some("W6.B table row - native resume model coverage. \u{2605}\u{2605} RE-MEASURED 2026-12-26 and \
-                NARROWED from SEVEN refused members to FOUR, and then LATER THE SAME DAY to THREE: \
-                `--sample-mixfrag`, the one real capability gap the probe had found, is PORTED. What \
-                survives (`--masco` / `--bdmm` / `--seir-phydyn`) are members the reference ALSO refuses."),
-            size: Some(PortSize::S),
+            message: "--checkpoint/--resume is refused for {flag}: {why}. THE REFERENCE REFUSES IT TOO, by name (`--checkpoint / --resume does not yet support --time-tree / dated tree priors`), so this is a MIRRORED refusal and NOT a capability this port is missing - MEASURED 2026-12-26 for all three surviving members. Every other model this binary runs IS resumable, including --mixfrag, --sample-mixfrag, --trait-ctmc, --electric-monk, --partition, --sample-cmixture, --sample-tkfdp, --sample-raser-persite and --time-tree with a SIMPLE tree prior.",
+            cls: C::MirroredRefusal,
+            size: None,
+            w6b: Some("W6.B table row - native resume model coverage. RE-CLASSED `Port` -> `MirroredRefusal` on 2026-12-26: with `--sample-mixfrag` PORTED (MixFrag gained a checkpoint resident), NO surviving member is a capability the reference has. MEASURED for all four: `--masco` / `--bdmm` / `--seir-phydyn` are refused UP FRONT by the reference at `--checkpoint` (`--checkpoint / --resume does not yet support --time-tree / dated tree priors`); `--summed-out-msa` fails on the OTHER LEG - the reference ACCEPTS `--checkpoint`, exits 0 and writes a snapshot, then DIES on `--resume` with `unknown StateSlot kind: AncestralSeqs` (GitHub issue #69), i.e. it leaves an unresumable file and a user who believes they have a resumable run. That is the `--weight-timevalid-slide` shape: BOTH tiers fail and the NATIVE IS THE BETTER ONE, since it refuses before writing anything. Nothing is owed under D-C either way."),
             why: Some("\u{26d4}\u{26d4} THE ROW USED TO BE SIZED L OVER SEVEN MEMBERS AND IS NOW S OVER ONE, and both \
                 halves of that came from measurement rather than reading. \u{2714} THE REFERENCE TIER, probed \
                 member by member with a control for each: `--mixfrag` and `--sample-mixfrag` RUN and resume \

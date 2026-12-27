@@ -327,6 +327,43 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ THE RESUME ROW IS NOT A PORT GAP AT ALL — `port` 18 → 17, and the two members fail on DIFFERENT LEGS (2026-12-26)
+With `--sample-mixfrag` ported, the resume row's four survivors were re-measured against the
+reference.  **NONE is a capability the reference has** ⇒ re-classed **`C::Port` →
+`C::MirroredRefusal`**, `port` **18 → 17**, `mirrored-refusal` **37 → 38**.
+- **✔ MEASURED, and the four split TWO ways rather than one:**
+```text
+  --masco / --bdmm / --seir-phydyn   reference REFUSES UP FRONT at --checkpoint, by name
+                                     ("--checkpoint / --resume does not yet support --time-tree")
+  --summed-out-msa                   reference ACCEPTS --checkpoint, exits 0, WRITES a snapshot,
+                                     then DIES on --resume: "unknown StateSlot kind: 'AncestralSeqs'"
+```
+- **⛔⛔ AND MY FIRST MIRROR CELL TESTED THE WRONG LEG — which is the finding.**  It probed
+  `--checkpoint` for all four and went RED on `--summed-out-msa`, because the reference **exits 0**
+  there.  ★ Read carelessly that looks like *"not a mirror after all, re-class it back"*; measured
+  properly it is the **`--weight-timevalid-slide` shape**: BOTH tiers fail and **the NATIVE IS THE
+  BETTER ONE**, because it refuses BEFORE writing anything where the reference leaves an unresumable
+  file behind and a user who believes they have a resumable run (GitHub issue **#69**).  ⇒ the cell
+  is per-member on which LEG it probes, and the register records the two dispositions separately
+  rather than calling four members one thing.
+- **★ The mirror claim is asserted against the REFERENCE's own sentence, never inferred from the
+  native message** — the row-14 discipline.  Two non-zero exits are not evidence of a mirror: on this
+  fixture a dated owner can fail for its own precondition.  And the shared `die()` now SAYS the
+  reference refuses it too, so a reader is not sent to work measured not to exist.
+- **★ THE D-9 DEFERRAL CENSUS FIRED ON ITS OWN, twice, and the second catch was a USER-FACING
+  STRING.**  `STATED_TOTAL` **109 → 107**: the lifted replica refusal (`commands/mcmc.rs` 41 → 40)
+  and — the one worth recording — `--checkpoint`'s **`--help` text** (`args.rs` 11 → 10), which still
+  told users that *"--partition / C-mixture / MixFrag / trait / electric-monk chains are refused"*
+  after every one of them had been lifted.  ⛔ A stale refusal in `--help` is worse than one in a
+  comment: it is the tier a user reads INSTEAD of trying the flag, so it suppresses a shipped
+  capability at the point of use.  ⚠ The census caught it only because the sentence happened to
+  carry the `DEFERRED-BY-NAME` marker — a stale help string without one would still be invisible.
+- **GATES:** cargo **1021 passed / 0 failed / 73 ignored across 32 binaries** ·
+  `native-cli-resume-model-coverage` **20/20** (the 4 refusal cells + their 4 new reference-leg
+  twins) · `native-cli-resume` + `native-cli-latent-state-refusals` **22/22** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0.  ⛔ **`[[bin]]`-only**
+  plus one `#[cfg(test)]` census literal ⇒ no wasm rebuild and no backstop are owed.
+
 ### ★★ ONE RESIDENT CLOSED TWO REFUSALS — `--replica × --sample-mixfrag` LIFTED AS A SIDE EFFECT (2026-12-26)
 Measured immediately after the MixFrag resident landed, because the two carries share a channel.
 **`--replica` is now refused for TWO members** (`--mixdom`, `--time-tree`), down from twelve this
