@@ -2428,7 +2428,7 @@ agreeing.  I hit this twice in one sitting: once on a fixture whose leaves diffe
 substitutions to score at all), and again on a substitution-bearing fixture, where only the CONTROL
 (`alt` vs `base`) showed the first row was the problem rather than the fixture.
 
-### I-21 — `--trait-ctmc` × a both-factor owner: the dropped factor is MEASURED, not inferred (2026-12-27)
+### I-21 — `--trait-ctmc` × a both-factor owner: the dropped factor is MEASURED, not inferred — **CLOSED the same day** (2026-12-27)
 
 ★★ **The W6.B row carried this mechanism as an explicit HYPOTHESIS** — *"consistent with, not proven;
 the exact decomposition is what the port owes"*.  ✔ It is now measured, and the measurement is decisive
@@ -2469,6 +2469,60 @@ accepted trait move.  Both halves of the row's claim hold.
 a both-factor owner is the silent-wrong-answer class this estate spends most of its gate budget on, and
 the fix needs its own cross-tier verification on three owners.  Both perturbed guards were restored
 **byte-exact** (`sha256sum -c` OK on each) and the working tree verified clean before anything shipped.
+
+★★ **CLOSED 2026-12-27, the same day it was measured.**  The fix is the three steps this row sized,
+and the sizing held — step 2 was the hard one.
+
+✔ **MEASURED: 10 of 10 cross-tier cuts byte-identical on the per-iteration TRACE *and* `-o`**
+(`--mixdom` / `--sample-mixdom` / `--summed-out-msa` over {120, 200} iterations and 4 seeds, plus a
+realign-heavy cut and a trait-move-forced cut for each owner), where the SAME configurations sat a
+constant 2.78 nat apart before.  ★ Strongly NON-VACUOUS, read off the reference's own acceptance
+table: all THREE trait arms fire in EVERY cut (exch 2-24, freq 5-42, rate 5-28 accepted) and REJECT as
+well as accept (7/8, 28/34, 38/40), so the accept ratio is genuinely evaluated rather than a
+100%-accept no-op; the realign folds run at 12-19 alignSubtree / 17-34 alignBranch / 16-39 alignNode.
+
+✔ **BYTE-NEUTRAL for every non-trait run, MEASURED not argued: 15 of 15** configurations identical to
+the pre-change binary on `-o`, the full `--trace --thinning 1`, stdout, stderr AND the exit code —
+including the two owners' realign-heavy cuts (46-91 distinct logL, so the edited folds really ran).  ★ PLUS a
+SECOND, different claim: **4 of 4 `--trait-ctmc` configurations WITHOUT a both-factor owner** (bare,
+trait-moves-forced, × `--sample-cat`, × `--gtr`) are byte-identical too — which is what proves
+`chain_target`'s fall-through arm IS the `engine_likelihood` call it replaced, argument for argument,
+on a chain where the trait factor is LIVE rather than absent.
+
+⛔⛔ **THE SUBTLE PART IS A SPLIT INSIDE THE REALIGN FOLD, AND IT WAS READ OFF THE REFERENCE RATHER
+THAN INFERRED.**  The fold has TWO base evaluations and the trait factor belongs to exactly ONE:
+- the KERNEL's decoupled base DOES carry it — `stripFactorOverrides` (`ts/mcmc-runner.ts:2269`) deletes
+  ONLY the keys a term names in `realignDecoupledFactors`, and MixDom names the sub + indel channels
+  alone (`ts/indel-ordering.ts:344`), so the `'trait-ctmc'` override SURVIVES the decoupling.  It
+  cancels ANALYTICALLY across the pair and NOT in f64 (a shared addend moves the fold SEED — the
+  Class-E shape), so it is folded at the reference's position rather than dropped as "constant";
+- the HOOK's `baseOwnedLL` must NOT — it is `makeTKFLogLikelihoodComponents` (`ts/indel-ordering.ts:334`)
+  = `{logIndel, logSub}` only, because `los` is the OWNER's two factors minus their base.
+
+⚠ **AND THE `*cur_ll` SHORTCUT IS RETIRED IN BOTH FOLDS.**  `ts/indel-ordering.ts:351` RECOMPUTES
+`orderedLogLik` on the old history rather than reading `currentLL`; the shortcut was exact only while
+`cur_ll` WAS the bare owner forward, and once the target carries the trait term it is a different
+quantity.  A `cur_ll - trait` reconstruction would be a float subtraction the reference never performs.
+
+★★ **A DESIGN FLAW THE LIFT EXPOSED, and it is the part worth carrying forward: `composes_with_trait`
+was doing DOUBLE DUTY.**  It meant both *"refuse the trait composition"* AND *"this owner's carried
+target is not an `engine_likelihood` call"*, and TWO censuses were deriving the second meaning from the
+first — including the both-factor tempering census shipped hours earlier the same day.  Flipping the bit
+to `true` would have EMPTIED their populations.  ✔ It failed LOUDLY rather than going quiet, because the
+census compares the two lists as SETS in both directions; a count-based check would have gone silent.
+⇒ the structural fact is split out as `OwnerCaps::owns_both_factors`, and both censuses derive from it.
+
+★ **THE GUARD THAT REPLACES THE REFUSAL CATCHES THE SHAPE, NOT THE INSTANCE.**
+`every_both_factor_owner_has_an_arm_in_chain_target` reads `chain_target`'s own BRACE-MATCHED body and
+fails BY NAME when a both-factor owner has no dispatch arm — which is exactly how a future owner would
+re-introduce I-21, since the fall-through is `engine_likelihood`.  ✔ Proven to bite (removing the mixdom
+arm fails it naming the owner and the missing target), source restored byte-exact.
+
+⚠ **STILL OPEN, named rather than implied:** `composes_with_trait` is now `true` for all 15 rows, so the
+CLI `die` it drives is UNREACHABLE.  It is KEPT (it mirrors a live engine assert, and a future owner may
+genuinely be unable to carry the term) with its membership PINNED EMPTY, and the register row is
+re-classed `Port` → `CompositionGuard` — `port` **18 → 17**.  Deleting the bit outright would touch
+`CAPABILITY_MIRRORS`, a presence census and a unit test; that tidy-up is its own increment.
 
 ### I-20 — `--replica` × a nonzero `--burn-in` writes an almost EMPTY trace natively (2026-12-27)
 

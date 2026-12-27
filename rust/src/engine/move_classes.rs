@@ -193,22 +193,39 @@ pub(crate) struct OwnerCaps {
     /// NAME (`resume_uncarried_owner`): without a restore path the owner's latent state resets to its
     /// initial value on resume while the rng stream continues, so the chain is not the one that was saved.
     pub(crate) captured_in_snapshot: bool,
-    /// Does this owner's TARGET compose with the §A5 trait-CTMC additive likelihood factor?
+    /// \u{2605}\u{2605} **PORTED 2026-12-27 (port-debt I-21) \u{2014} every row is now `true` and the refusal is RETIRED.**
+    /// Whether this owner's carried target can carry the \u{a7}A5 trait factor as an additive term.
     ///
-    /// The trait factor is the THIRD additive term of `engine_likelihood` (`logSub + logIndel +
-    /// logTrait`, matching TS `makeTargetLogLikelihood`), so every owner whose carried target IS an
-    /// `engine_likelihood` call composes with it for free.  The two BOTH-FACTOR owners do not: `mixdom`'s
-    /// target is `mixdom_forward_logz_ordered` and `summed-out`'s is `summed_out_ell`, neither of which
-    /// has a trait term — so a `--trait-ctmc` chain there (a) builds an initial `cur_ll` with the trait
-    /// contribution MISSING and (b) has the trait term-ops write back a base-TKF92-plus-trait `cur_ll`,
-    /// CLOBBERING the owner target.  MEASURED (2026-10-28 owner-composition sweep): `--sample-mixdom
-    /// --trait-ctmc` runs a trace a CONSTANT 14.9491 nat above TS at every iteration (= mixdom(−331.166)
-    /// − base(−316.217)), and `--summed-out-msa --trait-ctmc` is ~100 nat out at iteration 1 — both exit
-    /// 0, i.e. SILENT WRONG ANSWERS.  `false` ⇒ refused BY NAME (engine assert + the derived CLI
-    /// predicate [`trait_uncomposed_owner`]) instead of emitting a trajectory the reference cannot
-    /// produce.  Composing them properly means folding `trait_log_likelihood` into those two owner
-    /// targets at TS's exact float sites — a real feature port, DEFERRED-BY-NAME.
+    /// \u{26d4} It used to be `false` for the two BOTH-FACTOR owners, on the measured ground that their
+    /// targets had no additive trait term, so the factor was silently dropped from `cur_ll` and then
+    /// CLOBBERED by the trait term-ops.  \u{2714} Both halves were confirmed and then FIXED:
+    /// `summed_out_target` / `mixdom_target` fold `trait_log_likelihood` at the reference's position, and
+    /// the trait arms re-score through [`chain_target`] rather than `engine_likelihood`.  MEASURED
+    /// byte-identical cross-tier on 10 cuts.
+    ///
+    /// \u{26a0} The STRUCTURAL fact this bit used to double as \u{2014} *"this owner's carried target is not an
+    /// `engine_likelihood` call"* \u{2014} now lives in [`OwnerCaps::owns_both_factors`], because two censuses
+    /// were deriving that meaning from this bit and the lift would have emptied their populations.
+    ///
+    /// \u{2714} The mechanism is KEPT with an EMPTY membership (pinned by
+    /// `declared_trait_composition_matches_the_target_shapes`), so a future owner that genuinely cannot
+    /// carry the term must set `false` DELIBERATELY and supply its own measured `trait_msg`.
     pub(crate) composes_with_trait: bool,
+    /// \u{2605}\u{2605} **STRUCTURAL, NOT A CAPABILITY: this owner REPLACES both likelihood factors, so its carried
+    /// target is NOT an [`engine_likelihood`] call.**  Split out of `composes_with_trait` on 2026-12-27,
+    /// which had been carrying BOTH facts \u{2014} *"refuse the trait composition"* AND *"this is a both-factor
+    /// owner"* \u{2014} and two separate censuses were deriving the second meaning from the first.
+    ///
+    /// \u{26d4} The conflation was LATENT until the trait composition was ported (port-debt I-21): flipping
+    /// `composes_with_trait` to `true` would have silently EMPTIED the both-factor population that
+    /// `every_both_factor_owner_target_either_temperS_or_is_kept_out_of_replica` derives from it \u{2014} a guard
+    /// that stops covering anything while staying green is the failure this estate spends its gate budget
+    /// on.  (It happened to fail LOUDLY, because the census compares the two lists as SETS in both
+    /// directions; a count-based check would have gone quiet.)
+    ///
+    /// \u{2714} This bit is the PERMANENT fact.  A `true` row owes an arm in [`chain_target`] \u{2014} without one its
+    /// term-op accepts would score the base additive sum against an owner-target `cur_ll`, which IS I-21.
+    pub(crate) owns_both_factors: bool,
     /// ★ 2026-10-29 — whether this owner's substitution peel can be scored against an EXTENDED
     /// observation table.  `ObsTable::iupac` is built over the BASE alphabet and is widened only by
     /// `rederive_blocks(c)` for a FOLDED RATE MIXTURE, so an owner whose peel runs over an m·A COMPOUND
@@ -309,6 +326,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        owns_both_factors: false,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: false,
         allows_local_envelope: true,
@@ -336,6 +354,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        owns_both_factors: false,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: true,
         allows_local_envelope: true,
@@ -362,6 +381,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        owns_both_factors: false,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: true,
         allows_local_envelope: true,
@@ -388,6 +408,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        owns_both_factors: false,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: true,
         allows_local_envelope: true,
@@ -413,6 +434,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        owns_both_factors: false,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: true,
         allows_local_envelope: true,
@@ -462,6 +484,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        owns_both_factors: false,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: false,
         allows_local_envelope: true,
@@ -512,6 +535,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        owns_both_factors: false,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: true,
         allows_local_envelope: true,
@@ -537,6 +561,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        owns_both_factors: false,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: true,
         allows_local_envelope: true,
@@ -563,6 +588,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        owns_both_factors: false,
         composes_with_gaps_as_missing: true,
         composes_with_extended_leaf_obs: true,
         allows_local_envelope: false,
@@ -588,6 +614,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true, // ADAPT CHANNEL: the `adapt` half now travels (Snapshot.adapt)
         composes_with_trait: true,
+        owns_both_factors: false,
         composes_with_gaps_as_missing: true,
         composes_with_extended_leaf_obs: true,
         allows_local_envelope: true,
@@ -629,6 +656,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true, // ADAPT CHANNEL: the `adapt` half now travels (Snapshot.adapt)
         composes_with_trait: true,
+        owns_both_factors: false,
         composes_with_gaps_as_missing: true,
         composes_with_extended_leaf_obs: true,
         allows_local_envelope: true,
@@ -654,7 +682,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_slice_branch: false,
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
-        composes_with_trait: false,
+        composes_with_trait: true,
+        owns_both_factors: true,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: true,
         allows_local_envelope: true,
@@ -662,7 +691,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         mix_msg: "engine: MixDom owns both likelihood factors and carries its own per-domain mixture — sub.mix must be trivial (no folded +Γ/+I).",
         indel_msg: "engine: MixDom owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible (the per-domain TKF91 indel is in the ordered forward).",
         mode2_msg: NO_MSG,
-        trait_msg: "engine: --sample-mixdom / --mixdom composed with --trait-ctmc is deferred-by-name: the MixDom target is the ordered phylo-HMM forward (mixdom_forward_logz_ordered), which has no additive trait term, so the trait factor would be silently dropped from cur_ll and then clobbered by the trait term-ops. Run the trait CTMC without a both-factor owner.",
+        trait_msg: NO_MSG,
         local_env_msg: NO_MSG,
     },
     // CO-3 summed-out-MSA (withAncestralSeqs) — owns BOTH factors; align wired via the anc-reconcile
@@ -680,7 +709,8 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_slice_branch: false,
         carried_across_replica_blocks: true,
         captured_in_snapshot: false,
-        composes_with_trait: false,
+        composes_with_trait: true,
+        owns_both_factors: true,
         composes_with_gaps_as_missing: false,
         // ⛔ FALSE until 2026-12-16, and the SECOND row to carry this wrong value.  ✔ MEASURED: a
         // protein alignment whose only unusual character is one IUPAC `X` made `--summed-out-msa`
@@ -697,7 +727,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         mix_msg: "engine: summed-out-MSA is single-class v1 — sub.mix must be trivial (a mixture ancestral density is deferred-by-name).",
         indel_msg: "engine: summed-out-MSA owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible.",
         mode2_msg: NO_MSG,
-        trait_msg: "engine: --summed-out-msa composed with --trait-ctmc is deferred-by-name: the summed-out target is ell(h, anc), which has no additive trait term, so the trait factor would be silently dropped from cur_ll and then clobbered by the trait term-ops. Run the trait CTMC without a both-factor owner.",
+        trait_msg: NO_MSG,
         local_env_msg: NO_MSG,
     },
     // ★ TKF-DP cap-2 Potts column clustering (B2-d) — a row that DID NOT EXIST.  `tkfdp` was the one
@@ -771,6 +801,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         
         captured_in_snapshot: true, // ADAPT CHANNEL: the `adapt` half now travels (Snapshot.adapt)
         composes_with_trait: true,
+        owns_both_factors: false,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: true,
         allows_local_envelope: true,
@@ -797,6 +828,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         carried_across_replica_blocks: true,
         captured_in_snapshot: true,
         composes_with_trait: true,
+        owns_both_factors: false,
         composes_with_gaps_as_missing: false,
         composes_with_extended_leaf_obs: true,
         allows_local_envelope: true,
@@ -1255,30 +1287,53 @@ mod tests {
         }
     }
 
-    /// The TRAIT-COMPOSITION guard: `composes_with_trait` is `false` for EXACTLY the two owners whose
-    /// carried target is not an `engine_likelihood` call (`mixdom` → `mixdom_forward_logz_ordered`,
-    /// `summed-out` → `summed_out_ell`), and those two rows must carry a refusal message.  Pinned per row
-    /// so widening one (by folding `trait_log_likelihood` into that owner's target at TS's float sites) is
-    /// a deliberate change with its own gate, not a silent flip.
+    /// The TRAIT-COMPOSITION guard.  \u{2605}\u{2605} **RE-BASELINED 2026-12-27 when the composition was PORTED
+    /// (port-debt I-21), and STRICTLY STRONGER than the version it replaces.**  It used to assert that
+    /// `composes_with_trait` is `false` for exactly `mixdom` + `summed-out` and that both carry a refusal
+    /// message \u{2014} and its own doc named the lift as the thing it existed to make deliberate:
+    /// *"widening one (by folding `trait_log_likelihood` into that owner's target at TS's float sites) is
+    /// a deliberate change with its own gate, not a silent flip"*.  That is exactly what happened, and
+    /// the test going red is the designed signal.
+    ///
+    /// It now pins the MEMBERSHIP AS EMPTY \u{2014} no owner refuses the trait composition \u{2014} which is the
+    /// self-emptying shape (`UNSIZED_PORT_ROWS`, `DECLARED_UNGUARDED`): a future `false` row must be a
+    /// visible edit HERE as well as in the table, so a new both-factor owner cannot quietly inherit a
+    /// refusal nobody re-derived.  \u{26d4} The two facts the old bit conflated are now SEPARATE:
+    /// [`OwnerCaps::owns_both_factors`] carries the structural one, and it is what the two both-factor
+    /// censuses derive their population from.
     #[test]
     fn declared_trait_composition_matches_the_target_shapes() {
+        let refusing: Vec<&str> = OWNER_CAPS.iter().filter(|c| !c.composes_with_trait).map(|c| c.tag).collect();
+        assert!(
+            refusing.is_empty(),
+            "{refusing:?} refuse the trait composition.  \u{2605} If that is DELIBERATE, say so here and give the \
+             row a `trait_msg`; the composition itself is ported (I-21), so a new refusal needs its own \
+             measurement rather than inheriting the retired one."
+        );
         for c in OWNER_CAPS.iter() {
-            let expect_false = matches!(c.tag, "mixdom" | "summed-out");
-            assert_eq!(!c.composes_with_trait, expect_false, "{}: composes_with_trait drifted", c.tag);
-            assert_eq!(c.trait_msg.is_empty(), !expect_false, "{}: trait message presence must match the bit", c.tag);
+            assert_eq!(
+                c.trait_msg.is_empty(),
+                c.composes_with_trait,
+                "{}: trait message presence must match the bit",
+                c.tag
+            );
         }
-        // The derived predicate must name an owner exactly when its row says it does not compose.
-        // (`mixdom_term` has no `Default`, so that row is driven through the presence struct; the
-        // config→presence mapping itself is pinned by `uncarried_owner_predicates_follow_the_rows`.)
+        // \u{2605} The two BOTH-FACTOR owners are still DECLARED as such \u{2014} the structural fact that outlives
+        //   the lift, and the one the tempering + `chain_target` censuses derive their populations from.
+        let both: Vec<&str> = OWNER_CAPS.iter().filter(|c| c.owns_both_factors).map(|c| c.tag).collect();
+        assert_eq!(both, vec!["mixdom", "summed-out"], "the both-factor owner set drifted");
+        // \u{26d4} The derived CLI predicate must now name NOBODY, for either owner \u{2014} the refusal is retired,
+        //   not merely unreachable from one config.  (`mixdom_term` has no `Default`, so that row is
+        //   driven through the presence struct.)
         let mut p = OwnerPresence::default();
         p.mixdom = true;
         assert_eq!(
             OWNER_CAPS.iter().find(|c| !c.composes_with_trait && owner_active(c.tag, &p)).map(|c| c.flag),
-            Some("--mixdom")
+            None
         );
         let mut cfg = NativeRunConfig::default();
         cfg.summed_out_model = Some(0);
-        assert_eq!(trait_uncomposed_owner(&cfg), Some("--summed-out-msa"));
+        assert_eq!(trait_uncomposed_owner(&cfg), None);
         assert!(trait_uncomposed_owner(&NativeRunConfig::default()).is_none());
     }
 
@@ -1830,15 +1885,83 @@ mod sub_tempering_reachability {
     /// was scored UNTEMPERED at every accept site — cold-rung-correct, a DIFFERENT LAW on every hot
     /// rung — and the arm census was GREEN throughout, because MixDom has no arm for it to read.
     ///
-    /// ★ The POPULATION is DERIVED from the bit `declared_trait_composition_matches_the_target_shapes`
-    /// already pins (`composes_with_trait == false` is exactly *"this owner's carried target is not
-    /// an `engine_likelihood` call"*), so a third both-factor owner joins this census automatically
+    /// ★ The POPULATION is DERIVED from [`OwnerCaps::owns_both_factors`] — the STRUCTURAL bit meaning
+    /// exactly *"this owner's carried target is not an `engine_likelihood` call"*.  ⛔ It used to be
+    /// derived from `composes_with_trait == false`, which carried that meaning only by COINCIDENCE: the
+    /// day the trait composition was ported (I-21) that bit went all-true and this population would have
+    /// emptied.  A third both-factor owner joins this census automatically
     /// rather than by somebody remembering, and the mapping table is compared to it as a SET in
     /// BOTH directions.
     ///
     /// ★ The tempering status is read from the target function's OWN brace-matched body, never a
     /// line window — the hazard this estate has paid for twice (a 22-line sort window, a
     /// 1600-character census window, each of which let a NEIGHBOUR vouch for the site under test).
+    /// \u{2605}\u{2605} **Every [`OwnerCaps::owns_both_factors`] owner must have an ARM in `chain_target`.**
+    ///
+    /// \u{26d4} This is the guard for the SHAPE of port-debt **I-21**, not for its instance.  `chain_target`
+    /// dispatches the carried target on the resident owner; an owner with NO arm falls through to
+    /// `engine_likelihood` \u{2014} the additive `logSub + logIndel + logTrait` sum, which for a both-factor
+    /// owner is a DIFFERENT QUANTITY from its target.  A term-op arm would then write that base value
+    /// into `cur_ll`, CLOBBERING the owner target, which is exactly what the trait arms did: two
+    /// unrelated owners sat `-2.77996264317232` and `-2.77996264317233` from their references, the same
+    /// constant to 1e-14.
+    ///
+    /// \u{26a0} It reads `chain_target`'s OWN BRACE-MATCHED body, never a line window \u{2014} the hazard this
+    /// estate has paid for three times (a 22-line sort window, a 1600-character census window, a
+    /// neighbouring arm vouching for the site under test).
+    #[test]
+    fn every_both_factor_owner_has_an_arm_in_chain_target() {
+        let src = include_str!("target.rs");
+        let sig = "pub(crate) fn chain_target(";
+        let at = src.find(sig).unwrap_or_else(|| panic!("{sig} is gone \u{2014} this census is STALE"));
+        let open = src[at..].find('{').expect("a fn signature with no body") + at;
+        let (mut depth, bytes) = (0i32, src.as_bytes());
+        let mut end = open;
+        for i in open..src.len() {
+            match bytes[i] {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(end > open, "chain_target's body never closed");
+        let body = &src[open..=end];
+        // The target each both-factor owner's arm must name.  Shares TARGETS' mapping shape; kept as its
+        // own list so a future owner whose target is NOT tempered still owes an arm here.
+        const ARMS: &[(&str, &str)] = &[
+            ("mixdom", "mixdom_target"),
+            ("summed-out", "summed_out_target"),
+        ];
+        let derived: Vec<&str> = OWNER_CAPS.iter().filter(|c| c.owns_both_factors).map(|c| c.tag).collect();
+        let declared: Vec<&str> = ARMS.iter().map(|&(t, _)| t).collect();
+        assert_eq!(
+            derived, declared,
+            "the both-factor owner set moved: add/remove the ARMS row AND the matching arm in \
+             `chain_target` \u{2014} an owner with no arm silently falls through to `engine_likelihood`, \
+             which is port-debt I-21"
+        );
+        for &(tag, target) in ARMS {
+            assert!(
+                body.contains(target),
+                "{tag} declares owns_both_factors but `chain_target` never calls `{target}` \u{2014} its \
+                 carried target would fall through to `engine_likelihood` (the additive base sum), and \
+                 the first accepted term-op outside its two factors would CLOBBER `cur_ll` with it"
+            );
+        }
+        // NON-VACUITY: the fall-through arm must still exist, or the census above is satisfied by a
+        // function that dispatches EVERY owner and has no base case left to protect.
+        assert!(
+            body.contains("engine_likelihood("),
+            "chain_target no longer has an `engine_likelihood` fall-through \u{2014} re-derive this census"
+        );
+    }
+
     #[test]
     fn every_both_factor_owner_target_either_temperS_or_is_kept_out_of_replica() {
         // (tag, the source file that defines the target, the target fn's signature prefix)
@@ -1864,7 +1987,10 @@ mod sub_tempering_reachability {
             panic!("unbalanced braces after {sig}");
         }
         // The declared mapping must BE the derived population, both directions.
-        let derived: Vec<&str> = OWNER_CAPS.iter().filter(|c| !c.composes_with_trait).map(|c| c.tag).collect();
+        // \u{2605} Derived from the STRUCTURAL bit, not from `composes_with_trait` \u{2014} see `owns_both_factors`'s
+        //   doc for the conflation this split closes (the trait composition's port would otherwise have
+        //   emptied this population).
+        let derived: Vec<&str> = OWNER_CAPS.iter().filter(|c| c.owns_both_factors).map(|c| c.tag).collect();
         let declared: Vec<&str> = TARGETS.iter().map(|&(t, _, _)| t).collect();
         assert_eq!(derived, declared,
             "the both-factor owner set moved: a row's `composes_with_trait` flipped, or a new such \

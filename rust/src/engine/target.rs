@@ -842,6 +842,54 @@ pub(crate) fn engine_likelihood(h: &History, sub: &SubFactor, indel: &IndelFacto
     sub.log_sub(h, table) + indel.log_indel(h) + trait_model.map_or(0.0, |tm| trait_log_likelihood(h, tm))
 }
 
+/// \u{2605}\u{2605} **THE CHAIN'S TARGET** \u{2014} the ONE quantity `cur_ll` carries, dispatched on the RESIDENT
+/// OWNER.  A term-op arm that mutates a factor OUTSIDE the owner's two (today: the \u{a7}A5 trait model) must
+/// re-score through this, never through [`engine_likelihood`].
+///
+/// \u{26d4}\u{26d4} **[`engine_likelihood`] IS NOT THIS FUNCTION, and conflating them is a measured defect.**  For a
+/// BOTH-FACTOR owner (MixDom / summed-out) the owner REPLACES the substitution and indel factors, so the
+/// additive `logSub + logIndel + logTrait` sum is a DIFFERENT QUANTITY from the carried target \u{2014} and
+/// writing it into `cur_ll` CLOBBERS the owner target with the base one at the first accepted trait move.
+/// That is port-debt **I-21**, measured before this function existed: two unrelated owner targets sat
+/// `-2.77996264317232` and `-2.77996264317233` from their references, the same constant to 1e-14.
+///
+/// \u{26a0} [`EngineState::recompute_cur_ll`] cannot serve either \u{2014} it is ALSO `engine_likelihood`, which is
+/// exactly why `run.rs` carries explicit per-owner re-scores after a `--resume` / `RungCarry` restore.
+///
+/// \u{2714} **Byte-neutral for every pre-I-21 run by construction**: with no owner resident it IS the
+/// `engine_likelihood` call it replaces, argument for argument.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn chain_target(
+    h: &History,
+    summed_out: Option<&SummedOutResident>,
+    mixdom: Option<&MixDomResident>,
+    sub_owner: SubOwnerRef<'_>,
+    q: &[f64],
+    pi: &[f64],
+    mix: MixtureCfg,
+    indel_factor: &IndelFactor,
+    table: &ObsTable,
+    lambda: f64,
+    mu: f64,
+    r: f64,
+    trait_ref: Option<&TraitModel>,
+) -> f64 {
+    // The two BOTH-FACTOR owners first: each REPLACES the sub+indel pair, so neither reaches
+    // `engine_likelihood` at all.  (They are mutually exclusive \u{2014} `check_owner_caps` refuses both at
+    // once \u{2014} so the order of these two tests is not load-bearing.)
+    if let Some(so) = summed_out {
+        return crate::engine::summed_out::summed_out_target(
+            h, so, &so.sampled.anc, q, pi, lambda, mu, r, mix.t_sub, trait_ref,
+        );
+    }
+    if let Some(md) = mixdom {
+        return crate::engine::mixdom::mixdom_target(
+            h, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, table, mix.t_sub, trait_ref,
+        );
+    }
+    engine_likelihood(h, &sub_owner.sub_factor(q, pi, mix), indel_factor, table, trait_ref)
+}
+
 /// GTR prior arguments `(exch, freq, a_rho, b_rho, a_pi)` for [`engine_prior`]; `None` ⇒ no GTR term
 /// (contributes +0 exactly).  A borrowed view so a GTR arm can pass the PROPOSED exch/freq for `newPrior`
 /// and the resident ones for `curPrior` without a clone of the model.
@@ -1222,6 +1270,7 @@ pub(crate) fn apply_score_accept_mixdom(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, md: &MixDomResident, prior_terms: PriorTerms,
     bl_prior_rate: Option<f64>, caps: CapCfg, table: &ObsTable, t_sub: f64,
+    trait_ref: Option<&TraitModel>,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     // CLI order: mixdomTrain (owns the sub factor, registered ~975) BEFORE exponentialBranchLength (bl, 1159).
@@ -1236,7 +1285,7 @@ pub(crate) fn apply_score_accept_mixdom(
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = crate::engine::mixdom::mixdom_target(h, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, table, t_sub);
+    let new_ll = crate::engine::mixdom::mixdom_target(h, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, table, t_sub, trait_ref);
     let new_prior = full_prior_from_param(prior_terms, bl_prior_rate, h, None);
     // ⛔ β is NOT applied here any more.  It used to scale the TOTAL likelihood at this one site
     //    (and its two siblings), which tempered the INDEL model and reached only treeScale /
@@ -1265,6 +1314,7 @@ pub(crate) fn apply_score_accept_summed_out(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, so: &SummedOutResident, prior_terms: PriorTerms, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     bl_prior_rate: Option<f64>, caps: CapCfg, t_sub: f64,
+    trait_ref: Option<&TraitModel>,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     // ★★ PHASE 4: the one registry fold.  (The summed-out term's own `logProb ≡ 0`, so its owner slot is 0.)
@@ -1272,7 +1322,7 @@ pub(crate) fn apply_score_accept_summed_out(
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = crate::engine::summed_out::summed_out_target(h, so, &so.sampled.anc, q, pi, lambda, mu, r, t_sub);
+    let new_ll = crate::engine::summed_out::summed_out_target(h, so, &so.sampled.anc, q, pi, lambda, mu, r, t_sub, trait_ref);
     let new_prior = full_prior_from_param(prior_terms, bl_prior_rate, h, None);
     // ⛔ β is NOT applied here any more.  It used to scale the TOTAL likelihood at this one site
     //    (and its two siblings), which tempered the INDEL model and reached only treeScale /

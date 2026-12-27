@@ -631,15 +631,24 @@ pub(crate) fn mixdom_realign_fold(
     h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
     q: &[f64], pi: &[f64], mix: MixtureCfg, lambda: f64, mu: f64, r_frag: f64,
     caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
+    trait_ref: Option<&TraitModel>,
 ) -> (f64, bool) {
-    // Decoupled base (TS strips BOTH MixDom overrides for the realign ⇒ base TKF folded) — this is ALSO the
-    // hook's baseOwnedLL (MixDom owns both factors), so one eval serves both.  `trait_ref = None` is
-    // SOUND (not a drifted literal): MixDom's carried target is `mixdom_forward_logz_ordered`, which has
-    // no additive trait term, so `OwnerCaps::composes_with_trait = false` REFUSES `--trait-ctmc` for this
-    // owner by name — there is no reachable configuration in which a trait factor belongs here.
+    // Decoupled base (TS strips BOTH MixDom overrides for the realign ⇒ base TKF folded).
+    // \u{2605}\u{2605} THE TWO BASE EVALS ARE DIFFERENT QUANTITIES, and the \u{a7}A5 trait factor belongs to exactly
+    //    ONE of them.  The KERNEL's decoupled base is the reference's realign target with the OWNER's
+    //    factors stripped: `stripFactorOverrides` (`ts/mcmc-runner.ts:2269`) deletes ONLY the keys a term
+    //    names in `realignDecoupledFactors`, and MixDom names the sub + indel channels alone
+    //    (`ts/indel-ordering.ts:344`) \u{2014} so the `'trait-ctmc'` override SURVIVES the decoupling and is
+    //    part of this eval.  It cancels ANALYTICALLY across the pair (a realign moves no branch and no
+    //    deme) but NOT in f64, because a shared addend changes the fold SEED \u{2014} the Class-E shape this
+    //    estate has now paid for six times, so it is folded at the reference's position rather than
+    //    dropped as "constant".
+    //    \u{26d4} The HOOK's `baseOwnedLL` keeps `None` and that is NOT an oversight: it is
+    //    `makeTKFLogLikelihoodComponents(p)`, which returns `{logIndel, logSub}` ONLY, because `los` is
+    //    the OWNER's own two factors minus their base \u{2014} the trait channel is in neither term.
     let base_fac = SubFactor::Folded { q, pi, mix };
-    let base_new = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
-    let base_old = engine_likelihood(history, &base_fac, indel_factor, table, None);
+    let base_new = engine_likelihood(&h_prime, &base_fac, indel_factor, table, trait_ref);
+    let base_old = engine_likelihood(history, &base_fac, indel_factor, table, trait_ref);
     // Kernel logHR — the base realign-arm grouping (identical float-assoc to the base align move / CAT fold).
     let mut kernel_log_hr = rewind_hr + (((log_rev - log_fwd) + base_new) - base_old);
     if !proposal_finite {
@@ -676,11 +685,18 @@ pub(crate) fn mixdom_realign_fold(
     //    temperature), while `cur_ll` carries the TEMPERED target — so at `t_sub != 1` the old state's
     //    ordered forward has to be recomputed rather than read off `cur_ll`.
     let mixdom_new = mixdom_forward_logz_ordered(&h_prime, &md.sampled.params, &new_psi, &md.cfg.leaf_names, table);
-    let mixdom_old = if mix.t_sub == 1.0 {
-        *cur_ll
-    } else {
-        mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, table)
-    };
+    // \u{26d4}\u{26d4} ALWAYS RECOMPUTED \u{2014} the `*cur_ll` shortcut is RETIRED, and the reason is the reference's
+    //    own shape: `ts/indel-ordering.ts:351` builds `losOld` by calling
+    //    `opts.orderedLogLik(oldState.history, oldBP, oldState.extra)`, i.e. it RE-EVALUATES the ordered
+    //    forward and never reads `currentLL`.  The shortcut was exact only while `cur_ll` WAS the bare
+    //    ordered forward; once the target carries the trait factor it is a different quantity, and a
+    //    `cur_ll - trait` reconstruction would be a float subtraction the reference does not perform.
+    //    \u{2714} Byte-neutral for a non-trait run, and that is a THEOREM rather than a hope:
+    //    `mixdom_forward_logz_ordered` is a deterministic function of `(history, params, psi, names,
+    //    table)`, and every writer of `cur_ll` on this owner's path stored the value of that same call
+    //    on those same arguments \u{2014} measured as well as argued, in the byte-neutrality A/B.
+    let mixdom_old =
+        mixdom_forward_logz_ordered(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, table);
     // hookLogHR = psiHR + (losNew − losOld), losNew = mixdom(h',ψ') − baseOwnedLL(h'), losOld = mixdom(h,ψ)
     // − baseOwnedLL(h), baseOwnedLL = base_new_u/base_old_u.  logAccept = kernel + hook (priorDelta = 0.0).
     let los_new = mixdom_new - base_new_u;
@@ -691,7 +707,13 @@ pub(crate) fn mixdom_realign_fold(
     let accepted = kernel_accept(accept_draw, log_hr, &h_prime, &caps);
     if accepted {
         *history = h_prime;
-        *cur_ll = crate::engine::adapt::temper_logsub(mixdom_new, mix.t_sub);
+        // The carried target is the OWNER's forward PLUS the trait factor \u{2014} `mixdom_target`'s shape,
+        // evaluated on the accepted history (`h_prime` has just been moved into `*history`).
+        let owned = crate::engine::adapt::temper_logsub(mixdom_new, mix.t_sub);
+        *cur_ll = match trait_ref {
+            None => owned,
+            Some(tm) => owned + trait_log_likelihood(&*history, tm),
+        };
         md.sampled.psi = new_psi;
     }
     (log_hr, accepted)
@@ -713,7 +735,7 @@ pub(crate) fn align_branch_move_mixdom(
     md: &mut MixDomResident,
     ctx: &MoveCtx,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, caps, spaces, indel_factor, band_width, sub, .. } = *ctx;
+    let MoveCtx { q, pi, lambda, mu, r_frag, caps, spaces, indel_factor, band_width, sub, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     let mix = sub.mix;
     const MT_ALIGN_BRANCH: u8 = 5;
@@ -736,7 +758,7 @@ pub(crate) fn align_branch_move_mixdom(
     let (log_hr, accepted) = mixdom_realign_fold(
         history, cur_ll, md, child, h_prime, log_h2 - log_h1,
         log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-        q, pi, mix, lambda, mu, r_frag, caps, table, indel_factor,
+        q, pi, mix, lambda, mu, r_frag, caps, table, indel_factor, trait_ref,
     );
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
@@ -753,13 +775,13 @@ pub(crate) fn summed_out_realign_fold(
     h_prime: History, rewind_hr: f64, proposal_finite: bool, log_fwd: f64, log_rev: f64,
     q: &[f64], pi: &[f64], mix: MixtureCfg, lambda: f64, mu: f64, r_frag: f64,
     caps: CapCfg, table: &ObsTable, indel_factor: &IndelFactor,
+    trait_ref: Option<&TraitModel>,
 ) -> (f64, bool) {
-    // Decoupled base (TS strips the summed-out overrides for the realign ⇒ base TKF folded).  As in
-    // `mixdom_realign_fold`, `trait_ref = None` is SOUND: summed-out's target is `summed_out_ell`, which
-    // has no additive trait term, so `OwnerCaps::composes_with_trait = false` refuses the composition.
+    // Decoupled base (TS strips the summed-out overrides for the realign ⇒ base TKF folded).  The
+    // trait split is `mixdom_realign_fold`'s, derived from the same two reference lines \u{2014} see its note.
     let base_fac = SubFactor::Folded { q, pi, mix };
-    let base_new = engine_likelihood(&h_prime, &base_fac, indel_factor, table, None);
-    let base_old = engine_likelihood(history, &base_fac, indel_factor, table, None);
+    let base_new = engine_likelihood(&h_prime, &base_fac, indel_factor, table, trait_ref);
+    let base_old = engine_likelihood(history, &base_fac, indel_factor, table, trait_ref);
     let mut kernel_log_hr = rewind_hr + (((log_rev - log_fwd) + base_new) - base_old);
     if !proposal_finite {
         kernel_log_hr = f64::NEG_INFINITY;
@@ -792,11 +814,10 @@ pub(crate) fn summed_out_realign_fold(
     // ⛔ The hook's `ell` is UNTEMPERED on both tiers, while `cur_ll` carries the TEMPERED target —
     //    so at `t_sub != 1` the old state's `ell` has to be recomputed rather than read off `cur_ll`.
     let ell_new = summed_out_ell(&h_prime, so, &new_anc, q, pi, lambda, mu, r_frag);
-    let ell_old = if mix.t_sub == 1.0 {
-        *cur_ll
-    } else {
-        summed_out_ell(history, so, &so.sampled.anc, q, pi, lambda, mu, r_frag)
-    };
+    // \u{26d4}\u{26d4} ALWAYS RECOMPUTED \u{2014} `mixdom_realign_fold`'s retirement of the `*cur_ll` shortcut, for the
+    //    same reference reason (`ts/ancestral-target.ts`'s hook likewise re-evaluates `ell` on the old
+    //    state rather than reading `currentLL`).
+    let ell_old = summed_out_ell(history, so, &so.sampled.anc, q, pi, lambda, mu, r_frag);
     let los_new = ell_new - base_new_u;
     let los_old = ell_old - base_old_u;
     let hook_log_hr = anc_hr + (los_new - los_old);
@@ -805,7 +826,12 @@ pub(crate) fn summed_out_realign_fold(
     let accepted = kernel_accept(accept_draw, log_hr, &h_prime, &caps);
     if accepted {
         *history = h_prime;
-        *cur_ll = crate::engine::adapt::temper_logsub(ell_new, mix.t_sub);
+        // `summed_out_target`'s shape, on the accepted history.
+        let owned = crate::engine::adapt::temper_logsub(ell_new, mix.t_sub);
+        *cur_ll = match trait_ref {
+            None => owned,
+            Some(tm) => owned + trait_log_likelihood(&*history, tm),
+        };
         so.sampled.anc = new_anc;
     }
     (log_hr, accepted)
@@ -833,7 +859,7 @@ pub(crate) fn align_branch_move_summed_out(
     so: &mut SummedOutResident,
     ctx: &MoveCtx,
 ) -> (u8, f64, bool) {
-    let MoveCtx { q, pi, lambda, mu, r_frag, caps, spaces, indel_factor, band_width, sub, .. } = *ctx;
+    let MoveCtx { q, pi, lambda, mu, r_frag, caps, spaces, indel_factor, band_width, sub, trait_ref, .. } = *ctx;
     let table = spaces.target().table();
     let mix = sub.mix;
     const MT_ALIGN_BRANCH: u8 = 5;
@@ -852,7 +878,7 @@ pub(crate) fn align_branch_move_summed_out(
     let (log_hr, accepted) = summed_out_realign_fold(
         history, cur_ll, so, child, h_prime, log_h2 - log_h1,
         log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-        q, pi, mix, lambda, mu, r_frag, caps, table, indel_factor,
+        q, pi, mix, lambda, mu, r_frag, caps, table, indel_factor, trait_ref,
     );
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
@@ -1260,7 +1286,7 @@ pub(crate) fn align_node_move(
         let (hr, acc) = summed_out_realign_fold(
             history, cur_ll, so, child, h_mx, log_proposal_ratio,
             log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor,
+            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor, trait_ref,
         );
         return (MT_ALIGN_NODE, hr, acc);
     }
@@ -1270,7 +1296,7 @@ pub(crate) fn align_node_move(
         let (hr, acc) = mixdom_realign_fold(
             history, cur_ll, md, child, h_mx, log_proposal_ratio,
             log_h1_deg.is_finite() && log_h1_std.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor,
+            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor, trait_ref,
         );
         return (MT_ALIGN_NODE, hr, acc);
     }
@@ -1597,7 +1623,7 @@ pub(crate) fn align_subtree_move(
         let (hr, acc) = summed_out_realign_fold(
             history, cur_ll, so, child, history_prime, rewind_hr,
             sum_log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor,
+            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor, trait_ref,
         );
         return (MT_ALIGN_SUBTREE, hr, acc);
     }
@@ -1620,7 +1646,7 @@ pub(crate) fn align_subtree_move(
         let (hr, acc) = mixdom_realign_fold(
             history, cur_ll, md, child, history_prime, rewind_hr,
             sum_log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
-            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor,
+            q, pi, sub.mix, lambda, mu, r_frag, caps, table, indel_factor, trait_ref,
         );
         return (MT_ALIGN_SUBTREE, hr, acc);
     }

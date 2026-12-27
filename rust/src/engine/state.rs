@@ -1074,9 +1074,9 @@ impl EngineState {
         let m2_w_tvs = mode2.as_ref().map_or(0.0, |m| m.w_time_valid_slide);
         let cur_ll = if let Some(so) = &summed_out {
             // CO-3: the both-factors summed-out target `ell(h, anc0)` (overlay anc0 → seqLogLik + logServiceA).
-            summed_out_target(&history, so, &so.sampled.anc, &q_res, &pi_res, lambda, mu, r, sub.mix.t_sub)
+            summed_out_target(&history, so, &so.sampled.anc, &q_res, &pi_res, lambda, mu, r, sub.mix.t_sub, trait_ref)
         } else if let Some(md) = &mixdom_term {
-            mixdom_target(&history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, &obs_table, sub.mix.t_sub)
+            mixdom_target(&history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, &obs_table, sub.mix.t_sub, trait_ref)
         } else {
             let init_indel = if let Some(mf) = &mixfrag {
                 IndelFactor::Override { lambda, mu, mixture: mf, temp_indel: x5.temperature_indel }
@@ -3219,13 +3219,13 @@ impl EngineState {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
             // CO-3 summed-out-MSA: the target is ell(h, anc) (anc unchanged by a bl move).
             if let Some(so) = summed_out.as_ref() {
-                let (nc, la, acc) = apply_score_accept_summed_out(history, &changes, hr, *cur_ll, rng, so, prior_terms, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps, sub.mix.t_sub);
+                let (nc, la, acc) = apply_score_accept_summed_out(history, &changes, hr, *cur_ll, rng, so, prior_terms, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps, sub.mix.t_sub, trait_model.as_ref());
                 *cur_ll = nc;
                 return (0, la, acc);
             }
             // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
             if let Some(md) = mixdom_term.as_ref() {
-                let (nc, la, acc) = apply_score_accept_mixdom(history, &changes, hr, *cur_ll, rng, md, prior_terms, *bl_prior_rate, caps, obs_table, sub.mix.t_sub);
+                let (nc, la, acc) = apply_score_accept_mixdom(history, &changes, hr, *cur_ll, rng, md, prior_terms, *bl_prior_rate, caps, obs_table, sub.mix.t_sub, trait_model.as_ref());
                 *cur_ll = nc;
                 return (0, la, acc);
             }
@@ -3240,13 +3240,13 @@ impl EngineState {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
                     // CO-3 summed-out-MSA: the target is ell(h, anc) (anc unchanged by a bl move).
                     if let Some(so) = summed_out.as_ref() {
-                        let (nc, la, a) = apply_score_accept_summed_out(history, &changes, 0.0, *cur_ll, rng, so, prior_terms, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps, sub.mix.t_sub);
+                        let (nc, la, a) = apply_score_accept_summed_out(history, &changes, 0.0, *cur_ll, rng, so, prior_terms, q, pi, *lambda, *mu, *r, *bl_prior_rate, caps, sub.mix.t_sub, trait_model.as_ref());
                         *cur_ll = nc;
                         return (1, la, a);
                     }
                     // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
                     if let Some(md) = mixdom_term.as_ref() {
-                        let (nc, la, a) = apply_score_accept_mixdom(history, &changes, 0.0, *cur_ll, rng, md, prior_terms, *bl_prior_rate, caps, obs_table, sub.mix.t_sub);
+                        let (nc, la, a) = apply_score_accept_mixdom(history, &changes, 0.0, *cur_ll, rng, md, prior_terms, *bl_prior_rate, caps, obs_table, sub.mix.t_sub, trait_model.as_ref());
                         *cur_ll = nc;
                         return (1, la, a);
                     }
@@ -3503,7 +3503,7 @@ impl EngineState {
                     // the target never saw `q_prime` ⇒ the ratio is exactly 0 (no redundant peel).
                     *cur_ll
                 } else if let Some(so) = summed_out.as_ref() {
-                    summed_out_target(history, so, &so.sampled.anc, &q_prime, pi, *lambda, *mu, *r, sub_snap.mix.t_sub)
+                    summed_out_target(history, so, &so.sampled.anc, &q_prime, pi, *lambda, *mu, *r, sub_snap.mix.t_sub, trait_model.as_ref())
                 } else {
                     engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref())
                 };
@@ -3552,7 +3552,7 @@ impl EngineState {
                 let new_ll = if *final_target {
                     *cur_ll // the target never saw (Q', pi') ⇒ the ratio is exactly 0
                 } else if let Some(so) = summed_out.as_ref() {
-                    summed_out_target(history, so, &so.sampled.anc, &q_prime, &pi_new, *lambda, *mu, *r, sub_snap.mix.t_sub)
+                    summed_out_target(history, so, &so.sampled.anc, &q_prime, &pi_new, *lambda, *mu, *r, sub_snap.mix.t_sub, trait_model.as_ref())
                 } else {
                     engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_new, mix: sub_snap.mix }, &indel_factor, obs_table, trait_model.as_ref())
                 };
@@ -4467,7 +4467,7 @@ impl EngineState {
                     let new_canon = orient_psi_path(&drawn[0].1, lo, anc_node);
                     let mut new_psi = md.sampled.psi.clone();
                     new_psi.insert(bk, new_canon);
-                    let new_ll = mixdom_target(history, &md.sampled.params, &new_psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub);
+                    let new_ll = mixdom_target(history, &md.sampled.params, &new_psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub, trait_model.as_ref());
                     let log_accept = (log_q_old - log_q_new) + (new_ll - *cur_ll);
                     let ad = rng.random().dln();
                     // History structurally unchanged (ψ only) ⇒ respects_length_cap is the current state's
@@ -4502,7 +4502,7 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
                 md.sampled.params.domains[d].freq = pi_new;
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub);
+                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub, trait_model.as_ref());
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = kernel_accept(ad, log_accept, &history, &caps);
@@ -4534,7 +4534,7 @@ impl EngineState {
                     md.sampled.params.domains[dd].exch = ex;
                 }
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub);
+                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub, trait_model.as_ref());
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = kernel_accept(ad, log_accept, &history, &caps);
@@ -4575,7 +4575,7 @@ impl EngineState {
                 md.sampled.params.domains[d].ins_rate = lam_n;
                 md.sampled.params.domains[d].del_rate = mu_n;
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub);
+                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub, trait_model.as_ref());
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = kernel_accept(ad, log_accept, &history, &caps);
@@ -4603,7 +4603,7 @@ impl EngineState {
                 let nu_cur = md.sampled.params.dom_dist.clone();
                 md.sampled.params.dom_dist = nu_new;
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub);
+                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub, trait_model.as_ref());
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = kernel_accept(ad, log_accept, &history, &caps);
@@ -4630,7 +4630,7 @@ impl EngineState {
                 let kap_cur = md.sampled.params.kappa_main;
                 md.sampled.params.kappa_main = kap_new;
                 let new_prior = full_prior_from_param(prior_terms.with_mixdom(mixdom_param_prior(md)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub);
+                let new_ll = mixdom_target(history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, obs_table, sub.mix.t_sub, trait_model.as_ref());
                 let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let ad = rng.random().dln();
                 let accepted = kernel_accept(ad, log_accept, &history, &caps);
@@ -5301,7 +5301,8 @@ impl EngineState {
                     let cur_prior = full_prior_from_param(prior_terms.with_trait(trait_prior(tm)), *bl_prior_rate, history, mode2.as_ref());
                     if is_exch { tm.sampled.exch = new_vec; } else { tm.sampled.freq = new_vec; }
                     let new_prior = full_prior_from_param(prior_terms.with_trait(trait_prior(tm)), *bl_prior_rate, history, mode2.as_ref());
-                    let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
+                    let new_ll = chain_target(history, summed_out.as_ref(), mixdom_term.as_ref(), sub_owner,
+                    q, pi, sub_snap.mix, &indel_factor, obs_table, *lambda, *mu, *r, Some(&*tm));
                     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                     let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                     if accepted {
@@ -5323,7 +5324,8 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(prior_terms.with_trait(trait_prior(tm)), *bl_prior_rate, history, mode2.as_ref());
                 tm.sampled.rate = old * z.dexp();
                 let new_prior = full_prior_from_param(prior_terms.with_trait(trait_prior(tm)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
+                let new_ll = chain_target(history, summed_out.as_ref(), mixdom_term.as_ref(), sub_owner,
+                    q, pi, sub_snap.mix, &indel_factor, obs_table, *lambda, *mu, *r, Some(&*tm));
                 let log_accept = z + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if accepted {
@@ -5344,7 +5346,8 @@ impl EngineState {
                 let cur_prior = full_prior_from_param(prior_terms.with_trait(trait_prior(tm)), *bl_prior_rate, history, mode2.as_ref());
                 tm.sampled.indicators.as_mut().unwrap()[i] = if old_bit > 0 { 0 } else { 1 };
                 let new_prior = full_prior_from_param(prior_terms.with_trait(trait_prior(tm)), *bl_prior_rate, history, mode2.as_ref());
-                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, Some(tm));
+                let new_ll = chain_target(history, summed_out.as_ref(), mixdom_term.as_ref(), sub_owner,
+                    q, pi, sub_snap.mix, &indel_factor, obs_table, *lambda, *mu, *r, Some(&*tm));
                 let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (symmetric)
                 let accepted = kernel_accept(rng.random().dln(), log_accept, &history, &caps);
                 if accepted {
@@ -5365,7 +5368,7 @@ impl EngineState {
                     let log_q_old = log_ancestral_sequences_prob(history, &so.sampled.anc, q, pi, obs_table);
                     let new_anc = sample_ancestral_sequences(history, q, pi, obs_table, rng);
                     let log_q_new = log_ancestral_sequences_prob(history, &new_anc, q, pi, obs_table);
-                    let new_ll = summed_out_target(history, so, &new_anc, q, pi, *lambda, *mu, *r, sub.mix.t_sub);
+                    let new_ll = summed_out_target(history, so, &new_anc, q, pi, *lambda, *mu, *r, sub.mix.t_sub, trait_model.as_ref());
                     let log_accept = (log_q_old - log_q_new) + (new_ll - *cur_ll);
                     let accepted = rng.random().dln() < log_accept; // history unchanged ⇒ no length-cap flip
                     if accepted {
@@ -5530,7 +5533,7 @@ mod factor_source_guards {
     /// Enclosing functions permitted to pass a literal `None` TRAIT argument.  Both are the DECOUPLED
     /// BASE evaluation inside an owner realign fold, whose owner carries its OWN target
     /// (`mixdom_forward_logz_ordered` / `summed_out_ell`) with no additive trait term — so
-    /// `OwnerCaps::composes_with_trait = false` REFUSES `--trait-ctmc` for that owner by name and there
+    /// `chain_target` dispatches the carried target on the resident owner (port-debt I-21), and there
     /// is no reachable configuration in which a trait factor belongs at these sites.  Contrast the cat /
     /// branch-site folds, whose owners DO compose with trait and which were the actual drift.
     const TRAIT_NONE_ALLOWED_FNS: &[&str] = &["mixdom_realign_fold", "summed_out_realign_fold"];

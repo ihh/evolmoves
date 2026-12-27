@@ -550,8 +550,21 @@ pub(crate) fn mixdom_target(
     leaf_names: &FxHashMap<Node, String>,
     table: &ObsTable,
     t_sub: f64,
+    trait_ref: Option<&TraitModel>,
 ) -> f64 {
-    crate::engine::adapt::temper_logsub(mixdom_forward_logz_ordered(h, p, psi, leaf_names, table), t_sub)
+    let owned =
+        crate::engine::adapt::temper_logsub(mixdom_forward_logz_ordered(h, p, psi, leaf_names, table), t_sub);
+    // \u{2605} The \u{a7}A5 trait factor is the THIRD additive channel, and it is NOT MixDom's to own:
+    // `ts/mcmc.ts:1161` combines `logSub + logIndel + logTrait`, where an owner's override supplies the
+    // first two and the `'trait-ctmc'` override supplies the third independently.  So it is added AFTER
+    // the tempering (the reference tempers it on its OWN axis, `invT_trait` at `ts/mcmc.ts:1123`, which
+    // nothing in this engine sets \u{2014} the same pre-existing simplification `engine_likelihood` makes).
+    // \u{26d4} `None` takes the UNCHANGED expression rather than `+ 0.0`: `(-0.0) + (+0.0)` is `+0.0`,
+    // different bits, so a blanket add would not be byte-neutral for a non-trait run (the I8a lesson).
+    match trait_ref {
+        None => owned,
+        Some(tm) => owned + trait_log_likelihood(h, tm),
+    }
 }
 
 /// MixDom partition Forward over the ψ-ORDERED columns — the engine port of TS

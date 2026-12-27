@@ -1258,7 +1258,8 @@ pub fn run_mcmc_native_observed(
             // ⚠ The TARGET, i.e. TEMPERED on the `'sub'` axis — `cur_ll` carries what the accepts
             //   compare against, and on a hot rung that is `orderedLogZ / T_sub`.
             crate::engine::mixdom::mixdom_target(
-                &s.history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, &s.obs_table, s.sub.mix.t_sub)
+                &s.history, &md.sampled.params, &md.sampled.psi, &md.cfg.leaf_names, &s.obs_table, s.sub.mix.t_sub,
+                    s.trait_model.as_ref())
         };
         s.cur_ll = ll;
     }
@@ -1276,7 +1277,8 @@ pub fn run_mcmc_native_observed(
         let ll = {
             let so = s.summed_out.as_ref().expect("checked just above");
             crate::engine::summed_out::summed_out_target(
-                &s.history, so, &so.sampled.anc, &s.q, &s.pi, s.lambda, s.mu, s.r, s.sub.mix.t_sub)
+                &s.history, so, &so.sampled.anc, &s.q, &s.pi, s.lambda, s.mu, s.r, s.sub.mix.t_sub,
+                    s.trait_model.as_ref())
         };
         s.cur_ll = ll;
     }

@@ -449,8 +449,15 @@ pub(crate) fn summed_out_target(
     mu: f64,
     r: f64,
     t_sub: f64,
+    trait_ref: Option<&TraitModel>,
 ) -> f64 {
-    crate::engine::adapt::temper_logsub(summed_out_ell(h, so, anc, q, pi, lambda, mu, r), t_sub)
+    let owned = crate::engine::adapt::temper_logsub(summed_out_ell(h, so, anc, q, pi, lambda, mu, r), t_sub);
+    // \u{2605} The \u{a7}A5 trait factor \u{2014} see `mixdom_target`'s note for the derivation; the two owners
+    // take the identical shape because both REPLACE the sub+indel pair and neither owns the trait channel.
+    match trait_ref {
+        None => owned,
+        Some(tm) => owned + trait_log_likelihood(h, tm),
+    }
 }
 
 /// CO-3 summed-out-MSA resident (`ts/ancestral-target.ts withAncestralSeqs`): owns the ancestral-sequence

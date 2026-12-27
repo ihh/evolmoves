@@ -795,9 +795,9 @@ pub(crate) mod register {
         pub(crate) const STATED_SITES: usize = 363;
         pub(crate) const STATED_ROWS: usize = 314;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 18),
+        (C::Port, 17),
         (C::MirroredRefusal, 38),
-        (C::CompositionGuard, 8),
+        (C::CompositionGuard, 9),
         (C::DroppedBecause, 3),
         (C::Precondition, 62),
         (C::ArgumentValidation, 65),
@@ -3021,52 +3021,51 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--trait-ctmc composed with {flag} is deferred-by-name: that owner's likelihood target is not the \
-                additive logSub+logIndel+logTrait sum, so the trait factor cannot be folded into it (it would be \
-                silently dropped from the carried likelihood and then overwritten by the trait parameter moves). Run \
-                --trait-ctmc without a both-factor owner.",
-            cls: C::Port,
-            w6b: Some("W6.B SIZED L (2026-12-06 measurement pass) — MEASURED: --trait-ctmc composes fine with --sample-cat \
-                on both tiers, so the guard is narrower than its message. Its live trigger is the {mixdom, \
-                mixdom-sampled, summed-out} set, whose carried targets have NO additive trait term — a measured \
-                CONSTANT offset of 14.9491 nat (mixdom) and ~100 nat (summed-out). The reference RUNS these, so it \
-                is funded work: folding trait_log_likelihood into both owner targets at the reference's exact float \
-                sites."),
-            size: Some(PortSize::L),
-            why: Some("`owner × trait-ctmc`: the owner's carried target is not the additive logSub+logIndel+logTrait sum, \
-                so the trait factor cannot be folded in. ✔ RE-MEASURED 2026-12-26 with BOTH guards lifted (the CLI \
-                die AND the two `composes_with_trait: false` capability rows), 20 iterations with \
-                `--trace --thinning 1` on a 4-taxon protein fixture: BOTH tiers RUN all three compositions at \
-                exit 0 and DISAGREE on every trace row, so the refusal replaced a SILENT WRONG ANSWER rather than \
-                an inability — which is why it must not simply be lifted. ⚠ THE RECORDED MAGNITUDES WERE STALE \
-                AND ONE WAS THE WRONG SHAPE: this row used to say 'a measured CONSTANT offset (14.9491 nat for \
-                mixdom, ~100 nat for summed-out)'. Measured now the native sits ~2.72 nat ABOVE the reference for \
-                `--mixdom`/`--sample-mixdom` and 18-25 nat above for `--summed-out-msa`, and NEITHER is constant — \
-                it drifts row to row, which is what a dropped factor whose own parameters are being sampled has to \
-                do. ★ The SIGN identifies the mechanism: the native is HIGHER, i.e. missing a NEGATIVE \
-                contribution, and a 4-taxon 2-deme trait log-likelihood is a few nats negative — consistent with \
-                the trait factor being dropped from `cur_ll` (consistent with, not proven; the exact decomposition \
-                is what the port owes). ⛔ AND THE GATE'S NARROWING CLAIM WAS UNCHECKED until the same day: \
-                `native-cli-combination-matrix`'s three cells carried 'declared narrowing — TS runs it' in the \
-                TEST TITLE with no assertion behind it, so the day the reference started refusing too the cells \
-                would have stayed green while this row kept calling a MIRROR funded work. They now require the \
-                reference to exit 0 and write output. \u{2605}\u{2605} THE DECOMPOSITION IS NOW MEASURED, so the \
-                mechanism this row carried as a HYPOTHESIS ('consistent with, not proven') is a FACT: at the \
-                INITIAL state, with both guards lifted, the reference-minus-native offset is \
-                -2.77996264317232 for `--mixdom` and -2.77996264317233 for `--summed-out-msa`. \u{2605} TWO \
-                COMPLETELY DIFFERENT owner targets differ from their references by the SAME constant to 1e-14, \
-                which can only be a shared ADDITIVE factor that neither carries - and the magnitude is a trait \
-                log-likelihood (a `--trait-ctmc`-only run gives -2.72771 at its own parameter draw; the 0.05 \
-                gap is a different draw, since the owner's own rng consumption shifts the trait seeding). \
-                \u{26d4} AND THE SECOND HALF IS CONFIRMED BY READING: the trait term-op arms (104-107) compute \
-                `new_ll` via `engine_likelihood` - the additive logSub+logIndel+logTrait sum - and write \
-                `*cur_ll = new_ll` on accept, so even a folded owner target would be CLOBBERED by the first \
-                accepted trait move. \u{2b1c} \u{2605} WHAT THE PORT NEEDS IS THEREFORE SIZED: (1) fold \
-                `trait_log_likelihood` into `summed_out_target` and `mixdom_target` (the two single dispatch \
-                points created 2026-12-27); (2) give the trait arms a CURRENT-TARGET dispatch, because \
-                `recompute_cur_ll` is ALSO `engine_likelihood` and so cannot serve - which is why `run.rs` \
-                carries explicit per-owner re-scores today; (3) thread `trait_ref` through the two realign \
-                folds, whose literal `None` is sound ONLY while this refusal stands."),
+            message: "--trait-ctmc composed with {flag} is refused: that owner REPLACES both likelihood factors and its carried target cannot carry the additive trait term, so the trait factor would be silently dropped from the carried likelihood and then overwritten by the trait parameter moves. NOTE: no owner is in this class today — the composition is PORTED for --mixdom / --sample-mixdom / --summed-out-msa (port-debt I-21); this guard exists so a FUTURE both-factor owner must declare composes_with_trait deliberately.",
+            cls: C::CompositionGuard,
+            w6b: Some("★★ NOT A W6.B ITEM ANY MORE — the row was sized L on 2026-12-06 and the work SHIPPED \
+                2026-12-27 (port-debt I-21), which is why the class moved Port → CompositionGuard and `port` \
+                18 → 17. The sizing's own prescription was right and its magnitudes were twice wrong: it said \
+                \"a measured CONSTANT offset of 14.9491 nat (mixdom) and ~100 nat (summed-out)\", re-measured \
+                2026-12-26 as ~2.72 / 18-25 nat and DRIFTING, and settled 2026-12-27 as a CONSTANT \
+                -2.77996264317232 / -2.77996264317233 — the same number to 1e-14 for two unrelated owner \
+                targets, which is what identified it as ONE shared additive factor rather than two per-owner \
+                arithmetic errors. ⚠ The row SURVIVES as a guard with an EMPTY membership, not as funded \
+                work: it mirrors a live engine assert for a FUTURE both-factor owner whose target genuinely \
+                cannot carry the term."),
+            size: None,
+            why: Some("\u{2605}\u{2605} PORTED 2026-12-27 \u{2014} the composition RUNS and is BYTE-IDENTICAL to the reference; \
+                this row is RE-CLASSED `Port` \u{2192} `CompositionGuard` because the work it tracked is DONE and \
+                its membership is now EMPTY. \u{2714} MEASURED: 10 of 10 cross-tier cuts byte-identical on the \
+                per-iteration TRACE *and* `-o` \u{2014} `--mixdom` / `--sample-mixdom` / `--summed-out-msa` over \
+                {120, 200} iterations and 4 seeds, plus a realign-heavy cut and a trait-move-forced cut \
+                for each owner \u{2014} where the SAME configurations sat a constant 2.78 nat apart before. \
+                \u{2605} Strongly NON-VACUOUS, read off the reference's own acceptance table: all THREE trait \
+                arms fire in EVERY cut (exch 2-24, freq 5-42, rate 5-28 accepted) and REJECT as well as \
+                accept (7/8, 28/34, 38/40), so the accept ratio is genuinely evaluated rather than a \
+                100%-accept no-op; the realign folds run at 12-19 alignSubtree / 17-34 alignBranch / \
+                16-39 alignNode accepts. \u{26d4} WHAT THE FIX IS, since the row's own sizing called step 2 \
+                the hard part and it was: (1) `summed_out_target` + `mixdom_target` fold \
+                `trait_log_likelihood` AFTER the tempering, matching `ts/mcmc.ts:1161`'s \
+                `logSub + logIndel + logTrait`; (2) NEW `chain_target` dispatches the carried target on \
+                the resident owner \u{2014} `recompute_cur_ll` could NOT serve, being `engine_likelihood` itself; \
+                (3) the two realign folds thread `trait_ref` into the KERNEL half ONLY. \u{2605}\u{2605} THAT SPLIT \
+                IS THE SUBTLE PART AND IT IS READ OFF THE REFERENCE, NOT INFERRED: \
+                `stripFactorOverrides` (`ts/mcmc-runner.ts:2269`) deletes ONLY the keys a term names in \
+                `realignDecoupledFactors`, and MixDom names the sub + indel channels alone \
+                (`ts/indel-ordering.ts:344`), so the `'trait-ctmc'` override SURVIVES the decoupling and \
+                belongs to the kernel's base eval \u{2014} while the HOOK's `baseOwnedLL` \
+                (`ts/indel-ordering.ts:334`) is `makeTKFLogLikelihoodComponents` = {logIndel, logSub} \
+                ONLY and must NOT carry it. \u{26a0} The `*cur_ll` shortcut for the old state's owner forward \
+                is RETIRED in both folds: `ts/indel-ordering.ts:351` RECOMPUTES `orderedLogLik` on the \
+                old history rather than reading `currentLL`, and the shortcut was exact only while \
+                `cur_ll` WAS the bare forward. \u{2714} BYTE-NEUTRAL for every non-trait run, MEASURED not \
+                argued: 15 of 15 configurations identical to the pre-change binary on `-o`, the full \
+                `--trace --thinning 1`, stdout, stderr AND the exit code. \u{2605} The guard that replaces this \
+                refusal is STRUCTURAL and catches the SHAPE rather than the instance: \
+                `every_both_factor_owner_has_an_arm_in_chain_target` fails by name when a both-factor \
+                owner has no dispatch arm \u{2014} which is exactly how a future owner would re-introduce \
+                I-21."),
         },
         Row {
             file: "commands/mcmc.rs",

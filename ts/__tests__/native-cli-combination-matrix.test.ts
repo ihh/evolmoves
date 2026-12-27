@@ -656,44 +656,60 @@ const SWEEP_CELLS: SweepCell[] = [
     expect(r.stderr).toContain('Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm) is not gated');
   });
 
-  // ── THE TRAIT × BOTH-FACTOR-OWNER SILENT WRONG ANSWER: those owners carry their own target, which has
-  //    no additive trait term, so the trait factor was dropped from `cur_ll` and then clobbered by the
-  //    trait term-ops (MEASURED: a CONSTANT 14.9491-nat offset for mixdom; ~100 nat for summed-out).
-  //    ⚠ Refused BY NAME rather than left running; TS RUNS these, so this is a DECLARED narrowing.
-  // ⚠ The message names the OWNER_CAPS row's canonical flag (`--mixdom` covers `--sample-mixdom` too —
-  // they are one row), which is why the expected text is declared per-cell rather than derived.
-  const TRAIT_REFUSED: Array<[string, string[], string]> = [
-    ['--sample-mixdom', ['--sample-mixdom'], '--mixdom'],
-    ['--mixdom', ['--mixdom'], '--mixdom'],
-    ['--summed-out-msa', ['--summed-out-msa'], '--summed-out-msa'],
+  // ── THE TRAIT × BOTH-FACTOR-OWNER COMPOSITION — ★★ RE-BASELINED 2026-12-27 FROM A REFUSAL PIN TO A
+  //    BYTE-IDENTITY PIN, because the composition was PORTED (port-debt I-21).  These three cells used
+  //    to assert the native REFUSES while the reference RUNS (a declared narrowing).  Their going red
+  //    is the DESIGNED signal — a refusal pin should fail the day its refusal is deliberately retired —
+  //    and the rule this estate has now paid for eight times is that the response is to re-baseline
+  //    STRICTLY STRONGER, never to loosen or delete.
+  //
+  //    ⛔ WHAT THE REFUSAL REPLACED, kept because it is what the new assertion has to exclude: those
+  //    owners carry their OWN target, which had no additive trait term, so the trait factor was dropped
+  //    from `cur_ll` and then CLOBBERED by the trait term-ops.  ✔ MEASURED before the fix: BOTH tiers
+  //    ran all three compositions at exit 0 and disagreed on EVERY trace row by a constant
+  //    -2.77996264317232 (mixdom) / -2.77996264317233 (summed-out) — two unrelated owner targets off
+  //    their references by the SAME number to 1e-14, which can only be one shared additive factor.
+  //
+  //    ★ SO A BARE exit-0 CHECK WOULD BE SATISFIED BY THE DEFECT ITSELF, which is why each cell pins
+  //    the TRACE byte-for-byte rather than the exit code: the pre-fix binary exits 0 and writes a
+  //    perfectly plausible output file.  The `-o` layer alone is also too weak here — this estate has
+  //    measured it blind to a 51-of-60-row trace divergence — so both layers are compared.
+  const TRAIT_COMPOSED: Array<[string, string[]]> = [
+    ['--sample-mixdom', ['--sample-mixdom']],
+    ['--mixdom', ['--mixdom']],
+    ['--summed-out-msa', ['--summed-out-msa']],
   ];
-  // ⛔⛔ THE "TS RUNS IT" HALF USED TO LIVE IN THE TEST TITLE AND NOTHING CHECKED IT (fixed
-  //    2026-12-26).  A declared NARROWING rests on the reference being the WIDER tier; with that
-  //    unasserted, the day the reference started refusing too this cell would stay green while the
-  //    native kept a refusal that had quietly become a MIRROR — i.e. the register would keep calling
-  //    it funded work forever.  ✔ RE-MEASURED the same day with the guards lifted in a probe build:
-  //    the reference RUNS all three and the native RUNS them too, and the two tiers DISAGREE — so the
-  //    refusal replaced a SILENT WRONG ANSWER rather than an inability.
-  //    ⚠ AND THE RECORDED MAGNITUDES WERE STALE: the register said "a measured CONSTANT offset
-  //    (14.9491 nat for mixdom, ~100 nat for summed-out)".  At 20 iterations on the 4-taxon protein
-  //    fixture the native trace sits ~2.72 nat ABOVE the reference for `--mixdom`/`--sample-mixdom`
-  //    and 18-25 nat above for `--summed-out-msa`, and in neither case is it CONSTANT — it drifts
-  //    row to row.  The sign is the informative part and is what the mechanism predicts: the native is
-  //    HIGHER, i.e. it is missing a negative contribution, which is the trait factor being dropped
-  //    from the carried likelihood.
-  for (const [label, extra, named] of TRAIT_REFUSED) {
-    test(`--trait-ctmc × ${label}: refused by name, and the reference DOES run it`, () => {
-      const r = nat([...extra, '--trait-ctmc', 'x,y', '--trait-data', demes]);
+  for (const [label, extra] of TRAIT_COMPOSED) {
+    test(`--trait-ctmc × ${label}: runs and is byte-identical to the reference`, () => {
+      const traceN = path.join(dir, 'tc.n.tsv');
+      const traceT = path.join(dir, 'tc.t.tsv');
+      const argv = [...extra, '--trait-ctmc', 'x,y', '--trait-data', demes,
+        '--iterations', '120', '--trace'];
+      const r = runNative(['--input', prot, '-m', LG, '--seed', '42', ...argv, traceN,
+        '--thinning', '1', '-o', path.join(dir, 'o.sto')]);
+      const t = runTS(['--input', prot, '-m', LG, '--seed', '42', ...argv, traceT,
+        '--thinning', '1', '-o', path.join(dir, 'ot.sto')]);
       expect(r.stderr ?? '').not.toContain('panicked at');
-      expect(r.status).toBe(1);
-      expect(r.stderr).toContain(`--trait-ctmc composed with ${named} is deferred-by-name`);
-      // ★ THE LOAD-BEARING LEG: the narrowing is only a narrowing while the reference is wider.
-      //   If this goes red the member has become a MIRROR and the register row must be re-classed,
-      //   NOT the assertion loosened.
-      const t = ts([...extra, '--trait-ctmc', 'x,y', '--trait-data', demes]);
+      expect(r.status).toBe(0);
       expect(t.status).toBe(0);
-      expect(fs.existsSync(path.join(dir, 'ot.sto'))).toBe(true);
-    }, 300_000);
+      // ⛔ The retired sentence must be ABSENT — a shared needle cannot report a refusal whose reason
+      //    moved, and this one asserted a fact that is now false for every owner.
+      expect(r.stderr ?? '').not.toContain('--trait-ctmc composed with');
+      // ★ THE LOAD-BEARING LEG: byte-identical on the per-iteration TRACE *and* `-o`.
+      const tn = fs.readFileSync(traceN, 'utf8');
+      const tt = fs.readFileSync(traceT, 'utf8');
+      expect(tn).toBe(tt);
+      expect(fs.readFileSync(path.join(dir, 'o.sto'), 'utf8'))
+        .toBe(fs.readFileSync(path.join(dir, 'ot.sto'), 'utf8'));
+      // ★ NON-VACUITY: a FROZEN chain would be byte-identical for an uninteresting reason, and a
+      //   frozen chain is exactly what a mis-scored target can produce (measured on --sample-cmixture,
+      //   4 of 60 distinct values).  The trait moves must also have FIRED — read off the reference's
+      //   own acceptance table, since the native prints nothing on success.
+      const rows = tn.trim().split('\n').slice(1);
+      const distinct = new Set(rows.map(l => l.split('\t')[1]));
+      expect(distinct.size).toBeGreaterThan(10);
+      expect(t.stderr ?? '').toMatch(/trait\.(rateSlide|exchMove|freqMove)\s+\d+\s*\/\s*\d+/);
+    }, 600_000);
   }
 
   // ── UNFAITHFUL-PERMISSIVE: the native exited 0 with EMPTY stderr where TS refuses BY NAME.

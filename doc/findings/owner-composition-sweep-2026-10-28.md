@@ -1,5 +1,11 @@
 # Owner-composition sweep — 650 cells, native-vs-TS, at DEFAULT move weights (2026-10-28)
 
+> ⚠ **SUPERSEDED IN PART (2026-12-27):** this finding's item 18 (`{mixdom, mixdom-sampled,
+> summed-out} × --trait-ctmc`) records the composition as a DECLARED NARROWING with a measured
+> CONSTANT 14.9491-nat / ~100-nat offset.  The composition is now **PORTED** (port-debt I-21) and
+> byte-identical to the reference; the offset was re-measured twice and settled at a constant
+> `-2.77996264317232`, the same number to 1e-14 for both owners.  Every other item stands.
+
 **Status:** fixes SHIPPED + gated.  Probe phase 2026-10-28; fix phase 2026-10-29.
 **Gates:** `ts/__tests__/native-cli-combination-matrix.test.ts` (the two new `2026-10-28 sweep:` describes,
 31 tests) + 5 in `native-cli-flag-surface.test.ts` incl. a COMPLETE-SURFACE flag diff in `native-cli-flag-surface.test.ts` + 7 cargo guard tests (`engine/move_classes.rs`, `engine/state.rs`, `cli/validate_composition.rs`).

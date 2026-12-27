@@ -254,6 +254,11 @@ reproduced.  Highlights (full list + 10 class patterns in the finding):
 - **NEW declarative bit `OwnerCaps::composes_with_trait`** → `{mixdom, mixdom-sampled, summed-out} ×
   --trait-ctmc` refused by name (their carried targets are not the additive `logSub+logIndel+logTrait` sum, so
   the trait factor was dropped and then clobbered — measured as a CONSTANT 14.9491-nat offset / ~100 nat).
+  ⚠ **SUPERSEDED 2026-12-27 — the composition is PORTED** (port-debt I-21): all three are byte-identical
+  to the reference and the bit is `true` for every row.  The magnitudes quoted here were measured twice
+  more and were wrong both times before settling at a CONSTANT `-2.77996264317232`; the structural fact
+  the bit was doubling for now lives in `OwnerCaps::owns_both_factors`.  Read the I-21 record, not this
+  bullet, for the current state.
 - **★ A refusal message that ASSERTED a parity fact was false on both conjuncts** (electric-monk +I+Γ); with
   the real cause fixed the composition is byte-identical, so the refusal is **LIFTED**.  Rule now gated: a
   deferral message asserting a measured parity fact needs a test that fails when the fact stops holding.
@@ -400,11 +405,16 @@ is 0/23 for every restructuring in this batch.  Three more defect shapes, each k
   the 6 trait arms, which **must** be edited — see the hazard below.
   ⛔ **DOUBLE-COUNT HAZARD:** the 6 trait arms already fold trait into `pp_no_bl`, so they must **DROP** it
   there when they gain `trait_c`, or trait is added twice.
-  ⛔ **DO NOT TOUCH (each verified, with the reason):** `mixdom_realign_fold` (`align/moves.rs:460-496`) and
-  `summed_out_realign_fold` (`:560/561`) pass literal `None` trait and hardcode `priorDelta = 0.0` —
-  `OwnerCaps::composes_with_trait = false` REFUSES `--trait-ctmc` for both owners
-  (`move_classes.rs:657/683`), and both are allow-listed in `TRAIT_NONE_ALLOWED_FNS` /
-  `RESIDENT_FOLDED_ALLOWED_FNS`; `apply_score_accept_mixdom` / `_summed_out` (`target.rs:532/569`) are the
+  ⛔ **DO NOT TOUCH (each verified, with the reason).**  ⚠⚠ **ONE ENTRY OF THIS LIST IS STALE AS OF
+  2026-12-27 and is corrected in place rather than deleted, because the gap between what it promised and
+  what the code does is the thing worth reading.**  It said `mixdom_realign_fold` and
+  `summed_out_realign_fold` *"pass literal `None` trait … `OwnerCaps::composes_with_trait = false`
+  REFUSES `--trait-ctmc` for both owners"*.  ✔ That premise was FALSIFIED by porting the composition
+  (port-debt I-21): both folds now pass `trait_ref` into their KERNEL half (and deliberately NOT into the
+  hook's `baseOwnedLL` — see the I-21 record for the reference lines that settle the split), and
+  `composes_with_trait` is `true` for every row.  ⛔ The folds still hardcode `priorDelta = 0.0`, which is
+  the part this note is about and which is UNCHANGED.  The two sites remain allow-listed in
+  `TRAIT_NONE_ALLOWED_FNS` / `RESIDENT_FOLDED_ALLOWED_FNS`; `apply_score_accept_mixdom` / `_summed_out` (`target.rs:532/569`) are the
   SIBLING branches selected immediately before the `apply_score_accept` call being fixed and take no
   `trait_ref` — a "uniform" family-wide edit would wrongly catch them; `recompute_cur_ll` is a LIKELIHOOD
   recompute, not a prior site. ★ But the PRIOR sites inside `cat_realign_fold` (`:675/679`) and
