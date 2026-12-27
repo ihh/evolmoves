@@ -1,0 +1,112 @@
+{
+  "schema": 1,
+  "id": "mcmc/narrow-replica-masco-adapt-interval",
+  "question": {
+    "argv": [
+      "mcmc",
+      "--input",
+      "{{in:prot}}",
+      "-m",
+      "{{in:lg}}",
+      "--masco",
+      "--masco-deme-data",
+      "{{in:deme}}",
+      "--seed",
+      "1",
+      "--iterations",
+      "100",
+      "--replica",
+      "--rungs",
+      "2",
+      "--swap-interval",
+      "100",
+      "-o",
+      "{{out}}"
+    ],
+    "exec_mode": "Audit",
+    "inputs": [
+      {
+        "token": "prot",
+        "file": "inputs/57304b5cd247fbb7/prot4.sto",
+        "sha256": "57304b5cd247fbb7428e6065b1925a3055c32b87f500ffe8c701b643fe6b2c55"
+      },
+      {
+        "token": "lg",
+        "file": "inputs/cd3ecd72ca4320a3/lg.json",
+        "sha256": "cd3ecd72ca4320a3c7b4e5ce0fc8d6cdaeb87793a7ba2cfd7cae8057a5b62949"
+      },
+      {
+        "token": "deme",
+        "file": "inputs/6519be066fea0987/demes4.tsv",
+        "sha256": "6519be066fea0987da4ddb78bb52a456e7fbb23dc9b74638d14d36049ae9fde0"
+      }
+    ],
+    "expect_exit": 1,
+    "input_digest": "dd3cf244d9d2b7b28960d06719947ac2be4a4961526e032f077e091b2387bdcf"
+  },
+  "artifacts": [
+    {
+      "layer": "exit-code",
+      "file": null,
+      "value": "1",
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+      "bytes": 1,
+      "certified_by": "native-self"
+    },
+    {
+      "layer": "stderr.txt",
+      "file": "cells/mcmc/narrow-replica-masco-adapt-interval.stderr.txt",
+      "value": null,
+      "sha256": "cf8ef9049dba0759cfb1678e71935af20d4850ce36f3be9b4bc6b772d4ca0b12",
+      "bytes": 1119,
+      "certified_by": "native-self"
+    }
+  ],
+  "scalars": {
+    "log_likelihood_hex": []
+  },
+  "non_vacuity": [],
+  "minted": {
+    "date": "2026-12-27",
+    "oracle": "ts-cli",
+    "git_sha": "12398f81f3001365a0929a5b0b7fc014e7a384fc",
+    "gate_at_mint": "ts/__tests__/native-cli-replica-time-tree.test.ts :: \"--replica × --masco at --swap-interval 100: refused BY NAME, naming the adaptation boundary\" (and its SIBLING cells, which assert the same composition RUNS byte-identically at --swap-interval 10 and 99 — the pair is what makes this a BOUNDARY rather than a blanket refusal)",
+    "cross_checks": [
+      "ts-only",
+      "gate-argv-identical: the gate RENDERS this cell's own argv rather than retyping it, so \"the gate asks the cell's question\" is true by construction",
+      "reference-runs-this: MEASURED, the reference CLI exits 0 at this exact argv (--masco --replica --rungs 2 --swap-interval 100 --iterations 100) -- so this cell freezes a DECLARED NARROWING and its exit code is native-self, not reference-certified (see minted.declared_narrowing)",
+      "boundary-is-measured-not-chosen: the refusal predicate is min(--swap-interval, --iterations) >= 100, DERIVED from the engine's own adapt rule `(iter+1) % 100 == 0`; the cross-tier sweep measured SAME at 99 and DIFFERS at 100, so this cell sits one step past a boundary that was measured rather than picked"
+    ],
+    "non_vacuity_at_mint": "",
+    "declared_narrowing": {
+      "ts_exit_code": "0",
+      "why": "MEASURED: the reference CLI runs this configuration and exits 0 (a 2-rung replica chain under the MASCO structured coalescent at --swap-interval 100), while the native binary refuses by name.  ★★ This cell has been RE-POINTED THREE TIMES, and that is its design working rather than churn: it asked --sample-raser-persite, then --mixdom, then --time-tree, and each time the member’s carry was BUILT and the cell failed at its exit-code layer exactly as its own note predicted.  ⛔ WHAT IT PINS NOW IS A CONDITION, NOT A MODEL.  The simple dated priors are supported at ANY swap interval (14 cross-tier cuts byte-identical on the TRACE and -o, swaps accepted 17-83%).  The structured three are refused ONLY where a replica block can reach the adaptation boundary: a block runs from iteration 0, the slides adapt at (iter+1) % 100 == 0, and Mode2ResumeState does not carry that adaptation.  ✔ The boundary is MEASURED, not chosen — --masco --replica is byte-identical at --swap-interval 10 and 99 and DIFFERS at 100 (first differing row 118), and at 120 it diverges at row 245, just past the SECOND boundary, which is where a sigma adapted inside block 1 first has to cross.  ⚠ The blanket refusal this increment FIRST wrote was OVER-BROAD by measurement, and this cell exists so that the narrow form cannot quietly widen again.  ⬜ When those priors’ adapt windows are added to Mode2ResumeState the native exit moves to 0 and this cell fails at its exit-code layer; it must then be re-pointed to a surviving member or, if none survives, re-minted as a parity cell."
+    }
+  },
+  "build": {
+    "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+    "target_triple": "x86_64-unknown-linux-gnu",
+    "target_features": "fxsr,sse,sse2",
+    "fma_enabled": false,
+    "rustflags": "",
+    "profile": {
+      "name": "release",
+      "opt_level": "3",
+      "lto": "true",
+      "codegen_units": "1",
+      "debug_assertions": false,
+      "panic": "unwind"
+    },
+    "cargo_features": [
+      "cli"
+    ],
+    "exec_mode": "Audit",
+    "float_deps": [
+      "libm@0.2.16",
+      "wide@0.7.33",
+      "nalgebra@0.33.3",
+      "serde_json@1.0.150[float_roundtrip,preserve_order]"
+    ]
+  },
+  "history": []
+}

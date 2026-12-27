@@ -3263,7 +3263,25 @@ pub(crate) mod register {
                 fix rather than a native port. The `--beta-power` half of #76 carries that disposition \
                 as its own `Port` row; this member needs none, because the register is keyed on the \
                 FORMAT STRING and it is emitted through this one. \
-                \u{26d4} The SOLE FUNDED survivor is `--time-tree`: the Mode-2 dated carry, its own increment."),
+                \u{2605}\u{2605} `--time-tree` FOLLOWED ON <DATE> AND THE ROW IS NOW NARROW ENOUGH TO READ AS A \
+                CONDITION RATHER THAN A MODEL LIST. The stated blocker was *'the native --replica driver \
+                is Mode-1 only'*; re-measuring it found every piece already built but ONE FIELD. \
+                `MoveChainOut` already emitted `final_mode2`, `NativeRunConfig` already took \
+                `resume_mode2`, and `run.rs`'s restore already re-derived the Mode-2 DERIVED branch \
+                lengths and re-scored `cur_ll` \u{2014} that is the `--resume` path, shared verbatim. What was \
+                missing is a `RungCarry.mode2` twin (`Mode2State` is NOT a checkpoint resident, so the \
+                generic `extra` channel carries nothing for it) plus the CO-7 draw skip: the tree-prior \
+                `sampleInitial` draws ran at EVERY block and then had their values overwritten, burning \
+                rng the reference does not consume. \u{2714} MEASURED: 14 cross-tier cuts byte-identical on the \
+                TRACE *and* `-o` \u{2014} every SIMPLE dated prior (coalescent / yule / birth-death / fbd / \
+                bdsky / bdsir / phydyn / epiinf / growth-exp / growth-logistic), strict clock, three \
+                seeds, n = 60/120/200 \u{2014} with swaps ACCEPTED at 17-83%. \
+                \u{26d4} WHAT SURVIVES IS A CONDITION, NOT THREE MODELS: the structured priors \
+                (--masco / --bdmm / --seir-phydyn) are refused ONLY when a block can reach the \
+                adaptation boundary, `min(--swap-interval, --iterations) >= 100`. \u{26a0} The blanket refusal \
+                this increment FIRST wrote was OVER-BROAD by measurement \u{2014} `--masco` and `--bdmm` are \
+                byte-identical at the default interval, and the boundary is EXACT (SAME at 99, DIFFERS \
+                at 100)."),
             size: Some(PortSize::M),
             why: Some("\u{26d4}\u{26d4} THE ROW'S STATED BLOCKER HAD BEEN DISCHARGED FOR ELEVEN OF ITS TWELVE MEMBERS \
                 AND NOBODY HAD RE-MEASURED IT. The refusal reads *'its latent state is not carried across an \

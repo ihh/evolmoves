@@ -1025,48 +1025,63 @@ pub fn run_mcmc_native_observed(
     // The Yule λ is DRAWN (λ ~ Exp) — yuleTerm.sampleInitial — since run-analysis seeds only the tree.*
     // warm-start slots, not yule.lambda; the wire carries sample_yule_lambda + a placeholder λ.  The default
     // constant-coalescent (fixed Ne) draws nothing here (⇒ byte-identical to the pre-Yule native path).
-    let draw_yule = s.mode2.as_ref().map(|m| m.sample_yule_lambda).unwrap_or(false);
+    // ★★ CO-7'S RULE, APPLIED TO THE DATED TREE PRIOR: a SUPPLIED tree-prior state is not
+    //    re-drawn, and the draws are NOT consumed.  TS `runMCMC` skips a term's `sampleInitial`
+    //    when its slot is already in `resumeExtra`, and `Mode2ResumeState` carries EVERY sampled
+    //    tree-prior parameter together, so `resume_mode2.is_some()` means every one of those slots
+    //    is present.
+    //    ⚠ Single-chain `--resume` is byte-identical either way — `resume_rng_hex` sets the
+    //    ABSOLUTE stream position later, discarding whatever was consumed here.  What this skip is
+    //    LOAD-BEARING for is the `--replica` inter-swap block, which has NO rng overwrite: each
+    //    block runs with a fresh seed from iteration 0, so burning a draw the reference does not
+    //    consume re-phases that block's entire move stream.
+    //    ✔ MEASURED: without it, `--time-tree --yule --replica` separates from the reference at
+    //    trace row 11 — the FIRST row past the first swap block — while the DEFAULT constant
+    //    coalescent is byte-identical, because its fixed Ne draws nothing here.  That contrast is
+    //    what localises the defect to the draw rather than to the carry.
+    let skip_tree_prior_draws = cfg.resume_mode2.is_some();
+    let draw_yule = !skip_tree_prior_draws && s.mode2.as_ref().map(|m| m.sample_yule_lambda).unwrap_or(false);
     if draw_yule {
         s.sample_initial_yule_lambda();
     }
-    let draw_bd = s.mode2.as_ref().map(|m| m.sample_bd).unwrap_or(false);
+    let draw_bd = !skip_tree_prior_draws && s.mode2.as_ref().map(|m| m.sample_bd).unwrap_or(false);
     if draw_bd {
         s.sample_initial_bd();
     }
     // Growth coalescent: both exp + logistic set sample_growth; dispatch on the TreePriorKind (their
     // sampleInitial draw a DIFFERENT param set — exp: Ne0,g / logistic: N0,K,g).
-    let growth_kind = s.mode2.as_ref().filter(|m| m.sample_growth).map(|m| m.tree_prior_kind);
+    let growth_kind = if skip_tree_prior_draws { None } else { s.mode2.as_ref().filter(|m| m.sample_growth).map(|m| m.tree_prior_kind) };
     match growth_kind {
         Some(TreePriorKind::GrowthExp) => s.sample_initial_growth_exp(),
         Some(TreePriorKind::GrowthLogistic) => s.sample_initial_growth_logistic(),
         _ => {}
     }
     // FBD draws d,ε,ψ (sample_fbd; FBD keeps sample_bd=false so the draw_bd guard above does NOT fire).
-    let draw_fbd = s.mode2.as_ref().map(|m| m.sample_fbd).unwrap_or(false);
+    let draw_fbd = !skip_tree_prior_draws && s.mode2.as_ref().map(|m| m.sample_fbd).unwrap_or(false);
     if draw_fbd {
         s.sample_initial_fbd();
     }
-    let draw_bdsky = s.mode2.as_ref().map(|m| m.sample_bdsky).unwrap_or(false);
+    let draw_bdsky = !skip_tree_prior_draws && s.mode2.as_ref().map(|m| m.sample_bdsky).unwrap_or(false);
     if draw_bdsky {
         s.sample_initial_bdsky();
     }
-    let draw_bdsir = s.mode2.as_ref().map(|m| m.sample_bdsir).unwrap_or(false);
+    let draw_bdsir = !skip_tree_prior_draws && s.mode2.as_ref().map(|m| m.sample_bdsir).unwrap_or(false);
     if draw_bdsir {
         s.sample_initial_bdsir();
     }
-    let draw_phydyn = s.mode2.as_ref().map(|m| m.sample_phydyn).unwrap_or(false);
+    let draw_phydyn = !skip_tree_prior_draws && s.mode2.as_ref().map(|m| m.sample_phydyn).unwrap_or(false);
     if draw_phydyn {
         s.sample_initial_phydyn();
     }
-    let draw_epiinf = s.mode2.as_ref().map(|m| m.sample_epiinf).unwrap_or(false);
+    let draw_epiinf = !skip_tree_prior_draws && s.mode2.as_ref().map(|m| m.sample_epiinf).unwrap_or(false);
     if draw_epiinf {
         s.sample_initial_epiinf();
     }
-    let draw_bdmm = s.mode2.as_ref().map(|m| m.sample_bdmm).unwrap_or(false);
+    let draw_bdmm = !skip_tree_prior_draws && s.mode2.as_ref().map(|m| m.sample_bdmm).unwrap_or(false);
     if draw_bdmm {
         s.sample_initial_bdmm();
     }
-    let draw_seir = s.mode2.as_ref().map(|m| m.sample_seir).unwrap_or(false);
+    let draw_seir = !skip_tree_prior_draws && s.mode2.as_ref().map(|m| m.sample_seir).unwrap_or(false);
     if draw_seir {
         s.sample_initial_seir();
     }

@@ -118,6 +118,20 @@ pub(crate) struct RungCarry {
     /// ⚠ `gtr` keeps its bespoke field above: its K/S block-Gibbs adaptation is not in the generic
     /// `adapt` groups, so this does not subsume it.
     pub(crate) adapt: Option<String>,
+    /// ★★ THE MODE-2 DATED CARRY — node ages + clock rates + root + sampled tree-prior params +
+    /// their adaptation, as one `Mode2ResumeState`.
+    ///
+    /// ⛔ It CANNOT ride the generic `extra` channel: `capture_sampled_slots()` walks the
+    /// CHECKPOINT RESIDENTS, and `Mode2State` is not one — `declare_checkpoint_residents!` names
+    /// FIELD GROUPS and `Mode2State` is a flat 216-field struct with no `sampled` group (I7d gave it
+    /// 38 slot DECLARATIONS, which is a different thing).  ⇒ this mirrors what the SNAPSHOT already
+    /// does with its own bespoke `Snapshot.mode2` field, which is the same channel one consumer over.
+    ///
+    /// ✔ The restore is the one `run.rs` already runs for `--resume`: `apply_to` replaces the whole
+    /// resident, `derive_branch_lengths_into` re-derives the Mode-2 DERIVED branch lengths from the
+    /// restored (ages, rates), and `recompute_cur_ll()` re-scores.  So the POST-RESTORE RE-SCORE the
+    /// `--mixdom` and `--summed-out-msa` carries each had to build was already here.
+    pub(crate) mode2: Option<evolmoves::engine::Mode2ResumeState>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -195,6 +209,7 @@ pub(crate) fn run_replica_native(
             cfg.resume_gtr = cc.gtr.clone();
             cfg.resume_extra = cc.extra.clone();
             cfg.resume_adapt = cc.adapt.clone();
+            cfg.resume_mode2 = cc.mode2.clone();
             let mut out = run_mcmc_native(&chains[c], q, pi, cfg);
             // ★ The COLD rung's readouts, accumulated across blocks.  `total` is this block's first
             //   iteration, so the per-block thinned indices are shifted into run coordinates.
@@ -220,6 +235,7 @@ pub(crate) fn run_replica_native(
                 gtr: out.final_gtr_resume.clone(),
                 extra: out.final_extra.as_ref().map(|v| v.to_string()),
                 adapt: out.final_adapt.clone(),
+                mode2: out.final_mode2.clone(),
             };
         }
         total += block;

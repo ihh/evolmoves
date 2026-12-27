@@ -907,23 +907,25 @@
       "note": "REFUSAL cell, SHARED-REFUSAL shape, and the first cell of the refusal family (W1-1/W1-2). `--sample-tkfdp --gamma 4` is two owners of the substitution-felsenstein factor; MEASURED 2026-11-23 both tiers exit 1 with the identical sentence. Before the exit-code/stderr layers existed `run_cell` reported ANY non-zero exit as `EngineChanged { layer: \"spawn\" }` before collecting a single layer, so the question 51 of the 73 native-cli-* suites ask could not be posed at all. The exit code is frozen byte-exact; the MESSAGE is RECORDED not compared, because a copy-edit across ~330 die() sites is a legitimate change that must not read as ENGINE CHANGED. History worth keeping: this pairing used to HANG on both tiers, and two validate_composition rows had drifted from the embedded TS registry -- which is why the cell pins the REASON and not just a non-zero status."
     },
     {
-      "id": "mcmc/narrow-replica-time-tree",
+      "id": "mcmc/narrow-replica-masco-adapt-interval",
       "family": "mcmc",
-      "file": "cells/mcmc/narrow-replica-time-tree.json",
+      "file": "cells/mcmc/narrow-replica-masco-adapt-interval.json",
       "argv": [
         "mcmc",
         "--input", "{{in:prot}}",
         "-m", "{{in:lg}}",
+        "--masco", "--masco-deme-data", "{{in:deme}}",
         "--seed", "1",
-        "--iterations", "10",
+        "--iterations", "100",
         "--replica",
         "--rungs", "2",
-        "--time-tree",
+        "--swap-interval", "100",
         "-o", "{{out}}"
       ],
       "inputs": [
         { "token": "prot", "file": "inputs/57304b5cd247fbb7/prot4.sto" },
-        { "token": "lg", "file": "inputs/cd3ecd72ca4320a3/lg.json" }
+        { "token": "lg", "file": "inputs/cd3ecd72ca4320a3/lg.json" },
+        { "token": "deme", "file": "inputs/6519be066fea0987/demes4.tsv" }
       ],
       "layers": ["exit-code", "stderr.txt"],
       "expect_exit": 1,
@@ -939,21 +941,21 @@
           {
             "check": "layer-min-occurrences",
             "layer": "stderr.txt",
-            "needle": "--replica is refused for --time-tree",
+            "needle": "--replica is refused for --masco",
             "at_least": 1,
-            "why": "MEASURED present 1x at mint. The refusal must NAME the member, not merely fail. This cell has now been RE-POINTED TWICE in one day, which is its own design working rather than churn: it asked --sample-raser-persite until that owner's carry was measured byte-identical, then --mixdom until THAT owner's four defects were fixed, and each time the cell failed at its exit-code layer exactly as its note predicted. --time-tree is the SOLE surviving member of the W6.B --replica model-coverage row -- the Mode-2 dated carry (node ages + clock rates + root + tree-prior params), which the native --replica driver does not implement at all."
+            "why": "MEASURED present 1x at mint. The refusal must NAME the member, not merely fail. This cell has now been RE-POINTED THREE TIMES, which is its design working rather than churn: it asked --sample-raser-persite, then --mixdom, then --time-tree, and each time that member's carry was BUILT and the cell failed at its exit-code layer exactly as its own note predicted. What it pins now is a CONDITION rather than a model: the SIMPLE dated priors are supported at ANY swap interval, and the structured three are refused only where a replica block can reach the adaptation boundary."
           },
           {
             "check": "layer-min-occurrences",
             "layer": "stderr.txt",
-            "needle": "Mode-1 only",
+            "needle": "REACHES THE ADAPTATION BOUNDARY",
             "at_least": 1,
-            "why": "MEASURED present 1x at mint. Pins the REASON, so a refusal firing for a different cause -- the uncarried-OWNER conjunct of the SAME guard, which says `not carried across an inter-swap block boundary` instead -- fails this cell rather than satisfying it. `An exit code cannot say WHICH guard fired` is this repo's own rule, and this cell has twice been re-pointed BETWEEN the two conjuncts, so the distinction is load-bearing here specifically."
+            "why": "MEASURED present 1x at mint. Pins the REASON, and the reason is now a MEASURED BOUNDARY rather than a model list: --masco --replica is byte-identical to the reference at --swap-interval 10 and 99 and DIFFERS at 100 (first differing row 118), because a replica block runs from iteration 0, the slides adapt at (iter+1) % 100 == 0, and Mode2ResumeState does not carry that adaptation. A refusal firing for any OTHER conjunct of the SAME shared guard fails this cell rather than satisfying it -- `an exit code cannot say WHICH guard fired` is this repo's own rule, and this cell has been re-pointed BETWEEN conjuncts before."
           }
         ]
       },
       "trust": "single-oracle",
-      "note": "REFUSAL cell, DECLARED-NARROWING shape -- and the measured counter-example to the plan's W1-1(c) rule that `exit-code` is TS-certified by equality of the CODE. MEASURED 2026-12-26: the reference CLI RUNS this configuration and exits 0 (a 2-rung replica chain with the dated coalescent x UCLN prior and the time/rate movers registered), while the native binary refuses by name. So the frozen code CANNOT be certified by equality: it is `native-self` plus a CHECKED minted.declared_narrowing recording the reference's own measured code, and the writer refuses the declaration unless the two codes really do differ. ** RE-POINTED TWICE ON 2026-12-26, which is this cell`s own design working rather than churn.** It asked --sample-raser-persite until the RungCarry re-measurement lifted that owner; then --mixdom until that owner's FOUR defects were fixed (a post-restore re-score gated on the bespoke resume_mixdom channel; a supplied-psi pre-install gated the same way; swap energies that were the base fold + base indel where the reference's overrides make them the ordered logZ and 0; and a target scored UNTEMPERED at every accept site, because MixDom is not a SubFactor arm). Each time the cell failed at its exit-code layer exactly as its own note predicted, and each time the pin MOVED to a surviving member rather than being deleted: the declared-narrowing list is the D-C instrument and must keep a golden pin while any member of it exists. --time-tree is now the SOLE survivor, and the lifted capabilities are covered CROSS-TIER by ts/__tests__/native-cli-replica-model-coverage.test.ts (15 parity cells, compared on the per-iteration TRACE as well as -o)."
+      "note": "REFUSAL cell, DECLARED-NARROWING shape -- and the measured counter-example to the plan's W1-1(c) rule that `exit-code` is TS-certified by equality of the CODE. MEASURED: the reference CLI RUNS this configuration and exits 0, while the native binary refuses by name, so the frozen code CANNOT be certified by equality: it is `native-self` plus a CHECKED minted.declared_narrowing recording the reference's own measured code. ** RE-POINTED THREE TIMES, which is this cell's own design working rather than churn.** It asked --sample-raser-persite, then --mixdom, then --time-tree; each time that member's carry was BUILT, the cell failed at its exit-code layer exactly as its note predicted, and the pin MOVED to a surviving member rather than being deleted -- the declared-narrowing list is the D-C instrument and must keep a golden pin while any member exists. ** WHAT SURVIVES IS A CONDITION, NOT A MODEL.** The --time-tree carry shipped (RungCarry.mode2 + the CO-7 draw skip; 14 cross-tier cuts byte-identical on the TRACE and -o across every SIMPLE dated prior, strict clock, three seeds, with swaps accepted 17-83%), and what is left is the structured three (--masco / --bdmm / --seir-phydyn) ONLY where min(--swap-interval, --iterations) >= 100. The blanket refusal first written for them was OVER-BROAD by measurement: --masco and --bdmm are byte-identical at the default interval, and the boundary is EXACT (SAME at 99, DIFFERS at 100). The lifted capability is covered cross-tier by ts/__tests__/native-cli-replica-time-tree.test.ts."
     },
     {
       "id": "mcmc/narrow-profile-mixture-no-owner",

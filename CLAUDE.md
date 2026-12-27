@@ -327,6 +327,68 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ `--replica × --time-tree` LIFTED — the blocker was ONE FIELD, and the refusal that replaced it was OVER-BROAD (2026-12-27)
+The LAST member of the `--replica` model-coverage row.  Its stated blocker — *"the native `--replica`
+driver is Mode-1 only; carrying the dated tree state … is its own increment"* — did not survive
+re-measurement, and neither did the refusal I first wrote to replace it.
+- **★ EVERY PIECE WAS ALREADY BUILT BUT ONE FIELD.**  `MoveChainOut` already emitted `final_mode2`,
+  `NativeRunConfig` already took `resume_mode2`, and `run.rs`'s restore already re-derived the
+  Mode-2 DERIVED branch lengths from the restored (ages, rates) and re-scored `cur_ll` — that is the
+  `--resume` path, shared verbatim.  Missing was a **`RungCarry.mode2` twin**: `Mode2State` is NOT a
+  checkpoint resident (`declare_checkpoint_residents!` names FIELD GROUPS and it is a flat 216-field
+  struct), so the generic `extra` channel carries nothing for it — which is why the SNAPSHOT uses its
+  own bespoke `Snapshot.mode2`.  `carries.swap(c, c+1)` exchanges the whole struct, so the dated
+  state rides an accepted swap for free.
+- **⛔⛔ THE CARRY ALONE IS NOT ENOUGH, AND THE CONTRAST IS WHAT LOCALISED THE SECOND HALF.**  With the
+  carry but no draw skip, the DEFAULT constant coalescent is byte-identical while **`--yule`
+  separates at trace row 11 — the FIRST row past the first swap block**.  The tree-prior
+  `sampleInitial` draws ran at EVERY block and then had their values OVERWRITTEN by the restore,
+  burning rng the reference does not consume (TS `runMCMC` skips a term's `sampleInitial` when its
+  slot is already in `resumeExtra`).  The coalescent is immune only because its fixed Ne draws
+  nothing.  ★ That is **CO-7's rule, which `run.rs` already applied to `resume_sub_mix` and psi** —
+  the tree prior was the family left out.  ⚠ Single-chain `--resume` is byte-identical either way:
+  `resume_rng_hex` sets the ABSOLUTE stream position AFTER the draw phase (`run.rs:1126`), so the
+  extra draws were being discarded anyway — checked at the line, not inferred from the comment.
+- **✔ MEASURED: 14 cross-tier cuts byte-identical on the TRACE *and* `-o`** — every SIMPLE dated prior
+  (coalescent / yule / birth-death / fbd / bdsky / bdsir / phydyn / epiinf / growth-exp /
+  growth-logistic), strict clock, 3 seeds, n = 60/120/200 — with swaps genuinely ACCEPTED (0↔1 at
+  17-83 %, 1↔2 up to 17 % on the longer runs).
+- **⛔⛔ AND THE REFUSAL I FIRST WROTE FOR THE STRUCTURED PRIORS WAS OVER-BROAD BY MEASUREMENT — which
+  is the reusable half.**  I inferred it from a doc comment (*"BDMM / MASCO / SEIR … are refused
+  upstream"*) and shipped a blanket refusal on the three.  ✔ Re-measured with the guard lifted,
+  `--masco` and `--bdmm` are **byte-identical at the default swap interval**.  What is real is a
+  CONDITION: their slides adapt at `(iter+1) % 100 == 0`, a replica block runs from iteration 0, and
+  `Mode2ResumeState` does not carry that adaptation ⇒ a block reaches the boundary iff its length is
+  ≥ 100.  ★ **The boundary is MEASURED, not chosen**: SAME at `--swap-interval` 99, DIFFERS at 100
+  (first differing row 118), and at 120 it diverges at **row 245 — just past the SECOND boundary**,
+  which is exactly where a σ adapted inside block 1 first has to cross.  ⇒ the predicate is
+  `min(swap_interval, iterations) >= 100`, DERIVED from the engine's own adapt rule.
+  ⚠ *A refusal written from a doc comment is a guess wearing a citation.*
+- **★★ THE GOLDEN DECLARED-NARROWING CELL WAS RE-POINTED FOR THE THIRD TIME, and it is now a
+  CONDITION rather than a model.**  `mcmc/narrow-replica-time-tree` →
+  **`mcmc/narrow-replica-masco-adapt-interval`**, whose argv sits ONE STEP past the measured boundary
+  (`--swap-interval 100 --iterations 100`) — and because the refusal is config-time the cell costs
+  nothing to verify.  Its needle moved from `Mode-1 only` to `REACHES THE ADAPTATION BOUNDARY`, and
+  it additionally requires BOTH retired reasons to be ABSENT.  ✔ The reference RUNS that argv (exit
+  0, with `mascot.NeSlide 5/5` and `migSlide 3/3` firing in its own acceptance table), so the
+  declaration is checked rather than claimed.  The re-point travelled to all five places that name
+  the cell plus the new content-addressed deme input.
+- **⚠ AND A PRE-EXISTING DEFECT FOUND AS A CONTROL, recorded not fixed (port-debt I-20).**
+  Classifying a `--time-tree --yule --replica -b 200` divergence needed the same run WITHOUT
+  `--time-tree`, and that control diverges too: `--replica` with a nonzero `--burn-in` writes **1
+  trace row natively against the reference's 161**, with `-o` SAME.  The native applies the burn-in
+  PER BLOCK, so a burn-in larger than `--swap-interval` burns every block entirely.  ⚠ UNGATED — no
+  suite passes `-b` under `--replica`, which is why it survived.
+- **⚠ FIFTH INSTANCE OF [[never-edit-by-string-index]], and typecheck is what caught it.**  My
+  `s[:i] + new + s[j:]` rewrite of a `mint.ts` entry ate a TABLE BOUNDARY — the `};` plus the next
+  table's declaration — silently merging two `Record`s of different value types.  Nothing in the
+  text looked wrong; `tsc` reported `Type 'never[]' is not assignable to type 'string'`.
+  ⇒ recovered the removed lines from `git diff` rather than retyping them.
+- **GATES:** see the commit.  ⛔ **ENGINE SOURCE MOVED** (`engine/run.rs`'s draw skip) ⇒ wasm rebuilt
+  + `WASM-PROVENANCE.json` regenerated in the SAME commit.  ★ The ~93-min backstop is NOT owed, as a
+  property of the surface: the skip is a BOOLEAN GUARD on a draw phase that only fires when
+  `resume_mode2` is present, which no backstop case supplies, and it adds no float operation.
+
 ### ⛔⛔ `--summed-out-msa × --replica` — FOUR NATIVE DEFECTS FIXED, AND THE FIFTH BLOCKER IS A REFERENCE DEFECT (2026-12-27)
 The `--mixdom` template applied one owner over.  All four native defects reproduce and are fixed;
 what survives is **measured in the REFERENCE**, so both compositions stay refused and the reason is
@@ -536,7 +598,7 @@ before it.  **The `--replica` row now has ONE member left: `--time-tree`.**
   own committed note predicted (*"when the mixdom carry is ported the exit code moves to 0 … it must
   then be RE-POINTED to a surviving member or, if none survives, re-minted as a parity cell"*).  It
   asked `--sample-raser-persite` until that owner lifted, then `--mixdom`, and is now
-  **`mcmc/narrow-replica-time-tree`** — the SOLE survivor.  ⛔ Its needle moved with it, from *"not
+  **`mcmc/narrow-replica-time-tree`** — the SOLE survivor at that date.  ⚠ STALE within a day: `--time-tree` lifted 2026-12-27 and the cell is now **`mcmc/narrow-replica-masco-adapt-interval`**, pinning a measured BOUNDARY rather than a model.  ⛔ Its needle moved with it, from *"not
   carried across an inter-swap block boundary"* to **`Mode-1 only`**: the two conjuncts of the SAME
   guard carry different reasons, and this cell has now been re-pointed BETWEEN them, so pinning the
   reason rather than the exit code is load-bearing here specifically.  ✔ MEASURED first that the
@@ -944,7 +1006,7 @@ both reach EVERY declared resident and ride accepted swaps.
   declared-narrowing list is **D-C's instrument**, so it must keep a golden pin while any member
   survives; the lifted capability is covered CROSS-TIER by the new jest suite instead.  ★ The new
   `mcmc/narrow-replica-mixdom` pinned the member whose narrowing was MEASURED rather than inherited
-  (⚠ RE-POINTED again 2026-12-27 to `mcmc/narrow-replica-time-tree` when `--mixdom` lifted), and
+  (⚠ RE-POINTED again 2026-12-27 to `mcmc/narrow-replica-time-tree` when `--mixdom` lifted, and AGAIN to `mcmc/narrow-replica-masco-adapt-interval` when `--time-tree` lifted the same day), and
   the re-point travelled to all five places that name the cell (`INDEX.json`, `golden_mcmc.rs`'s regen
   control, `scripts/golden/mint.ts`'s four per-cell tables, and the two historical W1 records).
 - **★ The D-9 deferral census fired on its own** — retiring the two CO-7 paragraphs moved
@@ -10626,7 +10688,7 @@ by stashing the diff, not argued).
   directions.
 - **TWO demo cells, one per provenance shape**, both PATH-FREE: `mcmc/refuse-tkfdp-gamma` (shared refusal,
   `exit-code` `ts-cli`) and `mcmc/narrow-replica-raser-persite` (declared narrowing, `exit-code`
-  `native-self`). ⚠ **RE-POINTED 2026-12-26 to `mcmc/narrow-replica-mixdom`, then AGAIN 2026-12-27 to `mcmc/narrow-replica-time-tree`** — each re-measurement LIFTED the member the cell pinned (`--sample-raser-persite`, then `--mixdom`), so the cell failed at its `exit-code` layer exactly as its own note predicted and the declared-narrowing pin moved to a surviving member rather than being deleted. ⚠ **Deliberately NOT the plan's named mixture-deferral cell**, for two MEASURED reasons:
+  `native-self`). ⚠ **RE-POINTED 2026-12-26 to `mcmc/narrow-replica-mixdom`, then AGAIN 2026-12-27 to `mcmc/narrow-replica-time-tree`, and a THIRD time the same day to `mcmc/narrow-replica-masco-adapt-interval`** — each re-measurement LIFTED the member the cell pinned (`--sample-raser-persite`, then `--mixdom`), so the cell failed at its `exit-code` layer exactly as its own note predicted and the declared-narrowing pin moved to a surviving member rather than being deleted. ⚠ **Deliberately NOT the plan's named mixture-deferral cell**, for two MEASURED reasons:
   its message embeds the model file's ABSOLUTE PATH (⇒ it needs **W1-3**), and the reference exits 0 for it.
   Both demo cells come from the suites §4.2 names, so the tranche is unaffected.
 - **Proven to BITE, all four of §6's acceptance proofs:** a changed exit code FAILS at the `exit-code`

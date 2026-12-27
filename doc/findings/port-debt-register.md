@@ -2428,6 +2428,34 @@ agreeing.  I hit this twice in one sitting: once on a fixture whose leaves diffe
 substitutions to score at all), and again on a substitution-bearing fixture, where only the CONTROL
 (`alt` vs `base`) showed the first row was the problem rather than the fixture.
 
+### I-20 — `--replica` × a nonzero `--burn-in` writes an almost EMPTY trace natively (2026-12-27)
+
+⛔ **PRE-EXISTING, Mode-1-reachable, and found as a CONTROL rather than as the subject.**  It surfaced
+while classifying a `--time-tree --yule --replica -b 200` divergence: the control that settles whether a
+dated result is dated-specific is the same run WITHOUT `--time-tree`, and that control diverges too.
+
+✔ **MEASURED**, `--replica --rungs 3 --swap-interval 120 -n 360 -b 200`, no dated flags at all:
+
+```text
+  native   trace rows = 1   (the header alone)
+  reference trace rows = 161  (= 360 − 200 + 1, exactly the post-burn-in records)
+  -o                       SAME
+```
+
+★ `-o` being SAME is what localises it: the CHAIN agrees and only the READOUT differs.  The mechanism is
+that the native applies the burn-in PER BLOCK — each replica block runs from iteration 0 with
+`cfg.n = swap_interval` — so a burn-in of 200 exceeds every 120-iteration block and burns all of it.  The
+burn-in is a RUN-coordinate quantity; the cold-rung accumulator already shifts the thinned indices into
+run coordinates (`cold.thinned_iters.extend(... + total)`), and the burn-in cut does not follow.
+
+⚠ **CONTROL**: the same argv WITHOUT `-b` is byte-identical (361 rows both tiers), so the defect is
+isolated to the burn-in and is not a general `--replica` trace divergence.
+
+⬜ **NOT FIXED HERE, and deliberately so.**  It is pre-existing, it belongs to the replica READOUT layer
+rather than to the dated carry that increment was about, and fixing it re-baselines every
+`--replica -b` trace.  ⚠ It is also UNGATED: no suite passes `-b` under `--replica`, which is why it
+survived — the same gate-shaped hole this register keeps recording.
+
 ### I-19 — `--summed-out-msa` × a TEMPERED target: the REFERENCE's alignment auxiliary is not normalised (GitHub #76, 2026-12-27)
 
 ⛔⛔ **MEASURED REFERENCE DEFECT, not a port gap — and it was found by fixing the four NATIVE defects

@@ -4092,9 +4092,46 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // 2026-12-25 — shipped byte-neutral, with its own reachability guard, and with NO cross-tier
         // replica evidence, because the single owner it fenced (`--sample-tkfdp`) costs 742 s to
         // gate.  Byte-identity here, WITH swaps accepted, is that evidence at 1-2 s per cut.
-        let replica_blocker: Option<(&'static str, &'static str)> = if time_tree {
-            Some(("--time-tree",
-                "the native --replica driver is Mode-1 only; carrying the dated tree state (node ages + clock rates + root + tree-prior params) across an inter-swap block boundary is its own increment. ⚠ The reference supports it, so this is a capability gap and not a mirrored refusal"))
+        // ★★ `--time-tree` LIFTED <DATE> — the row's stated blocker was *"the native --replica
+        //    driver is Mode-1 only; carrying the dated tree state … is its own increment"*, and
+        //    re-measuring it found every piece already built but one field.  `MoveChainOut` already
+        //    emits `final_mode2`, `NativeRunConfig` already takes `resume_mode2`, and `run.rs`'s
+        //    restore already re-derives the Mode-2 DERIVED branch lengths from the restored
+        //    (ages, rates) and re-scores `cur_ll` — that is the `--resume` path, shared verbatim.
+        //    What was missing is a `RungCarry.mode2` twin, because `Mode2State` is NOT a checkpoint
+        //    resident (the macro names FIELD GROUPS and it is a flat 216-field struct), so the
+        //    generic `extra` channel carries nothing for it.  `carries.swap(c, c+1)` exchanges the
+        //    whole struct, so the dated state rides an accepted swap for free.
+        //    \u{26d4}\u{26d4} THE STRUCTURED DATED PRIORS KEEP A REFUSAL, AND IT IS THE SAME TRANSPORT LIMIT
+        //    THE RESUME PATH ALREADY NAMES.  `Mode2ResumeState`'s own doc records it: the simple
+        //    priors' slides carry an `isBurnIn` guard \u{21d2} no adaptation at burnIn=0 \u{21d2} no drift to
+        //    carry, while BDMM / MASCO / SEIR-PhyDyn slides DO adapt at iteration 99 and that
+        //    adaptation is NOT in the wire.  A replica block is run with a fresh seed at iteration
+        //    0, so a `--swap-interval` of 100 or more reaches the adapt boundary and the native
+        //    would silently reset a width the reference carries.  \u{2714} And the same transport was
+        //    MEASURED to diverge on the resume cut (`mode2.node_times` / `clock_rates` off by up to
+        //    2.5e-2 / 3.7% with `rng_hex` IDENTICAL), which is the stronger evidence of the two.
+        //    \u{26d4}\u{26d4} THE STRUCTURED DATED PRIORS KEEP A REFUSAL, BUT ONLY WHERE IT IS REACHABLE \u{2014} and
+        //    the predicate is DERIVED from the adaptation rule, not chosen.  `Mode2ResumeState` does
+        //    not carry the BDMM / MASCO / SEIR-PhyDyn slide ADAPTATION (the SIMPLE priors' slides
+        //    have an `isBurnIn` guard, so at `burn_in = 0` they never adapt and have no drift to
+        //    carry \u{2014} which is why they are supported here unconditionally).  `EngineState::step`
+        //    adapts at `(iter + 1) % 100 == 0`, and a replica BLOCK runs from iteration 0, so a
+        //    block reaches that boundary iff its length is \u{2265} 100.  The first block's length is
+        //    `min(swap_interval, iterations)`.
+        //    \u{2714} MEASURED, and the boundary is EXACT rather than inferred: `--masco --replica` is
+        //    byte-identical on the TRACE *and* `-o` at `--swap-interval` 10 and 99, and DIFFERS at
+        //    100 (first differing row 118) and at 120 (row 245 \u{2014} just past the SECOND boundary,
+        //    which is where a \u{03c3} adapted inside block 1 first has to cross).  `--bdmm` is likewise
+        //    byte-identical at the default interval.
+        //    \u{26a0} So the refusal this increment FIRST wrote \u{2014} a blanket one on the three priors \u{2014} was
+        //    OVER-BROAD by measurement: it refused a configuration both tiers agree on.  \u{2b1c} The fix
+        //    that would retire even the narrow form is NAMED: carry those priors' adapt windows in
+        //    `Mode2ResumeState` (a wire-format change, its own increment).
+        let block_reaches_adapt_boundary = swap_interval.min(iterations) >= 100;
+        let replica_blocker: Option<(&'static str, &'static str)> = if (masco || seir_phydyn || bdmm) && block_reaches_adapt_boundary {
+            Some((if masco { "--masco" } else if seir_phydyn { "--seir-phydyn" } else { "--bdmm" },
+                "a STRUCTURED dated tree prior AT A SWAP INTERVAL THAT REACHES THE ADAPTATION BOUNDARY. Its slides adapt at `(iter+1) % 100 == 0`, a replica block runs from iteration 0, and `Mode2ResumeState` \u{2014} the wire the inter-swap carry rides \u{2014} does not carry that adaptation, so the width would silently reset at the boundary. \u{2714} MEASURED: byte-identical to the reference at --swap-interval 10 and 99, DIFFERS at 100. \u{26a0} This is NOT a blanket refusal: re-run with min(--swap-interval, --iterations) < 100 and this composition is supported, as every SIMPLE dated tree prior is at any interval. Deferred-by-name"))
         // ★ `--sample-mixfrag` LIFTED 2026-12-26, as a SIDE EFFECT of giving MixFrag a checkpoint
         //   resident — and that is the point rather than luck: `RungCarry.extra` and `Snapshot.extra`
         //   are the SAME `capture_sampled_slots()` channel, so the ONE missing resident was the ONE
