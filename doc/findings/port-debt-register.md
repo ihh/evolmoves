@@ -2428,6 +2428,48 @@ agreeing.  I hit this twice in one sitting: once on a fixture whose leaves diffe
 substitutions to score at all), and again on a substitution-bearing fixture, where only the CONTROL
 (`alt` vs `base`) showed the first row was the problem rather than the fixture.
 
+### I-21 — `--trait-ctmc` × a both-factor owner: the dropped factor is MEASURED, not inferred (2026-12-27)
+
+★★ **The W6.B row carried this mechanism as an explicit HYPOTHESIS** — *"consistent with, not proven;
+the exact decomposition is what the port owes"*.  ✔ It is now measured, and the measurement is decisive
+for a reason that needed no trait-parameter bookkeeping at all.
+
+✔ **MEASURED at the INITIAL state, with both guards lifted** (the CLI `die` and the two
+`composes_with_trait: false` rows), 4-taxon protein, `-n 2 -s 1`, reading trace row 1:
+
+```text
+                                   native            reference          offset
+  --mixdom --trait-ctmc        -168.80799329002153  -171.58795593319385  -2.77996264317232
+  --summed-out-msa --trait-ctmc -198.58575408715032 -201.36571673032265  -2.77996264317233
+```
+
+★ **TWO COMPLETELY DIFFERENT OWNER TARGETS DIFFER FROM THEIR REFERENCES BY THE SAME CONSTANT TO 1e-14.**
+That can only be a shared ADDITIVE factor that neither carries — no per-owner arithmetic error produces
+the same number in two unrelated target functions.  ✔ The magnitude is a trait log-likelihood: a
+`--trait-ctmc`-only run gives `trait = -2.72771` at its own parameter draw (`-172.06491625437795`
+against a base `-169.33720776553616`), and the ~0.05 gap from `-2.77996` is a DIFFERENT DRAW, since the
+owner's own rng consumption shifts the trait seeding.  ⚠ Recorded as what it is: the cross-owner
+identity is the proof, the trait-only run is corroboration.
+
+⛔ **AND THE SECOND HALF IS CONFIRMED BY READING, not inferred.**  The trait term-op arms (104-107)
+compute `new_ll` via `engine_likelihood` — the additive `logSub + logIndel + logTrait` sum — and write
+`*cur_ll = new_ll` on accept.  So even a correctly folded owner target would be CLOBBERED by the first
+accepted trait move.  Both halves of the row's claim hold.
+
+⬜ **WHAT THE PORT NEEDS IS NOW SIZED, and it is larger than "fold a term":**
+1. fold `trait_log_likelihood` into `summed_out_target` and `mixdom_target` — the two single dispatch
+   points created 2026-12-27, which is what makes (1) cheap;
+2. give the trait arms a CURRENT-TARGET dispatch.  ⛔ `recompute_cur_ll` cannot serve: it is ALSO
+   `engine_likelihood`, which is exactly why `run.rs` carries explicit per-owner re-scores today.  This
+   is the part that makes the increment M-to-L rather than S;
+3. thread `trait_ref` through the two realign folds, whose literal `None` is sound ONLY while this
+   refusal stands — a fact already recorded at those sites.
+
+⚠ **NOT attempted in the same session as the measurement**, deliberately: a wrong-target regression in
+a both-factor owner is the silent-wrong-answer class this estate spends most of its gate budget on, and
+the fix needs its own cross-tier verification on three owners.  Both perturbed guards were restored
+**byte-exact** (`sha256sum -c` OK on each) and the working tree verified clean before anything shipped.
+
 ### I-20 — `--replica` × a nonzero `--burn-in` writes an almost EMPTY trace natively (2026-12-27)
 
 ⛔ **PRE-EXISTING, Mode-1-reachable, and found as a CONTROL rather than as the subject.**  It surfaced

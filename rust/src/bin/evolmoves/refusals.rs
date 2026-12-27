@@ -3050,7 +3050,23 @@ pub(crate) mod register {
                 `native-cli-combination-matrix`'s three cells carried 'declared narrowing — TS runs it' in the \
                 TEST TITLE with no assertion behind it, so the day the reference started refusing too the cells \
                 would have stayed green while this row kept calling a MIRROR funded work. They now require the \
-                reference to exit 0 and write output."),
+                reference to exit 0 and write output. \u{2605}\u{2605} THE DECOMPOSITION IS NOW MEASURED, so the \
+                mechanism this row carried as a HYPOTHESIS ('consistent with, not proven') is a FACT: at the \
+                INITIAL state, with both guards lifted, the reference-minus-native offset is \
+                -2.77996264317232 for `--mixdom` and -2.77996264317233 for `--summed-out-msa`. \u{2605} TWO \
+                COMPLETELY DIFFERENT owner targets differ from their references by the SAME constant to 1e-14, \
+                which can only be a shared ADDITIVE factor that neither carries - and the magnitude is a trait \
+                log-likelihood (a `--trait-ctmc`-only run gives -2.72771 at its own parameter draw; the 0.05 \
+                gap is a different draw, since the owner's own rng consumption shifts the trait seeding). \
+                \u{26d4} AND THE SECOND HALF IS CONFIRMED BY READING: the trait term-op arms (104-107) compute \
+                `new_ll` via `engine_likelihood` - the additive logSub+logIndel+logTrait sum - and write \
+                `*cur_ll = new_ll` on accept, so even a folded owner target would be CLOBBERED by the first \
+                accepted trait move. \u{2b1c} \u{2605} WHAT THE PORT NEEDS IS THEREFORE SIZED: (1) fold \
+                `trait_log_likelihood` into `summed_out_target` and `mixdom_target` (the two single dispatch \
+                points created 2026-12-27); (2) give the trait arms a CURRENT-TARGET dispatch, because \
+                `recompute_cur_ll` is ALSO `engine_likelihood` and so cannot serve - which is why `run.rs` \
+                carries explicit per-owner re-scores today; (3) thread `trait_ref` through the two realign \
+                folds, whose literal `None` is sound ONLY while this refusal stands."),
         },
         Row {
             file: "commands/mcmc.rs",

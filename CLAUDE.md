@@ -327,6 +327,38 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★ `--trait-ctmc` × A BOTH-FACTOR OWNER — the dropped factor MEASURED, and the fix is bigger than "fold a term" (2026-12-27)
+The W6.B row carried its mechanism as an explicit HYPOTHESIS (*"consistent with, not proven; the exact
+decomposition is what the port owes"*).  ✔ Measured.  Port-debt **I-21**.
+- **★★ THE PROOF NEEDED NO TRAIT-PARAMETER BOOKKEEPING, which is why it was cheap.**  At the INITIAL
+  state, both guards lifted, reading trace row 1:
+```text
+                                   native            reference          offset
+  --mixdom --trait-ctmc        -168.80799329002153  -171.58795593319385  -2.77996264317232
+  --summed-out-msa --trait-ctmc -198.58575408715032 -201.36571673032265  -2.77996264317233
+```
+  **TWO COMPLETELY DIFFERENT OWNER TARGETS DIFFER FROM THEIR REFERENCES BY THE SAME CONSTANT TO
+  1e-14** — which can only be a shared ADDITIVE factor neither carries; no per-owner arithmetic error
+  produces the same number in two unrelated target functions.  ✔ Corroborated by magnitude: a
+  `--trait-ctmc`-only run gives `trait = -2.72771` at its OWN parameter draw, and the ~0.05 gap is a
+  DIFFERENT DRAW (the owner's rng consumption shifts the trait seeding).  ⚠ Stated as what it is —
+  the cross-owner identity is the proof, the trait-only run is corroboration.
+- **⛔ THE SECOND HALF IS CONFIRMED BY READING:** the trait term-op arms (104-107) compute `new_ll` via
+  `engine_likelihood` — the additive sum — and write `*cur_ll = new_ll` on accept, so even a correctly
+  folded owner target would be CLOBBERED by the first accepted trait move.
+- **⬜ AND THE SIZING CHANGED, which is the useful half for whoever takes it.**  Folding the term into
+  `summed_out_target` / `mixdom_target` is now cheap (both became single dispatch points earlier the
+  same day).  ⛔ What makes it M-to-L is step 2: the trait arms need a CURRENT-TARGET dispatch, and
+  **`recompute_cur_ll` cannot serve because it is ALSO `engine_likelihood`** — which is exactly why
+  `run.rs` carries explicit per-owner re-scores today.  Step 3 is threading `trait_ref` through the two
+  realign folds, whose literal `None` is sound ONLY while this refusal stands.
+- **⚠ THE FIX WAS NOT ATTEMPTED IN THE SAME SESSION, deliberately and not silently.**  A wrong-target
+  regression in a both-factor owner is the silent-wrong-answer class this estate spends most of its
+  gate budget on, and it needs its own cross-tier verification on three owners.  Both perturbed guards
+  were restored **byte-exact** (`sha256sum -c` OK on each) and `git status` verified clean before
+  anything shipped — the measurement is what ships here, and it converts a hypothesis into a fact that
+  the next increment starts from.
+
 ### ★★ `--replica × --time-tree` LIFTED — the blocker was ONE FIELD, and the refusal that replaced it was OVER-BROAD (2026-12-27)
 The LAST member of the `--replica` model-coverage row.  Its stated blocker — *"the native `--replica`
 driver is Mode-1 only; carrying the dated tree state … is its own increment"* — did not survive
