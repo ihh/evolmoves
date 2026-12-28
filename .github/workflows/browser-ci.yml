@@ -17,7 +17,7 @@ name: Browser parity CI
 
 on:
   push:
-    branches: [main, evolbrew]
+    branches: [main]
     paths:
       - 'web/**'
       - 'ts/**'
@@ -26,7 +26,7 @@ on:
       - 'package-lock.json'
       - '.github/workflows/browser-ci.yml'
   pull_request:
-    branches: [main, evolbrew]
+    branches: [main]
     paths:
       - 'web/**'
       - 'ts/**'

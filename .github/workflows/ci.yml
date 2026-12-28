@@ -40,7 +40,8 @@
 ## VM and they run genuinely in PARALLEL; the four HEAVY jobs read `vars.HEAVY_RUNNER`.
 ##
 ## ⛔ MEASURED, and it corrects a figure that was overstated ~10x: the bill is NOT driven by pushes.
-## `push:` is scoped to main/evolbrew, and `rust-stat`/`perf`/`backstop` were ALREADY nightly-gated, so
+## `push:` is scoped to main (and was main/evolbrew until evolbrew was consolidated away on
+## 2026-12-28), and `rust-stat`/`perf`/`backstop` were ALREADY nightly-gated, so
 ## a feature branch generates no CI at all.  The NIGHTLY is ~92% of the spend (~11,850 of ~13,000
 ## min/month; at $0.008/min that is ~$86-122/month against 2,000 included minutes).
 ##
@@ -60,7 +61,7 @@ name: CI
 
 on:
   push:
-    branches: [main, evolbrew]
+    branches: [main]
     paths:
       - 'ts/**'
       - 'rust/**'
@@ -76,11 +77,11 @@ on:
       # so it is removed rather than left as reassuring decoration.  The property it wanted IS true,
       # via `rust/**`; and the merge gate is the `pull_request:` trigger below, which carries no
       # `paths:` filter at all, so every PR runs every job regardless of what it touched.
-  # ⚠ The PUSH trigger is scoped to `main`/`evolbrew`, so a long-lived feature branch (this
+  # ⚠ The PUSH trigger is scoped to `main` ALONE since 2026-12-28, so a long-lived feature branch (this
   # programme's `rust-port-p0-kernel-gaps`, say) gets NO per-commit CI — a pre-existing property of
   # every job here, not of any one of them, and the reason the gate that matters is the one below.
   pull_request:
-    branches: [main, evolbrew]
+    branches: [main]
   workflow_dispatch:
   # Nightly, for the one tier too slow to gate a merge.  The other jobs run too — a nightly green on
   # the full estate is the point.
