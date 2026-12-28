@@ -2524,6 +2524,42 @@ genuinely be unable to carry the term) with its membership PINNED EMPTY, and the
 re-classed `Port` → `CompositionGuard` — `port` **18 → 17**.  Deleting the bit outright would touch
 `CAPABILITY_MIRRORS`, a presence census and a unit test; that tidy-up is its own increment.
 
+### I-23 — `--summed-out-msa × --sample-cmixture`: the panic is gone, an 85-nat TARGET divergence is not
+
+**Opened 2026-12-27**, by re-measuring the row's own recorded blocker before acting on it.
+
+⛔ The register said *"the native PANICS at `engine/align/moves.rs:744` (exit 101) while the reference runs
+CLEAN"* — itself a 2026-12-25 correction of a still earlier claim. ✔ **MEASURED with the guard lifted: the
+native now RUNS.** Exit 0, a written trace, 7 distinct logL at `n=20` and 19 at `n=60`. An intervening
+increment closed the panic; **which one is NOT established** (the B3 proposal-space work and this session's
+nine-site target-factor fix are the candidates).
+
+✔ **What survives is a WRONG VALUE, not a crash**, and it is at the INITIAL state:
+
+| trace row 1 | native | reference |
+|---|---|---|
+| `log_likelihood` | −239.01808663142052 | −324.11820116343995 |
+| `tree_height` | 0.29405142593494976 | **identical** |
+| `total_tree_length` | 0.5881028518698995 | **identical** |
+| `alignment_length` | 40 | **identical** |
+
+★ Every structural column identical while the score differs by **85.10 nat** is the carried-likelihood
+signature this estate has now used three times — *the same state scored differently*. At ROW 1 it is
+stronger than that: the two tiers disagree about the TARGET before any move has been proposed, so no
+proposal, rng-phase or accept explanation can apply.
+
+⚠ **THE MECHANISM IS A HYPOTHESIS, NOT A MEASUREMENT.** `summed_out_ell` and `summed_out_aux_total_mode`
+each take a single `(q, pi)`; a C-mixture's loader returns a **PLACEHOLDER ZERO q** (its own comment says
+so), while the reference folds the mixture into `params.sub` as a BLOCKY matrix — cmixture is
+`folded-exclusive`, so TS's override-ownership check never fires and its summed-out target sees the real
+per-class generator.
+
+⛔ **The obvious fix is barred by this project's own rule.** Passing the blocky generator would mean
+assembling the full `(C·A)²` exponential, which `BlockyRateMatrix must stay sparse` forbids by name. So the
+auxiliary would need PER-CLASS handling — plausibly new machinery rather than a rethread, which would make
+the row **L rather than M**. ⚠ Re-size it only after measuring where the per-class work actually falls;
+this paragraph is a reading.
+
 ### I-22 — `sliceBranch` is blind to a `--final-target` override (REFERENCE defect, GitHub #77)
 
 **Opened 2026-12-27**, while lifting `--final-target × --gamma/--invariable`.

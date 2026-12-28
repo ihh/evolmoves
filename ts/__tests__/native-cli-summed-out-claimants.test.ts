@@ -126,9 +126,19 @@ const TS_COLLISION = 'overrides registered by multiple terms';
     }
 
     // ── the FOUR that survive: the reference RUNS them, so they are funded work under D-C ─────────
-    const PORT: Array<Cell & { needle: string }> = [
+    const PORT: Array<Cell & { needle: string; also?: string }> = [
+      // ★★ RE-BASELINED 2026-12-27, and its breaking was the DESIGNED SIGNAL: the needle pinned a
+      //    SYMPTOM ("the native PANICS at engine/align/moves.rs:744") that re-measurement showed is
+      //    GONE — the native now RUNS this composition (exit 0, 19 distinct logL at n=60).  What
+      //    survives is an 85.10-nat TARGET divergence at TRACE ROW 1 with every structural column
+      //    identical.  ⛔ STRICTLY STRONGER than the string it replaces: `also` additionally requires
+      //    the message to state the POSITIVE superseding fact (the native RUNS), which the retired
+      //    wording could not satisfy.  ⚠ A NEGATIVE needle is unusable here and that is deliberate:
+      //    this estate's refusals QUOTE what they retire ("this said '… PANICS at …'"), so any
+      //    not-to-contain guard on the old claim fires on the correction itself.  Port-debt I-23.
       { tag: '--sample-cmixture', input: 'mix', model: C10, flags: ['--sample-cmixture'],
-        needle: 'summed-out realign fold for a profile-mixture owner' },
+        needle: 'the two tiers differ at TRACE ROW 1',
+        also: 'the native now RUNS' },
       { tag: '--gamma', input: 'prot', model: LG, flags: ['--gamma', '4'],
         needle: 'a mixture ancestral density is deferred-by-name' },
       { tag: '--invariable', input: 'prot', model: LG, flags: ['--invariable'],
@@ -153,6 +163,7 @@ const TS_COLLISION = 'overrides registered by multiple terms';
         expect(n.stderr).not.toContain('panicked at');
         expect(n.stderr).toContain(`--summed-out-msa × ${c.tag} is refused by name`);
         expect(n.stderr).toContain(c.needle);
+        if (c.also) expect(n.stderr).toContain(c.also);
         expect(n.stderr).toContain('IS funded work under D-C');
         // ⛔ and it must NOT claim the reference refuses too — that is the other arm's sentence, and
         //    a reader sent to a mirror would not do the port.
