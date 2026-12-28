@@ -435,6 +435,19 @@ peer"* ⇒ *"this is a port task"*.
   `cited-absences.test.ts` MISSING from the unit census — exactly as `unit-census.test.ts`'s own row
   records happening to it — then demanded `STATED_COUNTS.rows` 347 → 348 and `tooling-or-io` 91 → 92.
   Self-inclusion working, and the hand literals moving deliberately rather than drifting.
+- **⚠ IT MOVED NO BURN-DOWN FIGURE, AND SAYING SO IS PART OF THE RESULT.**  ✔ Checked after the three
+  corrections: `d13UnportedAndUnblocked` is still **1** and the stat register's `portableAndOwed` is
+  still **0**.  All three stale claims sat in rows that were ALREADY ported or already carried no
+  blocker — so the derived COUNTS were right while the PROSE was wrong.  ⇒ the original survey framing
+  ("the registers understate the burn-down by ten rows") is **not** what this found; what it found is
+  three false blocker sentences that would each have sent a reader to re-port existing code, plus a
+  mechanical check so the next one cannot survive thirteen days.  ⛔ Do not quote this landmark as
+  having unblocked anything.
+- **✔ AND THE THIRD REGISTER NEEDS NO SIBLING — a clean negative, so nobody builds one.**  `refusals.rs`
+  carries five *"does not exist"* phrases and **none is this claim class**: four are about a CAPABILITY
+  not existing on either tier (the mirrored-refusal disposition) and one about a registry that does not
+  exist YET.  Not one is *"grep for symbol X over rust/src returns nothing"*.  ⇒ the Rust register makes
+  no checkable absence claim, so the census is correctly scoped to the two TypeScript registers.
 - **GATES:** `cited-absences` + `unit-census` + `stat-successor-register` **37/37**;
   `test-tier-partition` **4/4** (it DERIVES its ignore patterns, so a new suite is absorbed rather than
   restated); **the FULL tier-1 suite re-measured 373 suites / 3300 tests / 0 failures / 284.9 s**, exactly
