@@ -165,12 +165,13 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG);
     // requested" and "the mixture is numerically trivial right now" disagree in the construction
     // window), so `--summed-out-msa --gamma 1` would trip the owner's `needs_trivial_mix` row and PANIC.
     // A named refusal is therefore the correct end-state, and these cells say so out loud.
+    // ⛔⛔ `--final-target` LEFT THIS LIST on 2026-12-28 — its refusal was PORTED on 2026-12-27 and this
+    //    cell was still asserting it.  ★ It was RED AT HEAD and nobody knew, because the `native-cli` tier
+    //    had NEVER COMPLETED ON MAIN (240 min serial against `cancel-in-progress`); the first sharded run
+    //    surfaced it immediately.  ⇒ it is RE-BASELINED STRICTLY STRONGER below as a PARITY cell, not
+    //    deleted — the recorded rule being *a commit that lifts a refusal owes the tier that pins it*.
     it.each([
       ['--summed-out-msa', ['--summed-out-msa'], /--summed-out-msa × --gamma is refused by name/],
-      // ⚠ NEEDLE RE-POINTED 2026-12-26: `--final-target × --gtr` was PORTED on 2026-12-25 and dropped
-      //   out of this refusal, so the old three-flag wording no longer exists.  The refusal itself is
-      //   LIVE for a rate mixture and this cell still pins it — what moved is the message, not the guard.
-      ['--final-target', ['--final-target', LG], /--final-target with --gamma \/ --invariable is deferred-by-name/],
     ])('%s x --gamma 1: the native refuses BY NAME (it used to drop the flag silently)', (_n, extra, msg) => {
       const r = runNative(['--input', input, '-m', LG, '--seed', SEED, '--iterations', '2',
         '-o', '/dev/null', ...(extra as string[]), '--gamma', '1']);
@@ -183,6 +184,42 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG);
         ...(extra as string[]), '--gamma', '1']);
       expect(t.status).toBe(0);
     }, 600_000);
+
+    /**
+     * ★★ THE RE-BASELINE of `--final-target × --gamma 1`, and it is STRICTLY STRONGER than the refusal
+     * pin it replaces.
+     *
+     * ⛔ A bare exit-0 check would be satisfied BY THE DEFECT this cell exists to catch: a port that
+     * ACCEPTED `--gamma 1` and silently DROPPED it also exits 0.  ✔ MEASURED that the flag is NOT inert,
+     * which is what makes the parity assertion non-vacuous — on the native, `--final-target LG --gamma 1`
+     * differs from `--final-target LG` alone on BOTH `-o` and the full `--trace --thinning 1` (K=1 gives
+     * the base Q, but `--gamma` registers the alphaSlide mover, so the proposal stream shifts).
+     *
+     * ⇒ the assertion is cross-tier BYTE-IDENTITY on both layers, which a silent drop cannot satisfy:
+     * it would reproduce the NO-gamma output, which we measured differs.
+     */
+    it('--final-target x --gamma 1: PORTED 2026-12-27, now byte-identical cross-tier on -o AND the trace',
+      () => {
+        const nSto = path.join(dir, 'ftg1-n.sto');
+        const nTsv = path.join(dir, 'ftg1-n.tsv');
+        const tSto = path.join(dir, 'ftg1-t.sto');
+        const tTsv = path.join(dir, 'ftg1-t.tsv');
+        const argv = (o: string, tr: string) => ['--input', input, '-m', LG, '--seed', SEED,
+          '--iterations', '2', '-o', o, '--trace', tr, '--thinning', '1', '--final-target', LG,
+          '--gamma', '1'];
+        const r = runNative(argv(nSto, nTsv));
+        expect(r.status).toBe(0);
+        const t = runTS(argv(tSto, tTsv));
+        expect(t.status).toBe(0);
+        // ⛔ NON-VACUITY: both runs must have WRITTEN something before the comparison means anything —
+        //    `cmp` on two missing files is the invalid-probe trap this estate has recorded four times.
+        for (const f of [nSto, nTsv, tSto, tTsv]) {
+          expect(fs.existsSync(f)).toBe(true);
+          expect(fs.statSync(f).size).toBeGreaterThan(0);
+        }
+        expect(fs.readFileSync(nSto, 'utf-8')).toBe(fs.readFileSync(tSto, 'utf-8'));
+        expect(fs.readFileSync(nTsv, 'utf-8')).toBe(fs.readFileSync(tTsv, 'utf-8'));
+      }, 600_000);
   });
 
   // ───────────────────────────── mechanism B: a validator with ZERO callers ─────────────────────────────

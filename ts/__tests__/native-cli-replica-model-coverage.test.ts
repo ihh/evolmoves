@@ -163,8 +163,14 @@ const SWAP = 10;
       //    ⇒ a TS-side fix turns `native-cli-summed-out-tempered` red and THIS row is lifted then.
       { tag: '--summed-out-msa', input: 'prot', model: LG, flags: () => ['--summed-out-msa'],
         needle: 'GitHub issue #76', retired: 'not carried across an inter-swap block boundary' },
-      { tag: '--time-tree', input: 'prot', model: LG, flags: () => ['--time-tree'], needle: 'Mode-1 only',
-        retired: 'not carried across an inter-swap block boundary' },
+      // ⛔⛔ `--time-tree` LEFT THIS TABLE on 2026-12-28 — LIFTED 2026-12-27 (the blocker was ONE missing
+      //    `RungCarry.mode2` field, plus a tree-prior draw skip on restore).  ★ It is the FOURTH pin that
+      //    one lift stranded: `native-cli-replica`, `native-cli-replica-folded` and
+      //    `native-cli-latent-state-refusals` carried the same stale claim, and ALL FOUR were RED AT HEAD.
+      //    ⚠ They were invisible because the `native-cli` tier had NEVER COMPLETED ON MAIN (240 min serial
+      //    against `concurrency.cancel-in-progress`); the first SHARDED run returned the tier's first
+      //    verdict and found all five of the day's stale pins at once.  ⇒ *a commit that lifts a refusal
+      //    owes the tier that pins it* is only enforceable if that tier can finish.
     ];
 
     for (const c of REFUSED) {
@@ -181,6 +187,29 @@ const SWAP = 10;
         if (c.retired) expect(r.stderr).not.toContain(c.retired);
       });
     }
+
+    // ★ THE RE-BASELINE of the row removed above. Kept as a RUNS cell rather than deleted, because the
+    //   membership of `REFUSED` is the claim this suite exists to make: a member that silently vanishes
+    //   leaves no evidence the composition was ever checked.
+    // ⚠ Both RETIRED reasons are required ABSENT, not just the current one — this member's reason moved
+    //   TWICE (to "Mode-1 only", then away entirely), and a shared needle cannot report a refusal whose
+    //   REASON changed.
+    test('--replica × --time-tree RUNS (lifted 2026-12-27 by the RungCarry.mode2 carry)', () => {
+      const out = p('tt-runs.sto');
+      const r = spawnSync(NATIVE, ['mcmc', '--reproducible', '-i', inputs.prot, '-m', LG,
+        '-n', '10', '-s', '1', '--replica', '--rungs', '2', '-o', out, '--time-tree'],
+        { encoding: 'utf-8', timeout: 300_000, cwd: REPO });
+      if (r.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[rep tt]', r.stderr); }
+      expect(r.status).toBe(0);
+      expect(r.stderr).not.toContain('panicked at');
+      expect(r.stderr).not.toContain('--replica is refused for --time-tree');
+      expect(r.stderr).not.toContain('Mode-1 only');
+      expect(r.stderr).not.toContain('not carried across an inter-swap block boundary');
+      // ⛔ NON-VACUITY: a port that accepted the flag and ignored it would also exit 0, so the run must
+      //    have WRITTEN a real alignment. Cross-tier byte-identity for this composition is asserted by
+      //    `native-cli-replica` and `native-cli-replica-folded`, which have a TS runner; this suite does not.
+      expect(fs.readFileSync(out, 'utf-8')).toContain('# STOCKHOLM 1.0');
+    }, 300_000);
 
     // ★★ `--mixdom` / `--sample-mixdom` LIFTED 2026-12-26, and the row's recorded candidate mechanism
     //    was RIGHT and INCOMPLETE — it named ONE defect and there were FOUR, each of which had to be

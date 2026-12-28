@@ -4718,7 +4718,21 @@ if !cfg.trait_json.is_empty() {
             //   f64 columns, `{}` for the usize count.  See `js_number_to_string`'s own doc.
             t.push_str(&format!(
                 "{}\t{}\t{}\t{}\t{}\t0\t0\t0\n",
-                out.thinned_iters[i] + 1,
+                // ⛔⛔ PORT-DEBT I-25 CLOSED 2026-12-28 — a RESUMED trace must CONTINUE the numbering, and
+                //    the native restarted it.  ✔ MEASURED against the reference on the 4-taxon DNA fixture:
+                //      thinning 1   reference 1..40 continuous      native was 1..20,1..20
+                //      thinning 2   reference 2,4,..,20 then 22,24,..,40
+                //    ★ The thinning-2 cut is what PINS THE FORMULA: at thinning 1 several candidate
+                //    offsets give the same 1..40, so a gate built only on thinning 1 could not tell
+                //    `resume_start_iter + idx + 1` from a plain running counter.
+                //    ⚠ The offset belongs HERE, in the readout, and NOT in the engine's iteration counter:
+                //    the engine's iteration number feeds the adaptation boundary (the iter-99 sigma-adapt),
+                //    so re-basing it would move the CHAIN, where re-basing the label cannot.  The trace is a
+                //    readout; `resume_start_iter` is 0 on a non-resume run, so this is inert there.
+                //    ★ The blocker recorded for I-25 was STALE: it said "every TS oracle run on this fixture
+                //    crashed on an unrelated CIGAR defect", which was FIXTURE-SPECIFIC — TS `--resume --trace`
+                //    completes on `inputs/bd1882e6b0b1e11b/dna.sto` at exit 0.
+                resume_start_iter + out.thinned_iters[i] + 1,
                 js_num(out.log_likelihood_thinned[i]),
                 js_num(out.thinned_tree_height[i]),
                 js_num(out.thinned_total_tree_length[i]),

@@ -596,6 +596,23 @@ pub(crate) mod register {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     pub(crate) enum RefusalClass {
         Port,
+        /// ★★ **ADDED 2026-12-28 UNDER AN EXPLICIT OWNER EXCEPTION TO D-C.**  The reference RUNS it and
+        /// the native refuses ON PURPOSE, because matching the reference would mean reproducing an answer
+        /// this estate has MEASURED to be WRONG (a log-conditional above zero; a wrong stationary law; a
+        /// flag the reference declares and silently drops) or INFORMATION-FREE (a readout that is the
+        /// prior at every site on BOTH tiers).
+        ///
+        /// ⛔ Distinct from [`RefusalClass::Port`], whose disposition is *"we owe this port"*.  Counting
+        /// these four as Port rows asserted that the programme OWES them, which is the opposite of the
+        /// truth, and it overstated the funded queue by four while inviting them to be re-opened as work.
+        ///
+        /// ⛔⛔ **THE EXCEPTION IS CONDITIONAL, AND THE CENSUS ENFORCES THE CONDITION.**  D-C bars a
+        /// PERMANENT narrowing, and this class is not one: every member is lifted the day the REFERENCE is
+        /// fixed, at which point its gate goes red by design.  That is only true if each row SAYS what
+        /// would lift it — so `every_reference_defect_row_names_what_would_lift_it` requires each one to
+        /// cite a GitHub issue or state the reference behaviour that must change.  Without that assertion
+        /// this class WOULD be the permanent narrowing the directive forbids.
+        ReferenceDefect,
         MirroredRefusal,
         CompositionGuard,
         DroppedBecause,
@@ -611,8 +628,9 @@ pub(crate) mod register {
         /// Every class, so a census enumerates rather than remembers.  ⛔ The `match` in
         /// [`RefusalClass::name`] is what makes this list unforgettable: a new variant fails to
         /// compile until it is handled there.
-        pub(crate) const ALL: [RefusalClass; 9] = [
+        pub(crate) const ALL: [RefusalClass; 10] = [
             C::Port,
+            C::ReferenceDefect,
             C::MirroredRefusal,
             C::CompositionGuard,
             C::DroppedBecause,
@@ -626,6 +644,7 @@ pub(crate) mod register {
         pub(crate) fn name(self) -> &'static str {
             match self {
                 C::Port => "port",
+                C::ReferenceDefect => "reference-defect",
                 C::MirroredRefusal => "mirrored-refusal",
                 C::CompositionGuard => "composition-guard",
                 C::DroppedBecause => "dropped-because",
@@ -643,7 +662,10 @@ pub(crate) mod register {
         /// wraps an underlying IO error"* seventy-five times is exactly the placeholder text that
         /// makes a register worse than absent.
         pub(crate) fn owes_prose(self) -> bool {
-            matches!(self, C::Port | C::MirroredRefusal | C::CompositionGuard | C::DroppedBecause)
+            // ⛔ `ReferenceDefect` owes prose MORE than most: it is a refusal the programme promises
+            //    not to lift until the REFERENCE changes, so a row without the measurement behind it is an
+            //    unfalsifiable claim.
+            matches!(self, C::Port | C::ReferenceDefect | C::MirroredRefusal | C::CompositionGuard | C::DroppedBecause)
         }
 
         /// What the class means as a disposition — written once, here, rather than per row.
@@ -653,6 +675,14 @@ pub(crate) mod register {
                     "The reference RUNS it and the native refuses, so it is a capability gap.  D-C funds every \
                      one of these; the row names the W6.B item it maps to (or records that W6.B has no row for \
                      it) and a size.",
+                C::ReferenceDefect =>
+                    "The reference RUNS it and the native refuses ON PURPOSE: matching would mean \
+                     reproducing an answer MEASURED to be WRONG (a log-conditional above zero, a wrong \
+                     stationary law, a declared flag the reference silently drops) or INFORMATION-FREE (a \
+                     readout that is the prior at every site on BOTH tiers).  NOT a funded port item — the \
+                     native is the BETTER tier here.  Added under an OWNER EXCEPTION to D-C, and \
+                     CONDITIONAL: every row names what would lift it, so the class cannot become the \
+                     permanent narrowing the directive bars.",
                 C::MirroredRefusal =>
                     "The reference refuses the same thing, so there is NO capability loss.  Several of these were \
                      ported FROM the reference because the native was the PERMISSIVE tier, which is the more \
@@ -807,8 +837,9 @@ pub(crate) mod register {
     /// failure.  A literal is what makes the move visible in review.
         pub(crate) const STATED_SITES: usize = 371;
         pub(crate) const STATED_ROWS: usize = 319;
-    pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 15),
+    pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 10] = [
+        (C::Port, 11),
+        (C::ReferenceDefect, 4),
         (C::MirroredRefusal, 42),
         (C::CompositionGuard, 9),
         (C::DroppedBecause, 6),
@@ -1290,9 +1321,9 @@ pub(crate) mod register {
                 native engine does honour it. Matching the reference would mean propagating a silent \
                 drop; wiring it would diverge. Omit the flag: without it the two tiers agree \
                 bit-for-bit.",
-            cls: C::Port,
+            cls: C::ReferenceDefect,
             w6b: Some("not a W6.B item - a REFERENCE defect, GitHub issue #72"),
-            size: Some(PortSize::S),
+            size: None,
             why: Some("RE-REASONED 2026-12-21, after the stale one was found and the fix was MEASURED \
                 back out. The old text said \"NativeRunConfig has no bmtr_defer_pendant\"; that became \
                 FALSE on 2026-12-20 when the M3b deferred-pendant variant shipped and added the field. I \
@@ -1983,7 +2014,7 @@ pub(crate) mod register {
                 every override FACTOR PLUGIN but does not reach a PluggableFinalTarget. MEASURED: byte-identical \
                 cross-tier with no mixture and with --invariable, 40.6 nat apart at iteration 1 with --gamma 4. \
                 Drop --weight-slice-branch (its default is 0), or drop the rate mixture. Filed as GitHub issue #77.",
-            cls: C::Port,
+            cls: C::ReferenceDefect,
             w6b: Some("W6.B — the SURVIVING SLIVER of the old `--final-target x --gamma/--invariable` row, which \
                 was LIFTED 2026-12-27. That row refused the whole rate mixture; what is refused now is one \
                 EXPLICIT OPT-IN move whose default weight is 0. \u{2b50} It is a Port row on the `--beta-power x \
@@ -1994,7 +2025,7 @@ pub(crate) mod register {
                 plugin; a `PluggableFinalTarget` simply is not a plugin, so the rule never reaches it. When the \
                 reference disables sliceBranch under `finalTarget`, this refusal is lifted and the cell becomes \
                 an ordinary parity cell."),
-            size: Some(PortSize::S),
+            size: None,
             why: Some("\u{2714} THE MIXTURE COMPOSITION IS PORTED \u{2014} 12 of 12 cross-tier cuts BYTE-IDENTICAL on the \
                 per-iteration TRACE *and* `-o` (`--gamma 4` / `--invariable` / both, 4 seeds, 120-200 \
                 iterations, plus mover-forced and `--gtr` cuts), strongly non-vacuous: alphaSlide up to 32/39 \
@@ -2051,7 +2082,7 @@ pub(crate) mod register {
                      sidecars. ★ It IS supported with --sample-cat / --sample-raser[-persite] / --partition / \
                      --mixdom / --sample-mixdom, and a plain or rate-mixture model (--gamma / \
                      --invariable / --gtr / --sample-gy-omega / --sample-mutsel).",
-            cls: C::Port,
+            cls: C::ReferenceDefect,
             w6b: Some("W6.B RE-MEASURED 2026-12-24 and RE-SIZED: the owner list is no longer the question. \
                 ⛔ THREE of the five stated causes did not survive contact, and all three were ONE defect — \
                 the `--rate4site` readout built its obs table from `gaps_as_missing` ALONE where the engine \
@@ -2063,7 +2094,7 @@ pub(crate) mod register {
                 uninformative per-site report should be emitted at all — an owner-level posture call, not \
                 an implementation. `--sample-tkfdp` is the one genuinely open item and it is open only \
                 because it is UNMEASURED."),
-            size: Some(PortSize::S),
+            size: None,
             why: Some("✔ RE-MEASURED 2026-12-24 against a DISCRIMINATING fixture, which is what the earlier \
                 pass lacked: a 4-taxon codon alignment with four CONSERVED and four VARIABLE codons yields \
                 50 sites and 17 distinct rates (0.426..2.077) under `--sample-gy-omega`. ⛔ The previous \
@@ -2081,7 +2112,18 @@ pub(crate) mod register {
                 ⚠ And the three stated causes that were really the obs-table bug: `--sample-mutsel-sites` \
                 `emits NaN` (it was the missing disjunct), and branch-(site)-ω `all three sidecars differ` \
                 (✔ 2 of 3 were byte-identical even BEFORE the fix — only the mean moved, because the band \
-                degrades gracefully to the full grid range)."),
+                degrades gracefully to the full grid range). \
+                ★★ WHAT WOULD LIFT IT — stated because `C::ReferenceDefect` REQUIRES it: the D-C exception \
+                for that class was granted as CONDITIONAL, not permanent, and a row that does not name its \
+                exit is the permanent narrowing the directive bars. ⚠ The two halves lift on DIFFERENT \
+                events. (1) The three per-column owners: the day the REFERENCE's rate4site becomes \
+                INFORMATIVE under them — i.e. stops reporting the Γ-grid mean at every site — this refusal \
+                is lifted, and the cross-tier sidecar cells go red by design. ⇒ the exit is a REFERENCE \
+                change, not a port, which is exactly why this is not a funded Port row. (2) \
+                `--sample-tkfdp` lifts on a cheaper event and is NOT a reference defect at all: it needs a \
+                FIXTURE on which both tiers complete within budget (both exceed 900 s on every fixture \
+                tried), so it belongs to the fixture corpus — build one, and if the sidecars agree it \
+                simply becomes a parity cell."),
         },
         Row {
             file: "commands/mcmc.rs",
@@ -3346,12 +3388,12 @@ pub(crate) mod register {
             //    class's disposition asserts *the reference refuses this too*, and it DOES NOT — it
             //    RUNS the composition and returns a wrong answer.  Same shape, and the same class, as
             //    `marginal-likelihood --bmtr-defer-pendant` (issue #72).
-            cls: C::Port,
+            cls: C::ReferenceDefect,
             w6b: Some("not a W6.B item \u{2014} a REFERENCE defect, GitHub issue #76; the SINGLE-CHAIN route to \
                 the same memoised-normaliser bug as the `--replica` row below. \u{26a0} It is a NEW NARROWING of \
                 a composition both tiers previously RAN, taken on the measured ground that the reference's \
                 answer is not a probability."),
-            size: Some(PortSize::S),
+            size: None,
             why: Some("\u{03b2} enters as `T_sub = 1/\u{03b2}` on BOTH tiers, so `--beta-power != 1` reaches the \
                 SAME memoised-normaliser defect as a hot `--replica` rung without any replica machinery. \
                 \u{2714} MEASURED on the reference at `--beta-power 0.5`: ONE cache build at the untempered \
@@ -4516,12 +4558,19 @@ mod census {
     }
 
     #[test]
-    fn the_class_set_is_exactly_the_nine_and_none_is_a_permanent_narrowing() {
+    fn the_class_set_is_exactly_the_ten_and_none_is_an_unconditional_narrowing() {
         // ⛔ A `permanent-narrowing` class is ABSENT BY DIRECTIVE (D-C), and in Rust the enum is the
         //    enforcement: this test guards the SECOND half — that nobody encodes one as prose.
-        assert_eq!(RefusalClass::ALL.len(), 9);
+        //
+        // ★★ WIDENED 9 → 10 on 2026-12-28 UNDER AN EXPLICIT OWNER EXCEPTION, which is the mechanism this
+        //    assertion's own failure message demanded (*"that needs an owner exception, not a code
+        //    change"*).  `reference-defect` is the new member.  ⚠ It is NOT a permanent narrowing: every
+        //    one of its rows is lifted the day the REFERENCE is fixed, and
+        //    `every_reference_defect_row_names_what_would_lift_it` is what holds that line — without it the
+        //    class WOULD be what D-C bars.  ⇒ widening this literal again needs the same conversation.
+        assert_eq!(RefusalClass::ALL.len(), 10);
         let names: BTreeSet<&str> = RefusalClass::ALL.iter().map(|c| c.name()).collect();
-        assert_eq!(names.len(), 9, "two classes render to the same name");
+        assert_eq!(names.len(), 10, "two classes render to the same name");
         assert!(
             !names.contains("permanent-narrowing"),
             "a permanent-narrowing class has appeared; that needs an owner exception, not a code change"
@@ -4932,6 +4981,69 @@ fn die(msg: String) -> ! { eprintln!(\"{msg}\"); exit(1) }
              it by name.",
             claimed.difference(&stated).collect::<Vec<_>>(),
             stated.difference(&claimed).collect::<Vec<_>>()
+        );
+    }
+
+    /// ★★★ **THE CONDITION THAT MAKES THE D-C EXCEPTION HONEST.**
+    ///
+    /// `C::ReferenceDefect` exists under an owner exception granted on 2026-12-28, and the exception was
+    /// granted on the understanding that the class is **CONDITIONAL**: each member is refused only while
+    /// the REFERENCE behaves as measured, and is lifted the day the reference is fixed.
+    ///
+    /// ⛔⛔ **That is a claim about the FUTURE, and the only thing that keeps it from being empty is this
+    /// assertion.**  A `ReferenceDefect` row that does not say what would lift it is indistinguishable
+    /// from a permanent narrowing — exactly what D-C bars — so the class would quietly become the thing
+    /// the directive forbids, one undocumented row at a time.
+    ///
+    /// ⚠ The accepted forms are deliberately narrow: a GitHub issue reference (`#NN` / `issue #NN`), or
+    /// prose naming what the reference must do differently.  A row saying merely *"the reference is
+    /// wrong"* does NOT pass: that states the diagnosis, not the exit.
+    #[test]
+    fn every_reference_defect_row_names_what_would_lift_it() {
+        let rows: Vec<&Row> = ROWS.iter().filter(|r| r.cls == RefusalClass::ReferenceDefect).collect();
+        // ⛔ NON-VACUITY: the class must be INHABITED, or this guard passes by having nothing to check —
+        //    and an empty terminal class is itself a signal (it would mean the four rows were re-classed
+        //    away without this assertion being re-pointed).
+        assert!(
+            rows.len() >= 4,
+            "expected at least the four measured reference-defect rows, found {}.  If a row left this \
+             class, say where it went; if the class is empty, delete it rather than leaving an \
+             unenforced owner exception standing.",
+            rows.len()
+        );
+        let mut silent: Vec<String> = Vec::new();
+        for r in rows {
+            // ⛔ BOTH fields, and this was MEASURED — the first draft read `why` alone and reported two
+            //    FALSE positives: `--beta-power` cites "(GitHub issue #76)" and `--final-target` cites
+            //    "Filed as GitHub issue #77" in their user-facing MESSAGE, which is the better place for
+            //    it (the user reading the refusal is the one who wants to know when it lifts).
+            let w = &format!("{} {}", r.message, r.why.unwrap_or(""));
+            let cites_issue = w.contains('#')
+                && w.split('#').skip(1).any(|t| t.chars().next().is_some_and(|c| c.is_ascii_digit()));
+            // ⛔ CASE-INSENSITIVE, and that was MEASURED too: the first draft matched the literals
+            //    "the day the reference" and "goes red", while the row that needed it says "the day the
+            //    REFERENCE's rate4site" and "go red by design".  A case-sensitive literal match on prose
+            //    produces FALSE failures on correct rows, which is how a guard gets switched off — the
+            //    same reasoning `cited-paths.ts` gives for refusing to guess.
+            let lw = w.to_ascii_lowercase();
+            let names_the_exit = ["ts-side fix", "when the reference", "the day the reference",
+                                  "reference is fixed", "once issue", "lifted then", "go red",
+                                  "goes red", "reference change"]
+                .iter()
+                .any(|k| lw.contains(k));
+            if !(cites_issue || names_the_exit) {
+                silent.push(row_key(r));
+            }
+        }
+        assert!(
+            silent.is_empty(),
+            "{} reference-defect row(s) do not name what would LIFT them:\n  {}\n\n⛔ The D-C exception \
+             for this class was granted on the understanding that every member is CONDITIONAL — refused \
+             while the reference behaves as measured, lifted when it is fixed.  A row that does not say \
+             what would lift it is a PERMANENT narrowing, which the directive bars.  Cite the issue, or \
+             state what the reference must do differently.",
+            silent.len(),
+            silent.join("\n  ")
         );
     }
 }

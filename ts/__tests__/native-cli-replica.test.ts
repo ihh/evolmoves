@@ -65,11 +65,32 @@ const ready = fs.existsSync(NATIVE);
   // CO-7: --replica now SUPPORTS the Folded sampled-param rungs (--gtr / --sample-indel / --sample-gy-omega /
   // --sample-raser / --sample-mutsel) AND the +Γ/+I rate mixture (see native-cli-replica-folded.test.ts).
   // Still-refused: Mode-2 (--time-tree), the per-column owner models, electric-monk, MixFrag, trait.
-  test('still-refused replica rung: --replica --time-tree exits 1 (deferred-by-name)', () => {
-    const stoIn = path.join(dir, 'in-refuse.sto');
+  // ⛔⛔ RE-BASELINED 2026-12-28 — this asserted `--replica --time-tree` still refuses, and that refusal
+  //    was LIFTED on 2026-12-27.  ★ It was RED AT HEAD and nobody knew: the `native-cli` tier had NEVER
+  //    COMPLETED ON MAIN (240 min serial against `cancel-in-progress`), and the first SHARDED run
+  //    surfaced it along with two siblings.  The recorded rule, paid again: *a commit that lifts a
+  //    refusal owes the tier that pins it*.
+  //
+  // ★ STRICTLY STRONGER than the refusal it replaces, and deliberately so: a bare `status === 0` would
+  //   be satisfied by a port that ACCEPTED `--time-tree` under `--replica` and silently ignored it.  The
+  //   cell therefore requires cross-tier BYTE-IDENTITY of `-o`, which a silent drop cannot produce.
+  test('--replica --time-tree: PORTED 2026-12-27, now runs and agrees with the reference on -o', () => {
+    const stoIn = path.join(dir, 'in-tt.sto');
     fs.writeFileSync(stoIn, `# STOCKHOLM 1.0\n#=GF NH ${FIXTURES[0].newick}\n${FIXTURES[0].rows.join('\n')}\n//\n`);
-    const r = runNative(['--input', stoIn, '-m', modelPath, '--seed', '42', '--replica', '--time-tree', '--iterations', '20', '-o', path.join(dir, 'refuse.sto')]);
-    expect(r.status).not.toBe(0);
-    expect((r.stderr ?? '').toLowerCase()).toContain('deferred-by-name');
-  });
+    const nOut = path.join(dir, 'tt-n.sto');
+    const tOut = path.join(dir, 'tt-t.sto');
+    const argv = (o: string) => ['--input', stoIn, '-m', modelPath, '--seed', '42', '--replica',
+      '--time-tree', '--iterations', '20', '-o', o];
+    const r = runNative(argv(nOut));
+    expect(r.status).toBe(0);
+    const t = runTS(argv(tOut));
+    expect(t.status).toBe(0);
+    // ⛔ NON-VACUITY: `cmp` on two missing files is the invalid-probe trap this estate has recorded
+    //    four times — both runs must have WRITTEN before the comparison means anything.
+    for (const f of [nOut, tOut]) {
+      expect(fs.existsSync(f)).toBe(true);
+      expect(fs.statSync(f).size).toBeGreaterThan(0);
+    }
+    expect(fs.readFileSync(nOut, 'utf-8')).toBe(fs.readFileSync(tOut, 'utf-8'));
+  }, 600_000);
 });

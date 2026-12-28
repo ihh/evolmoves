@@ -2744,7 +2744,7 @@ and `SIMULABLE_FACTOR_PLUGINS` declares `c-mixture` SIMULABLE, so such a trace i
 every replicate from the fixed `-m` model — a wrong predictive distribution with exit 0.  A named refusal
 is better than that, and the refusal register carries the row (`C::Port`, size M).
 
-### I-25. A RESUMED trace's ITERATION NUMBERING restarts (opened 2026-12-28)
+### I-25. A RESUMED trace's ITERATION NUMBERING restarts — **CLOSED 2026-12-28, same day** (opened 2026-12-28)
 
 **What.**  `mcmc --resume --trace <existing file>` now APPENDS rather than truncating (#39, fixed
 2026-12-28), so the records of the run being continued survive.  But the appended rows are numbered
@@ -2757,9 +2757,40 @@ CIGAR defect (`cigarTreeToHistory`: "child length 15 from CIGAR ≠ stored 14"),
 behaviour was never observed.  ⚠ Guessing it would be the "a refusal written from a doc comment is a
 guess wearing a citation" error this estate recorded on 2026-12-27.
 
-**To close.**  Find a fixture on which TS `--resume --trace` completes, observe its numbering, then match
-it.  The current TS also stamps `traceRecords` into each snapshot so a later resume can REBUILD the
-pre-checkpoint rows — a richer mechanism than append, and likely where the numbering is decided.
+**✅ CLOSED the same day it was opened, and the blocker above was STALE.**
+
+⛔⛔ **The recorded blocker was FIXTURE-SPECIFIC, not general.**  It said *"every TS oracle run on this
+fixture crashed first on an unrelated pre-existing CIGAR defect"*.  ✔ MEASURED: TS `--resume --trace`
+**completes at exit 0** on `rust/tests/golden/inputs/bd1882e6b0b1e11b/dna.sto`, the plain 4-taxon DNA
+fixture already in the repo.  ⇒ the oracle existed the whole time; what was missing was trying a second
+fixture.  ★ This is why the fixture corpus is the ranked-next velocity item: the blocker was an INSTRUMENT,
+not the engine.
+
+**✔ THE ORACLE, read off the reference:**
+```text
+  thinning 1   phase 1: 1..20      resumed: 21..40        => CONTINUOUS 1..40
+  thinning 2   phase 1: 2,4,..,20  resumed: 22,24,..,40    => offset by the prior ITERATION count
+```
+★★ **THE THINNING-2 CUT IS WHAT PINS THE FORMULA, and a thinning-1-only gate could not have.**  At
+thinning 1 several candidate rules all yield `1..40` — a plain running counter, a record-index counter and
+`resume_start_iter + idx + 1` are indistinguishable there.  Only at thinning 2 do they separate.  *A cut
+that cannot tell two candidate formulas apart does not pin either.*
+
+**The fix, and WHERE it deliberately is not.**  `resume_start_iter + out.thinned_iters[i] + 1` at the
+single-chain trace writer (`commands/mcmc.rs`).  ⚠ **NOT in the engine's iteration counter**: that number
+feeds the adaptation boundary (the iter-99 σ-adapt), so re-basing it would move the CHAIN, where re-basing
+the LABEL cannot.  The trace is a readout.  `cfg.resume_iter` already existed (set from `snap.iter`, which
+the checkpoint already carried) and is 0 on a non-resume run, so the addend is provably zero there —
+usize arithmetic, no float.
+
+**✔ RESULT: the resumed trace is now BYTE-IDENTICAL cross-tier on BOTH cuts**, whole file, not just the
+iteration column — and the non-resume traces are byte-identical too, confirming the offset is inert where
+it should be.
+
+⚠ The second half of the old note still stands as an OBSERVATION, not a gap: TS also stamps `traceRecords`
+into each snapshot so a resume could REBUILD the pre-checkpoint rows.  The native appends instead.  Both
+produce the same bytes for the append case measured here; a cut where they would differ (resuming with the
+trace file ABSENT, where TS can rebuild and the native writes only the new rows) is not gated.
 
 ### I-26. The BMTR deferred-move AMORTIZATION (9.6×, DB-validated) is in NEITHER tier (opened 2026-12-28)
 

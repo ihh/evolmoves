@@ -247,16 +247,35 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
       });
     }
 
-    // REGRESSION: `--time-tree` is the one NON-OWNER conjunct that survives, and it must still fire
-    // with no owner named — the derived predicate is a NARROWING of the member list, not of the
-    // guard's reach.
-    test('--replica × --time-tree still refused, naming the flag and NOT an owner', () => {
+    // ⛔⛔ RE-BASELINED 2026-12-28 — exactly as its `--sample-cat` sibling below was on 2026-12-26, and for
+    //    the same reason one day later.  This asserted `--replica × --time-tree` is "the one NON-OWNER
+    //    conjunct that survives", and that refusal was LIFTED on 2026-12-27 (the blocker was ONE missing
+    //    `RungCarry.mode2` field).  ★ It was RED AT HEAD, and it is the THIRD pin that one lift stranded —
+    //    `native-cli-replica` and `native-cli-replica-folded` carried the same stale claim.
+    //
+    // ⚠ WHY ALL THREE WERE INVISIBLE: the `native-cli` tier had NEVER COMPLETED ON MAIN (240 min serial
+    //    against `concurrency.cancel-in-progress`, so every push discarded it).  The first SHARDED run
+    //    surfaced all four of the day's stale pins at once.  The recorded rule — *a commit that lifts a
+    //    refusal owes the tier that pins it* — is only enforceable if that tier can finish.
+    //
+    // ★ Re-based as a RUNS pin with an output check, following the sibling's shape, NOT deleted. This
+    //   suite has no TS runner (it is a refusal suite), so cross-tier byte-identity is asserted by
+    //   `native-cli-replica` and `native-cli-replica-folded`; what this cell owes is that the refusal is
+    //   GONE and the run is real — plus that the two RETIRED reasons are absent, so the day a different
+    //   `--replica` guard starts firing here it is not mistaken for this one.
+    test('--replica × --time-tree RUNS (the refusal the 2026-12-27 RungCarry.mode2 carry lifted)', () => {
+      const out = path.join(dir, 'rep2.sto');
       const r = runNative(['mcmc', '--input', protIn, '-m', LG, '--seed', '1', '--iterations', '10',
-        '--replica', '--rungs', '2', '--time-tree', '-o', path.join(dir, 'rep2.sto')]);
-      expect(r.status).toBe(1);
-      expect(r.stderr).toContain('--replica is refused for --time-tree');
-      expect(r.stderr).toContain('Mode-1 only');
+        '--replica', '--rungs', '2', '--time-tree', '-o', out]);
+      if (r.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[rep tt]', r.stderr); }
+      expect(r.status).toBe(0);
+      expect(r.stderr).not.toContain('--replica is refused for --time-tree');
+      // ⛔ Both RETIRED reasons must be absent, not just the current one: this member's reason moved
+      //    twice (to "Mode-1 only", then away entirely), and a shared needle cannot report a refusal
+      //    whose REASON changed.
+      expect(r.stderr).not.toContain('Mode-1 only');
       expect(r.stderr).not.toContain('not carried across an inter-swap block boundary');
+      expect(fs.readFileSync(out, 'utf-8')).toContain('# STOCKHOLM 1.0');
     });
 
     // ★ RE-BASELINED 2026-12-26, and this pin going red was the DESIGNED signal: it asserted that

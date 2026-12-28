@@ -108,11 +108,25 @@ const REPLICA = ['--replica', '--rungs', '3', '--hot-temp', '3', '--swap-interva
     });
   }
 
-  test('a still-refused rung (--time-tree Mode-2) exits 1 with a deferred-by-name message', () => {
-    const r = runNative(['--input', dnaSto, '-m', dnaModel, ...REPLICA, '--time-tree', '-o', path.join(dir, 'x.sto')]);
-    expect(r.status).toBe(1);
-    expect(r.stderr.toLowerCase()).toContain('deferred-by-name');
-  });
+  // ⛔⛔ RE-BASELINED 2026-12-28, same class and same cause as its sibling in `native-cli-replica`:
+  //    `--replica × --time-tree` was LIFTED on 2026-12-27 and this cell still asserted the refusal.
+  //    Both were RED AT HEAD, found by the FIRST sharded `native-cli` run — the tier had never completed
+  //    on main before.  ★ Re-based as a parity cell rather than deleted: a bare exit-0 check would pass
+  //    for a port that accepted the flag and ignored it, so the assertion is cross-tier byte-identity.
+  test('--time-tree Mode-2 rung: PORTED 2026-12-27, now runs and agrees with the reference on -o', () => {
+    const nOut = path.join(dir, 'tt-n.sto');
+    const tOut = path.join(dir, 'tt-t.sto');
+    const argv = (o: string) => ['--input', dnaSto, '-m', dnaModel, ...REPLICA, '--time-tree', '-o', o];
+    const n = runNative(argv(nOut));
+    expect(n.status).toBe(0);
+    const t = runTS(argv(tOut));
+    expect(t.status).toBe(0);
+    for (const f of [nOut, tOut]) {
+      expect(fs.existsSync(f)).toBe(true);
+      expect(fs.statSync(f).size).toBeGreaterThan(0);
+    }
+    expect(read(nOut)).toBe(read(tOut));
+  }, 600_000);
 
   // T2.6 ENABLED --sample-raser × Mode-1 topology (reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode),
   // so the DEFAULT move set now RUNS (this assertion used to expect the pre-T2.6 refusal).
