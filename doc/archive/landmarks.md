@@ -5,6 +5,10 @@ twelve, moved here on 2026-12-27 because `CLAUDE.md` is loaded into every sessio
 had reached ~401k tokens, 97 % of it this archive.  **Nothing was deleted and nothing was edited** — the
 entries below are byte-identical to what stood in `CLAUDE.md`, in the same newest-first order.
 
+★ **It GROWS as landmarks graduate.**  **239 entries** as of 2026-12-28, when the five 2026-12-26
+landmarks graduated from `CLAUDE.md` (which had drifted to 17 against its own newest-twelve rule).  Each
+was verified byte-identical here, with no duplicate and no heading lost, before being removed there.
+
 ★★ **WHAT THIS IS FOR.**  These are records of work that is **DONE**.  `CLAUDE.md`'s standing
 instruction — *"do not re-open these as if open"* — is enforced by GREPPING THIS FILE before treating
 anything as open work:
@@ -26,6 +30,224 @@ house style is to quote what was retired, not to silently rewrite it).  New land
 `CLAUDE.md`; entries graduate here when they age out of the newest twelve.
 
 ---
+
+### ★★ THE RESUME ROW IS NOT A PORT GAP AT ALL — `port` 18 → 17, and the two members fail on DIFFERENT LEGS (2026-12-26)
+With `--sample-mixfrag` ported, the resume row's four survivors were re-measured against the
+reference.  **NONE is a capability the reference has** ⇒ re-classed **`C::Port` →
+`C::MirroredRefusal`**, `port` **18 → 17**, `mirrored-refusal` **37 → 38**.
+- **✔ MEASURED, and the four split TWO ways rather than one:**
+```text
+  --masco / --bdmm / --seir-phydyn   reference REFUSES UP FRONT at --checkpoint, by name
+                                     ("--checkpoint / --resume does not yet support --time-tree")
+  --summed-out-msa                   reference ACCEPTS --checkpoint, exits 0, WRITES a snapshot,
+                                     then DIES on --resume: "unknown StateSlot kind: 'AncestralSeqs'"
+```
+- **⛔⛔ AND MY FIRST MIRROR CELL TESTED THE WRONG LEG — which is the finding.**  It probed
+  `--checkpoint` for all four and went RED on `--summed-out-msa`, because the reference **exits 0**
+  there.  ★ Read carelessly that looks like *"not a mirror after all, re-class it back"*; measured
+  properly it is the **`--weight-timevalid-slide` shape**: BOTH tiers fail and **the NATIVE IS THE
+  BETTER ONE**, because it refuses BEFORE writing anything where the reference leaves an unresumable
+  file behind and a user who believes they have a resumable run (GitHub issue **#69**).  ⇒ the cell
+  is per-member on which LEG it probes, and the register records the two dispositions separately
+  rather than calling four members one thing.
+- **★ The mirror claim is asserted against the REFERENCE's own sentence, never inferred from the
+  native message** — the row-14 discipline.  Two non-zero exits are not evidence of a mirror: on this
+  fixture a dated owner can fail for its own precondition.  And the shared `die()` now SAYS the
+  reference refuses it too, so a reader is not sent to work measured not to exist.
+- **★ THE D-9 DEFERRAL CENSUS FIRED ON ITS OWN, twice, and the second catch was a USER-FACING
+  STRING.**  `STATED_TOTAL` **109 → 107**: the lifted replica refusal (`commands/mcmc.rs` 41 → 40)
+  and — the one worth recording — `--checkpoint`'s **`--help` text** (`args.rs` 11 → 10), which still
+  told users that *"--partition / C-mixture / MixFrag / trait / electric-monk chains are refused"*
+  after every one of them had been lifted.  ⛔ A stale refusal in `--help` is worse than one in a
+  comment: it is the tier a user reads INSTEAD of trying the flag, so it suppresses a shipped
+  capability at the point of use.  ⚠ The census caught it only because the sentence happened to
+  carry the `DEFERRED-BY-NAME` marker — a stale help string without one would still be invisible.
+- **GATES:** cargo **1021 passed / 0 failed / 73 ignored across 32 binaries** ·
+  `native-cli-resume-model-coverage` **20/20** (the 4 refusal cells + their 4 new reference-leg
+  twins) · `native-cli-resume` + `native-cli-latent-state-refusals` **22/22** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0.  ⛔ **`[[bin]]`-only**
+  plus one `#[cfg(test)]` census literal ⇒ no wasm rebuild and no backstop are owed.
+
+### ★★ ONE RESIDENT CLOSED TWO REFUSALS — `--replica × --sample-mixfrag` LIFTED AS A SIDE EFFECT (2026-12-26)
+Measured immediately after the MixFrag resident landed, because the two carries share a channel.
+**`--replica` is now refused for TWO members** (`--mixdom`, `--time-tree`), down from twelve this
+morning.
+- **★ THE MECHANISM IS THE POINT, NOT LUCK: `RungCarry.extra` and `Snapshot.extra` are the SAME
+  `capture_sampled_slots()` channel.**  So the ONE missing piece — MixFrag having no checkpoint
+  resident at all — was the ONE blocker for BOTH carries, and the replica refusal closed with no
+  replica-side work.  Its text said so without anyone acting on it: *"has no RESIDENT, so it is
+  absent from `RungCarry.extra` and resets at every swap-block boundary"*.  ⇒ when a resident lands,
+  **re-measure every refusal whose stated reason is "no resident"**, not just the one being worked.
+- **✔ MEASURED at `--rungs 3 --swap-interval 10 -n 200` (20 swap blocks): byte-identical to the
+  reference on the per-iteration TRACE *and* `-o`.**
+- **⛔⛔ THE CUT IS `-n 200`, NOT THE SUITE'S USUAL 40, AND THE ACCEPTANCE TABLE IS WHY.**  ✔ At 40
+  the run IS byte-identical — but only `mixfragExtSlide` proposes (1/2) and the WEIGHT slide never
+  fires, so the weight half of the latent never leaves its start value and *"silently reset at every
+  swap boundary"* is a **NO-OP for it**.  At 200 BOTH slides fire and accept (**ext 5/6, weight
+  7/7**) and swaps run at **30 %** rather than saturating, so a REJECTED swap is reachable too.
+  ★ Third time in one day that a byte-identical green had to be re-cut before it meant anything —
+  after `--branch-omega`'s move WEIGHT and `--sample-mixfrag`'s resume CUT POINT.
+- **⚠ AND A USER-FACING `--help` STRING WAS ASSERTING A FALSE FACT.**  `--checkpoint`'s help ended
+  *"--partition / C-mixture / MixFrag / trait / electric-monk chains are refused (I3b,
+  DEFERRED-BY-NAME)"* — every one of those was lifted on 2026-12-19/26.  Corrected to name what is
+  still refused (`--summed-out-msa` + the structured dated tree priors).  ★ A stale refusal in a
+  `--help` string is worse than one in a comment: it is the tier a user reads instead of trying.
+- **GATES:** cargo **1021 passed / 0 failed / 73 ignored** · `native-cli-replica-model-coverage` +
+  `native-cli-latent-state-refusals` + `native-cli-flag-surface` **50/50** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0.  ⛔ **`[[bin]]`-only**
+  (`commands/mcmc.rs`, `args.rs`, plus `refusals.rs` which is a `#[cfg(test)] mod`) ⇒ no wasm rebuild
+  and no backstop are owed — a property of the change surface, not a skipped step.  ✔ The probe
+  source was restored **byte-exact** (`sha256sum -c` OK) and rebuilt before any gate ran.
+
+### ★★ MIXFRAG GETS A CHECKPOINT RESIDENT — the last resume gap, and it was STRUCTURAL not arithmetic (2026-12-26)
+The one item row 16 left owed, sized S with the recipe written out.  `--sample-mixfrag --resume` now
+reproduces a straight run BYTE-IDENTICALLY at the cut that was MEASURED to differ.
+- **⛔⛔ THE GAP WAS THAT THERE WAS NOTHING TO NAME.**  `declare_checkpoint_residents!` names
+  **FIELDS**, and MixFrag's state lived as **FOUR loose `EngineState` fields** (`mixfrag` /
+  `mixfrag_sample` / `mixfrag_sigma` / `mixfrag_window`).  With no resident struct there was nowhere
+  to hang a `SampledSlots` impl ⇒ `capture_sampled_slots()` carried NOTHING for MixFrag ⇒ the restore
+  never fired ⇒ a resume restarted the mixture from the start value while the rng stream continued.
+  ★ So the fix is a CONSOLIDATION, not a serialisation: `MixFragResident { sampled, adapt, cfg }`.
+- **⛔ THE SLOT IS DECLARED ONLY WHEN THE MIXTURE IS SAMPLED, and that is the reference's own shape
+  rather than a convenience.**  `mixfragSamplingTarget` owns `mixfrag.mixture`; the FIXED
+  `mixfragIndelTarget` (`--mixfrag`) registers NO slot.  A fixed mixture is CONFIGURATION rebuilt
+  from argv, and adopting it from a checkpoint would let a checkpoint silently override the user's
+  flags — the `gtr.normalize` distinction I7c drew, applied to an indel owner.  The packing is the
+  reference's own `mixtureToSlot`: `[r_1..r_F, w_1..w_F]`, length 2F.
+- **✔ MEASURED at the cut row 16 recorded as DIFFERING:** straight-400 vs 150+250 is **byte-identical
+  on `-o` AND on the whole checkpoint**, and it is non-vacuous in the way that matters — BOTH halves
+  of the latent moved (exts `0.05 → 0.059`, weights `0.35 → 0.580`) and the `adapt` group carries a
+  genuinely ADAPTED σ (`0.409` against the `0.3` init) with live windows `[(17,13),(10,10)]`.
+- **✔ BYTE-NEUTRAL, MEASURED NOT ARGUED: 8 of 8 configurations** identical to the pre-change binary on
+  `-o` AND the full `--trace --thinning 1` (base · gtr · +Γ4 · sample-indel · cat · electric-monk ·
+  **mixfrag FIXED** · **mixfrag SAMPLED**).  A four-field consolidation reaching `run_move`'s
+  destructure, both slide arms and the σ-adapt is exactly where "structural" deserves measuring.
+- **⛔⛔ THIRD RECORDED INSTANCE OF THE I7a TRAP, and it cost a full census round.**  The resident was
+  first appended beside its `impl_resident_state!` siblings at line 2509 — **BELOW** the file's first
+  column-0 `#[cfg(test)]` at 2383.  It compiled and ran correctly, so the chain was right and the
+  resume worked, while **every source census was blind to it**: three guards failed at once reporting
+  the resident as not implementing `SampledSlots` and as "no longer carrying a `sampled` group".
+  ⇒ fixed by correct PLACEMENT (above the cut, with the reason written at the site), never a smarter
+  predicate — the I7a remediation, applied again.
+- **★ THREE MORE GUARDS FIRED ON THEIR OWN AND EACH NAMED ITS VALUE**, which is them working: the
+  unowned-slot literal **31 → 30** (`mixfrag.mixture` adopted — the arithmetic even);
+  `every_resident_separates_sampler_state_from_adaptation_state` demanded a DECLARED reason for the
+  missing `prior` group (MixFrag's one hyperparameter, α₀, is the sampling term's `weightConc` in the
+  reference, so it lives in `cfg.sample.weight_conc`; a one-field `prior` group would put the same
+  number in two places); and `SHAPE_EXCEPTIONS`' `MixFragSampleCfg` entry went STALE — ★ its own text
+  had DESCRIBED the defect (*"spread across FOUR `EngineState` fields … bare arrays, the same shape
+  as `guarded_log_sigma`"*) without anything acting on it.
+- **★★ AND A REFUSAL PIN WENT RED FOR THE SECOND TIME IN ONE DAY, in the cell whose own comment had
+  warned about exactly that.**  `native-cli-resume`'s clean-error contract needs a GENUINELY-deferred
+  family, and its comment already read *"the set keeps shrinking"* — it had been re-pointed AT
+  `--sample-mixfrag` that morning when `--mixfrag`/`--trait-ctmc`/`--electric-monk` lifted, and this
+  increment lifted the member it had just been pointed at.  ⛔ RE-BASELINED STRICTLY STRONGER: it now
+  names `--summed-out-msa` (the one survivor reachable from that suite's base config — the other
+  three are structured DATED priors needing `--dates` + a deme map), pins that member's OWN measured
+  reason rather than the generic `deferred-by-name`, and ADDITIONALLY requires both mixfrag forms to
+  RUN with the snapshot's `extra` carrying `mixfrag.mixture` as a `RealArray` whose weights sum to 1.
+  ⚠ A bare exit-0 check would pass against a binary that accepted `--checkpoint` and wrote a snapshot
+  carrying nothing for MixFrag — which is precisely what it did until this increment.
+- **⚠ A JEST GOTCHA WORTH KEEPING:** `toHaveProperty('mixfrag.mixture')` reads the dot as a PATH
+  separator, so it looks for `extra.mixfrag.mixture` and FAILS on a slot that is present.  The key
+  genuinely contains a dot — every reference slot name does — so these assertions must use
+  `Object.keys(...)` or the array form.
+- **GATES:** cargo **1021 passed / 0 failed / 73 ignored across 32 binaries** · the 14
+  `native-cli-resume*` / mixfrag / latent-state suites **83/83** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 · the 8-config
+  byte-neutrality A/B above.  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt + `WASM-PROVENANCE.json`
+  regenerated in the SAME commit, `test:wasm-tier` reproducing **4 of 4** FROZEN trajectory digests.
+  ★ The ~93-min backstop is NOT owed, as a property of the change surface: the consolidation moves
+  fields and adds a slot codec, changing no float operation on any path — which the 8-config A/B and
+  the four frozen digests measure directly.
+
+### ★★ `--sample-tkfdp × --replica` LIFTED — the cost figure was the wrong CONFIGURATION (2026-12-26)
+The twelfth and last member of the `--replica` model-coverage row, and the only one that had been
+kept on **COST rather than on evidence**: *"UNMEASURED — kept on COST (the 742 s / `--rungs 4`
+class)"*.  ✔ Re-measured, it lifts.
+- **✔ MEASURED at `--rungs 3 --swap-interval 10 -n 40` (FOUR swap blocks), `lg-c10.json`:** the two
+  tiers are **BYTE-IDENTICAL on the per-iteration TRACE *and* `-o`**, and the reference takes
+  **233 s**, not 742.  ★ The 742 s is a `--rungs 4` number — the cost objection named the wrong
+  CONFIGURATION, not the wrong order of magnitude, and one rung was the whole difference.
+- **⛔ STRONGLY NON-VACUOUS, which is the half the eleven sibling lifts had to be re-run to get:**
+  swap acceptance **0↔1 100 %, 1↔2 75 %** (so hot history genuinely reaches the cold rung) and the
+  owner's OWN movers accepted — `cluster.reassignColumns` **4/4** and `cluster.pottsSlide` **4/4** —
+  with 26 distinct logL over 40 iterations.
+- **⛔⛔ A CHEAPER CUT WAS MEASURED AND REJECTED, and that is the reusable half.**  At
+  `-n 20 --swap-interval 5` the run is byte-identical too and **three times cheaper** (TS 38.8 s).
+  ✔ But the reference's acceptance table there shows `cluster.pottsSlide 1/2` and **NO
+  `cluster.reassignColumns` row at all** — the reference omits a move with zero proposals.  The
+  TKF-DP latent is BOTH the Potts matrix AND the column partition, and **a partition that never
+  moves from its seed makes "silently reset to seed" a NO-OP** — precisely the `--branch-omega`
+  vacuity trap this file recorded one increment earlier, one owner over.  ⇒ the gate pays the extra
+  ~6 minutes to exercise the whole latent.  ⚠ Raising `--weight-tkfdp-reassign`/
+  `--tkfdp-reassign-subsample` to force it at the short cut was tried and is NOT a cheap cut: it
+  made both tiers dramatically slower (the probe exceeded a 600 s budget).
+- **★ It is ALSO the first cross-tier evidence that `SubFactor::TkfDp` tempers correctly at
+  `temperature_sub != 1`.**  That arm gained `temper_logsub` on 2026-12-25 and shipped byte-neutral
+  with NO replica evidence — precisely because this owner was the one its reachability guard
+  fenced.  The fence is now gone and the invariant holds because the ARM tempers.
+- **★ TWO GUARDS FIRED ON THEIR OWN AND WERE RE-BASELINED, never loosened.**
+  `move_classes::uncarried_owner_predicates_follow_the_rows` used tkfdp as its
+  SNAPSHOT-but-not-REPLICA witness; it now asserts BOTH carries and keeps the CONFIG→presence half
+  (a `tkfdp_json` config must be SEEN as the tkfdp owner at all), which is the half the hand lists
+  it replaced used to get wrong.  And `native-cli-latent-state-refusals`' `carryCases` row flipped
+  `replica: 'refused' → 'runs'`.
+- **⚠ THREE MEMBERS SURVIVED AT THE TIME** (`--sample-mixfrag`, `--mixdom`, `--summed-out-msa`, plus
+  `--time-tree`), each on its own MEASURED reason.  ⚠ **STALE within the day**: `--sample-mixfrag`
+  lifted with the MixFrag resident and `--mixdom` lifted with the four-defect fix (both landmarks
+  above), leaving `--summed-out-msa` and `--time-tree`.
+- **GATES:** cargo **1021 passed / 0 failed / 73 ignored across 32 binaries** · the new parity cell
+  + `native-cli-latent-state-refusals` green · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved** · both clippy seam-gates 0 · typecheck 0.  ⛔ **ENGINE SOURCE MOVED**
+  (`engine/move_classes.rs` — the capability table is production data) ⇒ wasm rebuilt +
+  `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing **4 of 4**
+  FROZEN trajectory digests.  ★ The ~93-min backstop is NOT owed, as a property of the surface: the
+  engine diff is ONE declarative `bool` field plus doc comments, and no float operation changed —
+  which the four frozen digests measure directly.
+
+### ⛔⛔ THE FULL `native-cli` TIER WAS RED AT HEAD — 11 TESTS, 6 SUITES, ONE CLASS, AND THE TIER HAD GROWN 86 → 122 (2026-12-26)
+Three stale refusal pins turned up in one session while burning down W6.B rows, so the whole tier was
+run rather than guessed at.  ✔ **FULLY MEASURED: 122 suites / 1284 tests / 4232 s (70.5 min)** — and
+**11 tests across 6 suites were FAILING AT HEAD**, every one the same class.
+- **⛔⛔ THE CLASS: a refusal pin whose refusal an earlier increment deliberately RETIRED, in a commit
+  that did not re-run the tier that pins it.**  Not one is a regression; every one is a capability that
+  SHIPPED and a gate that still asserted its absence.  ★ That failure IS the designed signal — a
+  refusal pin should go red the day its refusal is retired — but only if somebody runs it.
+```text
+  --leaf-annotations (variadic)                 PORTED 2026-12-24   native-cli-mcmc-manifest
+  --diagnostics-json / --manifest /
+  --nn-log-trajectories                         PORTED 12-23/12-25  native-cli-front-door-flags
+  --gtr / --sample-indel / --time-tree
+    composed with --samples                     v2 SHIPPED 12-25    native-cli-samples
+  --final-target x --gtr                        PORTED 2026-12-25   native-cli-final-target
+  marginal-likelihood --reattach-attach nn      RETIRED 2026-12-23  native-cli-marginal-likelihood-chain
+  --bmtr-defer-pendant / --weight-cat-topology  PORTED 2026-12-20   native-cli-faithfulness-nits
+```
+- **★ EVERY ONE RE-BASELINED STRICTLY STRONGER, never deleted and never loosened**, and the stronger
+  form is the same in each case: a lifted flag is a SINK or a LEVER, so a port that accepted it and
+  did nothing (the issue-#159 silent-drop class — precisely what the original refusals existed to
+  prevent) would satisfy a bare exit-0 check.  ⇒ runs-AND-WRITES-a-non-empty-file (the three
+  front-door sinks), runs-AND-DIFFERS-from-the-no-flag-run (`--final-target`, `--bmtr-defer-pendant`,
+  `--weight-cat-topology`), or BYTE-IDENTICAL-to-the-reference (`--samples` v2, which is the whole
+  content of v2 — a v1-shaped file with no `#=GF param.<slot>` block passes exit-0 and fails here).
+  `--leaf-annotations` keeps its ARITY claim as an ARRAY-shape assertion, so a single-valued port
+  still fails at the two-pair arity.  `--reattach-attach nn` keeps a refusal but is re-pointed and
+  additionally asserts the message does NOT say *"not ported"* — a sentence that would send a reader
+  to work measured not to exist.
+- **⚠ THE TIER HAD GROWN 86 → 122 SUITES since its last full measurement** (✔ `git log --diff-filter=A`:
+  36 added in 8 days), so it now costs **70 min, not the 40** this file recorded — which is part of why
+  nobody ran it.  The headline total moves **452 / 5131 → 495 / 5597**, all three tiers re-measured.
+- **★ THE REUSABLE RULE, now paid for the seventh time in one session:** *a commit that rewords, lifts
+  or retires a refusal owes the tier that pins it.*  ⛔ And the cheap partial defence is not a targeted
+  `-t` run: four of these six suites have nothing to do with the flag that changed (a `--samples`
+  reword broke `front-door-flags`; a `--final-target` port broke `tranche0-guards`).  What finds them
+  is running the tier, and at 70 min that is a deliberate cost to budget rather than a reflex.
+- **GATES:** the six repaired suites **127/127** · tier-1 **372 suites / 3288 tests** (⚠ ONE red on the
+  first pass, the documented TIMING-FLAKY `smide-forward-shim` RSS-delta assertion, **15/15 on the
+  uncontended re-run** — the case this file already warns about) · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · typecheck 0.  ⛔ **TEST-ONLY plus one `#[cfg(test)]` prose edit**
+  (`refusals.rs`) ⇒ no wasm rebuild and no backstop are owed.
 
 ### ⛔⛔ `--trait-ctmc × OWNER` — A NARROWING WHOSE "TS RUNS IT" CLAIM LIVED IN A TEST TITLE, AND SIX PINS THAT WERE RED AT HEAD (2026-12-26)
 The fourth templated W6.B row re-measured.  It SURVIVES — `port` stays 18, size stays L — but two of
