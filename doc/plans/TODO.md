@@ -23,6 +23,22 @@ always read innermost-first.
 
 ---
 
+## 0. ★ PORT VELOCITY — `doc/plans/port-velocity.md` (ACTIVE, opened 2026-12-28)
+
+Why the last mile stalled and the five things that fix it, each MEASURED before being acted on.
+**Two are done**: the iteration loop (a register edit went **161.70 s → 0.82 s**, 197×, by moving
+`refusals.rs` out of the `[[bin]]` target) and the `native-cli` CI tier (sharded 5 ways; it had
+**never completed on main**, 240 min serial against `cancel-in-progress`). **Three remain**, and they
+are the ones that stop the PATTERN rather than the instance: a batch-built **fixture corpus** (the port
+is measurably GATE-bound — `--shared-topology-beta` was blocked for eight days on a fixture that took
+ten minutes to build), **self-invalidating blockers**, and re-classing the 5 terminal
+reference-defect rows out of `C::Port`.
+
+⇒ Read it before planning a capability increment: it is the file that says what will slow the
+increment down before you start it.
+
+---
+
 ## 1. Where we are right now — abstraction parity (`doc/plans/rust-abstraction-parity.md`)
 
 | phase | item | state |

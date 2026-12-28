@@ -339,9 +339,15 @@ references, so it MOVED to `rust/tests/refusal_register.rs` and its lane is now:
 ```sh
 cargo test --features cli --manifest-path rust/Cargo.toml --test refusal_register   # 0.82 s, 197x faster
 ```
-⚠ Use the release lane as the CLOSING gate, never as the edit loop.  ★ Four more modules are in the same
-shape and have not moved yet (`engine/source_census.rs`, `engine/reform_census.rs`,
-`engine/deferral_census.rs`, `test_tiers.rs` — 19 tests, zero `crate::` coupling between them).
+⚠ Use the release lane as the CLOSING gate, never as the edit loop.  ★ The LIB censuses (`engine/source_census.rs`, `engine/reform_census.rs`,
+`engine/deferral_census.rs`, `test_tiers.rs`) were MEASURED and deliberately NOT moved — release
+**175.75 s** vs debug **27.70 s** for a one-line touch, so the flag alone buys 6.3× at zero risk, and the
+move would cost restructuring three MUTUALLY coupled files (two import `source_census::census`, and an
+integration test cannot see `#[cfg(test)]` lib items) plus weakening `source_census.rs:358`, which uses
+ITSELF as the witness that its test-only derivation works.  Their lane is:
+```sh
+cargo test --features cli --manifest-path rust/Cargo.toml --lib <census_name>   # no --release
+```
 ⛔ The register's SELF-SCRAPE guard moved with it and was RE-POINTED rather than deleted: the file still
 opens with `#[cfg(test)]`, so it is still the degenerate case the production-only cut must yield NOTHING
 for.  Deleting it as "no longer applicable" would have cost that cut its only real-world degenerate case.
