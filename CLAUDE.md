@@ -351,6 +351,83 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ★★★ FIVE UNMERGED BUG FIXES PORTED — a dead branch was holding five LIVE native defects, every one a silent wrong answer (2026-12-28)
+A branch survey found `fix/open-issues-2026-09`: 13 bug fixes from 2026-09-01/02, **never merged to
+`main` or to this branch**.  20 agents triaged all 13 against BOTH tiers with an adversarial verifier on
+every still-missing claim (one, `iupac`, was correctly REFUTED — it IS present).  ⛔ **NOTHING was
+cherry-picked**: the TS halves are present or superseded.  **Five were live defects in the SHIPPING
+RUST ENGINE**, and the branch's value was telling us they exist.
+- **⛔⛔ ALL FIVE ARE THE SAME CLASS: a plausible answer with EXIT 0.**
+```text
+  beastdates    io/beast_xml.rs:376 called `js_parse_float` (a JS-parseFloat emulation taking the
+                leading numeric PREFIX) => ISO date `2011-05-03` became the integer year `2011`,
+                silently corrupting tip ages, clock calibration and the dated-tree prior.
+                ★ A CORRECT `parse_sampling_date` sat UNUSED in the same crate (io/decimal_year.rs:169),
+                and the TS counterpart DOCUMENTS the opposite contract: "THROWS (never truncates)".
+  pathalias     the mcmc CLI opened every sink without comparing paths => `--trace <the -i input>`
+                exited 0 having OVERWRITTEN the only copy of the input alignment with TSV.
+  scoremsa      score_msa checked residue COUNT but not IDENTITY (its own comment said "counts",
+                the TS says "sequences") => two alignments of ENTIRELY DIFFERENT residues whose
+                lengths matched scored a PERFECT SPS/TCS of 1.0000 (GitHub #47).
+  postpred      posterior-predictive passed ONE `-m` model for every replicate => a chain that
+                sampled indel rates or GTR reported from the WRONG predictive distribution (#46).
+  output-resume both trace writers used `fs::write`, which TRUNCATES => `--resume --trace <same file>`
+                DESTROYED the records of the run being continued.
+```
+- **★★ THE BEAST GAP WAS FIVE SUB-GAPS, not one.**  Rust had NO `parse_beast_date` at all: no calendar
+  parsing, no `units` rescaling, no `direction="backwards"` negation, no forward/backward MIXING guard,
+  and it SWALLOWED a NaN where the reference throws.  ⛔ Every expected value in the new gate is the
+  TYPESCRIPT's own output, captured by running `parseBeastDate` — never re-derived from the Rust, which
+  would be circular.  `2011-05-03` → **2011.3342465753424**, where the old native said **2011**.
+- **★ THE PERTURBATION TAUGHT SOMETHING THE TESTS ALONE DID NOT.**  Reverting ONE call site back to
+  `js_parse_float` turned the two END-TO-END tests red while the DIRECT unit test still passed — because
+  a correct function reached through a reverted call site is still a correct function.  ⇒ a function gate
+  proves the arithmetic; only an end-to-end gate proves the WIRING.  Both halves are in the suite.
+- **⛔⛔ AND MY OWN HAND-WRITTEN HEADER WAS WRONG, which the compiler could never have caught.**
+  Splitting the trace header out of the body, I typed `nn_accept\tnn_total` where the real columns are
+  `alignment_distance\twall_clock_ms`.  It compiled; it would have silently changed the header of every
+  trace file this project writes.  ✔ Caught by diffing my literal against `git show HEAD:` rather than
+  trusting it.  *A string you retyped is a string you have not verified.*
+- **⛔ A SECOND SELF-INFLICTED ONE, found only by MEASURING: the header vanished entirely.**  My first
+  patch script aborted on a bad anchor BEFORE routing the write sites, so a later script removed both
+  header pushes while the sites still called `fs::write` with a header-less body.  **`cargo build` was
+  clean and the output was broken** — found by running the binary and counting header lines, not by
+  reading the diff.
+- **★★ `postpred` IS PORTED FOR WHAT THE SIMULATOR CAN REPRESENT, AND THE REST IS A DECLARED NARROWING
+  (`port` 17 → 18, the honest direction).**  `indel.rates`, `indel.multiplier` and the `gtr.*` pair fold
+  exactly; `mix.*` folds into a BLOCKY (C·A)² matrix and `rates.*` into a +Γ/+I RATE MIXTURE, and
+  `simulate_history_capped` takes ONE dense `q_row_major` — with the dense assembly forbidden outright by
+  [[blocky-matrix-stay-sparse]].  ✔ MEASURED that such a trace is REACHABLE: the native's own writer
+  emits `rates.gammaAlpha`/`gammaK`/`invariantFraction`, and `SIMULABLE_FACTOR_PLUGINS` declares
+  `c-mixture` simulable, so it is NOT tagged `param.unsimulable`.  ⇒ those traces are now REFUSED BY
+  NAME, which is strictly better than the silent `-m` substitution it replaces.
+- **★ PER-SAMPLE PARAMS RIDE ON `PpSample`, NOT IN A PARALLEL ARRAY** — a parallel vector could fall out
+  of step and simulate replicate i under replicate j's parameters, a variant of the very bug being fixed.
+  Here that is unrepresentable, and the compiler proved the change reached its ONLY construction site.
+- **★ THE REFERENCE'S OWN GATE DESIGN, run and passed:** strip ONLY the `#=GF param.` lines from an
+  otherwise identical trace — same histories — and the result MUST differ.  ✔ Both runs exit 0 and the
+  TSVs differ; inert wiring would have been byte-identical.
+- **⚠ TWO INVALID PROBES CAUGHT BY THEIR OWN GUARD.**  A PP comparison where BOTH sides exited 1 reported
+  "IDENTICAL" from `cmp` on two error files (wrong model fixture), and a TS oracle run "PRESERVED" the
+  trace only because it CRASHED first on an unrelated pre-existing CIGAR defect.  ⇒ both harnesses now
+  assert exit-0-and-non-empty before comparing, and the resume oracle was read from the FIX'S OWN DIFF
+  rather than from a run that never happened.
+- **⬜ NAMED, NOT DONE:** the resumed trace's ITERATION NUMBERING still restarts (`(i+1)*thinning` from 1).
+  The append half is unambiguous from the fix's own comment; the numbering half I could NOT establish
+  because every TS oracle run on this fixture crashed, and guessing it would be exactly the "refusal
+  written from a doc comment" error this file recorded six days ago.  Port-debt row, not a guess.
+- **GATES:** cargo **1052 passed / 0 failed / 73 ignored across 32 binaries** (1024 at HEAD; +27 new
+  cells — 7 beast-date, 7 path-collision, 5 residue-identity, 8 sample-params) · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 · jest **128/128** across the
+  five TS-side suites · a **16-config byte-neutrality A/B** against the HEAD binary on the trace, `-o`,
+  stdout, stderr AND exit code: **PASS=13 FAIL=0 BAD=3** (the three BAD are identical on BOTH binaries —
+  invalid probes, reported as BAD rather than compared as missing files).  ⛔ **ENGINE SOURCE MOVED** ⇒
+  wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing
+  **4 of 4** FROZEN trajectory digests.  ★ The ~93-min backstop is NOT owed, as a property of the surface
+  rather than a skipped step: nothing here touches the MCMC chain's float path — the importer, the
+  scorer and `posterior_predictive` are all pre/post-processing — which the 13-config A/B measures
+  directly.
+
 ### ⛔⛔ `--summed-out-msa × --sample-cmixture` — THE PANIC IS GONE; AN 85-NAT TARGET DIVERGENCE IS NOT (2026-12-27)
 The next W6.B `Port` row, re-measured before acting on it — and for the second time in two days the
 recorded SYMPTOM did not survive.  No code ships here: what ships is a measured blocker replacing a stale

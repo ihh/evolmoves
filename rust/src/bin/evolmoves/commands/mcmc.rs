@@ -10,6 +10,36 @@ use crate::*;
 /// regimes where they differ and the measured `-o` divergence that found it.
 use evolmoves::io::newick::js_number_to_string as js_num;
 
+/// ★★ #39 -- A RESUMED RUN **CONTINUES** AN EXISTING TRACE; IT MUST NOT TRUNCATE ONE.
+///
+/// Ported from `ts/cli/evolmoves.ts` (2026-12-28).  The native wrote every trace with `fs::write`,
+/// which TRUNCATES, so `mcmc --resume --trace <the same file>` DESTROYED the records of the run
+/// being continued: a gate extension looked like a fresh short chain even though the sampler state
+/// resumed correctly, and the run exited 0.  The reference's own words for the same defect: *"Opening
+/// 'w' truncated it, so the records from the run being resumed were destroyed."*
+///
+/// The header is emitted ONLY for an initial run -- appending it again mid-file would corrupt the
+/// TSV, which is the reference's stated reason too.
+///
+/// ⚠ `resume_append` is FALSE when the file does not exist: a `--resume` whose trace file is absent
+/// is an initial write of that file, header and all, exactly as the reference computes it
+/// (`!!opts.resume && !!tracePath && fs.existsSync(tracePath)`).
+fn write_or_append_trace(path: &str, header: &str, body: &str, resume_append: bool) {
+    use std::io::Write;
+    if resume_append {
+        let mut f = fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .unwrap_or_else(|e| die(format!("append {path}: {e}")));
+        f.write_all(body.as_bytes()).unwrap_or_else(|e| die(format!("append {path}: {e}")));
+    } else {
+        let mut t = String::with_capacity(header.len() + body.len());
+        t.push_str(header);
+        t.push_str(body);
+        fs::write(path, t).unwrap_or_else(|e| die(format!("write {path}: {e}")));
+    }
+}
+
 pub(crate) fn run(cmd: Cmd) {
     // ★ BEFORE the destructure, which MOVES `cmd`: the run-identity fingerprint is derived from the
     // whole parsed command (see `mcmc_run_fingerprint`), so it cannot be computed after this point.
@@ -90,6 +120,97 @@ pub(crate) fn run(cmd: Cmd) {
         seir_phydyn_mig_prior, seir_phydyn_substeps, weight_seir_phydyn_r0, weight_seir_phydyn_gamma,
         weight_seir_phydyn_origin, weight_seir_phydyn_mig, weight_seir_phydyn_n,
     } = cmd else { unreachable!() };
+
+    // ★★ #45 -- REFUSE PATH COLLISIONS BEFORE ANY SINK IS OPENED.  Ported from
+    // `ts/cli/evolmoves.ts` mcmcPathArgs/refusePathCollision (2026-12-28).  The native used to open
+    // every output without comparing paths, so `--trace` naming the `-i` input exited 0 having
+    // OVERWRITTEN the only copy of the input alignment with TSV, and two outputs naming one file
+    // exited 0 having produced just one of the two requested artifacts.  This is the earliest point
+    // in the command at which every path is known -- deliberately BEFORE the `--indel-model` front
+    // door below, because none of that machinery can change a path and a late check is a check that
+    // can be reached after a sink has already been truncated.
+    {
+        use evolmoves::cli::path_collisions::{
+            find_path_collision, PathArg, MCMC_ALLOWED_SAME_PATH,
+        };
+        let mut ins_: Vec<PathArg> = Vec::new();
+        let mut add_in = |label: &str, v: &Option<String>| {
+            if let Some(x) = v.as_deref().filter(|x| !x.is_empty()) {
+                ins_.push(PathArg::new(label, x));
+            }
+        };
+        add_in("-m/--model", &model);
+        add_in("--final-target", &final_target);
+        add_in("--dates", &dates);
+        add_in("--weights", &weights);
+        add_in("--seir-phydyn-deme-data", &seir_phydyn_deme_data);
+        add_in("--bdmm-deme-data", &bdmm_deme_data);
+        add_in("--mixfrag", &mixfrag);
+        add_in("--sample-mixfrag", &sample_mixfrag);
+        add_in("--trait-data", &trait_data);
+        add_in("--masco-deme-data", &masco_deme_data);
+        add_in("--resume", &resume);
+        if !input.is_empty() {
+            ins_.push(PathArg::new("-i/--input", input.clone()));
+        }
+        for f in &families {
+            if !f.is_empty() {
+                ins_.push(PathArg::new("--families", f.clone()));
+            }
+        }
+        // `--leaf-annotations name=path`: the PATH half is what the run reads.
+        for e in &leaf_annotations {
+            if let Some(eq) = e.find('=') {
+                let (n, pth) = (e[..eq].trim(), e[eq + 1..].trim());
+                if !pth.is_empty() {
+                    ins_.push(PathArg::new(format!("--leaf-annotations {n}"), pth));
+                }
+            }
+        }
+        let mut outs_: Vec<PathArg> = Vec::new();
+        let mut add_out = |label: &str, v: &Option<String>| {
+            if let Some(x) = v.as_deref().filter(|x| !x.is_empty()) {
+                outs_.push(PathArg::new(label, x));
+            }
+        };
+        add_out("--trace", &trace);
+        add_out("--samples", &samples);
+        add_out("--manifest", &manifest);
+        add_out("--diagnostics-json", &diagnostics_json);
+        add_out("--trace-dashboard", &trace_dashboard);
+        add_out("--nn-log-trajectories", &nn_log_trajectories);
+        add_out("--checkpoint", &checkpoint);
+        if !output.is_empty() {
+            outs_.push(PathArg::new("-o/--output", output.clone()));
+            // Multi-family mode writes one `<stem>.fam<N>.sto` per family (primary + --families).
+            if !families.is_empty() {
+                let low = output.to_lowercase();
+                let stem = [".sto", ".stk", ".stockholm"]
+                    .iter()
+                    .find_map(|ext| low.strip_suffix(ext).map(|_| &output[..output.len() - ext.len()]))
+                    .unwrap_or(&output)
+                    .to_string();
+                for f in 0..=families.len() {
+                    outs_.push(PathArg::new(
+                        format!("-o/--output (family {f})"),
+                        format!("{stem}.fam{f}.sto"),
+                    ));
+                }
+            }
+        }
+        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        if let Some(msg) = find_path_collision(&ins_, &outs_, MCMC_ALLOWED_SAME_PATH, &cwd) {
+            die(msg);
+        }
+    }
+
+    // #39 -- see `write_or_append_trace`. Computed ONCE, here, so both the replica and single-chain
+    // writers below share one definition of "this run is continuing an existing trace".
+    let resume_append_trace = resume.is_some()
+        && trace.as_deref().map(|p| std::path::Path::new(p).exists()).unwrap_or(false);
+    let trace_header =
+        "iteration\tlog_likelihood\ttree_height\ttotal_tree_length\talignment_length\ttree_distance\talignment_distance\twall_clock_ms\n"
+            .to_string();
     use evolmoves::numerics::detm::DetMath; // ln(N) for the BDSIR/PhyDyn nLogMean, bit-identical to TS Util.log
     // S41 model front-door (TS model-selectors.ts applyModelSelectors + normalizeElectricMonkAlias):
     // --beast-mode aliases --electric-monk; --indel-model <name> sets the concrete indel flags, and an
@@ -4255,7 +4376,6 @@ if !cfg.trait_json.is_empty() {
         //   from a second copy of the formatting.
         if let Some(trace_path) = &trace {
             let mut t = String::new();
-            t.push_str("iteration\tlog_likelihood\ttree_height\ttotal_tree_length\talignment_length\ttree_distance\talignment_distance\twall_clock_ms\n");
             for i in ab_cut..cold.thinned_iters.len() {
                     // ⛔⛔ THE THREE FLOAT COLUMNS GO THROUGH `js_number_to_string`, NOT `{}`.
                     //    TS writes this row as `[iter, ll, th, ttl, …].join('\t')`, i.e. `String(x)` =
@@ -4283,7 +4403,7 @@ if !cfg.trait_json.is_empty() {
                     cold.thinned_alignment_length[i],
                 ));
             }
-            fs::write(trace_path, t).unwrap_or_else(|e| die(format!("write {trace_path}: {e}")));
+            write_or_append_trace(trace_path, &trace_header, &t, resume_append_trace);
         }
         if let Some(s_path) = &samples {
             let unsimulable_payload =
@@ -4591,7 +4711,6 @@ if !cfg.trait_json.is_empty() {
     // matching the TS CLI's `[...].join('\t')`; tree_distance/alignment_distance/wall_clock_ms are 0.
     if let Some(trace_path) = trace {
         let mut t = String::new();
-        t.push_str("iteration\tlog_likelihood\ttree_height\ttotal_tree_length\talignment_length\ttree_distance\talignment_distance\twall_clock_ms\n");
         // --auto-burn-in slices the trace from `ab_cut` (TS rewrites the live file trimmed to the post-cut
         // records, keeping each row's TRUE iteration number — thinned_iters[i]+1; ts/cli/evolmoves.ts:1758-1764).
         for i in ab_cut.min(out.thinned_iters.len())..out.thinned_iters.len() {
@@ -4606,7 +4725,7 @@ if !cfg.trait_json.is_empty() {
                 out.thinned_alignment_length[i],
             ));
         }
-        fs::write(&trace_path, t).unwrap_or_else(|e| die(format!("write {trace_path}: {e}")));
+        write_or_append_trace(&trace_path, &trace_header, &t, resume_append_trace);
     }
     write_nn_trajectories(nn_log_trajectories.as_deref(), quiet, &out.attach_selections);
     // FAITHFUL-NOT-OPTIMAL (R-8): `-q` SUPPRESSES THE FILE ENTIRELY, because the reference's write

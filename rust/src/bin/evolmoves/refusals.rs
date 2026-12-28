@@ -792,11 +792,11 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 363;
-        pub(crate) const STATED_ROWS: usize = 314;
+        pub(crate) const STATED_SITES: usize = 371;
+        pub(crate) const STATED_ROWS: usize = 319;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 17),
-        (C::MirroredRefusal, 38),
+        (C::Port, 18),
+        (C::MirroredRefusal, 42),
         (C::CompositionGuard, 9),
         (C::DroppedBecause, 3),
         (C::Precondition, 62),
@@ -958,6 +958,82 @@ pub(crate) mod register {
             w6b: None,
             size: None,
             why: None,
+        },
+        // ── The five unmerged-fix ports of 2026-12-28 (`fix/open-issues-2026-09`) ───────────────
+        // Each of these refusals REPLACES a silent wrong answer the native used to give with exit 0.
+        Row {
+            file: "commands/import.rs",
+            message: "{} tip date(s) could not be read; no files written.",
+            cls: C::MirroredRefusal,
+            w6b: Some(W6B_NOT_APPLICABLE),
+            size: None,
+            why: Some("The REFERENCE refuses this too, in its own words: `parseBeastDate` is \
+                documented as \"THROWS (never truncates) on an unparseable value\" \
+                (ts/io/beast-xml.ts:309) and throws at :334. The native cannot throw from an \
+                infallible parser, so the failures are collected into `ParsedBeastXml.date_errors` \
+                and turned into this die() - same observable contract: non-zero exit, NO files \
+                written, every offending value named. Reporting ALL of them rather than only the \
+                first is a deliberate improvement on a throw."),
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "append {path}: {e}",
+            cls: C::ErrorPropagation,
+            w6b: None,
+            size: None,
+            why: None,
+        },
+        Row {
+            file: "commands/posterior_predictive.rs",
+            message: "Error: only {n_with} of {} posterior samples carry sampled model parameters; the trace is inconsistent.",
+            cls: C::MirroredRefusal,
+            w6b: Some(W6B_NOT_APPLICABLE),
+            size: None,
+            why: Some("The reference refuses a partially-annotated trace identically \
+                (ts/cli/evolmoves.ts, issue #46). Half-honouring it would produce a predictive \
+                distribution that is neither the posterior's nor -m's, with nothing downstream able \
+                to tell which."),
+        },
+        Row {
+            file: "commands/posterior_predictive.rs",
+            message: "Error: posterior sample {} was drawn with sampled model parameters, but their values were not recorded in the trace; re-run mcmc with --samples as a single-chain run.",
+            cls: C::MirroredRefusal,
+            w6b: Some(W6B_NOT_APPLICABLE),
+            size: None,
+            why: Some("The reference's own message and condition, verbatim (`param.unrecorded`)."),
+        },
+        Row {
+            file: "commands/posterior_predictive.rs",
+            message: "Error: the posterior trace was produced with a model the forward simulator cannot reproduce ({u}); posterior-predictive supports the base TKF92 model with sampled indel rates and GTR only.",
+            cls: C::MirroredRefusal,
+            w6b: Some(W6B_NOT_APPLICABLE),
+            size: None,
+            why: Some("The reference refuses a `param.unsimulable` trace too. ⚠ The native's \
+                message names a NARROWER supported set than the reference's (which also lists \
+                site-class mixture, +G and +I); that narrowing is carried by the sibling row on \
+                `Error: posterior sample {}: {e}`, which is where it is actually enforced."),
+        },
+        Row {
+            file: "commands/posterior_predictive.rs",
+            message: "Error: posterior sample {}: {e}",
+            cls: C::Port,
+            w6b: Some("W6.B - posterior-predictive x a SAMPLED substitution MIXTURE (`mix.*` / `rates.*` slots)"),
+            size: Some(PortSize::M),
+            why: Some("A CAPABILITY THE REFERENCE HAS. `tkf92ParamsFromState` folds `mix.*` into a \
+                BLOCKY (C*A)^2 C-mixture matrix and `rates.*` into a +G/+I RATE MIXTURE of \
+                rate-scaled copies; `simulate_history_capped` takes ONE dense `q_row_major`, so \
+                neither can be honoured - and assembling the blocky matrix densely is forbidden \
+                outright ([[blocky-matrix-stay-sparse]]). ★ MEASURED 2026-12-28: the native's own \
+                `--samples` writer DOES emit `rates.gammaAlpha`, `rates.gammaK` and \
+                `rates.invariantFraction` (`--gamma 4 --weight-gamma-alpha 1` / `--invariable \
+                --weight-invariable-pinv 1`), and `SIMULABLE_FACTOR_PLUGINS` declares `c-mixture` \
+                SIMULABLE, so such a trace is reachable and is NOT marked `param.unsimulable`. ⛔ This \
+                refusal is still a strict IMPROVEMENT on what it replaced: before 2026-12-28 the \
+                native silently simulated every replicate from the fixed -m model, i.e. a wrong \
+                predictive distribution with exit 0 (issue #46). Closing it needs the forward \
+                simulator to accept a non-dense generator - its own increment, with its own \
+                cross-tier gate. This row's format string ALSO carries the mirrored GTR-mate and \
+                parse errors, which the reference refuses identically."),
         },
         // ── `--families` (F-1, the UNCOUPLED cut) ──────────────────────────────────────────────
         // ⚠ FOUR of these five are the REFERENCE's own wording (`ts/cli/evolmoves.ts
@@ -3468,14 +3544,6 @@ pub(crate) mod register {
         Row {
             file: "commands/mcmc.rs",
             message: "--checkpoint write {cp_path}: {e}",
-            cls: C::ErrorPropagation,
-            w6b: None,
-            size: None,
-            why: None,
-        },
-        Row {
-            file: "commands/mcmc.rs",
-            message: "write {trace_path}: {e}",
             cls: C::ErrorPropagation,
             w6b: None,
             size: None,

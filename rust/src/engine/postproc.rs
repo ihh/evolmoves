@@ -87,6 +87,14 @@ pub struct PpSample {
     pub ordered_edges: Vec<[Node; 2]>,
     pub bl: Vec<(Node, Node, f64)>,
     pub root: Node,
+    /// Issue #46 -- the model parameters THIS replicate's posterior draw was scored under, decoded
+    /// from its `#=GF param.<slot>` block. `None` = the record carried no parameter slots, so the
+    /// base `-m` model is used (an older trace, or a chain with nothing sampled).
+    ///
+    /// ★ Carried ON the sample rather than in a parallel array: a per-sample vector could fall out
+    /// of step with `samples` and silently simulate replicate i under replicate j's parameters,
+    /// which is a variant of the very bug this field exists to fix. Here that is unrepresentable.
+    pub params: Option<crate::analysis::sample_params::PpParams>,
 }
 
 /// The 7 `DEFAULT_SUMMARIES`, IN TS Record-key order (the TSV emits in this exact order):
@@ -304,6 +312,13 @@ pub fn posterior_predictive(
         for &(a, b, l) in &sample.bl {
             bl.insert(make_branch_key(a, b), l);
         }
+        // Issue #46: simulate from THIS draw's parameters when the trace recorded them, else the
+        // base `-m` model. Binding them per iteration (rather than hoisting) is what makes the
+        // per-sample case the default path instead of a special case.
+        let (lambda, mu, r, q_row_major, pi) = match &sample.params {
+            Some(pp) => (pp.lambda, pp.mu, pp.r, pp.q_row_major.as_slice(), pp.pi.as_slice()),
+            None => (lambda, mu, r, q_row_major, pi),
+        };
         let sim = crate::analysis::simulator::simulate_history_capped(
             &mut rng,
             &sample.ordered_edges,

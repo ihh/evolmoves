@@ -5,6 +5,7 @@ pub mod stepping_stone;
 pub mod consensus;
 pub mod consensus_alignment;
 pub mod msa_score;
+pub mod sample_params;
 pub mod model_finder;
 pub mod calibrate_weights;
 pub mod simulator;

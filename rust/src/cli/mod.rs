@@ -18,4 +18,5 @@ pub mod plugin_descriptors;
 pub mod manifest_builder;
 pub mod launch;
 pub mod beast_import;
+pub mod path_collisions;
 pub mod validate_composition;

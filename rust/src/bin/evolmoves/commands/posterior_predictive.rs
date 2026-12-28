@@ -62,7 +62,78 @@ pub(crate) fn run(cmd: Cmd) {
             .map(|(&bk, &l)| { let (lo, hi) = parse_branch(bk); (lo, hi, l) })
             .collect();
         let root = ordered_edges.iter().flat_map(|e| e.iter().copied()).max().unwrap_or(0);
-        samples.push(PpSample { ordered_edges, bl, root });
+        samples.push(PpSample { ordered_edges, bl, root, params: None });
+    }
+    // ★★ ISSUE #46 -- SIMULATE EACH REPLICATE FROM **ITS OWN** POSTERIOR DRAW.  The native used
+    // to pass the single fixed `-m` model for every sample, so a chain that sampled indel rates or
+    // GTR parameters produced a plausible report and exit 0 from the WRONG predictive distribution.
+    // Port of `ts/cli/evolmoves.ts`'s posterior-predictive param loop (2026-12-28); the refusals
+    // below are the reference's, and each one exists because the alternative is a silent wrong
+    // answer rather than an error.
+    {
+        use evolmoves::analysis::sample_params::{
+            count_with_params, parse_sample_param_gf, pp_params_from_slots, PpParams,
+        };
+        let base = PpParams {
+            lambda,
+            mu,
+            r,
+            q_row_major: q.clone(),
+            pi: pi.clone(),
+        };
+        let k_for_params =
+            if num_samples > 0 { num_samples.min(samples.len()) } else { samples.len() };
+        let mut parsed_all = Vec::with_capacity(k_for_params);
+        for (i, rec) in records.iter().enumerate().take(k_for_params) {
+            let parsed = parse_sample_param_gf(rec).unwrap_or_else(|e| {
+                eprintln!("Error: posterior sample {}: {e}", i + 1);
+                exit(1)
+            });
+            if let Some(u) = &parsed.unsimulable {
+                eprintln!(
+                    "Error: the posterior trace was produced with a model the forward simulator cannot reproduce ({u}); posterior-predictive supports the base TKF92 model with sampled indel rates and GTR only."
+                );
+                exit(1);
+            }
+            if parsed.unrecorded {
+                eprintln!(
+                    "Error: posterior sample {} was drawn with sampled model parameters, but their values were not recorded in the trace; re-run mcmc with --samples as a single-chain run.",
+                    i + 1
+                );
+                exit(1);
+            }
+            parsed_all.push(parsed);
+        }
+        let n_with = count_with_params(&parsed_all);
+        // ⛔ A PARTIALLY-ANNOTATED TRACE IS REFUSED, not half-honoured: mixing recorded draws with
+        // `-m` fallbacks would produce a predictive distribution that is neither one thing nor the
+        // other, and nothing downstream could tell.
+        if n_with > 0 && n_with < parsed_all.len() {
+            eprintln!(
+                "Error: only {n_with} of {} posterior samples carry sampled model parameters; the trace is inconsistent.",
+                parsed_all.len()
+            );
+            exit(1);
+        }
+        for (i, parsed) in parsed_all.iter().enumerate() {
+            match pp_params_from_slots(parsed, &base) {
+                Ok(pp) => samples[i].params = pp,
+                Err(e) => {
+                    eprintln!("Error: posterior sample {}: {e}", i + 1);
+                    exit(1);
+                }
+            }
+        }
+        if !quiet {
+            eprintln!(
+                "{}",
+                if n_with > 0 {
+                    "Using each sample's recorded model parameters (-m supplies the base model)."
+                } else {
+                    "No sampled model parameters in the trace; using the -m model for every sample."
+                }
+            );
+        }
     }
     if !quiet {
         let k = if num_samples > 0 { num_samples.min(samples.len()) } else { samples.len() };

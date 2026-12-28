@@ -103,7 +103,7 @@ fn match_calendar(s: &str) -> Option<(i64, Option<i64>, Option<i64>)> {
 
 /// Hand-rolled `DECIMAL_RE`: true iff `s` is a JS-float literal
 /// `^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$`.
-fn matches_decimal(s: &str) -> bool {
+pub(crate) fn matches_decimal(s: &str) -> bool {
     let b = s.as_bytes();
     let n = b.len();
     if n == 0 {

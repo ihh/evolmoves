@@ -114,7 +114,7 @@ pub fn score_msa(
     test_only.sort();
     ref_only.sort();
 
-    // Per-taxon residue→column maps; verify per-taxon residue counts agree (else the exact TS error).
+    // Per-taxon residue→column maps; verify per-taxon ungapped SEQUENCES agree (count AND identity).
     let mut test_cols: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     let mut ref_cols: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     let mut core_flag: BTreeMap<&str, Vec<bool>> = BTreeMap::new();
@@ -127,6 +127,28 @@ pub fn score_msa(
 alignments must be of the same sequences for residue indices to correspond.",
                 t.len(), r.len()
             ));
+        }
+        // ★★ GitHub #47 -- RESIDUE IDENTITY, not just COUNT.  The length check above is not
+        // sufficient: two alignments of ENTIRELY DIFFERENT residues whose ungapped lengths happen to
+        // match used to score a perfect SPS/precision/TCS of 1.0000 and exit 0, silently emitting
+        // invalid benchmark numbers.  The whole scorer is built on identifying a residue by
+        // `(taxon, k)`, so if the k-th residue is not the SAME residue in both alignments the indices
+        // do not correspond and every score below is meaningless.  Ported from `ts/msa-score.ts`
+        // (2026-12-28); comparison is case-insensitive because case carries no alignment meaning
+        // (lower-case is the conventional marker for an unaligned/insert column).
+        let t_res = residue_chars(test_map[name.as_str()]);
+        let r_res = residue_chars(ref_map[name.as_str()]);
+        for k in 0..t_res.len() {
+            if t_res[k].to_ascii_uppercase() != r_res[k].to_ascii_uppercase() {
+                return Err(format!(
+                    "Taxon \"{name}\" differs between the test and reference alignments at ungapped \
+residue {} ('{}' vs '{}'); the two alignments must be of the same sequences for residue indices to \
+correspond.",
+                    k + 1,
+                    t_res[k],
+                    r_res[k]
+                ));
+            }
         }
         if core_blocks_only {
             core_flag.insert(name.as_str(), residue_chars(ref_map[name.as_str()]).iter().map(|&c| is_core_char(c)).collect());
@@ -210,4 +232,85 @@ alignments must be of the same sequences for residue indices to correspond.",
         test_only_taxa: test_only,
         ref_only_taxa: ref_only,
     })
+}
+
+#[cfg(test)]
+mod residue_identity_tests {
+    use super::*;
+
+    fn rows(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs.iter().map(|(n, r)| (n.to_string(), r.to_string())).collect()
+    }
+
+    /// ★★ GitHub #47 -- THE DEFECT THIS GUARD EXISTS TO STOP.  Two alignments of ENTIRELY
+    /// DIFFERENT residues whose ungapped lengths match used to score a PERFECT 1.0000 and exit 0.
+    /// The message is the TypeScript reference's, captured by running `scoreMSA` -- not re-derived
+    /// from this implementation, which would be circular.
+    #[test]
+    fn different_residues_at_matching_lengths_are_refused_not_scored_as_perfect() {
+        // `MsaScore` has no `Debug`, so unwrap by hand rather than derive one on a production type.
+        let e = match score_msa(
+            &rows(&[("A", "MKLDA"), ("B", "MKLDA")]),
+            &rows(&[("A", "WWWWW"), ("B", "MKLDA")]),
+            false,
+        ) {
+            Ok(_) => panic!("different residues MUST be refused, never scored as a perfect match"),
+            Err(e) => e,
+        };
+        assert_eq!(
+            e,
+            "Taxon \"A\" differs between the test and reference alignments at ungapped residue 1 \
+('M' vs 'W'); the two alignments must be of the same sequences for residue indices to correspond."
+        );
+    }
+
+    /// The guard reports the FIRST differing position, 1-based -- so the message localises the
+    /// problem rather than only announcing it.
+    #[test]
+    fn the_first_differing_residue_is_named_with_a_one_based_index() {
+        let e = match score_msa(&rows(&[("A", "MKLDA")]), &rows(&[("A", "MKQDA")]), false) {
+            Ok(_) => panic!("a mid-sequence difference must still be caught"),
+            Err(e) => e,
+        };
+        assert!(e.contains("ungapped residue 3 ('L' vs 'Q')"), "{e}");
+    }
+
+    /// ⛔ CASE IS NOT A DIFFERENCE: lower-case is the conventional marker for an unaligned/insert
+    /// column, so it carries no alignment meaning. A case-sensitive guard would reject legitimate
+    /// benchmark pairs -- which is why the reference upper-cases both sides.
+    #[test]
+    fn case_differences_alone_are_not_treated_as_different_residues() {
+        assert!(
+            score_msa(&rows(&[("A", "mklda")]), &rows(&[("A", "MKLDA")]), false).is_ok(),
+            "case alone must not be a residue difference"
+        );
+    }
+
+    /// ★ THE CONTROL, and it is what makes the guard non-vacuous: the SAME residues under
+    /// DIFFERENT gapping is the scorer's entire purpose and must still compute. Expected values are
+    /// the TS reference's own output for this input.
+    #[test]
+    fn the_same_sequences_under_different_gapping_still_score() {
+        let s = score_msa(
+            &rows(&[("A", "MKLDA"), ("B", "MKLDA")]),
+            &rows(&[("A", "MK-LDA"), ("B", "MKLDA-")]),
+            false,
+        )
+        .expect("identical underlying sequences must score, not error");
+        assert_eq!(s.sps, 0.5, "sps");
+        assert_eq!(s.precision, 0.4, "precision");
+        assert_eq!(s.ref_pairs, 4.0, "ref_pairs");
+        assert_eq!(s.test_pairs, 5.0, "test_pairs");
+    }
+
+    /// A length mismatch keeps its own (pre-existing) message rather than being absorbed into the
+    /// new identity check -- the two failures are different and say different things.
+    #[test]
+    fn a_length_mismatch_still_reports_the_count_message() {
+        let e = match score_msa(&rows(&[("A", "MKLDA")]), &rows(&[("A", "MKL")]), false) {
+            Ok(_) => panic!("a length mismatch is still an error"),
+            Err(e) => e,
+        };
+        assert!(e.contains("has 5 residues in the test alignment but 3 in the reference"), "{e}");
+    }
 }

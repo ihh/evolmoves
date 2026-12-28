@@ -2722,3 +2722,41 @@ of use.  ✔ The census found it only because `DEFERRED-BY-NAME` happened to app
 i.e. the catch was incidental, and a stale help string carrying no marker would still be invisible.
 ⬜ Worth considering as a follow-up: a check that no `--help` text claims a refusal the refusal
 register does not carry a live row for.
+
+### I-24. `posterior-predictive` cannot honour a SAMPLED SUBSTITUTION MIXTURE (opened 2026-12-28)
+
+**What.**  `mcmc --samples` records each draw's model parameters as `#=GF param.<slot>` lines so
+`posterior-predictive` can simulate each replicate from ITS OWN draw (issue #46).  As of 2026-12-28 the
+native folds `indel.rates`, `indel.multiplier` and the `gtr.*` pair exactly, and **REFUSES BY NAME** a
+trace carrying `mix.*` (site-class mixture) or `rates.*` (+Γ/+I).
+
+**Why not fixed.**  `mix.*` folds into a BLOCKY (C·A)² C-mixture matrix and `rates.*` into a RATE
+MIXTURE of rate-scaled copies; `simulate_history_capped` takes ONE dense `q_row_major`, and assembling
+the blocky matrix densely is forbidden outright by [[blocky-matrix-stay-sparse]].  Closing it means
+teaching the forward simulator a non-dense generator — its own increment with its own cross-tier gate.
+
+**Reachable?**  ✔ MEASURED, yes: the native's own writer emits `rates.gammaAlpha`, `rates.gammaK` and
+`rates.invariantFraction` (`--gamma 4 --weight-gamma-alpha 1`, `--invariable --weight-invariable-pinv 1`),
+and `SIMULABLE_FACTOR_PLUGINS` declares `c-mixture` SIMULABLE, so such a trace is NOT tagged
+`param.unsimulable`.
+
+**⛔ Still a strict improvement on what it replaced.**  Before 2026-12-28 the native silently simulated
+every replicate from the fixed `-m` model — a wrong predictive distribution with exit 0.  A named refusal
+is better than that, and the refusal register carries the row (`C::Port`, size M).
+
+### I-25. A RESUMED trace's ITERATION NUMBERING restarts (opened 2026-12-28)
+
+**What.**  `mcmc --resume --trace <existing file>` now APPENDS rather than truncating (#39, fixed
+2026-12-28), so the records of the run being continued survive.  But the appended rows are numbered
+`(i+1)*thinning` from 1, so a resumed trace reads `1..N,1..N` rather than continuing.
+
+**Why not fixed.**  The APPEND half is unambiguous from the fix's own diff and comment ("Opening 'w'
+truncated it, so the records from the run being resumed were destroyed").  The NUMBERING half could not
+be established: every TS oracle run on the available fixture crashed first on an unrelated pre-existing
+CIGAR defect (`cigarTreeToHistory`: "child length 15 from CIGAR ≠ stored 14"), so the reference's
+behaviour was never observed.  ⚠ Guessing it would be the "a refusal written from a doc comment is a
+guess wearing a citation" error this estate recorded on 2026-12-27.
+
+**To close.**  Find a fixture on which TS `--resume --trace` completes, observe its numbering, then match
+it.  The current TS also stamps `traceRecords` into each snapshot so a later resume can REBUILD the
+pre-checkpoint rows — a richer mechanism than append, and likely where the numbering is decided.

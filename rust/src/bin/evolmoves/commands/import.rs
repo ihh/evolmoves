@@ -27,6 +27,24 @@ pub(crate) fn run(cmd: Cmd) {
     if parsed.root.is_none() {
         die("failed to parse the BEAST XML: no root element".to_string());
     }
+    // ★ A tip date the importer could not read is FATAL, never truncated.  The TS reference
+    // throws from `parseBeastDate` ("THROWS (never truncates)"); the native collects the failures so
+    // `parse_beast_xml` can stay infallible, and turns them into the same observable contract here:
+    // non-zero exit, NO files written, every offending value named.  Reporting ALL of them rather
+    // than only the first is a deliberate improvement on a throw -- one run names every bad date
+    // instead of making the user re-run once per taxon.
+    if !parsed.date_errors.is_empty() {
+        for e in &parsed.date_errors {
+            eprintln!("Error: {e}");
+        }
+        die(format!(
+            "{} tip date(s) could not be read; no files written.",
+            parsed.date_errors.len()
+        ));
+    }
+    for n in &parsed.date_notes {
+        eprintln!("WARN: {n}");
+    }
     let conv = evolmoves::cli::beast_import::beast_to_builder_config(&parsed);
     let plugins = evolmoves::cli::plugin_descriptors::all_plugins();
 
