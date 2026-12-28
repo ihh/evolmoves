@@ -36,6 +36,26 @@
 ## ⚠ The cargo tiers were measured 2026-12-04: 26 of 842 tests carried 872 s of a 884 s total,
 ## so the split is two populations, not a gradient.  `rust/src/test_tiers.rs` CHECKS the
 ## partition and refuses a bare `#[ignore]` — a gate that stops running without a declared tier.
+## ★★ RUNNER SPLIT (2026-12-27).  The FAST jobs stay on GitHub-hosted runners, where each gets its own
+## VM and they run genuinely in PARALLEL; the four HEAVY jobs read `vars.HEAVY_RUNNER`.
+##
+## ⛔ MEASURED, and it corrects a figure that was overstated ~10x: the bill is NOT driven by pushes.
+## `push:` is scoped to main/evolbrew, and `rust-stat`/`perf`/`backstop` were ALREADY nightly-gated, so
+## a feature branch generates no CI at all.  The NIGHTLY is ~92% of the spend (~11,850 of ~13,000
+## min/month; at $0.008/min that is ~$86-122/month against 2,000 included minutes).
+##
+## ★ ONE MECHANISM SERVES BOTH FIXES, which is why it is a variable and not a hardcoded label:
+##   * PRIVATE repo + a self-hosted runner registered  ⇒ set the repo variable HEAVY_RUNNER to
+##     `self-hosted`.  Self-hosted minutes are free, and these four jobs are serial anyway.
+##   * PUBLIC repo ⇒ leave HEAVY_RUNNER UNSET.  GitHub-hosted minutes are free AND unlimited for public
+##     repos, so the default below gives free parallelism with no further change.
+## ⛔⛔ DO NOT combine the two: a self-hosted runner on a PUBLIC repo executes untrusted pull-request
+## code on your own hardware.  If this repo is ever made public, UNSET HEAVY_RUNNER and de-register the
+## runner in the same change.
+##
+## ⚠ The `|| 'ubuntu-latest'` fallback is load-bearing: with no variable and no runner registered, a
+## bare `runs-on: self-hosted` would QUEUE FOREVER rather than fail — a silent stall, which is worse
+## than a red job.  The default keeps today's behaviour until the variable is deliberately set.
 name: CI
 
 on:
@@ -258,7 +278,7 @@ jobs:
   # ── Tier 3: the native-CLI tier.  73 suites, each spawning BOTH tiers; --runInBand because
   #    `native-cli-tkfdp` passes in-band and TIMES OUT under full parallelism.
   native-cli:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HEAVY_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
@@ -305,7 +325,7 @@ jobs:
   # tiering rather than `#[ignore]`-and-forget is that both lanes actually run.
   rust-stat:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HEAVY_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -342,7 +362,7 @@ jobs:
   # `--update --reason` therefore moves CI with it, in the same commit, by construction.
   perf:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HEAVY_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -382,7 +402,7 @@ jobs:
 
   backstop:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HEAVY_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
