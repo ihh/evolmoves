@@ -351,6 +351,53 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔ A CI JOB THAT HAD NEVER ONCE RUN — `wasm-tier` died at `wasm-pack: not found`, and the OBVIOUS fix would have MISDIAGNOSED the next failure (2026-12-28)
+The port's merge to `main` fired `ci.yml` for the first time since the billing block, and `wasm-tier`
+failed in **60 seconds**.  Not a code failure: `sh: 1: wasm-pack: not found`, **exit 127**.
+- **★★ THE JOB HAD NEVER EXECUTED, AND THE TRIGGER IS WHY.**  `ci.yml`'s `push` is scoped to
+  `[main, evolbrew]`, so the feature branch generated **no CI for the whole life of this job** — and
+  `main` had been 1,115 commits stale since 2026-10-21.  W2-2 added the job; nothing ever ran it.
+  ⇒ **a workflow job on a branch the trigger does not cover is an UNTESTED script**, however carefully
+  it is written, and the longer the branch lives the less it resembles a gate.
+- **⛔ IT WAS ONE OMITTED STEP, AND THE OTHER THREE JOBS ALL HAVE IT.**  `tier1`, `native-cli` and
+  `backstop` each carry a `Set up wasm toolchain` step (`rustup target add wasm32-unknown-unknown` +
+  the `wasm-pack` installer); `wasm-tier` — the one job whose entire purpose is the wasm artifact —
+  did not.  ✔ Found by listing every job's steps side by side, which is a ten-second check nobody had
+  reason to run while the job could not fire.
+- **⛔⛔ AND FIXING ONLY THAT WOULD HAVE MOVED THE FAILURE TO A MISLEADING ONE, which is the half worth
+  keeping.**  `verify.mjs`'s precondition `assertWasmFresh` compares the built artifact's **sha256** to
+  the COMMITTED `WASM-PROVENANCE.json`.  ✔ MEASURED: this repo pins **no toolchain** for the wasm build
+  — there is no `rust-toolchain.toml`, and the only rustc pin anywhere is the `perf` job's (to
+  **1.96.0**, for the instruction-count baseline) against a local **1.101.0** / wasm-pack **0.15.0**.
+  ⇒ a runner emits a different-but-equivalent artifact, the sha differs, and the check dies saying
+  *"the wasm is the stale one … or the ENGINE changed deliberately: re-run write-provenance.mjs and
+  commit the updated record"* — advice that, followed, breaks every OTHER machine.  **A precondition
+  that misdiagnoses is worse than no precondition**, because its message is actionable and wrong.
+- **★★ SO THE CI QUESTION IS ANSWERED DIFFERENTLY RATHER THAN SKIPPED — `--built-here`.**  The hazard
+  `assertWasmFresh` exists for is T-4, *"you rebuilt native and forgot the wasm"* (three incidents).
+  A fresh checkout plus a same-job build makes that **structurally unreachable**, leaving exactly one
+  form of staleness — the artifact predating the source — which is observable with **no toolchain
+  assumption**: every file under `rust/src` must be older than `rust/pkg/evolmoves_bg.wasm`.
+  ⛔ **It ASSERTS; it is not a bypass**, and it fails by NAMING the offending source file.  A flag that
+  merely switched the precondition off would re-open T-4 in the one place nobody would look.
+  ⚠ It is deliberately NOT the default: on a developer box `git checkout` rewrites source mtimes, so
+  recency alone would demand a rebuild after every branch switch.  **The sha record is the better LOCAL
+  instrument and recency the better CI one; each is now used where it is sound.**
+- **★ This also DELIVERS the staleness guard that was already NAMED-not-taken** in the 2026-12-27
+  `--summed-out-msa × --replica` landmark (*"a one-line staleness guard in `write-provenance.mjs`
+  (refuse when the artifact is older than the newest `rust/src` file) is NAMED, not taken here"*) — in
+  `verify.mjs`, which is where the gate reads rather than where the record is written.
+- **✔ PROVEN TO BITE, not merely to parse.**  `touch rust/src/engine/run.rs` ⇒ **exit 2** naming
+  `rust/src/engine/run.rs` with both timestamps; the mtime was then restored with `touch -d` and
+  verified **identical** (and the content sha unchanged) before any gate ran.
+- **GATES:** three full verify runs, all green and MUTUALLY CONSISTENT — default sha path **4 of 7
+  verified / 0 failures**, `--built-here` **the same four digits identical**, and
+  `--perturb --built-here` reporting **4 failures ⇒ "the perturbation was detected"** (under
+  `--perturb` a PASS is the failure).  `cargo test --test golden_mcmc` **29/29** — load-bearing, because
+  `golden_mcmc.rs:1768` `include_str!`s `verify.mjs` to assert it imports no TS kernel module, so an
+  edit to that file is gated by a Rust test.  `yaml.safe_load` OK, 8 jobs.  typecheck 0.  ⛔ **NO
+  `rust/src` CHANGE** ⇒ no wasm rebuild and no backstop are owed — a property of the change surface.
+
 ### ★★ NINE BRANCHES ARCHIVED AND DELETED, AND THE RUST PORT IS ON `main` — 1,115 commits of it (2026-12-28)
 Twelve remote branches went to **three**.  Nothing was deleted without first being either TAGGED or
 MEASURED to be contained, and the two branches nobody had verified were verified here.

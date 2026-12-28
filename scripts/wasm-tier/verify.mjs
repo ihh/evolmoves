@@ -29,6 +29,7 @@
  *   node scripts/wasm-tier/verify.mjs                 # verify every mcmc cell
  *   node scripts/wasm-tier/verify.mjs --only base-dna # one cell
  *   node scripts/wasm-tier/verify.mjs --perturb       # self-test: must FAIL (see below)
+ *   node scripts/wasm-tier/verify.mjs --built-here   # CI: the wasm was built in THIS job (see below)
  *
  * Exit 0 = every cell agreed. Exit 1 = a digest differed. Exit 2 = the harness could not run (missing
  * binary, missing `rust/pkg`, stale wasm, no cells matched).
@@ -54,6 +55,7 @@ const PROVENANCE = path.join(GOLDEN, 'WASM-PROVENANCE.json');
 const argv = process.argv.slice(2);
 const only = argv.includes('--only') ? argv[argv.indexOf('--only') + 1] : null;
 const perturb = argv.includes('--perturb');
+const builtHere = argv.includes('--built-here');
 
 function die(code, msg) {
   console.error(`wasm-tier: ${msg}`);
@@ -99,6 +101,72 @@ function assertWasmFresh() {
   }
 }
 
+/**
+ * ★★ **THE CI FORM OF THE STALENESS CHECK — a DIFFERENT assertion, not a weaker one.**
+ *
+ * `assertWasmFresh` compares the built artifact's sha256 to a COMMITTED record. That is the right check
+ * on a developer box, where the hazard is *"you rebuilt the native binary and forgot the wasm"* (T-4,
+ * three incidents in this repo).
+ *
+ * ⛔ **It cannot hold in CI, and the reason is structural rather than incidental.** This repo pins NO
+ * toolchain for the wasm build — there is no `rust-toolchain.toml`, and the only rustc pin anywhere is
+ * the `perf` job's (to 1.96.0, for the instruction-count baseline). A runner's rustc and its
+ * freshly-installed `wasm-pack` therefore emit a DIFFERENT-BUT-EQUIVALENT artifact, and the sha differs
+ * for a reason that is not staleness. Left in place the check fails with a message that blames a stale
+ * build — a MISDIAGNOSIS, and worse than no check at all: it invites the next reader to rebuild and
+ * re-commit a provenance record that then breaks every other machine.
+ *
+ * ★ So in CI the question is ANSWERED DIFFERENTLY rather than skipped. A fresh checkout plus a build in
+ * the same job leaves exactly one reachable form of staleness — the artifact predating the source — and
+ * that is directly observable without any toolchain assumption: every file under `rust/src` must be
+ * OLDER than the built wasm.
+ *
+ * ⛔⛔ **This is an ASSERTION, not a bypass, and it must never be allowed to become one.** A flag that
+ * merely switched the precondition off would re-open T-4 in the one place nobody would look — and the
+ * whole point of exit 2 here is that *"the harness could not run"* must never read as *"the engine
+ * agrees"*. It fails by NAMING the offending source file, so a genuine stale build in CI is still caught.
+ *
+ * ⚠ It is deliberately NOT the default: on a developer box `git checkout` rewrites source mtimes, so
+ * recency alone would demand a rebuild after every branch switch. The sha record is the better local
+ * instrument; this one is the better CI instrument. Each is used where it is sound.
+ */
+function assertWasmBuiltFromThisSource() {
+  if (!fs.existsSync(PKG)) die(2, `rust/pkg is absent — run \`npm run build:wasm\` first.`);
+  const artifact = path.join(PKG, 'evolmoves_bg.wasm');
+  if (!fs.existsSync(artifact)) {
+    die(2, `${path.relative(REPO, artifact)} is absent — the wasm build did not produce an artifact.\n` +
+           `  ⛔ Check the BUILD's exit code: \`write-provenance.mjs\` is known to stamp a stale artifact\n` +
+           `  when \`build:wasm\` failed, so chain them with && and never with ;.`);
+  }
+  const artifactMs = fs.statSync(artifact).mtimeMs;
+  let newest = null;
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(full); continue; }
+      if (!e.isFile()) continue;
+      const ms = fs.statSync(full).mtimeMs;
+      if (newest === null || ms > newest.ms) newest = { ms, full };
+    }
+  };
+  const src = path.join(REPO, 'rust', 'src');
+  if (!fs.existsSync(src)) die(2, `rust/src is absent — this is not a checkout of this repository.`);
+  walk(src);
+  if (newest === null) die(2, `rust/src contains no files — refusing to certify a build against no source.`);
+  if (newest.ms > artifactMs) {
+    die(2,
+      `the built wasm is OLDER than the engine source, so the two legs would not be comparing the same\n` +
+      `  engine (T-4: a native-only rebuild has left the wasm leg on old code three times in this repo).\n` +
+      `    newest source: ${path.relative(REPO, newest.full)}\n` +
+      `      modified:    ${new Date(newest.ms).toISOString()}\n` +
+      `    built wasm:    ${path.relative(REPO, artifact)}\n` +
+      `      modified:    ${new Date(artifactMs).toISOString()}\n` +
+      `  Rebuild with: npm run build:wasm`);
+  }
+  console.error(`wasm freshness: artifact postdates every rust/src file ` +
+                `(newest source ${path.relative(REPO, newest.full)})`);
+}
+
 /** sha256 of each built wasm artifact, keyed by repo-relative path. */
 function wasmDigests() {
   const out = {};
@@ -135,7 +203,7 @@ function main() {
     die(2, `the native binary is absent at ${path.relative(REPO, NATIVE)} —\n` +
            `  build it with: cargo build --release --features cli --manifest-path rust/Cargo.toml`);
   }
-  assertWasmFresh();
+  if (builtHere) assertWasmBuiltFromThisSource(); else assertWasmFresh();
 
   const require = createRequire(import.meta.url);
   let wasm;

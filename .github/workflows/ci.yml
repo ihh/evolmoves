@@ -184,21 +184,38 @@ jobs:
             ~/.cargo
             rust/target
           key: ${{ runner.os }}-cargo-wasm-tier-${{ hashFiles('rust/Cargo.lock') }}
+      # ⛔ THIS STEP WAS MISSING AND THE JOB HAD NEVER ONCE RUN.  `push` is scoped to main/evolbrew, so
+      #    the feature branch generated no CI for the whole life of this job; its first real execution
+      #    (2026-12-28, the port's merge to main) died at `sh: 1: wasm-pack: not found`, exit 127.
+      #    tier1, native-cli and backstop all carry this step — wasm-tier was the one that did not.
+      - name: Set up wasm toolchain
+        run: |
+          rustup target add wasm32-unknown-unknown
+          curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
       - run: npm ci
       # Both wasm targets: the provenance record covers pkg AND pkg-web, and a partial build would make
       # the staleness check refuse (exit 2) rather than silently verify against half an artifact.
+      # ⛔ `&&`, never `;`: write-provenance.mjs is MEASURED to stamp a stale artifact when the build
+      #    failed, and test:wasm-tier cannot see that — it compares the artifact to its own fresh record.
       - run: npm run build:wasm
       - name: Build the native binary
         run: cargo build --release --features cli --manifest-path rust/Cargo.toml
       # ⚠ The harness exits 2 when it CANNOT RUN (stale wasm, missing binary, no cells matched) and 1 when
       #    a digest differs.  Both fail the job — "the harness could not run" must never read as "the
       #    engine agrees", which is the failure mode this whole tier exists to prevent.
+      # ⚠ `--built-here` swaps the sha-vs-committed-provenance precondition for a SOURCE-RECENCY one.
+      #    It is not a bypass: it asserts that every file under rust/src is OLDER than the built wasm, and
+      #    names the offending file otherwise.  The sha record cannot hold here because nothing pins the
+      #    toolchain for the wasm build (no rust-toolchain.toml; only `perf` pins rustc, to 1.96.0), so a
+      #    runner emits a different-but-equivalent artifact and the sha check would MISDIAGNOSE it as a
+      #    stale build.  A fresh checkout + a same-job build leaves artifact-predates-source as the only
+      #    reachable staleness, which is exactly what the flag checks.
       - name: wasm tier (native == wasm, one digest per golden cell)
-        run: npm run test:wasm-tier
+        run: node scripts/wasm-tier/verify.mjs --built-here
       # The harness's own self-test: perturbing one config field MUST change the digest.  If it does not,
       # the dumped config is not reaching the engine and every green result above is vacuous.
       - name: wasm tier self-test (--perturb must be detected)
-        run: node scripts/wasm-tier/verify.mjs --perturb
+        run: node scripts/wasm-tier/verify.mjs --perturb --built-here
 
   # ── W1-7: the RE-BASELINE guardrail.  Golden verification is already gated transitively (the `rust`
   #    job's `cargo test --features cli` runs the three golden tiers), so an ENGINE CHANGE cannot merge
