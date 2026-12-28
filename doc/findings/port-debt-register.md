@@ -2760,3 +2760,57 @@ guess wearing a citation" error this estate recorded on 2026-12-27.
 **To close.**  Find a fixture on which TS `--resume --trace` completes, observe its numbering, then match
 it.  The current TS also stamps `traceRecords` into each snapshot so a later resume can REBUILD the
 pre-checkpoint rows — a richer mechanism than append, and likely where the numbering is decided.
+
+### I-26. The BMTR deferred-move AMORTIZATION (9.6×, DB-validated) is in NEITHER tier (opened 2026-12-28)
+
+**What.**  A branch survey found `perf/bmtr-deferred-amortization` (one commit, `c9c5c6c7`, 2026-07-16):
+the deferred reattachment move's per-move cost scaled with the number of DISTINCT candidate edges
+(~N for a uniform trial set) because only the pendant Forward was GPU-batched while **two CPU peels ran
+per candidate**.  The commit amortizes both, claiming **BIT-EXACT** (`deferredWeight` − true marginal
+unchanged at 2.84e-14 gapped / 4.26e-14 protein) and **DB-validated** (`_stat_db_deferred_reattach` full
+flux PASS 0.305/0.321/0.368).  Its two amortizations:
+
+```text
+  seqm           makeDeferredShared builds ONE contentKeyedWholeTreePeel(contracted) per MOVE; each
+                 candidate's seqm becomes an O(1) wholePeel.forEdge(l,n) read-back, replacing the
+                 per-distinct-edge contentKeyedEdgePeel.
+  mInvisibleSub  a shared contracted Felsenstein precompute + leaf-content memo, justified by: an
+                 m-absent column is provably single-sided (a residue on BOTH sides of edge (l,n) has
+                 m as its MRCA => m present), so it peels identically on the contracted tree.
+```
+
+**✔ MEASURED NOT PRESENT, in either tier.**  `makeDeferredShared`, `computeLogIndelSplitDelta` and
+`smide_xodds_batched` match **nothing** anywhere on this branch (`ts/`, `webgpu/`, `rust/`).  ⚠ The
+supporting primitive DID land independently — `contentKeyedWholeTreePeel` is live in seven TS files and
+`content_keyed_whole_tree_peel` is named in `rust/src/kernels/felsenstein_probspace.rs` — so a grep for
+the peel alone reads as "present" and is **the wrong question**: what is missing is the per-move SHARING,
+not the peel.
+
+**⛔ AND THE RUST PORT FAITHFULLY REPRODUCED THE UNAMORTIZED SHAPE.**
+`engine/topology/moves.rs`'s `do_candidate` closure is called once per trial from the forward loop, and
+for `defer_pendant` it calls `deferred_targets` (`topology/reattach_marginal.rs:172`), which runs
+`deferred_weight_prep` **TWICE** — once for `h_prime`, once for `base` — and each call builds the whole
+MSA and runs a Felsenstein peel over every column.  ⇒ the native's deferred path is
+`2 × O(candidates) × O(columns)` where the branch made the dominant half `O(1) × O(columns)`.
+
+**★ A FREE, BIT-IDENTICAL HALF IS ALREADY NAMED IN THE SOURCE AND DELIBERATELY NOT TAKEN.**
+`moves.rs`'s own comment says it: *"`tgt_home` depends only on `base`, so it is the SAME value for every
+candidate in a direction — recomputed per candidate anyway, as TS does.  It consumes no rng and is
+deterministic, so hoisting would be bit-identical; it is left per-candidate so the two tiers read the
+same way."*  ⇒ that is **half the work, available for nothing**, and it is a READABILITY choice rather
+than a faithfulness constraint — bit-identical means no byte gate can go red on it.  It is therefore NOT
+a `FAITHFUL-NOT-OPTIMAL` member; it is a plain perf TODO that becomes takeable the moment anyone wants it.
+
+**Why not fixed here.**  The branch's 14 files are all `ts/` + `webgpu/` + WGSL, and the TS kernel is being
+retired — porting its code would be porting into the tier being deleted.  What is worth keeping is the
+ALGORITHM and its justification (the single-sidedness argument above is the non-obvious part), which is
+why it is recorded here rather than merged.  ⚠ **The 9.6× does NOT transfer as a figure**: it was measured
+on BBS30025 (74 taxa) with the TS GPU dispatchers live (N=8 6.0→1.34 s, N=16 11.7→1.57 s, N=32 19.1→1.98 s;
+cost scaling ×3.18 → ×1.48 per 4× N).  The native has a different constant and no WebGPU batching, so the
+SHAPE (per-candidate → per-move) transfers and the multiplier must be re-measured.
+
+**Recoverable at** tag `archive/perf-bmtr-amortization-2026-07` (`c9c5c6c7`, verified byte-identical to the
+deleted branch tip and pushed to origin).  ⚠ Its commit message also carries two NEGATIVE findings worth not
+re-deriving: raising the trial-set size N does **not** raise acceptance or topology-change rate (the g-fold
+MTM Hastings cancels the extra tries), and the default **carried** external beats uniform on final logL
+4/4 seeds (+400..+1100 nats) even though a frozen-alignment sweep made uniform look ~2.8× better on RF jumps.
