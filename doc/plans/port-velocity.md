@@ -52,7 +52,7 @@ is free on a public repo with GitHub-hosted runners, and it is **NOT free if `va
 pointed at a self-hosted box**, where one machine would run the five shards serially AND rebuild five
 times, i.e. strictly worse than before. ⇒ if HEAVY_RUNNER is ever set, re-check the shard count.
 
-## 3. ⬜ NEXT — batch-build the fixture corpus
+## 3. 🟨 IN PROGRESS — the fixture corpus (member 1 of ~5 landed)
 
 **The highest-leverage item left**, because cause 3 is the one that stops increments dead. Today's
 `--shared-topology-beta` measurement is the proof: every Rust primitive existed, the β = 0 corner was
@@ -65,6 +65,28 @@ needs committing), a fixture on which TS `--resume --trace` completes (port-debt
 fixture for any row whose mechanism only differs on augmented alphabets, a many-candidate-edge fixture
 for selection-ratio rows. ⚠ A fixture that cannot express the mechanism certifies nothing about it,
 however many cuts it runs — so each one is accepted only with a measurement showing it SEPARATES.
+
+### ✅ Member 1 — the multi-family 8-taxon DNA fixture
+
+`scripts/fixtures/gen-multifamily.mjs` → `rust/tests/golden/inputs/41a98b3cead052b5/mf8-fam0.sto` +
+`…/8d66b909f34fc3b2/mf8-fam1.sto` (content-addressed; the dir is the sha256's first 16 hex chars).
+
+★ **A GENERATOR, not just files.** `port-debt-register.md` already records the cost of a frozen fixture
+whose generator is unrecoverable — *"after retirement the fixture set can be neither regenerated nor
+EXTENDED"*. The script imports NOTHING from `ts/`, so it survives the retirement, and it uses an explicit
+32-bit LCG rather than a library PRNG so it is reproducible against the FILE rather than against a
+library version. ✔ Verified: regenerating twice gives byte-identical output.
+
+✔ **ACCEPTED ON A SEPARATION MEASUREMENT**, which is the criterion: against the reference at
+`--shared-topology-moves 3 --iterations 30 --seed 42`, **every adjacent β pair separates on the family
+outputs** (0 vs 0.1, 0.1 vs 0.2, 0.2 vs 0.3 all DIFFER) at ~4 s per run. ⛔ The 4-taxon fixtures do NOT:
+there β = 0.2 and 0.3 are BYTE-IDENTICAL, so a constant-factor β error would pass.
+
+⚠ **Its acceptance RATES are non-monotonic (75.0 / 47.5 / 47.5 / 50.0) and that is not the criterion** —
+a rate is a coarse scalar over 40 proposals, and the gate compares bytes. ⛔ An earlier draft of the
+generator's own doc quoted monotonic rates measured on a DIFFERENT fixture (a scratch generator with a
+different PRNG), carried over when the script was written; corrected by re-running. *A measurement
+inherited across a change of generator is not a measurement.*
 
 ## 4. ⬜ NEXT — self-invalidating blockers
 
