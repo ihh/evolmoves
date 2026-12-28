@@ -13,7 +13,7 @@ drift (checking them is also the fast repo-tidy checklist):
   **with evidence** when a feature ships (don't leave a stale `✗` on shipped work).
 - **`doc/plugin-author-guide.md`** — the plugin/extension reference; add a section when a
   new reusable pattern lands (e.g. the auxiliary-state-target composition helpers).
-- **`doc/archive/landmarks.md`** — the landmark ARCHIVE (**239 entries**; this file keeps only the
+- **`doc/archive/landmarks.md`** — the landmark ARCHIVE (**240 entries**; this file keeps only the
   newest twelve, so GRADUATE the oldest whenever you add one — five graduated 2026-12-28 and the count
   moves with them).  ⛔ A new landmark goes in THIS file, never there; entries graduate when they age out.
   ★ And GREP IT before treating anything as open work — see the pointer at the end of this file.
@@ -169,9 +169,9 @@ ported and the seven drops as well.  `portableAndOwed` is the queue figure, and 
 literals.
 
 ★★★ **WHERE THE PORT STANDS — MEASURED 2026-12-27 from the three CHECKED registers, not estimated.**
-**W6.B capability parity: 17 `C::Port` rows.  W12: 145 of 220 (9 declared drops).  W5: 80 of 114 (7
+**W6.B capability parity: 15 `C::Port` rows** (★ 18 → 15 on 2026-12-28: the multi-chain ASDSF stop — `--auto`/`--chains`/`--asdsf`, THREE rows and ONE capability — became a DECLARED DROP by owner decision, recorded as an owner exception in `DECLARED_DROPS`; and the row had gone 17 → 18 the day before for the `posterior-predictive` narrowing)**.  W12: 145 of 220 (9 declared drops).  W5: 80 of 114 (7
 drops).**  ≈ **70 % by suite count** once drops are removed (225 of 318) — and that figure FLATTERS it,
-because the mechanical middle is what is done.  ⛔⛔ **THE 17 CAPABILITY ROWS GATE BOTH BURN-DOWNS, and
+because the mechanical middle is what is done.  ⛔⛔ **THE 15 CAPABILITY ROWS GATE BOTH BURN-DOWNS — and ★ of those, 5 are reference-defect refusals that must NEVER be lifted, so the genuine remainder is about TEN — and
 both queues are nearly empty behind them:** W5's `portableAndOwed` is **ZERO** (every one of its 27 owed
 rows is BLOCKED), and of W12's 66 owed rows only **NINE** are unblocked today, with 13 citing a W6.B
 capability BY NAME.  ★ And the 17 split badly: **5 are [S] and must NOT be lifted** — every one is a
@@ -331,7 +331,21 @@ replaced the C-mixture `OPEN CANARY` pin;
 the earlier "~14 min" is stale — Batch G's new gates dominate the tier: `native-cli-cmixture-moves` 274 s,
 `native-cli-dated-bl-derive` 215 s, `native-cli-combination-matrix` 82 s, alongside the pre-existing
 `native-cli-tkfdp` 250 s.  ⚠ `native-cli-tkfdp` PASSES in-band but times out under full jest parallelism).
-Rust: **1052 cargo tests** (`cargo test --release --features cli --no-fail-fast`; ✔ FULLY re-measured 2026-12-28: **1052 passed / 0 failed / 73 ignored** across 32 binaries (the five-bug port added 27 cells to the 1024 measured 2026-12-27) (⚠ the headline literal **959** that stood here was stale by 65; re-measure, never add) (⚠ the **959 / 70** this line carried was a 2026-12-20 figure, stale by 63 tests — the per-increment landmarks had moved past it and the headline never followed; re-measure, never add) across 32 binaries — 950 (I11) → 952 (the `--families` F-4/F-5 commits) → 959 here (+2 pooled-stats, +1 flux determinism, +4 branch-length-bin), the arithmetic even; the one new `#[ignore]`d cell takes the stat lane 69 → 70.  ★ And the full cargo STAT tier is **70 passed / 0 failed**, re-run because the flux harness's pair SELECTION changed and that reaches all 23 of its call sites.  Earlier measurement, after I11: **950 passed / 0 failed / 69 ignored** across 32 binaries — 933 (I8c) → 941 (I10's refusal census, +8) → 944 (I9's shared source census, +3) → 950 (I11's global-state census +4 and BranchKey canonicality +2) — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ✔ **the `--features "cli gpu"` figure is MEASURED (2026-12-21): 1008 passed / 0 failed / 75 ignored**,
+Rust: **1053 cargo tests across 33 binaries** (`cargo test --release --features cli --no-fail-fast`;
+★★ **BUT DO NOT ITERATE IN THAT LANE — MEASURED 2026-12-28, a one-line edit to a register `why` string cost
+161.70 s of RELEASE rebuild to run 50 tests that execute in 0.31 s (a 520:1 build-to-test ratio), and 68.83 s
+in debug.**  The source-scraping censuses need no optimisation at all.  `refusals.rs` had ZERO `crate::`
+references, so it MOVED to `rust/tests/refusal_register.rs` and its lane is now:
+```sh
+cargo test --features cli --manifest-path rust/Cargo.toml --test refusal_register   # 0.82 s, 197x faster
+```
+⚠ Use the release lane as the CLOSING gate, never as the edit loop.  ★ Four more modules are in the same
+shape and have not moved yet (`engine/source_census.rs`, `engine/reform_census.rs`,
+`engine/deferral_census.rs`, `test_tiers.rs` — 19 tests, zero `crate::` coupling between them).
+⛔ The register's SELF-SCRAPE guard moved with it and was RE-POINTED rather than deleted: the file still
+opens with `#[cfg(test)]`, so it is still the degenerate case the production-only cut must yield NOTHING
+for.  Deleting it as "no longer applicable" would have cost that cut its only real-world degenerate case.
+ ✔ FULLY re-measured 2026-12-28: **1052 passed / 0 failed / 73 ignored** across 32 binaries (the five-bug port added 27 cells to the 1024 measured 2026-12-27) (⚠ the headline literal **959** that stood here was stale by 65; re-measure, never add) (⚠ the **959 / 70** this line carried was a 2026-12-20 figure, stale by 63 tests — the per-increment landmarks had moved past it and the headline never followed; re-measure, never add) across 32 binaries — 950 (I11) → 952 (the `--families` F-4/F-5 commits) → 959 here (+2 pooled-stats, +1 flux determinism, +4 branch-length-bin), the arithmetic even; the one new `#[ignore]`d cell takes the stat lane 69 → 70.  ★ And the full cargo STAT tier is **70 passed / 0 failed**, re-run because the flux harness's pair SELECTION changed and that reaches all 23 of its call sites.  Earlier measurement, after I11: **950 passed / 0 failed / 69 ignored** across 32 binaries — 933 (I8c) → 941 (I10's refusal census, +8) → 944 (I9's shared source census, +3) → 950 (I11's global-state census +4 and BranchKey canonicality +2) — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ✔ **the `--features "cli gpu"` figure is MEASURED (2026-12-21): 1008 passed / 0 failed / 75 ignored**,
 against `cli`'s 994 / 0 / 73 ⇒ **exactly +14 tests and +2 ignored**.  ★ The old note called the figure
 "STALE AND SELF-CONTRADICTORY" — it read "362" against a then-current 359 (+3) while the same sentence
 said "the extra 14"; the **"extra 14" half was RIGHT**.  The gpu tier is GREEN (0 failures).
@@ -351,6 +365,84 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ★★★ A 197× ITERATION SPEEDUP, A CI TIER THAT CAN FINISH, AND ONE DECLARED DROP — the owner asked why the last mile stalled (2026-12-28)
+*"After a promising start, the last mile seems to have ground almost to a halt."*  Three measured causes,
+three fixes.  ⛔ Nothing here is a guess about why it is slow: each number was measured before acting.
+- **⛔⛔ THE ITERATION LOOP WAS 520:1 BUILD-TO-TEST, AND THAT IS THE WHOLE STORY.**  ✔ MEASURED: a
+  **one-line edit to a register `why` string cost 161.70 s of release rebuild to run 50 tests that
+  execute in 0.31 s.**  In debug, 68.83 s — so `--release` alone was **93 of those seconds**, spent
+  optimising code that does nothing but read files and compare strings.  ⚠ I paid that cost about EIGHT
+  times in one day, on a change that was comments.
+```text
+  before   161.70 s build -> 0.31 s of tests   release, as part of the [[bin]] target
+  debug     68.83 s build -> 0.31 s of tests   --release was 93 s of pure waste
+  after      0.82 s build -> 0.14 s of tests   its own integration test     ==> 197x
+```
+- **★ WHY IT WAS POSSIBLE: `refusals.rs` had ZERO `crate::` REFERENCES.**  4,900 lines of pure
+  source-scraping, compiled into the `[[bin]]` target, so every edit relinked the whole binary.  It is now
+  `rust/tests/refusal_register.rs`.  ⇒ **the cost was structural, not inherent**, and nothing about the
+  register needed the binary at all.
+- **✔ PROVEN LIVE, NOT MERELY FAST — a 0.82 s lane invites exactly the suspicion that it skipped the
+  work.**  Perturbing `STATED_ROWS` 319 → 318 turns it **RED in 1.01 s**, naming the assertion; the file
+  was then restored **byte-exact** (`sha256sum -c` OK).  *A fast gate that cannot fail is worse than a
+  slow one.*
+- **⛔ THE SELF-SCRAPE GUARD MOVED WITH IT AND WAS RE-POINTED, NOT DELETED.**  That guard reads its own
+  file and asserts the production-only cut yields nothing — `refusals.rs` is the DEGENERATE case, a file
+  whose first item is `#[cfg(test)]`.  Deleting it as *"no longer applicable"* would have cost the cut its
+  only real-world degenerate case; the moved file still opens with `#[cfg(test)]`, so **only the path
+  changed**.  ⚠ This is the shape to watch when moving any guard: relocation can make an assertion
+  vacuous without making it fail.
+- **⬜ FOUR MORE MODULES ARE IN THE SAME SHAPE, named so the next pass is mechanical:**
+  `engine/source_census.rs`, `engine/reform_census.rs`, `engine/deferral_census.rs`, `test_tiers.rs` —
+  **19 tests, zero `crate::` coupling between them**.  ⚠ `source_census.rs` reads ITSELF too, so it needs
+  the same re-point rather than a straight move.
+- **⛔⛔ AND THE `native-cli` CI TIER HAD NEVER COMPLETED ON MAIN.**  240 minutes serial over 125 suites,
+  against `concurrency.cancel-in-progress: true` — so every push discarded it.  ✔ OBSERVED: today's merge
+  run was **cancelled at ~2 h with `native-cli` still `in_progress`**.  ⇒ *a gate that cannot finish is not
+  a gate*, and this one had been reporting nothing for as long as main was active.
+- **★ SHARDED 5 WAYS, AND VERIFIED AS A PARTITION RATHER THAN ASSUMED:** `25 + 25 + 25 + 25 + 25 = 125` =
+  the unsharded `--listTests` total, with `uniq -d` finding **no overlap** — the same compare-in-both-
+  directions discipline the censuses use.  ⛔ A `--shard` flag that silently matched nothing would make CI
+  green while testing nothing, which is the exact class this estate keeps finding.
+  ★ Sharding across SEPARATE RUNNERS **preserves `--runInBand`**, which is load-bearing: these suites spawn
+  the native binary and contend for it, and `native-cli-tkfdp` is on record as passing in band and TIMING
+  OUT under full jest parallelism.  Each shard is one VM running its slice in band.
+  ⚠ `fail-fast: false` is NOT optional — with it true, one red shard cancels the other four and you learn
+  about one failure instead of all of them: the same information loss, one level down.
+- **★★ MULTI-CHAIN ASDSF IS A DECLARED DROP (owner decision).**  `--auto`/`--chains`/`--asdsf` are THREE
+  rows and ONE capability, and were the largest single **L** among the genuine remaining rows.
+  ★ The justification is this register's OWN measurement rather than a fresh argument: the driver is cheap
+  (a thin block-wise orchestrator that maps onto the replica driver already here), but **bit-identity of
+  the STOP is not** — `averageStdDevSplitFrequencies` sums `sqrt(variance)` over **THREE NESTED
+  INSERTION-ORDERED JS Sets**, i.e. the canonical-enumeration hazard **IN THE REFERENCE**, on the very
+  quantity that decides when the chain stops.  A canonically-sorted native sum would fire at the SAME
+  block except on a measure-zero boundary.  ⇒ a faithful port means reproducing three
+  build-history-dependent iteration orders to make a *stopping criterion* byte-identical.
+  ⚠ NOT a silent narrowing: `--target-ess` and `--auto-burn-in` remain, each refusal still names what is
+  missing and what to use instead, and the L sizing plus the measurement trail are KEPT so the decision
+  can be revisited on evidence rather than from memory.
+- **★★ AND THE GUARD MADE ME DECLARE IT, which is the property D-C exists for.**  Re-classing the rows was
+  not enough: `the_only_dropped_because_rows_are_the_declared_ones` went red in **0.72 s** with *"Under
+  D-C a new entry needs an OWNER EXCEPTION, not a row edit"*.  ⇒ the three keys are now in
+  `DECLARED_DROPS` with the decision recorded **at the point the census checks it**, not only in a commit
+  message.  **`C::Port` 18 → 15, `C::DroppedBecause` 3 → 6** — and with the 5 reference-defect rows that
+  must never be lifted, the genuine remainder is about **TEN** capabilities.
+- **⚠ THE CANDID READ ON THE SLOWDOWN, since it was asked for:** a real share of it is that
+  **instrumentation work was being treated as free**.  Two censuses and four classes of stale
+  documentation were fixed today — each individually justified, and each DISCOVERED while doing something
+  else, so the cost landed on the critical path instead of being scheduled.  ⇒ the two items that would
+  stop that pattern are a **batch-built fixture corpus** (today proved the port is GATE-bound: `--shared-
+  topology-beta` stalled on a fixture that then took ten minutes to build) and **self-invalidating
+  blockers** (so "re-measure the row" stops being step one of every increment).
+- **GATES:** cargo **1053 passed / 0 failed / 73 ignored across 33 binaries** (32 → 33 because the register
+  became its own target; the TOTAL is unchanged, so nothing was lost or duplicated in the move) ·
+  `golden verify` exit 0 `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates **0** · the register
+  lane **10/10** · the shard partition and the bite proof above · `yaml.safe_load` on all four workflows.
+  ⚠ The two `unused doc comment` warnings are PRE-EXISTING (`engine/align/kernels.rs:659`,
+  `engine/align/moves.rs:79`) — checked, not inherited as an assumption.  ⛔ No `rust/src/` **lib** change
+  ⇒ no wasm rebuild and no backstop are owed: the moved file never reached the artifact (it was
+  `#[cfg(test)]`), and `main.rs` lost only that declaration and a doc comment.
 
 ### ⛔⛔⛔ ELEVEN `--help` STRINGS TOLD USERS A SHIPPED CAPABILITY WAS UNAVAILABLE — the one refusal tier nothing guarded (2026-12-28)
 Re-measuring the `--shared-topology-beta` W6.B row is what started this, and that row got a measured
@@ -1231,105 +1323,6 @@ replaced rather than the refusal deleted.  **GitHub issue #76**; port-debt **I-1
   **4 of 4** FROZEN trajectory digests.  ★ The ~93-min backstop is NOT owed, as a property of the
   surface rather than a skipped step: `temper_logsub(x, 1.0)` is an early-return identity adding no
   float operation on any path, and the 22-config A/B measures that directly.
-
-### ⛔⛔ `--replica × --mixdom` LIFTED — the row's CANDIDATE MECHANISM was RIGHT and named ONE of FOUR defects (2026-12-27)
-The last `--replica` model-coverage member with a named mechanism (port-debt **I-17**).  Its recorded
-signature reproduced EXACTLY — the trace separates at **iteration 11**, the first past the first swap
-block, with tree height / total tree length / alignment length **IDENTICAL** and `logL` off by
-**0.830894 nats** — and the candidate it named was the FIRST of four, each hidden behind the one
-before it.  **The `--replica` row now has ONE member left: `--time-tree`.**
-- **⛔⛔ THE FOUR, in the order they became visible.**
-```text
-  1 POST-RESTORE RE-SCORE gated on the BESPOKE `resume_mixdom` channel ⇒ a RungCarry block fell
-    through to the shared `recompute_cur_ll()` = base TKF92 on the DECOUPLED q/pi.  ⇒ the 0.830894.
-  2 SUPPLIED-ψ PRE-INSTALL gated the same way ⇒ `EngineState::new` burned a variable number of
-    SamplePaths draws seeding a ψ the restore then replaced.  With (1) fixed the separation MOVED
-    to iteration 13 — a re-phased move stream, not a wrong value.
-  3 SWAP ENERGIES were the base fold + base indel, where the reference routes the swap's untempered
-    components THROUGH MixDom's own overrides ⇒ logSub IS the ordered logZ, logIndel is EXACTLY 0.
-  4 THE TARGET WAS SCORED UNTEMPERED at every accept site — MixDom is not a `SubFactor` arm, so the
-    2026-12-25 "the nine owner arms now temper" fix never reached it.
-```
-- **★ (1) AND (2) ARE ONE SHAPE: A GATE THAT NAMES A CHANNEL INSTEAD OF AN EVENT.**  MixDom's state
-  has THREE restore channels — the bespoke `resume_mixdom` (`--resume` + the coupled `--families`
-  driver) and the GENERIC `resume_extra`/`resume_adapt` pair (`RungCarry`, which carries every
-  declared resident) — and both gates named only the first.  ⇒ both conditions are now the UNION
-  (*"a restore happened"*), so a fourth channel inherits the behaviour instead of having to remember
-  it.  ⚠ Both were LATENT at HEAD: `--resume` sets `resume_mixdom` too, so the bespoke branch won.
-- **⛔⛔ (3) IS INVISIBLE TO THE PER-ITERATION TRACE, which is the reusable half.**  A differing swap
-  decision at the LAST block boundary moves only `-o`, so the symptom was a cold trace
-  **byte-identical to the reference** beside a final history whose branch lengths were another
-  rung's.  ★ The tell was ARITHMETIC, not a comparison: the trace's own last-row
-  `total_tree_length` (4.5619058580775) did not match the `-o` tree's (4.3665), while two CONTROLS
-  (`--sample-cat`, bare `--replica`) matched exactly.  *When a run's two output layers disagree with
-  EACH OTHER, the defect is downstream of the chain.*
-- **★ A CONTROL SEPARATED (4) FROM THE REST BEFORE IT WAS BUILT.**  At `--hot-temp 1.0` — every rung
-  at `T = 1`, so no tempering anywhere — the tiers were ALREADY byte-identical on BOTH layers with
-  swaps at **100 %/100 %**.  That identified tempering as the sole remainder rather than leaving a
-  fourth hypothesis to chase.  ✔ The reference's shape is read off its own registration, not
-  inferred: `ts/substmodels/mixdom.ts` registers the ordered forward as a
-  `'substitution-felsenstein'` override with `'indel-pairhmm'` overridden to a constant 0, and
-  `ts/mcmc.ts:1148` applies `temperSubLogL(invT_sub, subOverride(…))` to an override's RESULT exactly
-  as to Felsenstein's ⇒ the reference's MixDom target **is** `orderedLogZ / T_sub`.
-- **⛔ (4) SPLIT ONE EVAL INTO TWO IN THE REALIGN FOLD, and the cold rung is why it was ever one.**
-  TS's kernel logHR scores the decoupled base at the RUNG's temperature while the hook's
-  `baseOwnedLL` is `makeTKFLogLikelihoodComponents`, which pins all three temperatures to 1 — so the
-  two coincide ONLY at `T = 1`.  The fold carried a single `base` pair for both, which is the
-  cold-rung corner.  ⚠ The reference's own note (`ts/indel-ordering.ts`) records that the resulting
-  cancellation is APPROXIMATE on a hot rung; the port reproduces that shape rather than improving on
-  it, because the target is the reference's chain and not a better one.
-- **✔ MEASURED AFTER ALL FOUR: SIX cross-tier cuts byte-identical on the TRACE *and* `-o`** —
-  `--hot-temp` 1.5/2/4 × seeds 3/7/11 × n 40/80/120, `--mixdom` AND `--sample-mixdom` — with swaps
-  ACCEPTED up to **100 %/75 %**, 14-40 distinct logL, and all six MixDom param arms firing and
-  accepting on the reference's own table (`mixdomExchGibbs` 5/5, `mixdomKappaMainGibbs` 2/2,
-  `resampleOrdering` 1/1, `mixdomFreqGibbs` 2/2, `mixdomIndelRateScale` 1/1, `mixdomNuGibbs` 1/1).
-  ⛔ **THE GATE'S CUT IS `--hot-temp 1.5`, NOT THE DEFAULT LADDER**, and that is load-bearing: at the
-  default (`4`) this fixture's swaps accept **0 %/0 %**, so defect (3) — whose only symptom is a
-  differing swap decision — is UNREACHABLE there.  *A ladder that never swaps cannot test a swap.*
-- **✔ BYTE-NEUTRAL, MEASURED NOT ARGUED: 21 of 21 configurations** identical to the pre-change binary
-  on `-o`, the full `--trace --thinning 1`, stdout, stderr AND the exit code (base · gtr · +Γ4 · +I ·
-  sample-indel · cat · raser · raser-persite · partition · mixfrag · electric-monk · summed-out ·
-  bl-prior · time-tree · mixdom · sample-mixdom · cmixture · tkfdp · replica × {base, cat, raser}),
-  plus **three `--checkpoint`/`--resume` cycles identical including the CHECKPOINT BYTES** and the
-  coupled **`--families --sample-mixdom`** driver identical on every family's output.
-  `temper_logsub` early-returns at `t_sub == 1.0`, and the only route to a non-1 `t_sub` for this
-  owner was a hot `--replica` rung — so the neutrality is structural as well as measured.
-- **★★ AND A CENSUS HOLE CLOSED WITH IT — the one that let (4) ship.**
-  `sub_tempering_reachability` enumerates `SubFactor` ARMS, so it was GREEN throughout: MixDom has no
-  arm for it to read.  NEW
-  `every_both_factor_owner_target_either_temperS_or_is_kept_out_of_replica` covers the BOTH-FACTOR
-  owners, with its POPULATION **derived** from the `composes_with_trait == false` bit the trait
-  census already pins (that bit means exactly *"this owner's carried target is not an
-  `engine_likelihood` call"*), compared to the declared mapping as a SET in both directions, and the
-  tempering status read from the target function's own **BRACE-MATCHED body** — never a line window,
-  the hazard this estate has paid for twice.  ✔ PROVEN TO BITE, naming the owner and its target.
-- **★ AND THE `IndelFactor` GUARD WAS WIDENED WITH A DERIVATION, NOT AN EXEMPTION.**
-  `engine_likelihood_sites_read_the_resident_indel_factor` fired on the fold's new untempered base
-  — correctly, since `&indel_u` is not one of its permitted spellings.  ⛔ Adding the spelling alone
-  would hand a future author a four-character way to smuggle an `IndelFactor::Rates { .. }` literal
-  past the guard, so the name is PINNED to its derivation: every `let indel_u` in the scanned
-  producers must read `indel_factor.untempered()`.
-- **★★ THE DECLARED-NARROWING GOLDEN CELL WAS RE-POINTED FOR THE SECOND TIME IN ONE DAY, AND THAT IS
-  THE DESIGN WORKING.**  `mcmc/narrow-replica-mixdom` failed at its `exit-code` layer exactly as its
-  own committed note predicted (*"when the mixdom carry is ported the exit code moves to 0 … it must
-  then be RE-POINTED to a surviving member or, if none survives, re-minted as a parity cell"*).  It
-  asked `--sample-raser-persite` until that owner lifted, then `--mixdom`, and is now
-  **`mcmc/narrow-replica-time-tree`** — the SOLE survivor at that date.  ⚠ STALE within a day: `--time-tree` lifted 2026-12-27 and the cell is now **`mcmc/narrow-replica-masco-adapt-interval`**, pinning a measured BOUNDARY rather than a model.  ⛔ Its needle moved with it, from *"not
-  carried across an inter-swap block boundary"* to **`Mode-1 only`**: the two conjuncts of the SAME
-  guard carry different reasons, and this cell has now been re-pointed BETWEEN them, so pinning the
-  reason rather than the exit code is load-bearing here specifically.  ✔ MEASURED first that the
-  reference RUNS `--replica --time-tree` at exit 0, so the narrowing is real rather than inherited.
-  The re-point travelled to all five places that name the cell (`INDEX.json`, `golden_mcmc.rs`'s
-  regen control, `scripts/golden/mint.ts`'s four per-cell tables, and this file).
-- **GATES:** cargo **1022 passed / 0 failed / 73 ignored across 32 binaries** (1021 + the new
-  both-factor census, the arithmetic even) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
-  **unmoved** after the re-point · both clippy seam-gates 0 · typecheck 0 · the 21-config +
-  3-resume-cycle + families byte-neutrality A/B above · `engine-logsub-parity -t "MixDom"` **31/31**
-  (the families this change can reach; the full ~93-min backstop is NOT owed, as a property of the
-  surface rather than a skipped step — `temper_logsub(x, 1.0)` is an early-return identity adding no
-  float operation on any path the backstop takes, which the 21-config A/B measures directly).
-  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit,
-  `test:wasm-tier` reproducing **4 of 4** FROZEN trajectory digests.
 
 ---
 

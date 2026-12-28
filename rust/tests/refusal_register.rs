@@ -775,7 +775,20 @@ pub(crate) mod register {
     ///
     /// ⛔ Under D-C this set is CLOSED without an owner exception.  Two premises are demonstrably
     /// gone; the third is the one standing owner-approved omission (cap>2 dynfield).
-    pub(crate) const DECLARED_DROPS: [&str; 3] = [
+    pub(crate) const DECLARED_DROPS: [&str; 6] = [
+        // ★★ OWNER EXCEPTION 2026-12-28 — the multi-chain ASDSF stop (`--auto`/`--chains`/`--asdsf`)
+        //    is a DECLARED DROP. Three rows, ONE capability, and the largest single L among the
+        //    genuine remaining capability rows. ★ Justified by this register's OWN measurement, kept
+        //    in each row's `why`: the driver is cheap (it maps onto the replica driver already here),
+        //    but BIT-IDENTITY OF THE STOP is not — `averageStdDevSplitFrequencies` sums over THREE
+        //    NESTED INSERTION-ORDERED JS Sets, the canonical-enumeration hazard IN THE REFERENCE, on
+        //    the quantity that decides when the chain stops. ⚠ The native keeps `--target-ess` and
+        //    `--auto-burn-in`, and each refusal still names what is missing and what to use instead,
+        //    so this is an omission BY DIRECTIVE rather than a silent narrowing.
+        "commands/mcmc.rs --asdsf sets the threshold for the --auto multi-chain ASDSF stop, which the native binary does not have — deferred-by-name. ⚠ Note the reference does not honour it outside that stop either: with --target-ess or --replica it IGNORES --asdsf (measured byte-identical), so this refusal is the louder direction rather than a missing feature on those paths. Use --target-ess for the single-chain ESS stop.",
+        "commands/mcmc.rs --auto alone selects the MULTI-CHAIN ASDSF topology-convergence stop (>=2 independent chains), which the native binary does not have — deferred-by-name. ★ --auto IS accepted when it is redundant with something the native does have: with --target-ess it is inert (measured byte-identical to --target-ess alone) and with --replica it is exactly --auto-burn-in (measured byte-identical at a biting cut). So add --target-ess <N> for the single-chain ESS stop, or --replica, or drop --auto.",
+        "commands/mcmc.rs --chains sets the number of independent chains for the --auto ASDSF stop, which the native binary does not have — deferred-by-name. ⚠ Note the reference does not honour it outside that stop either: with --target-ess or --replica it IGNORES --chains (measured byte-identical), so this refusal is the louder direction rather than a missing feature on those paths. Use --target-ess for the single-chain ESS stop.",
+
         "commands/mcmc.rs --trace-dashboard (write the standalone HTML trace dashboard) is not ported — \
         deferred-by-name. Use --trace and render the dashboard with the TypeScript CLI.",
         "commands/mcmc.rs --allow-ts-fallback permits the TypeScript kernel fallback when the WASM kernel \
@@ -795,10 +808,10 @@ pub(crate) mod register {
         pub(crate) const STATED_SITES: usize = 371;
         pub(crate) const STATED_ROWS: usize = 319;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 9] = [
-        (C::Port, 18),
+        (C::Port, 15),
         (C::MirroredRefusal, 42),
         (C::CompositionGuard, 9),
-        (C::DroppedBecause, 3),
+        (C::DroppedBecause, 6),
         (C::Precondition, 62),
         (C::ArgumentValidation, 65),
         (C::ErrorPropagation, 83),
@@ -1440,11 +1453,11 @@ pub(crate) mod register {
              (measured byte-identical to --target-ess alone) and with --replica it is exactly \
              --auto-burn-in (measured byte-identical at a biting cut). So add --target-ess <N> for the \
              single-chain ESS stop, or --replica, or drop --auto.",
-            cls: C::Port,
+            cls: C::DroppedBecause,
             w6b: Some("W6.B table row — `--auto`/`--chains`/`--asdsf`. ★ NARROWED 2026-12-25 from `if auto` to the \
                 BARE-`--auto` case; the ASDSF stop itself is still the gap, so the row and its L sizing stand."),
-            size: Some(PortSize::L),
-            why: Some("★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ★★ SIZING FINDING, 2026-12-26, by READING `ts/multichain-mcmc.ts` (245 lines) rather than by \
+            size: None,
+            why: Some("★★ OWNER DECISION 2026-12-28 — DECLARED DROP, like dynfield: multi-chain ASDSF is OMITTED from the port. These three flags are ONE capability (the >=2-chain ASDSF topology-convergence stop) and were THREE of the ~13 genuine remaining capability rows, the largest single L among them. ★ The project's own measurement is what justifies it, and it is recorded below rather than re-argued: what makes this L is not the driver (a thin block-wise orchestrator that maps onto the replica driver this binary already has) but BIT-IDENTITY OF THE STOP — `averageStdDevSplitFrequencies` sums `sqrt(variance)` over THREE NESTED INSERTION-ORDERED JS Sets, i.e. the canonical-enumeration hazard IN THE REFERENCE, on the very quantity that decides when the chain stops. A canonically-sorted native sum would fire at the SAME block except on a measure-zero boundary, so a faithful port would mean reproducing three build-history-dependent iteration orders to make a stopping criterion byte-identical. ⚠ NOT A SILENT NARROWING: the native keeps `--target-ess` (single-chain ESS stop) and `--auto-burn-in`, and the refusal still names what is missing and what to use instead. ⇒ the capability is omitted BY DIRECTIVE, which is a decision, not a gap. The L sizing and the full measurement trail are KEPT below so the decision can be revisited on evidence rather than from memory. ★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ★★ SIZING FINDING, 2026-12-26, by READING `ts/multichain-mcmc.ts` (245 lines) rather than by \
                 guessing: the DRIVER is a thin BLOCK-WISE orchestrator over `runMCMC` and maps onto the \
                 replica driver this binary already has — per-chain per-block seed \
                 `seed + k*1_000_003 + totalIter*31`, `burnIn: 0` and every single-chain stop DISABLED per \
@@ -1470,11 +1483,11 @@ pub(crate) mod register {
              that stop either: with --target-ess or --replica it IGNORES --chains (measured \
              byte-identical), so this refusal is the louder direction rather than a missing feature on \
              those paths. Use --target-ess for the single-chain ESS stop.",
-            cls: C::Port,
+            cls: C::DroppedBecause,
             w6b: Some("W6.B table row — `--auto`/`--chains`/`--asdsf`. ⚠ Message corrected 2026-12-25: outside the \
                 ASDSF path the REFERENCE ignores this flag too, so the refusal is a posture, not only a gap."),
-            size: Some(PortSize::L),
-            why: Some("★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ★★ SIZING FINDING, 2026-12-26, by READING `ts/multichain-mcmc.ts` (245 lines) rather than by \
+            size: None,
+            why: Some("★★ OWNER DECISION 2026-12-28 — DECLARED DROP, like dynfield: multi-chain ASDSF is OMITTED from the port. These three flags are ONE capability (the >=2-chain ASDSF topology-convergence stop) and were THREE of the ~13 genuine remaining capability rows, the largest single L among them. ★ The project's own measurement is what justifies it, and it is recorded below rather than re-argued: what makes this L is not the driver (a thin block-wise orchestrator that maps onto the replica driver this binary already has) but BIT-IDENTITY OF THE STOP — `averageStdDevSplitFrequencies` sums `sqrt(variance)` over THREE NESTED INSERTION-ORDERED JS Sets, i.e. the canonical-enumeration hazard IN THE REFERENCE, on the very quantity that decides when the chain stops. A canonically-sorted native sum would fire at the SAME block except on a measure-zero boundary, so a faithful port would mean reproducing three build-history-dependent iteration orders to make a stopping criterion byte-identical. ⚠ NOT A SILENT NARROWING: the native keeps `--target-ess` (single-chain ESS stop) and `--auto-burn-in`, and the refusal still names what is missing and what to use instead. ⇒ the capability is omitted BY DIRECTIVE, which is a decision, not a gap. The L sizing and the full measurement trail are KEPT below so the decision can be revisited on evidence rather than from memory. ★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ★★ SIZING FINDING, 2026-12-26, by READING `ts/multichain-mcmc.ts` (245 lines) rather than by \
                 guessing: the DRIVER is a thin BLOCK-WISE orchestrator over `runMCMC` and maps onto the \
                 replica driver this binary already has — per-chain per-block seed \
                 `seed + k*1_000_003 + totalIter*31`, `burnIn: 0` and every single-chain stop DISABLED per \
@@ -1501,11 +1514,11 @@ pub(crate) mod register {
              stop either: with --target-ess or --replica it IGNORES --asdsf (measured byte-identical), \
              so this refusal is the louder direction rather than a missing feature on those paths. Use \
              --target-ess for the single-chain ESS stop.",
-            cls: C::Port,
+            cls: C::DroppedBecause,
             w6b: Some("W6.B table row — `--auto`/`--chains`/`--asdsf`. ⚠ Message corrected 2026-12-25: outside the \
                 ASDSF path the REFERENCE ignores this flag too, so the refusal is a posture, not only a gap."),
-            size: Some(PortSize::L),
-            why: Some("★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ★★ SIZING FINDING, 2026-12-26, by READING `ts/multichain-mcmc.ts` (245 lines) rather than by \
+            size: None,
+            why: Some("★★ OWNER DECISION 2026-12-28 — DECLARED DROP, like dynfield: multi-chain ASDSF is OMITTED from the port. These three flags are ONE capability (the >=2-chain ASDSF topology-convergence stop) and were THREE of the ~13 genuine remaining capability rows, the largest single L among them. ★ The project's own measurement is what justifies it, and it is recorded below rather than re-argued: what makes this L is not the driver (a thin block-wise orchestrator that maps onto the replica driver this binary already has) but BIT-IDENTITY OF THE STOP — `averageStdDevSplitFrequencies` sums `sqrt(variance)` over THREE NESTED INSERTION-ORDERED JS Sets, i.e. the canonical-enumeration hazard IN THE REFERENCE, on the very quantity that decides when the chain stops. A canonically-sorted native sum would fire at the SAME block except on a measure-zero boundary, so a faithful port would mean reproducing three build-history-dependent iteration orders to make a stopping criterion byte-identical. ⚠ NOT A SILENT NARROWING: the native keeps `--target-ess` (single-chain ESS stop) and `--auto-burn-in`, and the refusal still names what is missing and what to use instead. ⇒ the capability is omitted BY DIRECTIVE, which is a decision, not a gap. The L sizing and the full measurement trail are KEPT below so the decision can be revisited on evidence rather than from memory. ★★ THE THREE FLAGS ARE ONE FEATURE AND THREE DIFFERENT DISPOSITIONS, settled by measuring the reference rather than by reading the refusal. `ts/cli/evolmoves.ts` computes `useAsdsf = autoMode && !replica && targetESS === undefined`, so the unported multi-chain ASDSF stop is reached ONLY by a bare `--auto`; on every other path these flags are redundant or ignored. ✔ MEASURED on the reference, trace AND `-o`: `--auto --target-ess N` == `--target-ess N` alone; `--replica --auto` == `--replica --auto-burn-in`; `--chains 7 --asdsf 0.001` byte-identical on BOTH of those paths. ⛔ The `--replica` row needed a BITING cut to measure at all — at `-n 120` the Geweke cut is 0 and all three agree, which would have read as `--auto` being inert there; at `-n 40 -s 42` the cut is 19 of 41 rows and they separate. Gate: `native-cli-auto-hands-free.test.ts`. ★★ SIZING FINDING, 2026-12-26, by READING `ts/multichain-mcmc.ts` (245 lines) rather than by \
                 guessing: the DRIVER is a thin BLOCK-WISE orchestrator over `runMCMC` and maps onto the \
                 replica driver this binary already has — per-chain per-block seed \
                 `seed + k*1_000_003 + totalIter*31`, `burnIn: 0` and every single-chain stop DISABLED per \
@@ -4766,9 +4779,19 @@ fn die(msg: String) -> ! { eprintln!(\"{msg}\"); exit(1) }
         // ★ And the self-reference: THIS file is full of refusal text in string literals, and its
         //   first item is `#[cfg(test)]`, so the uniform rule makes it contribute nothing.  No
         //   by-name exception, which is what keeps the rule honest.
-        let me = std::fs::read_to_string(native_bin_dir().join("refusals.rs")).expect("read refusals.rs");
+        // ⛔ RE-POINTED 2026-12-28 when this register MOVED out of the `[[bin]]` target (a one-line edit
+        //    to a `why` string cost 161.7 s of release rebuild to run 50 tests that execute in 0.31 s).
+        //    The property is PRESERVED EXACTLY, not weakened: this file still opens with `#[cfg(test)]`,
+        //    so it is still the degenerate case the cut must yield NOTHING for — only its path changed.
+        //    ⚠ Had the path been left pointing into `src/bin/evolmoves/`, the read would have failed
+        //    loudly; had the guard instead been deleted as "no longer applicable", the cut would have
+        //    lost its only real-world degenerate case.
+        let me = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/refusal_register.rs"),
+        )
+        .expect("read tests/refusal_register.rs");
         assert!(
-            refusals_in("refusals.rs", &me).is_empty(),
+            refusals_in("tests/refusal_register.rs", &me).is_empty(),
             "the register scraped ITSELF — the production-only cut has moved above the first #[cfg(test)]"
         );
         assert!(me.contains("codon/multi-char-alphabet init"), "the self-reference check is vacuous");

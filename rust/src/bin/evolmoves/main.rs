@@ -31,11 +31,15 @@ mod sharedtree;
 mod replica;
 mod commands;
 mod mcmc_manifest;
-/// ⛔ TEST-TIER ONLY: the D11 refusal register + its source-derived census (I10).  It has no
-/// production consumer by design — its job is to prove no refusal is undispositioned — so it
-/// carries zero weight in the shipped binary.
-#[cfg(test)]
-mod refusals;
+// ⛔ THE D11 REFUSAL REGISTER MOVED OUT OF THIS CRATE on 2026-12-28 — it is now
+//    `rust/tests/refusal_register.rs`, an integration test.  It never had a production consumer (its
+//    job is to prove no refusal is undispositioned) and it had ZERO `crate::` references, so it was
+//    paying the whole bin crate's compile for nothing: ✔ MEASURED, a one-line edit to one of its
+//    `why` strings cost 161.70 s of release rebuild to run 50 tests that execute in 0.31 s.  As its
+//    own test target the same edit costs 0.82 s.
+//    ★ Run it with:  cargo test --features cli --test refusal_register
+//    ⚠ It still SCANS this directory (`env!("CARGO_MANIFEST_DIR")/src/bin/evolmoves`), so a refusal
+//      added here is still caught — the register moved, its population did not.
 
 use self::snapshot::*;
 use self::args::*;

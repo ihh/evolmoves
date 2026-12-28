@@ -5,7 +5,7 @@ twelve, moved here on 2026-12-27 because `CLAUDE.md` is loaded into every sessio
 had reached ~401k tokens, 97 % of it this archive.  **Nothing was deleted and nothing was edited** — the
 entries below are byte-identical to what stood in `CLAUDE.md`, in the same newest-first order.
 
-★ **It GROWS as landmarks graduate.**  **239 entries** as of 2026-12-28, when the five 2026-12-26
+★ **It GROWS as landmarks graduate.**  **240 entries** as of 2026-12-28, when the five 2026-12-26
 landmarks graduated from `CLAUDE.md` (which had drifted to 17 against its own newest-twelve rule).  Each
 was verified byte-identical here, with no duplicate and no heading lost, before being removed there.
 
@@ -30,6 +30,105 @@ house style is to quote what was retired, not to silently rewrite it).  New land
 `CLAUDE.md`; entries graduate here when they age out of the newest twelve.
 
 ---
+
+### ⛔⛔ `--replica × --mixdom` LIFTED — the row's CANDIDATE MECHANISM was RIGHT and named ONE of FOUR defects (2026-12-27)
+The last `--replica` model-coverage member with a named mechanism (port-debt **I-17**).  Its recorded
+signature reproduced EXACTLY — the trace separates at **iteration 11**, the first past the first swap
+block, with tree height / total tree length / alignment length **IDENTICAL** and `logL` off by
+**0.830894 nats** — and the candidate it named was the FIRST of four, each hidden behind the one
+before it.  **The `--replica` row now has ONE member left: `--time-tree`.**
+- **⛔⛔ THE FOUR, in the order they became visible.**
+```text
+  1 POST-RESTORE RE-SCORE gated on the BESPOKE `resume_mixdom` channel ⇒ a RungCarry block fell
+    through to the shared `recompute_cur_ll()` = base TKF92 on the DECOUPLED q/pi.  ⇒ the 0.830894.
+  2 SUPPLIED-ψ PRE-INSTALL gated the same way ⇒ `EngineState::new` burned a variable number of
+    SamplePaths draws seeding a ψ the restore then replaced.  With (1) fixed the separation MOVED
+    to iteration 13 — a re-phased move stream, not a wrong value.
+  3 SWAP ENERGIES were the base fold + base indel, where the reference routes the swap's untempered
+    components THROUGH MixDom's own overrides ⇒ logSub IS the ordered logZ, logIndel is EXACTLY 0.
+  4 THE TARGET WAS SCORED UNTEMPERED at every accept site — MixDom is not a `SubFactor` arm, so the
+    2026-12-25 "the nine owner arms now temper" fix never reached it.
+```
+- **★ (1) AND (2) ARE ONE SHAPE: A GATE THAT NAMES A CHANNEL INSTEAD OF AN EVENT.**  MixDom's state
+  has THREE restore channels — the bespoke `resume_mixdom` (`--resume` + the coupled `--families`
+  driver) and the GENERIC `resume_extra`/`resume_adapt` pair (`RungCarry`, which carries every
+  declared resident) — and both gates named only the first.  ⇒ both conditions are now the UNION
+  (*"a restore happened"*), so a fourth channel inherits the behaviour instead of having to remember
+  it.  ⚠ Both were LATENT at HEAD: `--resume` sets `resume_mixdom` too, so the bespoke branch won.
+- **⛔⛔ (3) IS INVISIBLE TO THE PER-ITERATION TRACE, which is the reusable half.**  A differing swap
+  decision at the LAST block boundary moves only `-o`, so the symptom was a cold trace
+  **byte-identical to the reference** beside a final history whose branch lengths were another
+  rung's.  ★ The tell was ARITHMETIC, not a comparison: the trace's own last-row
+  `total_tree_length` (4.5619058580775) did not match the `-o` tree's (4.3665), while two CONTROLS
+  (`--sample-cat`, bare `--replica`) matched exactly.  *When a run's two output layers disagree with
+  EACH OTHER, the defect is downstream of the chain.*
+- **★ A CONTROL SEPARATED (4) FROM THE REST BEFORE IT WAS BUILT.**  At `--hot-temp 1.0` — every rung
+  at `T = 1`, so no tempering anywhere — the tiers were ALREADY byte-identical on BOTH layers with
+  swaps at **100 %/100 %**.  That identified tempering as the sole remainder rather than leaving a
+  fourth hypothesis to chase.  ✔ The reference's shape is read off its own registration, not
+  inferred: `ts/substmodels/mixdom.ts` registers the ordered forward as a
+  `'substitution-felsenstein'` override with `'indel-pairhmm'` overridden to a constant 0, and
+  `ts/mcmc.ts:1148` applies `temperSubLogL(invT_sub, subOverride(…))` to an override's RESULT exactly
+  as to Felsenstein's ⇒ the reference's MixDom target **is** `orderedLogZ / T_sub`.
+- **⛔ (4) SPLIT ONE EVAL INTO TWO IN THE REALIGN FOLD, and the cold rung is why it was ever one.**
+  TS's kernel logHR scores the decoupled base at the RUNG's temperature while the hook's
+  `baseOwnedLL` is `makeTKFLogLikelihoodComponents`, which pins all three temperatures to 1 — so the
+  two coincide ONLY at `T = 1`.  The fold carried a single `base` pair for both, which is the
+  cold-rung corner.  ⚠ The reference's own note (`ts/indel-ordering.ts`) records that the resulting
+  cancellation is APPROXIMATE on a hot rung; the port reproduces that shape rather than improving on
+  it, because the target is the reference's chain and not a better one.
+- **✔ MEASURED AFTER ALL FOUR: SIX cross-tier cuts byte-identical on the TRACE *and* `-o`** —
+  `--hot-temp` 1.5/2/4 × seeds 3/7/11 × n 40/80/120, `--mixdom` AND `--sample-mixdom` — with swaps
+  ACCEPTED up to **100 %/75 %**, 14-40 distinct logL, and all six MixDom param arms firing and
+  accepting on the reference's own table (`mixdomExchGibbs` 5/5, `mixdomKappaMainGibbs` 2/2,
+  `resampleOrdering` 1/1, `mixdomFreqGibbs` 2/2, `mixdomIndelRateScale` 1/1, `mixdomNuGibbs` 1/1).
+  ⛔ **THE GATE'S CUT IS `--hot-temp 1.5`, NOT THE DEFAULT LADDER**, and that is load-bearing: at the
+  default (`4`) this fixture's swaps accept **0 %/0 %**, so defect (3) — whose only symptom is a
+  differing swap decision — is UNREACHABLE there.  *A ladder that never swaps cannot test a swap.*
+- **✔ BYTE-NEUTRAL, MEASURED NOT ARGUED: 21 of 21 configurations** identical to the pre-change binary
+  on `-o`, the full `--trace --thinning 1`, stdout, stderr AND the exit code (base · gtr · +Γ4 · +I ·
+  sample-indel · cat · raser · raser-persite · partition · mixfrag · electric-monk · summed-out ·
+  bl-prior · time-tree · mixdom · sample-mixdom · cmixture · tkfdp · replica × {base, cat, raser}),
+  plus **three `--checkpoint`/`--resume` cycles identical including the CHECKPOINT BYTES** and the
+  coupled **`--families --sample-mixdom`** driver identical on every family's output.
+  `temper_logsub` early-returns at `t_sub == 1.0`, and the only route to a non-1 `t_sub` for this
+  owner was a hot `--replica` rung — so the neutrality is structural as well as measured.
+- **★★ AND A CENSUS HOLE CLOSED WITH IT — the one that let (4) ship.**
+  `sub_tempering_reachability` enumerates `SubFactor` ARMS, so it was GREEN throughout: MixDom has no
+  arm for it to read.  NEW
+  `every_both_factor_owner_target_either_temperS_or_is_kept_out_of_replica` covers the BOTH-FACTOR
+  owners, with its POPULATION **derived** from the `composes_with_trait == false` bit the trait
+  census already pins (that bit means exactly *"this owner's carried target is not an
+  `engine_likelihood` call"*), compared to the declared mapping as a SET in both directions, and the
+  tempering status read from the target function's own **BRACE-MATCHED body** — never a line window,
+  the hazard this estate has paid for twice.  ✔ PROVEN TO BITE, naming the owner and its target.
+- **★ AND THE `IndelFactor` GUARD WAS WIDENED WITH A DERIVATION, NOT AN EXEMPTION.**
+  `engine_likelihood_sites_read_the_resident_indel_factor` fired on the fold's new untempered base
+  — correctly, since `&indel_u` is not one of its permitted spellings.  ⛔ Adding the spelling alone
+  would hand a future author a four-character way to smuggle an `IndelFactor::Rates { .. }` literal
+  past the guard, so the name is PINNED to its derivation: every `let indel_u` in the scanned
+  producers must read `indel_factor.untempered()`.
+- **★★ THE DECLARED-NARROWING GOLDEN CELL WAS RE-POINTED FOR THE SECOND TIME IN ONE DAY, AND THAT IS
+  THE DESIGN WORKING.**  `mcmc/narrow-replica-mixdom` failed at its `exit-code` layer exactly as its
+  own committed note predicted (*"when the mixdom carry is ported the exit code moves to 0 … it must
+  then be RE-POINTED to a surviving member or, if none survives, re-minted as a parity cell"*).  It
+  asked `--sample-raser-persite` until that owner lifted, then `--mixdom`, and is now
+  **`mcmc/narrow-replica-time-tree`** — the SOLE survivor at that date.  ⚠ STALE within a day: `--time-tree` lifted 2026-12-27 and the cell is now **`mcmc/narrow-replica-masco-adapt-interval`**, pinning a measured BOUNDARY rather than a model.  ⛔ Its needle moved with it, from *"not
+  carried across an inter-swap block boundary"* to **`Mode-1 only`**: the two conjuncts of the SAME
+  guard carry different reasons, and this cell has now been re-pointed BETWEEN them, so pinning the
+  reason rather than the exit code is load-bearing here specifically.  ✔ MEASURED first that the
+  reference RUNS `--replica --time-tree` at exit 0, so the narrowing is real rather than inherited.
+  The re-point travelled to all five places that name the cell (`INDEX.json`, `golden_mcmc.rs`'s
+  regen control, `scripts/golden/mint.ts`'s four per-cell tables, and this file).
+- **GATES:** cargo **1022 passed / 0 failed / 73 ignored across 32 binaries** (1021 + the new
+  both-factor census, the arithmetic even) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=41`
+  **unmoved** after the re-point · both clippy seam-gates 0 · typecheck 0 · the 21-config +
+  3-resume-cycle + families byte-neutrality A/B above · `engine-logsub-parity -t "MixDom"` **31/31**
+  (the families this change can reach; the full ~93-min backstop is NOT owed, as a property of the
+  surface rather than a skipped step — `temper_logsub(x, 1.0)` is an early-return identity adding no
+  float operation on any path the backstop takes, which the 21-config A/B measures directly).
+  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit,
+  `test:wasm-tier` reproducing **4 of 4** FROZEN trajectory digests.
 
 ### ★★ THE RESUME ROW IS NOT A PORT GAP AT ALL — `port` 18 → 17, and the two members fail on DIFFERENT LEGS (2026-12-26)
 With `--sample-mixfrag` ported, the resume row's four survivors were re-measured against the

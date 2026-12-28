@@ -296,8 +296,28 @@ jobs:
   # ── Tier 3: the native-CLI tier.  73 suites, each spawning BOTH tiers; --runInBand because
   #    `native-cli-tkfdp` passes in-band and TIMES OUT under full parallelism.
   native-cli:
+    # ⛔⛔ SHARDED 2026-12-28, because this job had NEVER COMPLETED ON MAIN.  It ran 240 minutes
+    #    serially (`--runInBand` over 125 suites; 70 min on a fast dev box, 2-3x that on a 2-core
+    #    runner), while `concurrency.cancel-in-progress` kills a superseded run — so at any normal
+    #    commit cadence the next push discarded up to four hours of progress and the tier reported
+    #    NOTHING.  ✔ OBSERVED: the 2026-12-28 merge run was cancelled at ~2 h with native-cli still
+    #    in_progress.  A gate that cannot finish is not a gate.
+    #
+    # ★ Sharding across SEPARATE RUNNERS preserves `--runInBand`, which is load-bearing here: these
+    #   suites spawn the native binary and contend for it, and `native-cli-tkfdp` is on record as
+    #   passing in-band and TIMING OUT under full jest parallelism.  Each shard is one VM running its
+    #   slice in band — the serialisation is kept, the wall clock is divided.
+    #
+    # ⚠ `fail-fast: false` is NOT optional.  With it true, one red shard cancels the rest and you
+    #   learn about one failure instead of all of them — exactly the information loss this whole
+    #   change exists to stop, one level down.
+    name: native-cli (shard ${{ matrix.shard }}/5)
     runs-on: ${{ vars.HEAVY_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 240
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -333,8 +353,10 @@ jobs:
       - name: Build the native binary (required-features = cli)
         run: cargo build --release --manifest-path rust/Cargo.toml --features cli
 
-      - name: Native-CLI tier (--runInBand)
-        run: npm run test:native-cli
+      # ⚠ jest's own `--shard` partitions the MATCHED test files, so the pattern + in-band flags in
+      #   `test:native-cli` still apply; the shard only decides which slice this runner takes.
+      - name: Native-CLI tier (--runInBand, shard ${{ matrix.shard }}/5)
+        run: npm run test:native-cli -- --shard=${{ matrix.shard }}/5
 
   # ── Tier 2: the engine↔wasm parity backstop.  ONE 21,781-line file, ~93 min, so it gates a nightly
   #    rather than a merge.  ⚠ Never run it concurrently with other jest.
