@@ -2814,3 +2814,83 @@ deleted branch tip and pushed to origin).  ⚠ Its commit message also carries t
 re-deriving: raising the trial-set size N does **not** raise acceptance or topology-change rate (the g-fold
 MTM Hastings cancels the extra tries), and the default **carried** external beats uniform on final logL
 4/4 seeds (+400..+1100 nats) even though a frozen-alignment sweep made uniform look ~2.8× better on RF jumps.
+
+### I-27. `--shared-topology-beta` — MEASURED, SPECIFIED, and deliberately not implemented in that increment (opened 2026-12-28)
+
+**Why this row exists.**  The W6.B row for `--shared-topology-beta` / `--shared-topology-mtm` was
+re-measured on 2026-12-28 and its stated blocker did not survive (see the `why` in `refusals.rs`).  What
+follows is everything that re-measurement established, recorded **because re-deriving it is the expensive
+part** — the fixture alone took three invalid probes to get right.
+
+**✔ THE ROW IS TWO CAPABILITIES, NOT ONE.**  `--shared-topology-beta` is an assembly over primitives that
+all exist; `--shared-topology-mtm > 1` is a genuinely new outer-level multiple-try move.  Sizing the pair
+as one `M` is what made the row look uniform.
+
+**✔ THE BASELINE IS AS GOOD AS IT GETS: the β = 0 corner is BYTE-IDENTICAL cross-tier.**  On a 2-family,
+4-taxon DNA fixture at `--shared-topology-moves 2 --iterations 20 --seed 42`, native and reference both
+report `Shared tree/param moves: 24/32 accepted (75.0%)` and **both `<out>.fam0.sto` and `<out>.fam1.sto`
+are byte-identical** (246 bytes each).  ⇒ the shared-topology machinery already agrees exactly, so β is a
+LOCALISED addition to the attachment draw rather than a rethread.
+
+**✔ AND THE FIXTURE CAN EXPRESS THE MECHANISM — checked, because a gate on a fixture that cannot is
+worthless.**  Reference acceptance moves **75.0 % (β=0) → 59.4 % (β=0.2)** and both family outputs differ.
+⚠ **But β = 0.2 and β = 0.3 are BYTE-IDENTICAL to each other**, so on 4 taxa the candidate set is small
+enough that the selection lands the same way.  ⛔ **A port that got the β SCALING wrong by a constant
+factor could therefore pass a β=0.2-vs-reference gate.**  The real gate needs more taxa (more candidate
+edges) so that two β values separate — that is a gate-design requirement, not a nicety.
+
+**✔ THE FIXTURE ITSELF** (three invalid probes to get here): each `--families` file must carry its own
+`#=GF NH` tree line, or the reference dies at `parseStockholm` — *"No #=GF NH line found"* — AFTER printing
+its initial log-likelihood, which reads like a kernel failure and is not.
+
+**★ THE SPECIFICATION, transcribed from the reference rather than inferred.**
+Forward, in `drawSharedAttachment` (`ts/multifamily-sharedtree.ts:574`) when `dataGuidedBeta` is set:
+```text
+  1  jj  = uniform internal node, degree >= 3, over GetTreeNodes SORTED ascending   <- tRng draw 1
+  2  xx  = uniform neighbour of jj, neighbours SORTED ascending, require >= 3       <- tRng draw 2
+  3  cands    = enumerateAttachmentCandidates(refHist.tree, jj, xx, nbrs, false)
+  4  fwdScores= pooledCarriedEdgeScores(matHists, paramsPerFamily, beta, jj, xx, cands)
+                = per candidate, SUM_f beta * scoreCarriedEdgeSub_f, with -inf if ANY family is unscoreable
+  5  selIdx   = pickProportionalLog(tRng, fwdScores)                                <- tRng draw 3
+  6  logQfwd  = selectionLogQ(fwdScores, selIdx)
+```
+Reverse, in `proposeSharedTopologyStep` AFTER the per-family realignment:
+```text
+  7  m        = j            (PruneGraftAlign reuses j's index for the new midpoint)
+  8  revCands = enumerateAttachmentCandidates(proposedHists[0].tree, m, x, neighboursOf(m, ...), false)
+  9  revScores= pooledCarriedEdgeScores(proposedHists, paramsPerFamily, beta, m, x, revCands)
+ 10  revIdx   = index of the candidate whose targetBranch == makeBranchKey(i, k); REJECT if absent
+ 11  selHR    = selectionLogQ(revScores, revIdx) - logQfwd      (REJECT if either is non-finite)
+ 12  logAccept= sumPgaLogHR + logLengthCorrection + dPriorBE + dTopoPrior + selHR
+```
+★ The reference states why only the TARGET-selection ratio survives: *"The uniform (j,x)
+node/neighbour factors cancel (SPR preserves the internal-node count and j/x degrees)"*.
+
+**⛔⛔ THE RNG PHASE DIFFERS BETWEEN THE TWO BRANCHES, and this is the detail most likely to be missed.**
+The UNIFORM branch is `nnAttachmentProposal.sample(forkRng(tRng), refHist, true)` — **one** draw from the
+parent, the rest from a child — and the Rust port already does exactly that (`t_rng.fork()`, with a comment
+recording that drawing directly leaves proposed counts matching while accepts diverge).  The **β branch
+draws THREE times from `tRng` DIRECTLY and does not fork.**  ⇒ a β implementation that reuses the existing
+`fork()` line will match on proposal counts and diverge on accepts — the signature this estate has already
+recorded for a one-draw phase error.
+
+**✔ EVERY RUST PRIMITIVE EXISTS AND WAS CHECKED FOR EQUIVALENCE, not assumed.**
+```text
+  CarriedClvScorer::score_edge      carried_clv.rs:786  == scoreCarriedEdgeSub: uses 0.5*l_ln as the
+                                                          midpoint and carries self.l_jx as the pendant,
+                                                          beta-less exactly as the TS comment describes
+  enumerate_attachment_candidates   attach.rs:111       == the nniOnly:FALSE behaviour; Rust has no such
+                                                          parameter because "the node-first NNI restriction
+                                                          was removed in the Stage 3 reattach rewire"
+  pick_proportional_log             attach.rs:188
+  selection_log_q                   attach.rs:205
+  the fwd+rev selection ratio       attach.rs:324/:335 and again moves.rs:905
+```
+⇒ what is missing is the POOLING across families — a loop — plus the reverse-candidate lookup by
+`target_branch`.
+
+**Why not implemented in the same increment.**  A biased sampler is the worst class this register can
+admit (it is the stated reason the CLI refuses β at all), so the port owes a cross-tier byte gate on a
+fixture where two β values actually separate, and that fixture does not exist yet.  Shipping the
+assembly without it would be exactly the *"honouring the flag without the importance ratio"* failure the
+refusal exists to prevent.
