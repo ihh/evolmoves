@@ -136,6 +136,10 @@ pub(crate) struct SharedTreeOpts {
     /// interchange to the shared tree and realigns EVERY family; it runs LAST in the round, and
     /// that position IS the rng order.
     pub(crate) topology_moves_per_round: usize,
+    /// ★ `--shared-topology-beta`: 0 = the uniform NNI selection (the reference's own default); a
+    /// positive value draws the interchange ∝ exp(Σ_f β·carried-logSub_f) and carries the
+    /// forward/reverse importance ratio.  ⚠ The reference's validated range is β ≤ 0.3.
+    pub(crate) topology_beta: f64,
 }
 
 impl Default for SharedTreeOpts {
@@ -148,6 +152,7 @@ impl Default for SharedTreeOpts {
             rate_sigma: DEFAULT_RATE_SIGMA,
             bl_prior_rate: DEFAULT_BL_PRIOR_RATE,
             topology_moves_per_round: 0,
+            topology_beta: 0.0,
         }
     }
 }
@@ -352,12 +357,26 @@ pub(crate) fn run_shared_tree(
                 .collect();
             let res = evolmoves::engine::engine_shared_topology_step(
                 &mats, &b_e, &rate, &sub_mix, q_row_major, pi, cfg, opts.bl_prior_rate,
-                &mut t_rng, a_rng_base,
+                opts.topology_beta, &mut t_rng, a_rng_base,
             );
-            // A SCORED step consumed an accept draw; a self-reject did not.  Only scored steps are
-            // counted as proposed, so the rate the gate reads is the rate the reference reports.
+            // ⛔⛔ THE COUNTER IS UNCONDITIONAL, and the comment that used to stand here was MEASURABLY
+            //    WRONG.  It read *"Only scored steps are counted as proposed, so the rate the gate reads
+            //    is the rate the reference reports"* — ✔ the reference's `tProposed++`
+            //    (`ts/multifamily-sharedtree.ts:410`) is OUTSIDE every conditional: it counts EVERY
+            //    attempt, a self-reject included.
+            //    ⚠ The two conventions coincided while only the UNIFORM path existed (it self-rejects on
+            //    almost nothing), which is why the claim survived.  β > 0 adds reject arms — an empty
+            //    candidate set, a non-finite selection, a reverse target outside the candidate set — and
+            //    the divergence became visible at once: MEASURED 19/35 native against 19/40 reference at
+            //    β = 0.1, i.e. the ACCEPTS agreed exactly and only the DENOMINATOR moved.
+            //    ★ That signature is what identified it as a readout bug rather than a sampler bug: a
+            //    self-reject skips the accept draw while a scored reject consumes it, so had the native
+            //    been self-rejecting where the reference scored, the rng streams would have diverged and
+            //    the family outputs would differ — and they are BYTE-IDENTICAL at every β tried.
+            //    ⇒ `scored` still governs the RNG story (it is why the accept draw is conditional); it
+            //    must not govern the COUNT.
+            t_prop += 1;
             if res.scored {
-                t_prop += 1;
                 if res.accepted {
                     t_acc += 1;
                     // The proposed histories carry EFFECTIVE lengths; the shared b_e is family 0's
@@ -401,6 +420,8 @@ pub(crate) fn run_shared_tree_cli(
     // `--shared-topology-moves` (reference increment 6c).  0 = the reference's default = the
     // shared topology is held FIXED, which is what both tiers do unless asked otherwise.
     topology_moves: usize,
+    // `--shared-topology-beta`.  0 = the reference's default = UNIFORM interchange selection.
+    topology_beta: f64,
     output: Option<&str>,
     quiet: bool,
 ) {
@@ -419,7 +440,11 @@ pub(crate) fn run_shared_tree_cli(
         ));
     }
 
-    let opts = SharedTreeOpts { topology_moves_per_round: topology_moves, ..SharedTreeOpts::default() };
+    let opts = SharedTreeOpts {
+        topology_moves_per_round: topology_moves,
+        topology_beta,
+        ..SharedTreeOpts::default()
+    };
     if !quiet {
         // The reference's own two notes, in its order.
         eprintln!(

@@ -5,7 +5,7 @@ twelve, moved here on 2026-12-27 because `CLAUDE.md` is loaded into every sessio
 had reached ~401k tokens, 97 % of it this archive.  **Nothing was deleted and nothing was edited** — the
 entries below are byte-identical to what stood in `CLAUDE.md`, in the same newest-first order.
 
-★ **It GROWS as landmarks graduate.**  **240 entries** as of 2026-12-28, when the five 2026-12-26
+★ **It GROWS as landmarks graduate.**  **241 entries** as of 2026-12-28, when the five 2026-12-26
 landmarks graduated from `CLAUDE.md` (which had drifted to 17 against its own newest-twelve rule).  Each
 was verified byte-identical here, with no duplicate and no heading lost, before being removed there.
 
@@ -30,6 +30,133 @@ house style is to quote what was retired, not to silently rewrite it).  New land
 `CLAUDE.md`; entries graduate here when they age out of the newest twelve.
 
 ---
+
+### ⛔⛔ `--summed-out-msa × --replica` — FOUR NATIVE DEFECTS FIXED, AND THE FIFTH BLOCKER IS A REFERENCE DEFECT (2026-12-27)
+The `--mixdom` template applied one owner over.  All four native defects reproduce and are fixed;
+what survives is **measured in the REFERENCE**, so both compositions stay refused and the reason is
+replaced rather than the refusal deleted.  **GitHub issue #76**; port-debt **I-19**.
+- **★ THE FOUR, each the `--mixdom` defect one owner over** — and the first three have nothing to do
+  with tempering, which is why they are kept even though the composition stays refused:
+```text
+  1 POST-RESTORE RE-SCORE absent  ⇒ a RungCarry block fell through to the shared
+    `recompute_cur_ll()` = base TKF92 on the decoupled q/pi (summed-out is not a `SubOwnerRef` tag).
+  2 OVERLAY RE-DRAWN at every `EngineState::new` ⇒ draws the reference does not consume: it SKIPS
+    `sampleInitial` for a slot already in `resumeExtra`, and `withAncestralSeqs` declares
+    `ancestral.sequences` in its `stateSchema` (`ts/ancestral-target.ts:196`).
+  3 SWAP ENERGIES were base fold + base indel, where the reference's own registration
+    (`['substitution-felsenstein', seqOverride] + ['indel-pairhmm', () => 0]`) makes them `ell`, 0.
+  4 THE TARGET WAS SCORED UNTEMPERED — a both-factor owner is not a `SubFactor` arm, so the
+    2026-12-25 owner-arm tempering fix never reached it.  Cold-correct, a DIFFERENT LAW on a hot rung.
+```
+  ✔ With all four: byte-identical on the TRACE *and* `-o` at `--hot-temp 1.0` (every rung at
+  `T = 1`) and on THREE of the FIVE tempered cuts.  ⚠ **Not "four of six"** — one of the six cuts
+  IS the untempered `--hot-temp 1.0` one, and counting it as tempered would overstate the tempered
+  evidence by a cut.  Separation at `-n 40 --hot-temp 1.0` went from
+  **41.05 nats at row 11** to byte-identical.
+- **⛔⛔ THE RESIDUAL IS THE REFERENCE'S, AND IT IS NOT A ROUNDING QUESTION: `log q(a|x,y) = +103.80`,
+  a log-CONDITIONAL above zero.**  `TKF92JointPairHMM` tempers its substitution EMISSIONS by `T_sub`
+  (`ts/tkf.ts:1264-1276`) ⇒ the auxiliary's NUMERATOR is tempered; `withAncestralSeqs`'s `cacheFor(p)`
+  is keyed on **`params.sub` object IDENTITY** and `AlignmentAuxiliaryForwardCache` stores the
+  `params` it was built with ⇒ ONE cache, built by the first (untempered) evaluation, serves every
+  rung and the DENOMINATOR is never tempered.  ✔ MEASURED by instrumenting the reference at
+  `--rungs 3 --hot-temp 4`: **ONE** cache build at `tSub=undefined`, then 44 evals at `tSub=2` and
+  40 at `tSub=4`, reporting `+89.66` / `+103.80` against `+1.4e-14` / `−0.0038` from a normaliser
+  recomputed with the LIVE params.  The reference's own doc says the value is *"normalized over
+  alignments"* (`ts/alignment-auxiliary.ts:216`).
+- **★ THE DECISIVE ISOLATION WAS `--beta-power`, NOT `--replica`.**  β enters as `T_sub = 1/β` on
+  both tiers, so a SINGLE CHAIN reaches the same defect with no swap machinery: at `--beta-power 0.5`
+  the reference's `seq` half is CONSTANT (`-198.58575408715035`) while `aux` moves `+2.8e-14 → +60.22`,
+  and at `0.25` the reference prints a **POSITIVE final log-likelihood (+9.4674)**.  ⇒ that half is
+  also REFUSED now — a NEW NARROWING of a composition both tiers RAN, taken on the ground that the
+  reference's answer is not a probability (the #72 disposition).  ⚠ **The CONTROL is what makes it
+  summed-out-specific rather than a `--beta-power` problem:** `--beta-power 0.5` is byte-identical
+  cross-tier for base TKF92, `--gtr` and `--sample-indel`.  ⚠ `marginal-likelihood` is UNAFFECTED —
+  it does not expose `--summed-out-msa`.
+- **★★ THE CARRY BIT AND THE REFUSAL ARE NOW SEPARATE FACTS, and that is the design point.**
+  `carried_across_replica_blocks` moves `false → true` (the overlay really does ride
+  `RungCarry.extra` now), and the refusal lives in its OWN arm in `commands/mcmc.rs` AHEAD of the
+  generic carry check.  ⛔ Leaving the bit `false` would have kept a user-facing message asserting
+  *"its latent state is not carried across an inter-swap block boundary"* — a fact this increment
+  made FALSE, i.e. the Pattern-8 shape this estate keeps paying for.  The SNAPSHOT bit stays `false`:
+  the reference writes an UNRESUMABLE checkpoint here (issue #69).
+- **⚠ MY OWN A/B REPORTED A FALSE DIFFERENCE — the invalid-probe trap, again.**  The `mixfrag` cell
+  passed `--mixfrag <a path that does not exist>`; both binaries exited 1, wrote NO files, and
+  `cmp -s` on two MISSING files returns non-zero — indistinguishable from a real divergence.  ✔ Re-run
+  with a valid argv: byte-identical, as is `--sample-mixfrag`.  ⇒ the harness now asserts both sides
+  wrote a NON-EMPTY file before comparing and reports `BAD-CONFIG` otherwise.
+- **⚠ AND A MEASUREMENT THAT NARROWS THE 2026-12-25 ARTIFACT-HASH CLAIM, recorded rather than
+  smoothed over.**  That landmark says *"a PLAIN `//` LINE COMMENT in a production file MOVES THE
+  WASM ARTIFACT TOO"*, measured in `move_classes.rs` with a no-change-rebuild control.  ✔ MEASURED
+  here, twice: two successful `build:wasm` runs either side of comment-only edits to `engine/run.rs`,
+  `engine/summed_out.rs` (a `///` doc comment) and `engine/move_classes.rs` produced the
+  **BYTE-IDENTICAL** `6d2fa72d989ac2c2…`.  ⇒ a comment edit *can* move the hash and *need not*;
+  which it does is not predictable from the diff.  ⛔ **The RULE is unchanged and is the safe one:
+  any edit to a production file under `rust/src/` owes a rebuild.**  What this forbids is the
+  INVERSE inference — *"the hash did not move, so the rebuild was unnecessary"* — because the hash
+  is not a reliable detector of whether source reached the artifact.  The behaviour claim is carried
+  by the FROZEN trajectory digests either way.
+- **⬜ STILL OWED, NAMED rather than implied:** even a FIXED reference would temper the auxiliary's
+  EMISSIONS, and `summed_out_aux_total` builds its pair HMM at `T = 1`.  A real port gap — simply
+  not measurable while the reference's own value is ill-formed, which is why it is recorded as
+  port-debt **I-19**'s tail rather than guessed at here.
+- **⛔⛔ AND A NEW INSTRUMENT HAZARD, MEASURED HERE: `write-provenance.mjs` STAMPS A STALE
+  ARTIFACT WHEN THE WASM BUILD FAILED.**  ✔ Observed: `npm run build:wasm` exited **1** (the escape
+  trap below) and the very next `node scripts/wasm-tier/write-provenance.mjs` exited **0**, recording
+  the CURRENT git sha against the PREVIOUS artifact — i.e. a provenance file asserting that the
+  committed source built this `.wasm`, which is exactly the question it exists to answer and exactly
+  the fact it would then have got wrong.  ⚠ `test:wasm-tier` CANNOT see it: that gate compares the
+  artifact ON DISK to its own record, and both sides had just been made consistent.  ⇒ chain the two
+  commands with `&&`, never `;`, and READ the build's exit code — the
+  [[a-silent-gate-is-not-a-passing-gate]] class, one tool along.  ⬜ A one-line staleness guard in
+  `write-provenance.mjs` (refuse when the artifact is older than the newest `rust/src` file) is
+  NAMED, not taken here: it changes a tool every gate depends on and deserves its own measurement.
+- **⚠ AND THE `\uXXXX` ESCAPE TRAP, THREE times in one increment** — Rust needs `\u{XXXX}`, and
+  `cargo build` does not compile `#[cfg(test)]`.  ✔ `cargo check --tests` caught the first two —
+  and MISSED the third, because I edited `residents.rs` and did not re-run it; what caught that one
+  was the WASM build failing.  ⇒ the cheap closing move is a GREP over every changed file for a
+  bare `\uXXXX`, which is now what this increment ran before its final build.
+- **★ FIVE GUARDS FIRED ON THEIR OWN AND EACH NAMED ITS VALUE**, which is them working: the
+  both-factor tempering census (it read `summed_out_ell`, which does NOT temper, against an owner
+  that had just become replica-carried — exactly the implication it exists to enforce), the
+  uncarried-owner predicate row, the D-9 deferral census (`commands/mcmc.rs` 40 → 41), and BOTH
+  refusal censuses.  ⛔ One of my two new register rows was a DUPLICATE and the census said so: the
+  `--replica × --summed-out-msa` refusal is emitted through the SHARED
+  `--replica is refused for {flag}: {why}` `die()`, and the register is keyed on the FORMAT STRING,
+  so the member belongs in that row's `why` rather than in a row of its own.
+- **★★ TWO REFUSAL PINS WENT RED, WHICH IS THE DESIGNED SIGNAL, and both were RE-BASELINED STRICTLY
+  STRONGER rather than loosened.**  `native-cli-replica-model-coverage` and
+  `native-cli-latent-state-refusals` each asserted the RETIRED reason (*"not carried across an
+  inter-swap block boundary"*) for this member.  ⇒ both tables gained a per-row `needle` **and** a
+  `retired` field, so each row now pins its OWN reason AND requires the one it must no longer give
+  to be ABSENT.  ⛔ That second half is the strengthening: a shared needle cannot report a refusal
+  whose REASON moved, which is exactly the event here, and `--summed-out-msa`'s reason has now moved
+  once.  ⚠ The rule is this file's own and was paid for again: *a commit that rewords or lifts a
+  refusal owes the tier that pins it.*
+- **★ AND A THIRD STALE REASON, in `SNAPSHOT_REFUSED`, where BOTH halves had become false.**  It read
+  *"has no `resume_*` field and no restore block; ⚠ it ALSO has a construction-time rng draw with no
+  skip-on-resume guard"* — this increment built the restore (the generic slot channel + a
+  post-restore re-score) and the guard (`resume_anc`).  Replaced with the reason that IS true: the
+  reference writes an UNRESUMABLE checkpoint here (issue #69), so lifting would make the native a
+  superset with no cross-tier gate, and the native is already the better tier because it refuses
+  BEFORE writing anything.
+- **⚠ AND THE FUNDED COUNT GOES **UP**, which is the honest direction and worth saying plainly:
+  `port` **17 → 18**, because the `--beta-power` refusal is a NEW narrowing of a composition both
+  tiers RAN and its class has to be `C::Port` — that class's disposition is *"the reference RUNS it
+  and the native refuses"*, which is exactly the situation.  ⛔ My first draft classed it
+  `MirroredRefusal`, which asserts *"the reference refuses this too"* — **false**, and a false
+  disposition is the one thing a register reader cannot check.  Same class, same shape, as
+  `marginal-likelihood --bmtr-defer-pendant` (#72).  The `--replica` member needs no row of its own:
+  it is emitted through the SHARED `--replica is refused for {flag}: {why}` `die()`, and the register
+  is keyed on the FORMAT STRING, so it belongs in that row's `why`.
+- **GATES:** cargo **1022 passed / 0 failed / 73 ignored across 32 binaries** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 · a **22-config
+  byte-neutrality A/B** against the pre-change HEAD binary (`-o`, the full `--trace --thinning 1`,
+  stdout, stderr AND the exit code) **PASS=22 FAIL=0** — every reachable configuration is unmoved,
+  because the one thing the tempering fix changes is now refused.  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm
+  rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing
+  **4 of 4** FROZEN trajectory digests.  ★ The ~93-min backstop is NOT owed, as a property of the
+  surface rather than a skipped step: `temper_logsub(x, 1.0)` is an early-return identity adding no
+  float operation on any path, and the 22-config A/B measures that directly.
 
 ### ⛔⛔ `--replica × --mixdom` LIFTED — the row's CANDIDATE MECHANISM was RIGHT and named ONE of FOUR defects (2026-12-27)
 The last `--replica` model-coverage member with a named mechanism (port-debt **I-17**).  Its recorded

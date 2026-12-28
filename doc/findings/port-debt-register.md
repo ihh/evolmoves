@@ -2846,7 +2846,7 @@ re-deriving: raising the trial-set size N does **not** raise acceptance or topol
 MTM Hastings cancels the extra tries), and the default **carried** external beats uniform on final logL
 4/4 seeds (+400..+1100 nats) even though a frozen-alignment sweep made uniform look ~2.8× better on RF jumps.
 
-### I-27. `--shared-topology-beta` — MEASURED, SPECIFIED, and deliberately not implemented in that increment (opened 2026-12-28)
+### I-27. `--shared-topology-beta` — specified, then **PORTED the same day** (opened & CLOSED 2026-12-28)
 
 **Why this row exists.**  The W6.B row for `--shared-topology-beta` / `--shared-topology-mtm` was
 re-measured on 2026-12-28 and its stated blocker did not survive (see the `why` in `refusals.rs`).  What
@@ -2920,8 +2920,41 @@ recorded for a one-draw phase error.
 ⇒ what is missing is the POOLING across families — a loop — plus the reverse-candidate lookup by
 `target_branch`.
 
-**Why not implemented in the same increment.**  A biased sampler is the worst class this register can
-admit (it is the stated reason the CLI refuses β at all), so the port owes a cross-tier byte gate on a
-fixture where two β values actually separate, and that fixture does not exist yet.  Shipping the
-assembly without it would be exactly the *"honouring the flag without the importance ratio"* failure the
-refusal exists to prevent.
+**Why not implemented in the same increment** (at the time): a biased sampler is the worst class this
+register can admit, so the port owed a cross-tier byte gate on a fixture where two β values actually
+separate — and that fixture did not exist.
+
+---
+
+## ✅ PORTED 2026-12-28, and the prediction above HELD
+
+The fixture was built (`scripts/fixtures/gen-multifamily.mjs`, corpus member 1), and the port was then
+exactly what this row predicted: **an assembly, not new machinery** — one hoist, a `Σ_f` loop over the
+per-family scorer Rust already had, and the forward/reverse selection ratio that two other movers already
+assembled.
+
+```text
+  β = 0, 0.1, 0.2, 0.3   BYTE-IDENTICAL cross-tier on BOTH family outputs
+                         all four acceptance tables matching exactly
+  β = 0 surface          UNMOVED across 5 independent cuts, incl. --shared-topology-moves 0
+```
+
+★ **The 12-step transcription was worth writing down.** The RNG-phase trap it flagged is real and was
+implemented from the note rather than rediscovered: the uniform branch forks once, the β branch draws
+THREE times from `tRng` directly. Reusing the existing `fork()` would have matched proposal counts and
+diverged on accepts.
+
+⛔⛔ **AND THE PORT EXPOSED A READOUT BUG THAT ONLY β COULD REACH.**  The native counted only SCORED steps
+as proposed, while the reference's `tProposed++` (`ts/multifamily-sharedtree.ts:410`) is OUTSIDE every
+conditional. At β > 0 the native reported **19/35** against the reference's **19/40** — ACCEPTS identical,
+DENOMINATOR wrong.
+★ That signature is what identified it as a READOUT bug rather than a sampler bug: a self-reject skips
+the accept draw while a scored reject consumes it, so had the native been self-rejecting where the
+reference scored, the rng streams would have diverged and the outputs would differ — and they were
+byte-identical. ⚠ The comment at the counting site asserted the opposite (*"the rate the gate reads is
+the rate the reference reports"*) and had been true only while the uniform path existed, which
+self-rejects on almost nothing. ⇒ the acceptance table is now asserted by the gate, because an
+output-only gate was MEASURED blind to it.
+
+**What remains** is the MTM half (`--shared-topology-mtm > 1`), which is genuinely new machinery and
+stays `C::Port` at size M — and it will hit the same counting class, since it adds more self-reject arms.

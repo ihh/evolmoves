@@ -13,7 +13,7 @@ drift (checking them is also the fast repo-tidy checklist):
   **with evidence** when a feature ships (don't leave a stale `✗` on shipped work).
 - **`doc/plugin-author-guide.md`** — the plugin/extension reference; add a section when a
   new reusable pattern lands (e.g. the auxiliary-state-target composition helpers).
-- **`doc/archive/landmarks.md`** — the landmark ARCHIVE (**240 entries**; this file keeps only the
+- **`doc/archive/landmarks.md`** — the landmark ARCHIVE (**241 entries**; this file keeps only the
   newest twelve, so GRADUATE the oldest whenever you add one — five graduated 2026-12-28 and the count
   moves with them).  ⛔ A new landmark goes in THIS file, never there; entries graduate when they age out.
   ★ And GREP IT before treating anything as open work — see the pointer at the end of this file.
@@ -371,6 +371,62 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ★★★ `--shared-topology-beta` PORTED — the row's own re-measurement predicted the size, and the port exposed a readout bug only β could reach (2026-12-28)
+Written up 24 hours earlier as port-debt **I-27** with a 12-step transcription and an explicit prediction:
+the stated blocker was OVERSTATED and the work was an **assembly**, not new machinery.  ✔ Both held.
+**`C::Port` 11 rows, with this one NARROWED to the MTM half rather than closed.**
+- **✔ MEASURED: BYTE-IDENTICAL cross-tier at β = 0, 0.1, 0.2 and 0.3**, on BOTH family outputs, with all
+  four acceptance tables matching exactly — and the **β = 0 surface UNMOVED across five independent
+  cuts** (moves 0/1/2/3/5, three seeds, n = 20…60), `--shared-topology-moves 0` included.
+- **★ THE PREDICTION WAS THE USEFUL PART.**  The row had said *"owes the pooled importance ratio, which
+  this port does not compute"*.  ✔ `pooledCarriedEdgeScores` is literally **Σ_f over a per-family score
+  Rust already had** (`CarriedClvScorer::score_edge`, the β-less twin), and the forward/reverse selection
+  ratio was already assembled at `attach.rs:324`/`:335` and again at `moves.rs:905`.  ⇒ the port was one
+  **hoist** plus a loop: **S-to-M, as re-measured, not the L the row implied.**
+- **⛔⛔ THE RNG-PHASE TRAP WAS IMPLEMENTED FROM THE NOTE, NOT REDISCOVERED.**  The uniform branch is
+  `nnAttachmentProposal.sample(forkRng(tRng), …)` — ONE draw from the parent, the rest from a child — and
+  the β branch draws **THREE times from `tRng` DIRECTLY and does not fork**.  ⚠ Reusing the existing
+  `t_rng.fork()` would have matched proposal COUNTS while diverging on accepts, this estate's recorded
+  signature for a one-draw phase error.  ★ *That is what a written transcription buys: the trap cost
+  nothing the second time.*
+- **⛔⛔ AND THE PORT EXPOSED A READOUT BUG THAT ONLY β COULD REACH.**  The native counted only **SCORED**
+  steps as proposed; the reference's `tProposed++` (`ts/multifamily-sharedtree.ts:410`) sits **OUTSIDE
+  every conditional**.  ✔ MEASURED at β = 0.1: native **19/35** against the reference's **19/40** — the
+  ACCEPTS identical, the DENOMINATOR wrong.
+- **★★ THE SIGNATURE IS WHAT CLASSIFIED IT, and it is the reusable half.**  A self-reject SKIPS the
+  accept draw while a scored reject CONSUMES it.  ⇒ had the native been self-rejecting where the
+  reference scored, the rng streams would have diverged and the family outputs would differ — and they
+  were **byte-identical**.  So the chains took identical paths and only the readout moved.  *When accepts
+  agree and the denominator does not, the defect is downstream of the chain.*
+- **⚠ THE COMMENT AT THAT SITE ASSERTED THE OPPOSITE AND WAS MEASURABLY WRONG:** *"Only scored steps are
+  counted as proposed, so the rate the gate reads is the rate the reference reports."*  It had been TRUE
+  only while the UNIFORM path existed, which self-rejects on almost nothing; β adds reject arms (an empty
+  candidate set, a non-finite selection, a reverse target outside the candidate set) and the divergence
+  appeared at once.  ⇒ `scored` still governs the RNG story — it is why the accept draw is conditional —
+  but it must not govern the COUNT.
+- **★★ THE GATE ASSERTS THE ACCEPTANCE TABLE, because an output-only gate was MEASURED blind to this.**
+  Both family outputs were byte-identical for the whole time the denominator was wrong.
+- **⛔ AND THE GATE USES THE 8-TAXON CORPUS FIXTURE, NOT THE SUITE'S 5-TAXON ONE — load-bearing.**
+  ✔ MEASURED: on 4 taxa, β = 0.2 and β = 0.3 are **byte-identical to each other** (too few candidate
+  edges for the selection to land differently), so **a constant-factor error in the β scaling would PASS
+  a gate built there**.  ★ The cell additionally asserts **β = 0 DIFFERS from β = 0.2** on this fixture —
+  without it, a port that parsed the flag and ignored it would reproduce the reference's UNIFORM run and
+  pass the parity leg.
+- **★ THE FIXTURE CORPUS PAID FOR ITSELF INSIDE AN HOUR, TWICE.**  Member 1 was built because this row
+  needed it; the same corpus discipline then closed port-debt **I-25** (whose recorded blocker — *"every
+  TS oracle run on this fixture crashed"* — was FIXTURE-SPECIFIC: TS `--resume --trace` completes at
+  exit 0 on a 4-taxon fixture already in the repo).
+- **★ THE REFUSAL PIN WAS RE-BASELINED IN THE SAME COMMIT THAT INVALIDATED IT.**  `native-cli-shared-tree`
+  asserted *"only the beta / MTM halves are refused"*; it now asserts the MTM half alone AND that the
+  message names both working halves AND that the RETIRED wording is GONE.  ⇒ the debt named by *a commit
+  that lifts a refusal owes the tier that pins it* was paid at the moment it was incurred, rather than
+  left for a later run — which is exactly how the five stale pins found earlier the same day accumulated.
+- **GATES:** `native-cli-shared-tree` **11/11** (including both new cells) · the register census **11/11**
+  after narrowing the row to the MTM half · the 4-β cross-tier sweep and the 5-cut β = 0 neutrality sweep
+  above · typecheck 0.  ⛔ **ENGINE SOURCE MOVED** (`engine/topology/shared_topology.rs`) ⇒ wasm rebuilt
+  + `WASM-PROVENANCE.json` regenerated in the SAME commit, chained with `&&` because
+  `write-provenance.mjs` is on record for stamping a STALE artifact when the build failed.
 
 ### ★★★ A 197× ITERATION SPEEDUP, A CI TIER THAT CAN FINISH, AND ONE DECLARED DROP — the owner asked why the last mile stalled (2026-12-28)
 *"After a promising start, the last mile seems to have ground almost to a halt."*  Three measured causes,
@@ -1202,133 +1258,6 @@ re-measurement, and neither did the refusal I first wrote to replace it.
   + `WASM-PROVENANCE.json` regenerated in the SAME commit.  ★ The ~93-min backstop is NOT owed, as a
   property of the surface: the skip is a BOOLEAN GUARD on a draw phase that only fires when
   `resume_mode2` is present, which no backstop case supplies, and it adds no float operation.
-
-### ⛔⛔ `--summed-out-msa × --replica` — FOUR NATIVE DEFECTS FIXED, AND THE FIFTH BLOCKER IS A REFERENCE DEFECT (2026-12-27)
-The `--mixdom` template applied one owner over.  All four native defects reproduce and are fixed;
-what survives is **measured in the REFERENCE**, so both compositions stay refused and the reason is
-replaced rather than the refusal deleted.  **GitHub issue #76**; port-debt **I-19**.
-- **★ THE FOUR, each the `--mixdom` defect one owner over** — and the first three have nothing to do
-  with tempering, which is why they are kept even though the composition stays refused:
-```text
-  1 POST-RESTORE RE-SCORE absent  ⇒ a RungCarry block fell through to the shared
-    `recompute_cur_ll()` = base TKF92 on the decoupled q/pi (summed-out is not a `SubOwnerRef` tag).
-  2 OVERLAY RE-DRAWN at every `EngineState::new` ⇒ draws the reference does not consume: it SKIPS
-    `sampleInitial` for a slot already in `resumeExtra`, and `withAncestralSeqs` declares
-    `ancestral.sequences` in its `stateSchema` (`ts/ancestral-target.ts:196`).
-  3 SWAP ENERGIES were base fold + base indel, where the reference's own registration
-    (`['substitution-felsenstein', seqOverride] + ['indel-pairhmm', () => 0]`) makes them `ell`, 0.
-  4 THE TARGET WAS SCORED UNTEMPERED — a both-factor owner is not a `SubFactor` arm, so the
-    2026-12-25 owner-arm tempering fix never reached it.  Cold-correct, a DIFFERENT LAW on a hot rung.
-```
-  ✔ With all four: byte-identical on the TRACE *and* `-o` at `--hot-temp 1.0` (every rung at
-  `T = 1`) and on THREE of the FIVE tempered cuts.  ⚠ **Not "four of six"** — one of the six cuts
-  IS the untempered `--hot-temp 1.0` one, and counting it as tempered would overstate the tempered
-  evidence by a cut.  Separation at `-n 40 --hot-temp 1.0` went from
-  **41.05 nats at row 11** to byte-identical.
-- **⛔⛔ THE RESIDUAL IS THE REFERENCE'S, AND IT IS NOT A ROUNDING QUESTION: `log q(a|x,y) = +103.80`,
-  a log-CONDITIONAL above zero.**  `TKF92JointPairHMM` tempers its substitution EMISSIONS by `T_sub`
-  (`ts/tkf.ts:1264-1276`) ⇒ the auxiliary's NUMERATOR is tempered; `withAncestralSeqs`'s `cacheFor(p)`
-  is keyed on **`params.sub` object IDENTITY** and `AlignmentAuxiliaryForwardCache` stores the
-  `params` it was built with ⇒ ONE cache, built by the first (untempered) evaluation, serves every
-  rung and the DENOMINATOR is never tempered.  ✔ MEASURED by instrumenting the reference at
-  `--rungs 3 --hot-temp 4`: **ONE** cache build at `tSub=undefined`, then 44 evals at `tSub=2` and
-  40 at `tSub=4`, reporting `+89.66` / `+103.80` against `+1.4e-14` / `−0.0038` from a normaliser
-  recomputed with the LIVE params.  The reference's own doc says the value is *"normalized over
-  alignments"* (`ts/alignment-auxiliary.ts:216`).
-- **★ THE DECISIVE ISOLATION WAS `--beta-power`, NOT `--replica`.**  β enters as `T_sub = 1/β` on
-  both tiers, so a SINGLE CHAIN reaches the same defect with no swap machinery: at `--beta-power 0.5`
-  the reference's `seq` half is CONSTANT (`-198.58575408715035`) while `aux` moves `+2.8e-14 → +60.22`,
-  and at `0.25` the reference prints a **POSITIVE final log-likelihood (+9.4674)**.  ⇒ that half is
-  also REFUSED now — a NEW NARROWING of a composition both tiers RAN, taken on the ground that the
-  reference's answer is not a probability (the #72 disposition).  ⚠ **The CONTROL is what makes it
-  summed-out-specific rather than a `--beta-power` problem:** `--beta-power 0.5` is byte-identical
-  cross-tier for base TKF92, `--gtr` and `--sample-indel`.  ⚠ `marginal-likelihood` is UNAFFECTED —
-  it does not expose `--summed-out-msa`.
-- **★★ THE CARRY BIT AND THE REFUSAL ARE NOW SEPARATE FACTS, and that is the design point.**
-  `carried_across_replica_blocks` moves `false → true` (the overlay really does ride
-  `RungCarry.extra` now), and the refusal lives in its OWN arm in `commands/mcmc.rs` AHEAD of the
-  generic carry check.  ⛔ Leaving the bit `false` would have kept a user-facing message asserting
-  *"its latent state is not carried across an inter-swap block boundary"* — a fact this increment
-  made FALSE, i.e. the Pattern-8 shape this estate keeps paying for.  The SNAPSHOT bit stays `false`:
-  the reference writes an UNRESUMABLE checkpoint here (issue #69).
-- **⚠ MY OWN A/B REPORTED A FALSE DIFFERENCE — the invalid-probe trap, again.**  The `mixfrag` cell
-  passed `--mixfrag <a path that does not exist>`; both binaries exited 1, wrote NO files, and
-  `cmp -s` on two MISSING files returns non-zero — indistinguishable from a real divergence.  ✔ Re-run
-  with a valid argv: byte-identical, as is `--sample-mixfrag`.  ⇒ the harness now asserts both sides
-  wrote a NON-EMPTY file before comparing and reports `BAD-CONFIG` otherwise.
-- **⚠ AND A MEASUREMENT THAT NARROWS THE 2026-12-25 ARTIFACT-HASH CLAIM, recorded rather than
-  smoothed over.**  That landmark says *"a PLAIN `//` LINE COMMENT in a production file MOVES THE
-  WASM ARTIFACT TOO"*, measured in `move_classes.rs` with a no-change-rebuild control.  ✔ MEASURED
-  here, twice: two successful `build:wasm` runs either side of comment-only edits to `engine/run.rs`,
-  `engine/summed_out.rs` (a `///` doc comment) and `engine/move_classes.rs` produced the
-  **BYTE-IDENTICAL** `6d2fa72d989ac2c2…`.  ⇒ a comment edit *can* move the hash and *need not*;
-  which it does is not predictable from the diff.  ⛔ **The RULE is unchanged and is the safe one:
-  any edit to a production file under `rust/src/` owes a rebuild.**  What this forbids is the
-  INVERSE inference — *"the hash did not move, so the rebuild was unnecessary"* — because the hash
-  is not a reliable detector of whether source reached the artifact.  The behaviour claim is carried
-  by the FROZEN trajectory digests either way.
-- **⬜ STILL OWED, NAMED rather than implied:** even a FIXED reference would temper the auxiliary's
-  EMISSIONS, and `summed_out_aux_total` builds its pair HMM at `T = 1`.  A real port gap — simply
-  not measurable while the reference's own value is ill-formed, which is why it is recorded as
-  port-debt **I-19**'s tail rather than guessed at here.
-- **⛔⛔ AND A NEW INSTRUMENT HAZARD, MEASURED HERE: `write-provenance.mjs` STAMPS A STALE
-  ARTIFACT WHEN THE WASM BUILD FAILED.**  ✔ Observed: `npm run build:wasm` exited **1** (the escape
-  trap below) and the very next `node scripts/wasm-tier/write-provenance.mjs` exited **0**, recording
-  the CURRENT git sha against the PREVIOUS artifact — i.e. a provenance file asserting that the
-  committed source built this `.wasm`, which is exactly the question it exists to answer and exactly
-  the fact it would then have got wrong.  ⚠ `test:wasm-tier` CANNOT see it: that gate compares the
-  artifact ON DISK to its own record, and both sides had just been made consistent.  ⇒ chain the two
-  commands with `&&`, never `;`, and READ the build's exit code — the
-  [[a-silent-gate-is-not-a-passing-gate]] class, one tool along.  ⬜ A one-line staleness guard in
-  `write-provenance.mjs` (refuse when the artifact is older than the newest `rust/src` file) is
-  NAMED, not taken here: it changes a tool every gate depends on and deserves its own measurement.
-- **⚠ AND THE `\uXXXX` ESCAPE TRAP, THREE times in one increment** — Rust needs `\u{XXXX}`, and
-  `cargo build` does not compile `#[cfg(test)]`.  ✔ `cargo check --tests` caught the first two —
-  and MISSED the third, because I edited `residents.rs` and did not re-run it; what caught that one
-  was the WASM build failing.  ⇒ the cheap closing move is a GREP over every changed file for a
-  bare `\uXXXX`, which is now what this increment ran before its final build.
-- **★ FIVE GUARDS FIRED ON THEIR OWN AND EACH NAMED ITS VALUE**, which is them working: the
-  both-factor tempering census (it read `summed_out_ell`, which does NOT temper, against an owner
-  that had just become replica-carried — exactly the implication it exists to enforce), the
-  uncarried-owner predicate row, the D-9 deferral census (`commands/mcmc.rs` 40 → 41), and BOTH
-  refusal censuses.  ⛔ One of my two new register rows was a DUPLICATE and the census said so: the
-  `--replica × --summed-out-msa` refusal is emitted through the SHARED
-  `--replica is refused for {flag}: {why}` `die()`, and the register is keyed on the FORMAT STRING,
-  so the member belongs in that row's `why` rather than in a row of its own.
-- **★★ TWO REFUSAL PINS WENT RED, WHICH IS THE DESIGNED SIGNAL, and both were RE-BASELINED STRICTLY
-  STRONGER rather than loosened.**  `native-cli-replica-model-coverage` and
-  `native-cli-latent-state-refusals` each asserted the RETIRED reason (*"not carried across an
-  inter-swap block boundary"*) for this member.  ⇒ both tables gained a per-row `needle` **and** a
-  `retired` field, so each row now pins its OWN reason AND requires the one it must no longer give
-  to be ABSENT.  ⛔ That second half is the strengthening: a shared needle cannot report a refusal
-  whose REASON moved, which is exactly the event here, and `--summed-out-msa`'s reason has now moved
-  once.  ⚠ The rule is this file's own and was paid for again: *a commit that rewords or lifts a
-  refusal owes the tier that pins it.*
-- **★ AND A THIRD STALE REASON, in `SNAPSHOT_REFUSED`, where BOTH halves had become false.**  It read
-  *"has no `resume_*` field and no restore block; ⚠ it ALSO has a construction-time rng draw with no
-  skip-on-resume guard"* — this increment built the restore (the generic slot channel + a
-  post-restore re-score) and the guard (`resume_anc`).  Replaced with the reason that IS true: the
-  reference writes an UNRESUMABLE checkpoint here (issue #69), so lifting would make the native a
-  superset with no cross-tier gate, and the native is already the better tier because it refuses
-  BEFORE writing anything.
-- **⚠ AND THE FUNDED COUNT GOES **UP**, which is the honest direction and worth saying plainly:
-  `port` **17 → 18**, because the `--beta-power` refusal is a NEW narrowing of a composition both
-  tiers RAN and its class has to be `C::Port` — that class's disposition is *"the reference RUNS it
-  and the native refuses"*, which is exactly the situation.  ⛔ My first draft classed it
-  `MirroredRefusal`, which asserts *"the reference refuses this too"* — **false**, and a false
-  disposition is the one thing a register reader cannot check.  Same class, same shape, as
-  `marginal-likelihood --bmtr-defer-pendant` (#72).  The `--replica` member needs no row of its own:
-  it is emitted through the SHARED `--replica is refused for {flag}: {why}` `die()`, and the register
-  is keyed on the FORMAT STRING, so it belongs in that row's `why`.
-- **GATES:** cargo **1022 passed / 0 failed / 73 ignored across 32 binaries** · `golden verify` exit 0
-  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 · a **22-config
-  byte-neutrality A/B** against the pre-change HEAD binary (`-o`, the full `--trace --thinning 1`,
-  stdout, stderr AND the exit code) **PASS=22 FAIL=0** — every reachable configuration is unmoved,
-  because the one thing the tempering fix changes is now refused.  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm
-  rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing
-  **4 of 4** FROZEN trajectory digests.  ★ The ~93-min backstop is NOT owed, as a property of the
-  surface rather than a skipped step: `temper_logsub(x, 1.0)` is an early-return identity adding no
-  float operation on any path, and the 22-config A/B measures that directly.
 
 ---
 

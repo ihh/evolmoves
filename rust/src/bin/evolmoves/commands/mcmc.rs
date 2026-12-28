@@ -615,17 +615,21 @@ pub(crate) fn run(cmd: Cmd) {
     // ⚠ A ZERO/ONE value is the reference's own default, so it is accepted (and inert) rather than
     //   refused — refusing it would reject a command line that asks for exactly what we do.
     let st_topology_moves: usize = shared_topology_moves.unwrap_or(0).max(0) as usize;
-    if shared_topology_beta.is_some_and(|b| b > 0.0) || shared_topology_mtm.is_some_and(|k| k > 1) {
+    // ★★ `--shared-topology-beta` IS PORTED (2026-12-28) — the data-guided interchange selection with its
+    //   forward/reverse pooled importance ratio.  Only the MTM variant stays refused.
+    if shared_topology_mtm.is_some_and(|k| k > 1) {
         // ⛔ The parenthetical here used to read "(it is single-family, like --families)", which is
         //    now false twice over: the binary runs multi-family, and `--families` is the proof.
-        die("--shared-topology-beta (data-guided interchange selection) and --shared-topology-mtm > 1 \
-             (the offset-only multiple-try variant) are not ported — deferred-by-name. Each selects a \
-             DIFFERENT proposal: beta draws the interchange proportional to exp(Sum_f beta * \
-             carried-logSub_f) and owes the pooled importance ratio, which this port does not compute, \
-             so honouring the flag without it would be a silently biased sampler. \
-             --shared-topology-moves ITSELF is supported at the reference's own defaults (beta 0, \
-             MTM K=1): one uniform NNI on the shared tree per move, EVERY family realigned, accepted \
-             over the pooled Sum_f.".to_string());
+        die("--shared-topology-mtm > 1 (the offset-only multiple-try variant) is not ported — \
+             deferred-by-name. It is a DIFFERENT proposal: one shared attachment is drawn once, then K \
+             tries each draw a shared offset and realign EVERY family, the joint weight pools the \
+             per-family pga-law weights, and the reverse set is the selected try's pooled home weight \
+             plus (K-1) reverse offset tries. \
+             --shared-topology-moves and --shared-topology-beta ARE supported: one interchange on the \
+             shared tree per move, EVERY family realigned, accepted over the pooled Sum_f — uniformly \
+             at beta 0, or drawn proportional to exp(Sum_f beta * carried-logSub_f) with its \
+             forward/reverse importance ratio at beta > 0. Use --shared-topology-mtm 1 (the default)."
+            .to_string());
     }
     if allow_ts_fallback {
         die("--allow-ts-fallback permits the TypeScript kernel fallback when the WASM kernel fails to load; the native binary HAS no TypeScript tier, so the flag has no meaning here — refused rather than silently ignored. Drop it.".to_string());
@@ -4475,7 +4479,8 @@ if !cfg.trait_json.is_empty() {
         if shared_tree {
             crate::sharedtree::run_shared_tree_cli(
                 &family_histories, &family_names, &parsed.history, &parsed.node_names, &q, &pi,
-                &cfg, &out_alphabet, st_topology_moves, Some(output.as_str()), quiet,
+                &cfg, &out_alphabet, st_topology_moves, shared_topology_beta.unwrap_or(0.0),
+                Some(output.as_str()), quiet,
             );
             return;
         }

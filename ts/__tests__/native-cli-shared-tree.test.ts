@@ -180,19 +180,34 @@ const ready = fs.existsSync(NATIVE);
   //    than deleted — the two remaining halves are real capability gaps and must stay covered.
   //    ⚠ The ported move's own cross-tier parity lives in `native-cli-shared-topology.test.ts`; this
   //    cell asserts only that the SURVIVING refusal is correctly scoped.
-  test('only the beta / MTM halves are refused, and the message says the MOVE itself works', () => {
+  // ⛔⛔ RE-BASELINED 2026-12-28 IN THE SAME COMMIT THAT INVALIDATED IT: `--shared-topology-beta` is
+  //    PORTED, so only the MTM half is still refused.  ★ Fixing it here rather than letting a later
+  //    `native-cli` run find it is the whole lesson of the five stale pins that run surfaced earlier the
+  //    same day — *a commit that lifts a refusal owes the tier that pins it*, and this is that debt paid
+  //    at the moment it is incurred.
+  test('only the MTM half is refused, and the message says the MOVE and BETA both work', () => {
     const f0 = write('stm-f0', DNA_TREE, DNA.f0);
     const f1 = write('stm-f1', DNA_TREE, DNA.f1);
     const base = ['--input', f0, '--families', f1, '--alphabet', 'dna', '--seed', '42',
       '--iterations', '10', '-o', path.join(dir, 'stm.sto'), '--shared-tree', '--shared-topology-moves', '2'];
-    for (const extra of [['--shared-topology-beta', '0.5'], ['--shared-topology-mtm', '3']]) {
-      const n = runNative([...base, ...extra]);
+    {
+      const n = runNative([...base, '--shared-topology-mtm', '3']);
       expect(n.status).not.toBe(0);
-      expect(n.stderr).toMatch(/--shared-topology-beta|--shared-topology-mtm/);
-      // ⛔ …and it must say the MOVE itself is supported, or a reader concludes the whole feature is
-      //    missing and does not use what shipped.  (This is the same obligation the retired wording
-      //    carried for the sampler; only the half it points at has moved.)
-      expect(n.stderr).toContain('--shared-topology-moves ITSELF is supported');
+      expect(n.stderr).toContain('--shared-topology-mtm');
+      // ⛔ …and it must say what DOES work, or a reader concludes the whole feature is missing and does
+      //    not use what shipped.  Now that β is ported the message must name BOTH working halves.
+      expect(n.stderr).toContain('--shared-topology-beta ARE supported');
+      expect(n.stderr).not.toContain('panicked at');
+      // ⛔ And the RETIRED wording must be GONE: a message still claiming β is unported would send a
+      //    reader away from a capability that shipped.
+      expect(n.stderr).not.toContain('--shared-topology-beta (data-guided interchange selection) and');
+    }
+    // ★ β IS NO LONGER REFUSED — the direction this cell used to assert.
+    {
+      const n = runNative([...base, '--shared-topology-beta', '0.2']);
+      if (n.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[st beta]', n.stderr); }
+      expect(n.status).toBe(0);
+      expect(n.stderr).not.toContain('--shared-topology-beta');
       expect(n.stderr).not.toContain('panicked at');
     }
     // ⛔ THE ANTI-OVER-REFUSAL LEG: the move at the reference's OWN defaults must RUN.  Without it a
@@ -201,4 +216,61 @@ const ready = fs.existsSync(NATIVE);
     const ok = runNative(base);
     expect(ok.status).toBe(0);
   }, 600000);
+
+  /**
+   * ★★★ **`--shared-topology-beta` PARITY — the data-guided interchange selection, PORTED 2026-12-28.**
+   *
+   * The native draws the shared interchange ∝ exp(Σ_f β·carried-logSub_f) and carries the forward/reverse
+   * pooled importance ratio `log q(rev|H') − log q(fwd|H)`.
+   *
+   * ⛔⛔ **THE FIXTURE IS THE CONTENT-ADDRESSED 8-TAXON ONE, NOT THIS SUITE'S 5-TAXON `DNA`, AND THAT IS
+   * LOAD-BEARING.**  ✔ MEASURED: on a 4-taxon fixture β = 0.2 and β = 0.3 are BYTE-IDENTICAL — the
+   * candidate edge set is too small for the selection to land differently — so a port that got the β
+   * SCALING wrong by a constant factor would PASS a gate built there.  8 taxa give ~10 candidate target
+   * edges per prune and every adjacent β pair separates.  Generator + the separation measurement:
+   * `scripts/fixtures/gen-multifamily.mjs`.
+   *
+   * ★ The NON-VACUITY leg is asserted here rather than assumed: β = 0 must DIFFER from β = 0.2 on this
+   * fixture.  Without it, a port that parsed `--shared-topology-beta` and ignored it would be
+   * byte-identical to the reference's UNIFORM run and pass the parity leg.
+   */
+  test('--shared-topology-beta: byte-identical cross-tier, on a fixture where beta demonstrably bites', () => {
+    const f0 = path.join(REPO, 'rust/tests/golden/inputs/41a98b3cead052b5/mf8-fam0.sto');
+    const f1 = path.join(REPO, 'rust/tests/golden/inputs/8d66b909f34fc3b2/mf8-fam1.sto');
+    expect(fs.existsSync(f0) && fs.existsSync(f1)).toBe(true);
+    const argv = (out: string, beta: string) => ['--input', f0, '--families', f1, '--alphabet', 'dna',
+      '--shared-tree', '--shared-topology-moves', '3', '--shared-topology-beta', beta,
+      '--seed', '42', '--iterations', '30', '-o', out];
+    const nB = path.join(dir, 'stb-n'), tB = path.join(dir, 'stb-t'), n0 = path.join(dir, 'stb-n0');
+
+    const n = runNative(argv(nB, '0.2'));
+    expect(n.status).toBe(0);
+    const t = runTS(argv(tB, '0.2'));
+    expect(t.status).toBe(0);
+    const z = runNative(argv(n0, '0'));
+    expect(z.status).toBe(0);
+
+    // ⛔ NON-VACUITY: every leg must have WRITTEN before anything is compared — `cmp` on missing files
+    //    is the invalid-probe trap this estate has recorded four times.
+    const files = [`${nB}.fam0.sto`, `${nB}.fam1.sto`, `${tB}.fam0.sto`, `${tB}.fam1.sto`,
+                   `${n0}.fam0.sto`, `${n0}.fam1.sto`];
+    for (const f of files) {
+      expect(fs.existsSync(f)).toBe(true);
+      expect(fs.statSync(f).size).toBeGreaterThan(0);
+    }
+
+    // ★ β BITES on this fixture — the assertion that keeps the parity leg from being vacuous.
+    expect(fs.readFileSync(`${nB}.fam0.sto`, 'utf-8')).not.toBe(fs.readFileSync(`${n0}.fam0.sto`, 'utf-8'));
+
+    // ★ PARITY, on BOTH family outputs.
+    expect(fs.readFileSync(`${nB}.fam0.sto`, 'utf-8')).toBe(fs.readFileSync(`${tB}.fam0.sto`, 'utf-8'));
+    expect(fs.readFileSync(`${nB}.fam1.sto`, 'utf-8')).toBe(fs.readFileSync(`${tB}.fam1.sto`, 'utf-8'));
+
+    // ★ AND THE ACCEPTANCE TABLE, which is what caught the readout bug this port exposed: the native
+    //   counted only SCORED steps as proposed while the reference's `tProposed++` is unconditional, so
+    //   β > 0 reported 19/35 against 19/40 — ACCEPTS identical, DENOMINATOR wrong.  A gate on the
+    //   outputs alone was blind to it.
+    const rate = (e: string) => (/([0-9]+\/[0-9]+) accepted/.exec(e) ?? [])[1];
+    expect(rate(n.stderr)).toBe(rate(t.stderr));
+  }, 900000);
 });

@@ -41,6 +41,7 @@
 use crate::engine::*;
 use crate::numerics::detm::DetMath;
 use crate::numerics::rng::MersenneTwister;
+use std::rc::Rc;
 use crate::tree::{make_branch_key, parse_branch};
 
 const NEG_INF: f64 = f64::NEG_INFINITY;
@@ -65,6 +66,9 @@ pub struct SharedTopologyOut {
     pub log_length_correction: f64,
     pub d_prior_be: f64,
     pub d_topo_prior: f64,
+    /// The pooled ∝-likelihood SELECTION ratio `log q(rev|H') − log q(fwd|H)`.  Exactly `0.0` for the
+    /// uniform pick (symmetric), so it is inert unless `--shared-topology-beta > 0`.
+    pub sel_hr: f64,
     pub log_accept: f64,
     /// `false` when the step self-rejected BEFORE scoring (no interchange available, a missing edge,
     /// a non-finite per-family ratio, or the sync invariant failing).  ⚠ Distinct from
@@ -76,7 +80,7 @@ fn reject(_n: usize) -> SharedTopologyOut {
     SharedTopologyOut {
         accepted: false, proposed: Vec::new(), new_b_e: Vec::new(),
         sum_pga_log_hr: NEG_INF, log_length_correction: 0.0, d_prior_be: 0.0, d_topo_prior: 0.0,
-        log_accept: NEG_INF, scored: false,
+        sel_hr: 0.0, log_accept: NEG_INF, scored: false,
     }
 }
 
@@ -136,6 +140,10 @@ pub fn engine_shared_topology_step(
     pi: &[f64],
     cfg: &NativeRunConfig,
     bl_prior_rate: f64,
+    // ★ `--shared-topology-beta`: 0 selects the UNIFORM NNI (symmetric, selection HR 0); a positive
+    // value draws the shared interchange ∝ exp(Σ_f β·carried-logSub_f) and owes the forward/reverse
+    // importance ratio, computed below.  ⛔ The two paths have DIFFERENT rng phase — see the draw site.
+    beta: f64,
     t_rng: &mut MersenneTwister,
     a_rng_base: u32,
 ) -> SharedTopologyOut {
@@ -145,6 +153,69 @@ pub fn engine_shared_topology_step(
     assert_eq!(sub_mix.len(), n, "sub_mix vector must be per-family");
 
     let ref_h = History::from_data(&mat_hists[0]);
+
+    // ---- per-family CONFIG, hoisted ABOVE the draw ---------------------------------------------
+    // ★ HOISTED 2026-12-28 for `--shared-topology-beta`: the pooled edge scorer must score EVERY
+    //   family at the candidate edges BEFORE the interchange is chosen, so the per-family spaces can no
+    //   longer be built inside the realignment loop.
+    // ✔ BYTE-NEUTRAL BY CONSTRUCTION, not by hope: every value hoisted here is pure configuration
+    //   derived from `cfg`/`sub_mix` and consumes NO rng, so moving it cannot re-phase the draw stream
+    //   — which is the only way a hoist could move a bit in this function.
+    let caps = CapCfg {
+        proposal_seq_cap: cfg.max_seq_length,
+        length_cap: cfg.max_internal_seq_len_ratio,
+        abs_seq_cap: cfg.max_seq_length,
+        branch_length_cap: cfg.max_branch_length,
+    };
+    let indel_factor = IndelFactor::Rates { lambda: cfg.lambda, mu: cfg.mu, r: cfg.r, temp_indel: 1.0 };
+    let base_table = if cfg.gaps_as_missing || cfg.extended_obs {
+        ObsTable::iupac(&cfg.alphabet)
+    } else {
+        ObsTable::legacy()
+    };
+    let fam_hists: Vec<History> = mat_hists.iter().map(History::from_data).collect();
+    let mixes: Vec<MixtureCfg> = (0..n)
+        .map(|f| MixtureCfg {
+            p_inv: sub_mix[f][0], gamma_alpha: sub_mix[f][1], gamma_k: cfg.gamma_k,
+            t_sub: 1.0, t_indel: 1.0,
+        })
+        .collect();
+    // ⛔ The table is derived up to the peel's OWN block count, never left at one block — the B3 rule:
+    //   a table that addresses a space the peel is not in writes past the leaf's CLV.
+    let tables: Vec<ObsTable> = mixes
+        .iter()
+        .map(|mix| base_table.rederive_blocks(mix.peel_blocks()).unwrap_or_else(|| base_table.clone()))
+        .collect();
+
+    /// ★★ `pooledCarriedEdgeScores` (`ts/multifamily-sharedtree.ts:772`) — per candidate,
+    /// `Σ_f β·(carried-alignment substitution logSub of family f)`, each family scored on its OWN
+    /// history with NO realignment.  ⛔ `−∞` for any candidate unscoreable in SOME family, so it is
+    /// never selected — the reference short-circuits the sum the same way.
+    fn pooled_edge_scores(
+        hists: &[History], mixes: &[MixtureCfg], tables: &[ObsTable], q: &[f64], pi: &[f64],
+        beta: f64, j: Node, x: Node, cands: &[OrientedCandidate],
+    ) -> Vec<f64> {
+        let mut out = vec![0.0f64; cands.len()];
+        let scorers: Vec<Option<super::carried_clv::CarriedClvScorer>> = (0..hists.len())
+            .map(|f| {
+                let space = SubSpace::new(q, pi, mixes[f], &tables[f]);
+                super::carried_clv::CarriedClvScorer::new(Rc::new(hists[f].clone()), j, x, space)
+            })
+            .collect();
+        for (m, c) in cands.iter().enumerate() {
+            let mut acc = 0.0f64;
+            for sc in &scorers {
+                let sf = match sc {
+                    Some(sc) => beta * sc.score_edge(c.l, c.n),
+                    None => NEG_INF,
+                };
+                if !sf.is_finite() { acc = NEG_INF; break; }
+                acc += sf;
+            }
+            out[m] = acc;
+        }
+        out
+    }
 
     // ---- ONE shared interchange, drawn on the SHARED topology ----------------------------------
     // ⚠ Uniform (symmetric) ⇒ the selection Hastings is 0 and no term is owed.  The data-guided
@@ -157,10 +228,48 @@ pub fn engine_shared_topology_step(
     //    every accept draw after it diverge — proposed counts still MATCH (the move fires the right
     //    number of times) while the accepts and the reached topologies do not, which is exactly the
     //    signature that localises a one-draw phase error rather than a wrong accept assembly.
-    let mut nni_rng = t_rng.fork();
-    let att = match propose_nni_point(&mut || nni_rng.random(), &ref_h) {
-        Some(a) => a,
-        None => return reject(n),   // no interchange exists (e.g. a degree-2-rooted 4-taxon tree)
+    //
+    // ★★ TWO BRANCHES, AND THEIR RNG PHASE DIFFERS — transcribed from `drawSharedAttachment`
+    //   (`ts/multifamily-sharedtree.ts:574`), NOT inferred:
+    //     β == 0  `nnAttachmentProposal.sample(forkRng(tRng), …)` → ONE draw from the parent, the
+    //              sample's own draws from the CHILD.  Selection HR is 0 (symmetric).
+    //     β  > 0  THREE draws from `tRng` DIRECTLY and NO fork: the internal node, the pruned
+    //              neighbour, then `pickProportionalLog`.  Owes the selection ratio.
+    //   ⛔ Reusing the `fork()` for the β branch would leave the shared offset `u` and every accept
+    //     draw at a different stream position: proposal COUNTS would still match while the accepts and
+    //     the reached topologies would not — this estate's recorded signature for a one-draw phase
+    //     error, and the reason the phase is written out here rather than assumed.
+    let (att, log_q_fwd) = if beta > 0.0 {
+        // CANONICAL (sorted) node/neighbour order — content-derived, so the rng-indexed picks are
+        // reproducible from state content.  Mirrors `batch_reattach_move`'s prune exactly.
+        let nodes = get_tree_nodes(&ref_h.tree);
+        let mut internal: Vec<Node> =
+            nodes.iter().copied().filter(|&v| degree(v, &ref_h.tree) >= 3).collect();
+        internal.sort_unstable();
+        if internal.is_empty() { return reject(n); }                       // 0 draws
+        let jj = internal[(t_rng.random() * internal.len() as f64).floor() as usize];
+        let mut nbrs = super::attach::neighbours_of(jj, &ref_h.tree);
+        nbrs.sort_unstable();
+        if nbrs.len() < 3 { return reject(n); }                            // 1 draw
+        let xx = nbrs[(t_rng.random() * nbrs.len() as f64).floor() as usize];
+        let cands = super::attach::enumerate_attachment_candidates(&ref_h.tree, jj, xx, &nbrs);
+        if cands.is_empty() { return reject(n); }                           // 2 draws
+        let fwd = pooled_edge_scores(&fam_hists, &mixes, &tables, q, pi, beta, jj, xx, &cands);
+        let sel = super::attach::pick_proportional_log(&mut || t_rng.random(), &fwd);
+        if sel < 0 { return reject(n); }
+        let c = &cands[sel as usize];
+        (
+            AttachmentPoint {
+                j: jj, x: xx, i: c.i, k: c.k, l: c.l, n: c.n, target_branch: c.target_branch,
+            },
+            Some(super::attach::selection_log_q(&fwd, sel as usize)),
+        )
+    } else {
+        let mut nni_rng = t_rng.fork();
+        match propose_nni_point(&mut || nni_rng.random(), &ref_h) {
+            Some(a) => (a, None),
+            None => return reject(n), // no interchange exists (e.g. a degree-2-rooted 4-taxon tree)
+        }
     };
     let (i, j, x, k, l, nn) = (att.i, att.j, att.x, att.k, att.l, att.n);
 
@@ -177,33 +286,14 @@ pub fn engine_shared_topology_step(
     let log_length_correction = l_ln.dln() - (l_ij + l_jk).dln();
 
     // ---- per-family realignment, SAME interchange and SAME offset -------------------------------
-    let caps = CapCfg {
-        proposal_seq_cap: cfg.max_seq_length,
-        length_cap: cfg.max_internal_seq_len_ratio,
-        abs_seq_cap: cfg.max_seq_length,
-        branch_length_cap: cfg.max_branch_length,
-    };
-    let indel_factor = IndelFactor::Rates { lambda: cfg.lambda, mu: cfg.mu, r: cfg.r, temp_indel: 1.0 };
-    let base_table = if cfg.gaps_as_missing || cfg.extended_obs {
-        ObsTable::iupac(&cfg.alphabet)
-    } else {
-        ObsTable::legacy()
-    };
-
+    // (`caps` / `indel_factor` / `base_table` / `mixes` / `tables` / `fam_hists` are hoisted above.)
     let mut proposed: Vec<HistoryData> = Vec::with_capacity(n);
     let mut proposed_hists: Vec<History> = Vec::with_capacity(n);
     let mut sum_pga_log_hr = 0.0f64;
 
-    for (f, mh) in mat_hists.iter().enumerate() {
-        let h = History::from_data(mh);
-        let mix = MixtureCfg {
-            p_inv: sub_mix[f][0], gamma_alpha: sub_mix[f][1], gamma_k: cfg.gamma_k,
-            t_sub: 1.0, t_indel: 1.0,
-        };
-        // ⛔ The table is derived up to the peel's OWN block count, never left at one block — the
-        //   B3 rule: a table that addresses a space the peel is not in writes past the leaf's CLV.
-        let table = base_table.rederive_blocks(mix.peel_blocks()).unwrap_or_else(|| base_table.clone());
-        let spaces = PeelSpaces::same(SubSpace::new(q, pi, mix, &table));
+    for f in 0..n {
+        let h = fam_hists[f].clone();
+        let spaces = PeelSpaces::same(SubSpace::new(q, pi, mixes[f], &tables[f]));
 
         let r = rate[f];
         let l_lm = u * r * l_ln;    // = r·(u·b_e[l,n]) ⇒ synced across families by construction
@@ -259,7 +349,42 @@ pub fn engine_shared_topology_step(
     //   would otherwise be silently ignored, and the reference carries the term for the same reason.
     let d_topo_prior = 0.0f64;
 
-    let log_accept = sum_pga_log_hr + log_length_correction + d_prior_be + d_topo_prior;
+    // ---- the SELECTION Hastings -----------------------------------------------------------------
+    // ★★ 0 for the uniform pick; the POOLED ∝-likelihood importance ratio for the data-guided one
+    //   (`proposeSharedTopologyStep`, `ts/multifamily-sharedtree.ts:541-558`).
+    //
+    // ⛔ ONLY the TARGET-selection ratio survives, and the reference says why in its own words: *"The
+    //   uniform (j,x) node/neighbour factors cancel (SPR preserves the internal-node count and j/x
+    //   degrees)"*.  ⇒ the two uniform draws contribute equal densities forward and back, so a reader
+    //   expecting four terms here is reading a ratio that has already cancelled.
+    //
+    // ⚠ The REVERSE set is enumerated on the PROPOSED tree with the same pendant `x` pruned at
+    //   `m = j` — `PruneGraftAlign` reuses `j`'s index for the new midpoint — and the target that
+    //   returns to the original topology is the MERGED `(i,k)` edge.  A reverse set that does not
+    //   contain it is a self-reject, not a zero: scoring `log q = −∞` there would make the ratio
+    //   infinite rather than refusing the move.
+    let sel_hr = match log_q_fwd {
+        None => 0.0,
+        Some(q_fwd) => {
+            let m = j;
+            let mut nb = super::attach::neighbours_of(m, &proposed_hists[0].tree);
+            nb.sort_unstable();
+            let rev_cands =
+                super::attach::enumerate_attachment_candidates(&proposed_hists[0].tree, m, x, &nb);
+            let rev =
+                pooled_edge_scores(&proposed_hists, &mixes, &tables, q, pi, beta, m, x, &rev_cands);
+            let ik = make_branch_key(i, k);
+            let idx = match rev_cands.iter().position(|c| c.target_branch == ik) {
+                Some(ix) => ix,
+                None => return reject(n), // reverse target not in the candidate set
+            };
+            let q_rev = super::attach::selection_log_q(&rev, idx);
+            if !q_rev.is_finite() || !q_fwd.is_finite() { return reject(n); }
+            q_rev - q_fwd
+        }
+    };
+
+    let log_accept = sum_pga_log_hr + log_length_correction + d_prior_be + d_topo_prior + sel_hr;
     assert!(!log_accept.is_nan(), "engine_shared_topology_step: NaN logAccept");
 
     let accepted = t_rng.random().dln() < log_accept;
@@ -267,7 +392,7 @@ pub fn engine_shared_topology_step(
         accepted,
         proposed: if accepted { proposed } else { Vec::new() },
         new_b_e: if accepted { new_b_e } else { Vec::new() },
-        sum_pga_log_hr, log_length_correction, d_prior_be, d_topo_prior, log_accept,
+        sum_pga_log_hr, log_length_correction, d_prior_be, d_topo_prior, sel_hr, log_accept,
         scored: true,
     }
 }
