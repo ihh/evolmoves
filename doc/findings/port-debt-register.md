@@ -2958,3 +2958,78 @@ output-only gate was MEASURED blind to it.
 
 **What remains** is the MTM half (`--shared-topology-mtm > 1`), which is genuinely new machinery and
 stays `C::Port` at size M — and it will hit the same counting class, since it adds more self-reject arms.
+
+### I-28. `--shared-topology-mtm > 1` — the full transcription, and the sizing is OVERSTATED again (opened 2026-12-28)
+
+**Why this row exists.**  `--shared-topology-beta` shipped the same day it was specified, and the reason it
+was cheap is that **I-27 wrote the assembly down step by step instead of recording a conclusion** — the
+rng-phase trap it flagged cost nothing the second time.  This is the same artifact for the half that
+remains, written while the reference was open rather than from memory.
+
+**⛔ AND THE SIZING IS OVERSTATED, AS IT WAS FOR β.**  The register row calls this M on the grounds that it
+is "new machinery, not an assembly".  ✔ MEASURED: **every primitive already exists.**
+```text
+  orient_gibbs_target               engine/topology/attach.rs:81
+  PGAForwardBreakdown               all SIX fields the MTM weights need are present:
+                                      log_lh_prime, log_prob_split, log_prob_sampled_paths,
+                                      log_lh_history, log_prob_split_prime, log_prob_sampled_paths_prime
+  prune_graft_align_forward         already the single-try's forward
+  pick_proportional_log / log_sum_exp  already used by the β selection
+  pooled_edge_scores                shipped with β (the selHR block is IDENTICAL under MTM)
+```
+⇒ what is missing is a **loop structure and two seed formulas**, not a new kernel.  ⚠ Re-size only after
+the first cut compiles — but the prior should be S-to-M, and that is now the SECOND consecutive row whose
+"new machinery" was assembly.
+
+**★ THE REDUCTION THAT EXPLAINS WHY THE CURRENT NATIVE IS ALREADY CORRECT AT K = 1.**  The reference
+selects deterministically when `K === 1` and **consumes NO rng draw** for the selection, so K=1 is
+rng-identical to `proposeSharedTopologyStep`.  ⇒ the native's existing single-try path IS the K=1 corner,
+which is why `--shared-topology-mtm 1` needs no work and why the refusal is correctly scoped to `> 1`.
+⚠ Do NOT "unify" the two paths by always drawing the selection: that would re-phase K=1 and move every
+shipped `--shared-tree` run.
+
+**The forward half — K tries (`proposeSharedTopologyMTM`, `ts/multifamily-sharedtree.ts:621`).**
+```text
+  attachment   drawn ONCE via drawSharedAttachment  => beta COMPOSES with MTM, unchanged
+  per try t    u = tRng()                                                        <- 1 draw per try
+  per family   aRng = MT((aRngBase + (t*(N+1) + (f+1)) * SEED_STRIDE) >>> 0)
+               ** NOTE t*(N+1) + (f+1), NOT the single-try's (f+1) **
+               pruneGraftAlignForward(forkRng(aRng), i,j,x,l,n, matHists[f], l_lm, l_mx, ...)
+               l_lm = u*r*l_ln ;  l_mx = r*l_jx
+               logWfam = logLHPrime - logProbSplit - logProbSampledPaths     <- the pga-LAW weight,
+                                                                               NOT the pga HR
+  per try      logWtry = SUM_f logWfam ; a failed family or a failed sync invariant => try is null => -inf
+  select       logZF = logSumExp(logWs)
+               K == 1 ? deterministic (NO draw) : pickProportionalLog(tRng, logWs)   <- 1 draw if K>1
+```
+
+**The reverse half — (K−1) tries, at the SELECTED joint state.**
+```text
+  logWHome = SUM_f (logLHistory - logProbSplitPrime - logProbSampledPathsPrime)   <- refWs[0]
+  ikKey    = makeBranchKey(i,k) ; REJECT if absent from Hp[0].branchLength
+  neighboursR  built by an INLINE SCAN of Hp[0].tree for edges touching j
+               ** NOT neighboursOf, and NOT sorted — the order is the tree's iteration order **
+  orientedR    = orientGibbsTarget(Hp[0].tree, j, x, neighboursR, ikKey) ; null => reject
+  per try tr   uR = tRng()                                                       <- 1 draw per try
+  per family   aRngR = MT(((aRngBase ^ MTM_REV_BASE) + (tr*(N+1) + (f+1)) * SEED_STRIDE) >>> 0)
+               ** MTM_REV_BASE = 0x5a5a5a5a — the XOR separator so a reverse trial's per-family
+                  stream never collides with a forward try's **
+               l_lm = uR * l_ik_f      ** NOT r-scaled: Hp[f] ALREADY carries effective lengths **
+               l_mx = Hp[f].branchLength[makeBranchKey(j,x)]
+               w = logLHPrime - logProbSplit - logProbSampledPaths
+  logZR = logSumExp(refWs)
+```
+
+**Accept.**  `logA = (logZF − logZR) + logLengthCorrection + dPriorBE + dTopoPrior + selHR`, the four tail
+terms counted ONCE (shared coordinates).  `selHR` is the β block verbatim — already implemented.
+
+**⛔⛔ IT WILL HIT THE COUNTING CLASS THE β PORT EXPOSED.**  The MTM path adds MORE self-reject arms (a
+null try, an absent `ikKey`, a null `orientedR`, a non-finite `logZF`/`logZR`), and the native counts
+proposals unconditionally only since 2026-12-28.  ⇒ assert the ACCEPTANCE TABLE cross-tier, not just the
+outputs: at β the accepts agreed exactly while the denominator was wrong, and an output-only gate was
+MEASURED blind to it for the whole time.
+
+**Gate.**  The 8-taxon corpus fixture (`scripts/fixtures/gen-multifamily.mjs`) with `--shared-topology-mtm`
+in {1, 3} × β in {0, 0.2}: K=1 must be byte-identical to the NON-MTM run (the reduction above), and K=3
+must be byte-identical cross-tier. ⚠ Check the reference's acceptance table shows the move actually
+firing before reading any green as meaningful.
