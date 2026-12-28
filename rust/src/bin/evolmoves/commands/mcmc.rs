@@ -1499,7 +1499,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         if (has_gamma || invariable) && weight_slice_branch > 0.0 {
             die("--final-target with a rate mixture (--gamma / --invariable) is refused when --weight-slice-branch > 0: the reference's sliceBranch is blind to likelihood-factor overrides (sliceBranchMoveProposal scores makePeeledLogSub on the BASE params.sub), so under a mixture its slice density is the mixture-folded base while its own target is the single-class swap model - a wrong stationary law by ts/factor-registry.ts's own reasoning, which disables sliceBranch for every override FACTOR PLUGIN but does not reach a PluggableFinalTarget. MEASURED: byte-identical cross-tier with no mixture and with --invariable, 40.6 nat apart at iteration 1 with --gamma 4. Drop --weight-slice-branch (its default is 0), or drop the rate mixture. Filed as GitHub issue #77.".into());
         }
-        
+
         // Same placeholder-generator hazard as `-m`: the swap target would be the zero matrix.  (The
         // owner-plugin refusal above already excludes --sample-cmixture/--sample-tkfdp here, so there is no
         // mixture owner that could make it inert ⇒ `false`.)

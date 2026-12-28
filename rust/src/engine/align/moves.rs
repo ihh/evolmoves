@@ -477,6 +477,19 @@ impl<'a> MoveCtx<'a, '_> {
     /// carries a live `--gamma`/`--invariable` mixture, so the hand-spelled form scored the swap generator
     /// under the CHAIN's mixture: \u{2714} MEASURED 2.58 nat off the reference after one realign accept, with
     /// `-o` BYTE-IDENTICAL \u{2014} the same state scored differently, written back into `cur_ll` on accept.
+    /// The substitution factor a REALIGN / TOPOLOGY `cur_ll` refresh scores.
+    ///
+    /// \u{26d4}\u{26d4} NOT the right dispatch for a TERM-OP or a dated arm.  `MoveCtx.sub_owner` deliberately
+    /// ZEROES `cat` / `branch_site_omega` / `tkfdp` (they are handed `&mut` to the diverting realign arms,
+    /// and `SubOwnerRef` carries a single lifetime parameter), so for those three owners this returns the
+    /// DECOUPLED BASE \u{2014} which is exactly what a realign fold wants and exactly wrong for an arm whose
+    /// target is the owner's own factor.  \u{2714} MEASURED: routing the five term-op/dated sites through this
+    /// accessor moved `--sample-cat --time-tree` against the pre-change binary.  Those sites take
+    /// `(q, pi, mix)` and the table from `ctx.spaces.target()` and dispatch on the FULL local `sub_owner`.
+    ///
+    /// \u{2605} What it DOES guarantee is the half that was wrong nine times over: the `(q, pi, mix)` come from
+    /// the TARGET space, so a `--final-target` run peels the swap model single-class rather than the
+    /// chain's rate mixture.  See `factor_source_guards` in `engine/state.rs`.
     #[inline]
     pub(crate) fn sub_factor(&self) -> SubFactor<'a> {
         let t = self.spaces.target();

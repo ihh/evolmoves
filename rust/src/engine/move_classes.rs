@@ -1359,6 +1359,33 @@ mod tests {
 
     /// The two derived predicates must name an owner EXACTLY when its row says the state is not carried —
     /// the property the native CLI's `--replica` / `--checkpoint` refusals now rest on.
+    /// \u{2605}\u{2605} THE REPLICA-UNCARRIED MEMBERSHIP IS EMPTY, and that makes a `commands/mcmc.rs` arm DEAD.
+    ///
+    /// `replica_uncarried_owner` is read by exactly one place \u{2014} the `--replica is refused for {flag}`
+    /// chain \u{2014} and with EVERY row now `carried_across_replica_blocks: true` it can only return `None`.
+    /// So the sole live member of that refusal is the SPECIAL-CASED `--summed-out-msa` arm ahead of it
+    /// (a REFERENCE defect: its alignment auxiliary is not normalised on a tempered rung, GitHub #76).
+    ///
+    /// \u{26d4} This is the `composes_with_trait` shape: a bit whose membership has emptied while the `die()`
+    /// it drives still reads as a general class.  Pinning the emptiness is what makes a future `false`
+    /// row a DELIBERATE decision \u{2014} it re-arms a refusal arm that is currently unreachable \u{2014} rather than
+    /// something a reader has to derive by scanning fifteen rows.  \u{26a0} The pin does NOT say the arm should
+    /// be deleted: a future owner may genuinely be unable to carry its latent state across a swap block,
+    /// and the machinery is the cheapest way to say so.
+    #[test]
+    fn the_replica_uncarried_membership_is_empty() {
+        let uncarried: Vec<&'static str> =
+            OWNER_CAPS.iter().filter(|c| !c.carried_across_replica_blocks).map(|c| c.flag).collect();
+        assert!(
+            uncarried.is_empty(),
+            "an owner declares `carried_across_replica_blocks: false`, which RE-ARMS the \
+             `uncarried_replica_owner` arm of the `--replica is refused for {{flag}}` chain in \
+             `bin/evolmoves/commands/mcmc.rs`.  That arm has been unreachable since every owner became \
+             replica-carried; re-arming it is a deliberate narrowing and owes a cross-tier cell showing \
+             the reference RUNS what the native now refuses.  Owners: {uncarried:?}"
+        );
+    }
+
     #[test]
     fn uncarried_owner_predicates_follow_the_rows() {
         // Drive the shared FIND over a presence struct (the wires have no `Default`, and the point here is
