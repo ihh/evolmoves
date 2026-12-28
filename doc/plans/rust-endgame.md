@@ -1096,7 +1096,7 @@ reading allowed), ~~`adapt-weights` with an untracked move~~ (★ **CLOSED 2026-
 `{mutsel,cmixture} × Mode-2 dated topology`, `branch-site-omega-alignsubtree` + the `moving` wire,
 `cat-alignsubtree-local-envelope`, `class-weight-param × mixdom`, `reattach-attach nn`, sparse-Q
 `partition-unlinked-gtr`, `fbd-sampled-ancestor-move`, `plain-cmixture-model-path`,
-`final-target × {cmixture, folded mixture}`, `bare-codon-q-no-owner`, `leaf-annotations`, non-default
+`final-target × cmixture` (★ the **folded mixture** half SHIPPED 2026-12-27 — `--gamma`/`--invariable` are byte-identical on 12 cross-tier cuts; what survives is `--weight-slice-branch > 0`, refused on a REFERENCE defect, GitHub #77), `bare-codon-q-no-owner`, `leaf-annotations`, non-default
 `trait-kind`, `max-seconds`, `ledger-tier`, `manifest-inline-emit`, `diagnostics-json`,
 `tabulate-time-grid`, `samples-v2-per-draw-params` (★ **NARROWED 2026-12-25 from 21 flags to 5** — see its table row below).
 

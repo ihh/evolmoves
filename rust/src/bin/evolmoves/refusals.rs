@@ -1884,36 +1884,55 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
-            message: "--final-target with --gamma / --invariable is deferred-by-name in the native binary: the swap \
-                target peels SINGLE-CLASS (the reference's substitution override carries no mixture) while the \
-                proposal peels the folded C=K mixture, and the two roles currently share one observation table \
-                whose width is peel_blocks*A. --final-target with --gtr IS supported. Run --final-target against \
-                a fixed base -m model, or drop the rate mixture.",
+            message: "--final-target with a rate mixture (--gamma / --invariable) is refused when \
+                --weight-slice-branch > 0: the reference's sliceBranch is blind to likelihood-factor overrides \
+                (sliceBranchMoveProposal scores makePeeledLogSub on the BASE params.sub), so under a mixture its \
+                slice density is the mixture-folded base while its own target is the single-class swap model - a \
+                wrong stationary law by ts/factor-registry.ts's own reasoning, which disables sliceBranch for \
+                every override FACTOR PLUGIN but does not reach a PluggableFinalTarget. MEASURED: byte-identical \
+                cross-tier with no mixture and with --invariable, 40.6 nat apart at iteration 1 with --gamma 4. \
+                Drop --weight-slice-branch (its default is 0), or drop the rate mixture. Filed as GitHub issue #77.",
             cls: C::Port,
-            w6b: Some("W6.B PARTIALLY PORTED 2026-12-25 — `--final-target x --gtr` SHIPS (byte-identical to the \
-                reference on 9 cross-tier cuts); the RATE MIXTURE half remains, on a MEASURED blocker that is \
-                NOT the one this row originally stated. ⛔ The row said the proposal/target split must be built; \
-                it already existed (`state.rs` routes the proposal onto `scorer_q`/`scorer_pi` under \
-                `final_target`). The real remaining blocker: the swap target must peel at C=1 (the reference's \
-                override carries no mixture) while the proposal peels at C=K, and `scorer_table` is \
-                `obs_table.clone()` — ONE table of width `peel_blocks*A`. Splitting it is the B3 obs-table \
-                derivation, not this seam."),
-            size: Some(PortSize::M),
-            why: Some("✔ THE SEMANTIC IS MEASURED: a `--final-target` run scores the SWAP MODEL ALONE and ignores \
-                every sampled substitution parameter (`makeSubstitutionSwapTarget`'s override takes `_params`). \
-                CONFIRMED on a fixed history: `-m lg --final-target alt` reports EXACTLY `-m alt`'s logL and \
-                differs from `-m lg`'s. ⇒ the GTR moves accept on prior x Hastings alone, which shows up as a \
-                HIGHER acceptance rate (freq 4/4 under final-target vs 3/4 without). \
-                ⚠ COVERAGE IS HONEST RATHER THAN TOTAL: of the five sites the GTR port changed, only TWO are \
-                demonstrated by the gate (arm 15's `new_ll` and its accept write). The frequency prior's pi \
-                argument is MEASURED INERT (`a_pi` is hardcoded 1.0; Dirichlet(1,..,1) is constant in pi). The \
-                arm-14 E-step source and the `scorer_q` capture are NOT demonstrated — the GTR resident seeds \
-                FROM the `-m` model, so the derived and raw generators coincide at iteration 0 and no cell \
-                separates swap-vs-GTR downstream; both quantities DO reach the output (a 3x-corrupted `exch_new` \
-                moves the exch-only cell, a zeroed `scorer_q` moves the freq-active one), so it is a WEAK-CELL \
-                gap. Closing it needs a fixture whose GTR seed does not reproduce the input generator. \
-                ⚠ See also port-debt I-14: a NON-REVERSIBLE model file PANICS the native on both `-m` and \
-                `--final-target` where the reference exits 0."),
+            w6b: Some("W6.B — the SURVIVING SLIVER of the old `--final-target x --gamma/--invariable` row, which \
+                was LIFTED 2026-12-27. That row refused the whole rate mixture; what is refused now is one \
+                EXPLICIT OPT-IN move whose default weight is 0. \u{2b50} It is a Port row on the `--beta-power x \
+                --summed-out-msa` precedent: the reference RUNS the composition, so this is a NEW NARROWING \
+                rather than a mirror \u{2014} but matching it would mean sampling a law the reference's own registry \
+                documents as wrong. Sized S because the fix is upstream and one line: `ts/factor-registry.ts:74` \
+                already unions `disablesMoves: ['sliceBranch']` into every `override-single-class` factor \
+                plugin; a `PluggableFinalTarget` simply is not a plugin, so the rule never reaches it. When the \
+                reference disables sliceBranch under `finalTarget`, this refusal is lifted and the cell becomes \
+                an ordinary parity cell."),
+            size: Some(PortSize::S),
+            why: Some("\u{2714} THE MIXTURE COMPOSITION IS PORTED \u{2014} 12 of 12 cross-tier cuts BYTE-IDENTICAL on the \
+                per-iteration TRACE *and* `-o` (`--gamma 4` / `--invariable` / both, 4 seeds, 120-200 \
+                iterations, plus mover-forced and `--gtr` cuts), strongly non-vacuous: alphaSlide up to 32/39 \
+                and pInvSlide 29/36 accepted, ACCEPTING AND REJECTING, 28-76 distinct logL per cut. \
+                \u{26d4} THE OLD ROW NAMED THE WRONG BLOCKER, and that is the reusable half. It said the two peel \
+                roles 'share one observation table whose width is peel_blocks*A', and prescribed the B3 \
+                obs-table derivation. \u{2714} MEASURED FALSE: `obs_table` and `scorer_table` have been SEPARATE \
+                FIELDS since B3 and merely held equal values, so `resync_obs_tables` can derive the TARGET's at \
+                C=1 and the PROPOSAL's at C=K \u{2014} and on a canonical-residue fixture neither is rebuilt at all \
+                (`rederive_blocks` returns `None` for the legacy family, whose replication branch serves any C). \
+                \u{26d4}\u{26d4} WHAT ACTUALLY BLOCKED IT was SIX HAND-SPELLINGS of the TARGET's substitution \
+                identity across FOUR distinct expressions, each reading the CHAIN's mixture while its own \
+                sibling read the target space: `MoveCtx::sub_factor()` (which built `SubFactor` from \
+                `self.q`/`self.pi`/`self.sub.mix` while `target_likelihood` read `spaces.target().table()`), \
+                `apply_score_accept` (a loose `(q, pi, sub, table)` used at exactly one line), `run.rs`'s \
+                `final_log_sub_untempered` readout, and all THREE indel slides. Inert for every shipped \
+                config because the spellings agreed; a SILENT WRONG ANSWER the moment `--final-target` made \
+                them differ. \
+                \u{2605} The DIAGNOSIS is worth more than the fix: the first repair MOVED the first divergence (rows \
+                9->17, 3->15) instead of closing it \u{2014} this estate's recorded signature for 'the change reaches \
+                one consumer of the quantity and not another; enumerate the consumers'. \
+                \u{26a0} The decisive measurement was a 2x2: a FROZEN history with only the mixture mover running \
+                (alphaSlide 23/25, pInvSlide 22/25 accepted) reports a CONSTANT logL on BOTH tiers, proving the \
+                swap target genuinely ignores the mixture; and a realign with the mixture FROZEN is \
+                byte-identical. Only the combination diverged. \
+                \u{26a0} A per-move isolation named sliceBranch \u{2014} but note its realign cells were VACUOUS \
+                (`alignBranch` reached 1 distinct logL in 60 iterations even at weight 8: a full-envelope Gibbs \
+                realign accepts and lands back on the same alignment on this fixture), so their SAME proved \
+                nothing and the default-weight sweep remains the load-bearing gate."),
         },
         Row {
             file: "commands/mcmc.rs",

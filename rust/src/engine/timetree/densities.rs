@@ -668,9 +668,15 @@ pub(crate) fn fbd_tree_stats_sa(tree: &Tree, node_times: &FxHashMap<Node, f64>, 
 /// history + m2 (node_times ±p, clock_rates ±edges@1.0, sampled_ancestors ±f); on reject restores BL.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &mut MersenneTwister, m2: &mut Mode2State,
-    q: &[f64], pi: &[f64], _lambda: f64, _mu: f64, _r_frag: f64, sub: SubModel,
+    _lambda: f64, _mu: f64, _r_frag: f64,
+    // \u{2605} ONE `TargetSpace` replaces the loose `(q, pi, sub, table)`, which were used at EXACTLY ONE line \u{2014}
+    //   the `engine_likelihood` call below \u{2014} with three of them hand-spelled from the CHAIN's resident state
+    //   and the fourth from the target space.  The `factor_source_guards` census named this site; it is the
+    //   ninth of its class in one increment, and the only one not reachable from the CLI (`--weight-fbd-sa`
+    //   is refused).  Taking the space makes the pairing unrepresentable rather than merely correct today.
+    space: TargetSpace,
     owner: SubOwnerRef, indel_factor: &IndelFactor,
-    caps: CapCfg, table: &ObsTable, prior_terms: PriorTerms, bl_rate: Option<f64>, trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
+    caps: CapCfg, prior_terms: PriorTerms, bl_rate: Option<f64>, trait_ref: Option<&TraitModel>) -> (u8, f64, bool) {
     const MT: u8 = 56;
     let root = m2.root;
     // Enumerate fossils = SAs ∪ serial-tips (degree≤1, age>tol), ASCENDING node-id (the pick is rng-indexed).
@@ -797,7 +803,8 @@ pub(crate) fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &
     // owner's SubFactor:: variant, NOT Folded{base q}; #86/#89A) + the resident indel_factor (ConstantZero for
     // electric-monk, the mixfrag Override, else Rates — NOT hardcoded Rates; #89A). For a RESIDENT owner
     // (gy94/gtr/raser/mutsel, q folded) + base TKF92 indel this is byte-identical to the old Folded{q}+Rates.
-    let new_ll = engine_likelihood(&hp, &owner.sub_factor(q, pi, sub.mix), indel_factor, table, trait_ref);
+    let new_ll =
+        engine_likelihood(&hp, &owner.sub_factor(space.q(), space.pi(), space.mix()), indel_factor, space.table(), trait_ref);
     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     let accepted = kernel_accept(accept_draw, log_accept, &hp, &caps);

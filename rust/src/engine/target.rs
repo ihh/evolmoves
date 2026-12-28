@@ -1216,8 +1216,17 @@ pub fn indel_axis_step(axis: u8, lam: f64, mu: f64, r: f64, z: f64, sigma: f64) 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
-    rng: &mut MersenneTwister, q: &[f64], pi: &[f64],
-    bl_prior_rate: Option<f64>, sub: SubModel, caps: CapCfg, table: &ObsTable,
+    rng: &mut MersenneTwister,
+    // \u{2605}\u{2605} ONE `TargetSpace` REPLACES THE LOOSE `(q, pi, sub, table)`, and that is correctness rather
+    // than tidiness.  The four were used at EXACTLY ONE line \u{2014} the `engine_likelihood` call below \u{2014} and
+    // three of them were hand-spelled from the CHAIN's resident state (`q`, `pi`, `sub.mix`) while the
+    // fourth (`table`) came from the target space.  Two spellings of one fact, agreeing by coincidence.
+    // \u{26d4} It went wrong the moment `--final-target` \u{d7} a rate mixture made them differ: the swap model is
+    // peeled SINGLE-CLASS while the chain carries a live `--gamma`/`--invariable` mixture, so a branch-length
+    // accept wrote a MIXTURE-FOLDED `cur_ll` for a target that does not see the mixture.  Taking the space
+    // makes that unrepresentable \u{2014} there is no longer a loose mixture in scope to pass by mistake.
+    space: TargetSpace,
+    bl_prior_rate: Option<f64>, caps: CapCfg,
     indel_factor: &IndelFactor, owner: SubOwnerRef, prior_terms: PriorTerms,
     trait_ref: Option<&TraitModel>) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
@@ -1238,7 +1247,8 @@ pub(crate) fn apply_score_accept(
     }
     // codon-site-ω re-scores the per-column ω-mixture (the branch-length change shifts every grid cell's
     // ColumnLLCache); else the ordinary folded generator.
-    let new_ll = engine_likelihood(h, &owner.sub_factor(q, pi, sub.mix), indel_factor, table, trait_ref);
+    let new_ll =
+        engine_likelihood(h, &owner.sub_factor(space.q(), space.pi(), space.mix()), indel_factor, space.table(), trait_ref);
     let new_prior = full_prior_from_param(prior_terms, bl_prior_rate, h, None);
     // ⛔ β is NOT applied here any more.  It used to scale the TOTAL likelihood at this one site
     //    (and its two siblings), which tempered the INDEL model and reached only treeScale /

@@ -1461,15 +1461,45 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         //    alone.  The engine now routes their E-step, their rebuilt generator and their current-frequency
         //    prior to `scorer_q`/`scorer_pi`, leaving `q`/`pi` as the target.
         //
-        // ⛔ THE RATE MIXTURE STAYS REFUSED, and the blocker is a MEASURED one rather than the row's
-        //    original "shared generator" claim: the target must peel at C=1 (the reference's override has no
-        //    mixture) while the PROPOSAL peels at C=K — and `scorer_table` is `obs_table.clone()`, ONE table
-        //    whose width is `peel_blocks·A`.  The proposal peel folds `mix` too (`candidate_logits_for_host`
-        //    peels at `peel_blocks·A` over the base q), so a single table cannot serve both widths; splitting
-        //    it is the B3 obs-table derivation, not this seam.
-        if has_gamma || invariable {
-            die("--final-target with --gamma / --invariable is deferred-by-name in the native binary: the swap target peels SINGLE-CLASS (the reference's substitution override carries no mixture) while the proposal peels the folded C=K mixture, and the two roles currently share one observation table whose width is peel_blocks*A. --final-target with --gtr IS supported. Run --final-target against a fixed base -m model, or drop the rate mixture.".into());
+        // \u{2605}\u{2605} THE RATE MIXTURE IS NOW SUPPORTED (2026-12-27), and the retired blocker above was wrong
+        //    about its own unblocker.  It said the two roles "share one observation table" \u{2014} \u{2714} MEASURED
+        //    FALSE: `obs_table` and `scorer_table` have been SEPARATE FIELDS since B3, merely holding equal
+        //    values, and `resync_obs_tables` can therefore derive the TARGET's at C=1 and the PROPOSAL's at
+        //    C=K.  (On a canonical-residue fixture neither is even rebuilt: `rederive_blocks` returns `None`
+        //    for the legacy family, whose replication branch serves any C.)
+        //
+        // \u{26d4} WHAT THE LIFT ACTUALLY NEEDED was the opposite of a table split: TWO HAND-SPELLINGS of the
+        //    TARGET's substitution identity, both reading the CHAIN's mixture while their own sibling read
+        //    the target space \u{2014} `MoveCtx::sub_factor()` and `apply_score_accept`.  Inert for every shipped
+        //    config (the two agreed), a SILENT WRONG ANSWER the moment `--final-target` made them differ:
+        //    \u{2714} MEASURED 2.58 nat off the reference after one realign accept with `-o` BYTE-IDENTICAL.
+        //    Both now take the space, so the hand-spelling is unrepresentable rather than merely fixed.
+        //
+        // \u{26d4}\u{26d4} ONE CELL THE LIFT MAKES REACHABLE IS REFUSED, because the REFERENCE is the wrong tier
+        //    there.  `sliceBranch` is BLIND to likelihood-factor overrides \u{2014} `sliceBranchMoveProposal` takes
+        //    no `TargetConfig` and scores `makePeeledLogSub(history, params.sub, ..)` on the BASE model \u{2014} and
+        //    `ts/factor-registry.ts:32-35` states the consequence in its own words: *"a WRONG STATIONARY
+        //    LAW, not a rejected proposal"*, which is why `:74` adds `disablesMoves: ['sliceBranch']` to
+        //    every `override-single-class` FACTOR PLUGIN.  A `PluggableFinalTarget` is not a plugin, so it
+        //    is the one override that rule does not reach.  Under a rate mixture `params.sub` is the
+        //    mixture-FOLDED base while the swap target is single-class, so the reference's slice density
+        //    and its own target are different laws.
+        // \u{2714} MEASURED, with the attribution clean: `--final-target --weight-slice-branch 1` is
+        //    BYTE-IDENTICAL cross-tier with NO mixture (35 distinct logL), while BOTH mixture members diverge
+        //    once the move FIRES \u{2014} `--invariable` at `--weight-slice-branch` 1 and 8 (30 SliceBranch
+        //    proposals on the reference's own table), and `--gamma 4`
+        //    DIFFERS BY 40.6 NAT AT ITERATION 1 with `--gamma 4`, freezing the native chain to 2 distinct
+        //    values over 120 iterations.  So this is not a pre-existing divergence being inherited \u{2014} it is
+        //    a cell that only became reachable when the mixture refusal was lifted.
+        // \u{2605} The NATIVE is the correct tier (`slice_branch_move` peels `spaces.target()`, so its slice
+        //    density IS its target), which is exactly why it cannot match: reproducing the reference here
+        //    would mean sampling a law the reference's own registry documents as wrong.  Refused by name,
+        //    like `--beta-power \u{d7} --summed-out-msa`.  \u{26a0} `--weight-slice-branch` DEFAULTS TO 0, so this
+        //    narrows an explicit opt-in only, and the shipped `--final-target` surface is untouched.
+        if (has_gamma || invariable) && weight_slice_branch > 0.0 {
+            die("--final-target with a rate mixture (--gamma / --invariable) is refused when --weight-slice-branch > 0: the reference's sliceBranch is blind to likelihood-factor overrides (sliceBranchMoveProposal scores makePeeledLogSub on the BASE params.sub), so under a mixture its slice density is the mixture-folded base while its own target is the single-class swap model - a wrong stationary law by ts/factor-registry.ts's own reasoning, which disables sliceBranch for every override FACTOR PLUGIN but does not reach a PluggableFinalTarget. MEASURED: byte-identical cross-tier with no mixture and with --invariable, 40.6 nat apart at iteration 1 with --gamma 4. Drop --weight-slice-branch (its default is 0), or drop the rate mixture. Filed as GitHub issue #77.".into());
         }
+        
         // Same placeholder-generator hazard as `-m`: the swap target would be the zero matrix.  (The
         // owner-plugin refusal above already excludes --sample-cmixture/--sample-tkfdp here, so there is no
         // mixture owner that could make it inert ⇒ `false`.)

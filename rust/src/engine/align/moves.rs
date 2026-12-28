@@ -465,9 +465,22 @@ impl<'a> MoveCtx<'a, '_> {
     /// The ACTIVE substitution factor for this move's TARGET re-score — `SubFactor::Folded { q, pi, mix }`
     /// unless a carried per-column/per-branch owner is resident (see [`MoveCtx::sub_owner`]).  Replaces the
     /// hardcoded `SubFactor::Folded { q, pi, mix: sub.mix }` literals at the topology/align `cur_ll` sites.
+    ///
+    /// \u{2605}\u{2605} READS ALL THREE FROM THE TARGET SPACE, and that is the correctness content rather than
+    /// tidiness.  This used to read `self.q` / `self.pi` / `self.sub.mix` \u{2014} i.e. it re-spelled the target's
+    /// substitution identity by hand while its own sibling [`Self::target_likelihood`] read the table from
+    /// `spaces.target()`.  Two spellings of one fact, which is exactly the class the doc below describes.
+    ///
+    /// \u{26d4} INERT UNTIL `--final-target` \u{d7} A RATE MIXTURE, and then a SILENT WRONG ANSWER.  For every other
+    /// config the chain's `(q, pi, mix)` and the target space's are the same values, so the two spellings
+    /// agreed by coincidence.  Under `--final-target` the swap model is peeled SINGLE-CLASS while the chain
+    /// carries a live `--gamma`/`--invariable` mixture, so the hand-spelled form scored the swap generator
+    /// under the CHAIN's mixture: \u{2714} MEASURED 2.58 nat off the reference after one realign accept, with
+    /// `-o` BYTE-IDENTICAL \u{2014} the same state scored differently, written back into `cur_ll` on accept.
     #[inline]
     pub(crate) fn sub_factor(&self) -> SubFactor<'a> {
-        self.sub_owner.sub_factor(self.q, self.pi, self.sub.mix)
+        let t = self.spaces.target();
+        self.sub_owner.sub_factor(t.q(), t.pi(), t.mix())
     }
 
     /// ★ 2026-10-29 — THE ACTIVE TARGET LIKELIHOOD, with ALL FOUR of `engine_likelihood`'s factor

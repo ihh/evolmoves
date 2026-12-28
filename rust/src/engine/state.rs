@@ -1803,9 +1803,13 @@ impl EngineState {
     /// variant was correct, and correct-instead-of-silently-wrong wherever it was not.
     pub(crate) fn recompute_cur_ll(&mut self) {
         self.resync_obs_tables();
+        // \u{2605} The TARGET's mixture, not the chain's: under `--final-target` the swap model is peeled
+        //   single-class.  This is also the site that sets the chain's INITIAL `cur_ll`, because `run.rs`
+        //   calls it right after swapping q/pi.
+        let target_mix = self.target_mix();
         let ll = engine_likelihood(
             &self.history,
-            &self.sub_owner().sub_factor(self.q.as_slice(), self.pi.as_slice(), self.sub.mix),
+            &self.sub_owner().sub_factor(self.q.as_slice(), self.pi.as_slice(), target_mix),
             &self.indel_factor(),
             &self.obs_table,
             self.trait_model.as_ref(),
@@ -1828,9 +1832,27 @@ impl EngineState {
     /// NOTE the m·A shadow: a RASER / RASER-per-site chain's `obs_table` is `ObsSource::Compound`, whose
     /// `m` is a compound-GENERATOR axis rather than a rate mixture (and `OwnerCaps::needs_trivial_mix`
     /// keeps RASER out of a mixture entirely), so it is deliberately left alone here.
+    /// The mixture the TARGET substitution factor is peeled under.  Identical to `self.sub.mix` for every
+    /// run but a `--final-target` one, where the swap model carries no rate mixture.
+    pub(crate) fn target_mix(&self) -> MixtureCfg {
+        if self.final_target { self.sub.mix.single_class_keeping_temperatures() } else { self.sub.mix }
+    }
+
     fn resync_obs_tables(&mut self) {
         let c = canonical_peel_blocks(self.cmixture.as_ref(), self.tkfdp.is_some(), &self.sub.mix);
-        if let Some(t) = self.obs_table.rederive_blocks(c) {
+        // \u{2605}\u{2605} UNDER `--final-target` THE TWO TABLE ROLES NEED DIFFERENT WIDTHS, and this is the one place
+        //    that can give them one.  `obs_table` is the TARGET's and `scorer_table` the PROPOSAL's
+        //    (`run_move` pairs them that way when it builds `PeelSpaces`); the swap model is peeled
+        //    SINGLE-CLASS while the proposal keeps the folded C=K mixture.  \u{26d4} The retired refusal called
+        //    this impossible \u{2014} *"the two roles currently share one observation table"* \u{2014} and named its own
+        //    unblocker as the B3 obs-table derivation.  \u{2714} MEASURED FALSE: the two have been SEPARATE FIELDS
+        //    since B3 and merely held equal values.
+        // \u{26a0} DERIVED, not a literal 1: with a PROFILE owner resident `canonical_peel_blocks` returns that
+        //    owner's class count regardless of the rate mixture, so a hardcoded 1 would be wrong there.  That
+        //    combination is refused under `--final-target` today, which is exactly why writing the literal
+        //    would be a latent wrong answer rather than a visible one.
+        let c_target = canonical_peel_blocks(self.cmixture.as_ref(), self.tkfdp.is_some(), &self.target_mix());
+        if let Some(t) = self.obs_table.rederive_blocks(c_target) {
             self.obs_table = t;
         }
         if let Some(t) = self.scorer_table.rederive_blocks(c) {
@@ -2710,13 +2732,19 @@ impl EngineState {
         let cmix_profile: Option<ProfileMix> = cmix_classes
             .as_ref()
             .map(|(cq, cpi, w)| ProfileMix { class_q: cq.as_slice(), class_pi: cpi, weights: w });
+        // \u{2605} The TARGET space's mixture is the swap model's under `--final-target` (single-class), the
+        //   chain's otherwise \u{2014} the sibling of the `q`/`pi` split two blocks up, for the same reason.
+        //   \u{26a0} The PROFILE arm is unreachable under `--final-target` (every substitution owner is refused),
+        //   so it keeps `sub_snap.mix` verbatim rather than carrying a dead conditional.
+        let target_mix =
+            if *final_target { sub_snap.mix.single_class_keeping_temperatures() } else { sub_snap.mix };
         let (target_space, prop_space) = match cmix_profile {
             Some(pm) => (
                 SubSpace::profile(q, pi, sub_snap.mix, obs_table, pm),
                 SubSpace::profile(prop_q, prop_pi, sub_snap.mix, scorer_table, pm),
             ),
             None => (
-                SubSpace::new(q, pi, sub_snap.mix, obs_table),
+                SubSpace::new(q, pi, target_mix, obs_table),
                 SubSpace::new(prop_q, prop_pi, sub_snap.mix, scorer_table),
             ),
         };
@@ -3229,7 +3257,7 @@ impl EngineState {
                 *cur_ll = nc;
                 return (0, la, acc);
             }
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *bl_prior_rate, sub_snap, caps, obs_table, &indel_factor, sub_owner, prior_terms, trait_model.as_ref());
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, ctx.spaces.target(), *bl_prior_rate, caps, &indel_factor, sub_owner, prior_terms, trait_model.as_ref());
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -3250,7 +3278,7 @@ impl EngineState {
                         *cur_ll = nc;
                         return (1, la, a);
                     }
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *bl_prior_rate, sub_snap, caps, obs_table, &indel_factor, sub_owner, prior_terms, trait_model.as_ref());
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, ctx.spaces.target(), *bl_prior_rate, caps, &indel_factor, sub_owner, prior_terms, trait_model.as_ref());
                     *cur_ll = nc;
                     (1, la, a)
                 }
@@ -3373,7 +3401,13 @@ impl EngineState {
                     IndelFactor::ConstantZero => IndelFactor::ConstantZero,
                     IndelFactor::Rates { .. } => IndelFactor::Rates { lambda: nlam, mu: nmu, r: nr, temp_indel: *t_indel },
                 };
-                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
+                // \u{26d4} The FULL local `sub_owner`, NOT `ctx.sub_factor()`: `MoveCtx.sub_owner` deliberately
+                //   ZEROES `cat`/`branch_site_omega`/`tkfdp` (they are handed `&mut` to the diverting realign
+                //   arms), so `ctx.sub_factor()` returns the FOLDED base \u{2014} a DIFFERENT target for those three
+                //   owners.  \u{2714} MEASURED: routing through it moved `--sample-cat --time-tree`.  What the target
+                //   space supplies here is `(q, pi, mix)` and the table, which is the whole point.
+                let ts = ctx.spaces.target();
+                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(ts.q(), ts.pi(), ts.mix()), &new_indel, ts.table(), trait_model.as_ref());
                 // Fold the (constant-across-this-move) Mode-2 terms onto the param subtotal so the delta
                 // matches TS's full flat `sumPrior(new) − sumPrior(cur)` (combined `--time-tree --sample-indel`).
                 // No-op (returns the engine_prior value) in Mode-1 ⇒ §A0/Mode-1 arms bit-identical.
@@ -3409,7 +3443,14 @@ impl EngineState {
                 };
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +I slide changes logSub (via the
                 // proposed mix, in newLL) + the Beta prior (in newPrior); gtr/indel/bl cancel.
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = if *final_target {
+                    // \u{2605}\u{2605} THE SWAP TARGET DOES NOT SEE THE RATE MIXTURE, so a proposed \u{3b1}/p_inv leaves it
+                    //    EXACTLY unchanged \u{2014} the GTR arm's shape, for the same reason.  The move therefore
+                    //    accepts on PRIOR \u{d7} HASTINGS alone, the documented `--final-target` semantic.
+                    *cur_ll
+                } else {
+                    engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &indel_factor, obs_table, trait_model.as_ref())
+                };
                 let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_sub_mix(new_sub), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -3435,7 +3476,14 @@ impl EngineState {
                 };
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +Γ slide changes logSub (via the
                 // proposed mix) + the Exp(α) prior; gtr/indel/bl cancel.
-                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &indel_factor, obs_table, trait_model.as_ref());
+                let new_ll = if *final_target {
+                    // \u{2605}\u{2605} THE SWAP TARGET DOES NOT SEE THE RATE MIXTURE, so a proposed \u{3b1}/p_inv leaves it
+                    //    EXACTLY unchanged \u{2014} the GTR arm's shape, for the same reason.  The move therefore
+                    //    accepts on PRIOR \u{d7} HASTINGS alone, the documented `--final-target` semantic.
+                    *cur_ll
+                } else {
+                    engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &indel_factor, obs_table, trait_model.as_ref())
+                };
                 let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_sub_mix(new_sub), *bl_prior_rate, history, mode2.as_ref());
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -3845,7 +3893,13 @@ impl EngineState {
                 let mut proposed = cur.clone();
                 proposed.exts[f] = r_n;
                 let new_indel = IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: &proposed, temp_indel: *t_indel };
-                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
+                // \u{26d4} The FULL local `sub_owner`, NOT `ctx.sub_factor()`: `MoveCtx.sub_owner` deliberately
+                //   ZEROES `cat`/`branch_site_omega`/`tkfdp` (they are handed `&mut` to the diverting realign
+                //   arms), so `ctx.sub_factor()` returns the FOLDED base \u{2014} a DIFFERENT target for those three
+                //   owners.  \u{2714} MEASURED: routing through it moved `--sample-cat --time-tree`.  What the target
+                //   space supplies here is `(q, pi, mix)` and the table, which is the whole point.
+                let ts = ctx.spaces.target();
+                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(ts.q(), ts.pi(), ts.mix()), &new_indel, ts.table(), trait_model.as_ref());
                 let mixfrag_prior_new = mixfrag_log_prior(&proposed, cfg.weight_conc);
                 let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_mixfrag(mixfrag_prior_new), *bl_prior_rate, history, mode2.as_ref());
@@ -3882,7 +3936,13 @@ impl EngineState {
                 proposed.weights[i] = s * p_n;
                 proposed.weights[j] = s * (1.0 - p_n);
                 let new_indel = IndelFactor::Override { lambda: *lambda, mu: *mu, mixture: &proposed, temp_indel: *t_indel };
-                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &new_indel, obs_table, trait_model.as_ref());
+                // \u{26d4} The FULL local `sub_owner`, NOT `ctx.sub_factor()`: `MoveCtx.sub_owner` deliberately
+                //   ZEROES `cat`/`branch_site_omega`/`tkfdp` (they are handed `&mut` to the diverting realign
+                //   arms), so `ctx.sub_factor()` returns the FOLDED base \u{2014} a DIFFERENT target for those three
+                //   owners.  \u{2714} MEASURED: routing through it moved `--sample-cat --time-tree`.  What the target
+                //   space supplies here is `(q, pi, mix)` and the table, which is the whole point.
+                let ts = ctx.spaces.target();
+                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(ts.q(), ts.pi(), ts.mix()), &new_indel, ts.table(), trait_model.as_ref());
                 let mixfrag_prior_new = mixfrag_log_prior(&proposed, cfg.weight_conc);
                 let cur_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, mode2.as_ref());
                 let new_prior = full_prior_from_param(prior_terms.with_mixfrag(mixfrag_prior_new), *bl_prior_rate, history, mode2.as_ref());
@@ -4826,7 +4886,8 @@ impl EngineState {
                     // reject-must-not-re-derive contract, owned by `with_mode2_bl_proposal`.
                     with_mode2_bl_proposal(history, m2_new, tree_root, |history, m2_new| {
                         let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, Some(&m2_new));
-                        let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
+                        let ts = ctx.spaces.target();
+                        let new_ll = engine_likelihood(history, &sub_owner.sub_factor(ts.q(), ts.pi(), ts.mix()), &indel_factor, ts.table(), trait_model.as_ref());
                         let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op_log_hr = 0 (symmetric)
                         let accept_draw = rng.random().dln();
                         let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
@@ -5198,7 +5259,8 @@ impl EngineState {
                     // doc comment for the 1-ULP canary it closes); both dated arms route through it.
                     with_mode2_bl_proposal(history, m2_new, tree_root, |history, m2_new| {
                         let new_prior = full_prior_from_param(prior_terms, *bl_prior_rate, history, Some(&m2_new));
-                        let new_ll = engine_likelihood(history, &sub_owner.sub_factor(q, pi, sub_snap.mix), &indel_factor, obs_table, trait_model.as_ref());
+                        let ts = ctx.spaces.target();
+                        let new_ll = engine_likelihood(history, &sub_owner.sub_factor(ts.q(), ts.pi(), ts.mix()), &indel_factor, ts.table(), trait_model.as_ref());
                         let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                         let accept_draw = rng.random().dln();
                         let accepted = kernel_accept(accept_draw, log_accept, &history, &caps);
@@ -5215,7 +5277,7 @@ impl EngineState {
                 // observed-internal likelihood).  Its own function (tree/pairwise/seq_len surgery + the full
                 // engine_likelihood ΔLL — unlike the tree-prior-only slides).  Consumes the fossil-pick +
                 // (sa→leaf) t_p + accept draws internally; returns (56, log_accept, accepted).
-                fbd_sa_toggle_move(history, cur_ll, rng, mode2.as_mut().unwrap(), q, pi, *lambda, *mu, *r, sub_snap, SubOwnerRef { tkfdp: None, site_nu: None, ..sub_owner }, &indel_factor, caps, obs_table, prior_terms, *bl_prior_rate, trait_model.as_ref())
+                fbd_sa_toggle_move(history, cur_ll, rng, mode2.as_mut().unwrap(), *lambda, *mu, *r, ctx.spaces.target(), SubOwnerRef { tkfdp: None, site_nu: None, ..sub_owner }, &indel_factor, caps, prior_terms, *bl_prior_rate, trait_model.as_ref())
             }
             // mascot.NeSlide (PositiveVectorSlide): σ stored DIRECTLY (NOT log-round-tripped); z=σ·N;
             // new=old·exp(z); op_log_hr=z.  Tree-prior-only ⇒ ΔLL=0 (mode2_log_prior carries the density).
@@ -5621,6 +5683,55 @@ mod factor_source_guards {
     }
 
     /// Every `engine_likelihood(` call reads its INDEL factor from the resident value.
+    /// \u{2605}\u{2605} THE SIBLING OF THE INDEL GUARD, FOR THE SUBSTITUTION HALF \u{2014} and it was bought by NINE
+    /// instances in one increment.
+    ///
+    /// An `engine_likelihood` call takes a substitution factor AND an observation table, and those two must
+    /// describe the SAME peel space.  `obs_table` is the TARGET's, so a factor built by hand from the
+    /// CHAIN's mixture (`sub_snap.mix` / `sub.mix`) alongside it pairs two different spaces.
+    ///
+    /// \u{26d4} INERT FOR EVERY SHIPPED CONFIG, which is exactly why it went unnoticed: the chain's `(q, pi, mix)`
+    /// and the target's are the same values unless something separates them.  `--final-target` separates
+    /// them \u{2014} the swap model is peeled SINGLE-CLASS while the chain may carry a live `--gamma`/`--invariable`
+    /// mixture \u{2014} and then the pairing is a SILENT WRONG ANSWER (\u{2714} 2.58 nat, with `-o` byte-identical) or, on
+    /// a fixture where the two tables genuinely differ in width, an outright PANIC in the coherence assert.
+    ///
+    /// \u{2605} The remedy is to take `(q, pi, mix)` and the table from `ctx.spaces.target()` \u{2014} but WHICH OWNER
+    /// you dispatch on is a separate question, and getting it wrong is its own silent wrong answer:
+    ///   * a TERM-OP / dated arm wants the FULL local `sub_owner`
+    ///     (`sub_owner.sub_factor(ts.q(), ts.pi(), ts.mix())`);
+    ///   * a REALIGN / topology `cur_ll` refresh wants `ctx.sub_factor()`, whose `MoveCtx.sub_owner`
+    ///     deliberately ZEROES `cat`/`branch_site_omega`/`tkfdp` so those arms score the DECOUPLED base.
+    /// \u{26d4} \u{2714} MEASURED: routing the five term-op/dated sites through `ctx.sub_factor()` moved
+    /// `--sample-cat --time-tree` \u{2014} the zeroed owner returns the FOLDED factor, a different target.
+    ///
+    /// The guard is keyed on the OWNER-DISPATCH spelling because every one of the nine was that shape; a
+    /// `SubFactor::Folded { q: &q_prime, .. }` proposal arm is a different shape and legitimately carries
+    /// the chain's mixture.
+    #[test]
+    fn engine_likelihood_sites_read_the_target_space_substitution_factor() {
+        let bad: Vec<String> = engine_likelihood_calls()
+            .iter()
+            .filter(|c| {
+                c.text.contains("sub_factor(q, pi, sub_snap.mix)")
+                    || c.text.contains("sub_factor(q, pi, sub.mix)")
+                    || c.text.contains("sub_factor(&q, &pi, sub.mix)")
+            })
+            .map(Call::site)
+            .collect();
+        assert!(
+            bad.is_empty(),
+            "an engine_likelihood call pairs the CHAIN's mixture with the TARGET's observation table \
+             \u{2014} two different peel spaces.  Take (q, pi, mix) and the table from `ctx.spaces.target()`; \
+             dispatch a TERM-OP/dated arm on the FULL local `sub_owner` and a REALIGN/topology refresh on \
+             `ctx.sub_factor()` (whose owner is deliberately zeroed for cat/branch-site/tkfdp).  Outside a \
+             move use `self.sub_owner().sub_factor(.., self.target_mix())`.  This is inert until \
+             `--final-target` separates the chain's mixture from the target's, and then it is a silent \
+             wrong answer:\n{}",
+            bad.join("\n")
+        );
+    }
+
     #[test]
     fn engine_likelihood_sites_read_the_resident_indel_factor() {
         let bad: Vec<String> = engine_likelihood_calls()

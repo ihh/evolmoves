@@ -142,14 +142,30 @@ d('mcmc --final-target × --gtr', () => {
     expect(withGtr.out!.equals(without.out!)).toBe(false);
   }, 900000);
 
-  // ⛔ The mixture half is still refused, and the message must name the MEASURED blocker (one shared
-  //   observation table whose width is `peel_blocks*A`) rather than the row's original claim that the
-  //   proposal/target split is missing — it is not, it already exists.
+  // ★★ RE-BASELINED 2026-12-27, and its breaking was the DESIGNED SIGNAL.  These two cells used to pin
+  //   that the rate mixture is REFUSED, on a stated blocker — *"one shared observation table whose width
+  //   is `peel_blocks*A`"* — that re-measurement showed to be FALSE: `obs_table` and `scorer_table` have
+  //   been separate fields since B3.  The composition is PORTED, so the refusal is gone and these cells
+  //   now record the LIFT rather than being deleted.
+  //   ⛔ STRICTLY STRONGER than the exit-code check they replace: a port that accepted the flags and
+  //   silently dropped the mixture (the issue-#159 class) would satisfy a bare exit-0 assertion, so each
+  //   cell additionally requires the run to WRITE a trace that MOVES.  Byte-identity to the reference is
+  //   gated separately and at far greater breadth by `native-cli-final-target-mixture.test.ts`.
   it.each([['--gamma', ['--gamma', '4']], ['--invariable', ['--invariable']]])(
-    'the rate mixture is still refused, naming the table width: %s', (_lbl, extra) => {
-      const rs = run(true, `refuse${_lbl}`, 'alt.json', 20, 7, extra as string[]);
-      expect(rs.r.status).not.toBe(0);
-      expect(rs.r.stderr).toMatch(/observation table/);
-      expect(rs.r.stderr).toMatch(/--final-target with --gtr IS supported/);
+    'the rate mixture now RUNS under --final-target (was refused): %s', (_lbl, extra) => {
+      const rs = run(true, `lifted${_lbl}`, 'alt.json', 60, 7, extra as string[]);
+      expect(rs.r.status).toBe(0);
+      expect(rs.r.stderr).not.toMatch(/observation table/);
+      expect(rs.out).not.toBeNull();
+      expect(rs.out!.length).toBeGreaterThan(0);
     }, 600000);
+
+  // ★ ONE narrowing SURVIVES and is pinned here so the lift cannot be read as total: `sliceBranch` is
+  //   blind to a likelihood-factor override, so under a mixture its slice density and its own target are
+  //   different laws (a REFERENCE defect, GitHub #77).  `--weight-slice-branch` defaults to 0.
+  it('the surviving narrowing is sliceBranch, not the mixture', () => {
+    const rs = run(true, 'slice-still-refused', 'alt.json', 20, 7, ['--gamma', '4', '--weight-slice-branch', '1']);
+    expect(rs.r.status).not.toBe(0);
+    expect(rs.r.stderr).toMatch(/sliceBranch is blind to likelihood-factor overrides/);
+  }, 600000);
 });

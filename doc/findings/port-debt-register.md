@@ -2524,6 +2524,34 @@ genuinely be unable to carry the term) with its membership PINNED EMPTY, and the
 re-classed `Port` → `CompositionGuard` — `port` **18 → 17**.  Deleting the bit outright would touch
 `CAPABILITY_MIRRORS`, a presence census and a unit test; that tidy-up is its own increment.
 
+### I-22 — `sliceBranch` is blind to a `--final-target` override (REFERENCE defect, GitHub #77)
+
+**Opened 2026-12-27**, while lifting `--final-target × --gamma/--invariable`.
+
+`ts/factor-registry.ts:32-35` documents the mechanism and the consequence in its own words — *"`sliceBranch`
+is blind to overrides — `sliceBranchMoveProposal` takes no `TargetConfig` … a WRONG STATIONARY LAW, not a
+rejected proposal"* — and `:74` unions `disablesMoves: ['sliceBranch']` into every `override-single-class`
+FACTOR PLUGIN. ⛔ A `--final-target` swap model is a `PluggableFinalTarget`, not a plugin, so the rule never
+reaches it, even though `finalTargetToFactorOverrides` turns it into exactly such an override.
+
+✔ **MEASURED** (4-taxon protein, `-m lg --final-target <reversible alt>`, `--weight-slice-branch 1`, every
+other structural mover zeroed, 120 iterations, seed 42):
+
+| configuration | verdict | detail |
+|---|---|---|
+| `--final-target` only | agrees cross-tier | 35 distinct logL |
+| `--final-target --invariable` | agrees | 34 distinct logL |
+| `--final-target --gamma 4` | **differs** | 40.6 nat at iteration 1 |
+
+★ The attribution is clean: specific to `--gamma`, not to `--final-target` or `sliceBranch` alone.
+
+**Disposition — REFUSED natively, not matched.** The native's `slice_branch_move` peels `spaces.target()`,
+so its slice density IS its target; matching the reference would mean sampling a law the reference's own
+registry documents as wrong. The `--beta-power × --summed-out-msa` precedent. ⚠ `--weight-slice-branch`
+defaults to 0, so this narrows an explicit opt-in only. `native-cli-final-target-mixture.test.ts` PINS the
+reference's current behaviour, so the cell goes red the day it is fixed and the narrowing is lifted
+deliberately rather than drifting.
+
 ### I-20 — `--replica` × a nonzero `--burn-in` writes an almost EMPTY trace natively (2026-12-27)
 
 ⛔ **PRE-EXISTING, Mode-1-reachable, and found as a CONTROL rather than as the subject.**  It surfaced

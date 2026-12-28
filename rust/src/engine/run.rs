@@ -2075,7 +2075,14 @@ pub(crate) fn engine_move_chain_inner_observed(
             0.0,
         ),
         (None, None) => {
-            let mut mix_ut = s.sub.mix;
+            // \u{2605} `target_mix()`, not `s.sub.mix`: this readout is the TARGET's untempered substitution
+            //   logL, and under `--final-target` the swap model is peeled SINGLE-CLASS.  \u{26d4} Pairing the
+            //   CHAIN's mixture with `s.obs_table` (the TARGET's table) is the fourth instance of that
+            //   hand-spelling found in this increment, and the only one a CANONICAL-residue fixture cannot
+            //   see: there both tables are the legacy family (`aug == 0`), so the coherence assert OPTS OUT
+            //   and the mismatch is silent \u{2014} it took an IUPAC-bearing alignment, where the two roles really
+            //   do differ in width, to make it fail loudly.
+            let mut mix_ut = s.target_mix();
             mix_ut.t_sub = 1.0;
             (
                 s.sub_owner().sub_factor(&s.q, &s.pi, mix_ut).log_sub(&s.history, &s.obs_table),

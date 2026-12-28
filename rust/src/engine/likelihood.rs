@@ -951,6 +951,29 @@ impl MixtureCfg {
     pub fn trivial() -> Self {
         MixtureCfg { p_inv: 0.0, gamma_alpha: 0.0, gamma_k: 0, t_sub: 1.0, t_indel: 1.0 }
     }
+    /// \u{2605} The SINGLE-CLASS variant of this mixture, KEEPING both temperatures \u{2014} the substitution
+    /// space a `--final-target` swap model peels in.
+    ///
+    /// \u{26d4} `MixtureCfg::trivial()` is NOT this: it resets `t_sub`/`t_indel` to 1.0, which would silently
+    /// UN-TEMPER the target on a hot `--replica` rung.  The rate mixture is what the swap target does not
+    /// see; the rung's temperature is not.
+    ///
+    /// \u{2714} WHY the swap target is single-class, read off the reference rather than inferred: the chain's
+    /// `--gamma`/`--invariable` mixture is folded into `params.sub` by `tkf92ParamsFromState`, while
+    /// `ts/evolbrew/build-run.ts:511` hands `makeSubstitutionSwapTarget` the RAW `ftModel.params.sub` from
+    /// the `--final-target` FILE, and that override's `columnLogProb: (history, _params, col)` DISCARDS the
+    /// params it is handed (`ts/mcmc.ts:1148` passes them).  Three independent lines, one conclusion.
+    pub(crate) fn single_class_keeping_temperatures(&self) -> Self {
+        // \u{2714} An ALREADY-trivial mixture is returned UNCHANGED, which makes every pre-existing
+        //   `--final-target` run byte-neutral BY CONSTRUCTION rather than by measurement: those chains
+        //   peel single-class either way, so the only thing a rebuilt struct could move is a field no
+        //   peel reads -- and `temper_logsub`'s early return is the estate's precedent for saying so in
+        //   code instead of in a comment.
+        if self.is_trivial() {
+            return *self;
+        }
+        MixtureCfg { p_inv: 0.0, gamma_alpha: 0.0, gamma_k: 0, t_sub: self.t_sub, t_indel: self.t_indel }
+    }
     pub(crate) fn is_trivial(&self) -> bool {
         self.p_inv <= 0.0 && self.gamma_k <= 1
     }
