@@ -252,7 +252,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **496 suites / 5603 tests** (✔ ALL THREE FULLY RE-MEASURED 2026-12-26: tier-1 **372 / 3288**, native-cli **123 / 1290** (⚠ ARITHMETIC: the FULL measurement was **122 / 1284** on 2026-12-26; +1 suite / +6 tests is `native-cli-summed-out-tempered`, measured on its own — re-measure the tier rather than adding to this again), backstop **1 / 1025**; the 452/5131 this line carried was stale by 43 suites because the native-cli tier had grown **86 → 122** since its last measurement and the headline was never moved) (the SUM of the three tiers below — ✔ every one of the three FULLY MEASURED, so this total is exact rather than the ±a-few it carried while the native-cli tier's figure was inherited arithmetic), measured as three
+The MCMC kernel is validated and all three test tiers are green — **497 suites / 5615 tests** (✔ tier-1 FULLY RE-MEASURED 2026-12-28: **373 / 3300 / 0 failures / 284.9 s** — exactly +1 suite / +12 tests over the 372 / 3288 measured 2026-12-26, which is `cited-absences.test.ts` and its twelve cells, the arithmetic even; the other two FULLY RE-MEASURED 2026-12-26: native-cli **123 / 1290** (⚠ ARITHMETIC: the FULL measurement was **122 / 1284** on 2026-12-26; +1 suite / +6 tests is `native-cli-summed-out-tempered`, measured on its own — re-measure the tier rather than adding to this again), backstop **1 / 1025**; the 452/5131 this line carried was stale by 43 suites because the native-cli tier had grown **86 → 122** since its last measurement and the headline was never moved) (the SUM of the three tiers below — ✔ every one of the three FULLY MEASURED, so this total is exact rather than the ±a-few it carried while the native-cli tier's figure was inherited arithmetic), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -350,6 +350,98 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ★★★ THE CITED-ABSENCE CENSUS — the registers checked that a cited path EXISTS and never that a symbol they call ABSENT still is (2026-12-28)
+The queued survey finding, measured and closed.  `cited-paths.ts` has guarded *"this file exists"*
+since it shipped; nothing guarded the opposite claim, which is the one that decides whether a row is
+**WORK or a DUPLICATE** — *"`grep -rn 'multi_leaf_match_key' rust/src` returns nothing"* ⇒ *"no Rust
+peer"* ⇒ *"this is a port task"*.
+- **⛔ AN ABSENCE CLAIM ROTS BY CONSTRUCTION, which is why it needs a machine.**  Every increment that
+  lands a symbol falsifies every row that said the symbol was absent, and nothing connected the two.
+  ★ The asymmetry is the point: a stale EXISTENCE citation points at a file that moved; a stale
+  ABSENCE citation **sends somebody to re-port code that is already there** and makes the burn-down
+  read as more blocked than it is.
+- **✔ THREE STALE CLAIMS ON THE DAY IT SHIPPED, all three now corrected in place:**
+```text
+  suppress-degree2.test.ts    "isValidHistory has NO Rust port"          W12-109 PORTED it:
+                                                                        engine/history.rs:456, 13
+                                                                        HistoryFault variants, LIVE at
+                                                                        topology/moves.rs:666 and :1298
+  fbd-sa-likelihood.test.ts   "observedInternalNodes and isValidHistory  HALF false - the validator
+                               do NOT exist in Rust"                     exists; only the accessor is
+                                                                        missing, and block (5) is already
+                                                                        carried by this row's own cells
+  oracle-constrained-dp-...   "W5-2 ... with no Rust peer today"         W5-2 SHIPPED:
+                                                                        analysis/state_lumping.rs:409
+```
+- **★★ THE THIRD IS THE WHOLE ARGUMENT FOR MECHANISING IT.**  The stat register had **already recorded
+  that exact correction** for its own `_stat_db_batch_reattach` row on **2026-12-15**, by hand — and
+  the unit census carried the same dead claim for another **thirteen days**.  One register knew; the
+  other had no way to find out.  ⇒ *a correction applied to one row is not applied to the claim.*
+- **⛔⛔ THE GUARD'S OWN FIRST IMPLEMENTATION WOULD HAVE CERTIFIED EVERY CLAIM — `grep -E` DOES NOT
+  SUPPORT `(?:`, AND IT FAILS SILENTLY.**  A probe built as `\b(?:fn|struct|…)\s+is_valid_history\b`
+  returns **ZERO matches**; the identical probe with a capturing `(fn|struct|…)` returns **two**.  No
+  error, no warning.  ⇒ a search built that way reports every absence claim as HOLDING — this guard
+  exactly inverted, certifying the rot it exists to find.  The [[inherited-tolerance-cannot-fail]]
+  shape, in a regex.  ✔ Caught only because ONE row's pattern already began `fn `, took a different
+  code path, produced a capturing-group-free regex, and fired.
+- **⛔⛔ THE CAUSE IS ERE-vs-PCRE, AND MY OWN SHELL CHECK IS WHAT MISLED ME: in this harness's shell
+  `grep` IS A SHELL FUNCTION routing to a PCRE-capable tool, not `/bin/grep`.**  ✔ Pinned on one line:
+  `/bin/grep -E '\b(?:fn|struct)\s+is_valid_history\b'` returns **0**, `/bin/grep -P` on the same
+  pattern and file returns **1**.  `(?:` is a PCRE construct that **ERE does not have** — so my FIRST
+  hypothesis was right, and the step that "refuted" it was the bad measurement: at the prompt the
+  pattern matched, from `spawnSync` it did not, with the same bytes (diffed), the same `/bin/grep` on
+  `PATH`, the same locale and the same cwd.  `type -a grep` ⇒ *"grep is a function"*, and it leaked a
+  `ugrep:` error under one probe.  ⇒ **grep behaviour verified at this prompt does not describe the
+  grep a script gets.**  *Measure the tool you will actually run* — the
+  [[binary-sha-mismatch-proves-nothing]] family, one tool along.
+  ★ The design answer removed the whole class: **match in JavaScript, never shell out.**  `(?:` is
+  ordinary there, and locale, `--include` globbing and argv quoting stop being able to change the
+  answer without changing the claim.
+- **★ IT SEARCHES FOR A DEFINITION, NOT A MENTION — measured, not assumed.**
+  `rust/src/analysis/simulator.rs:659` contains the words `fn is_valid_history` **inside a comment
+  recording this very claim's retraction**.  A mention-based search reads that comment as the symbol
+  existing.  ⇒ comments are stripped and the probe is `(fn|struct|enum|trait|const|static|type|mod|
+  union)\s+<name>`.
+- **★★ THE ANCHOR IS THE GREP COMMAND, NEVER A WINDOW AROUND THE VERB.**  A character window lets **the
+  NEXT claim vouch for this one** — the line-window class this estate has paid for three times.  A grep
+  command is self-delimiting: its needle is quoted and its target named inside it.
+  ⛔ And the first version read the needle as *"the nearest quotes"*, which on one row matched
+  `'yields a valid history'` — **ordinary prose** — and searched the Rust tree for an English sentence.
+  A check that cannot fail reads exactly like a check that passed.
+- **★★ REPORTED SPEECH IS NOT A CLAIM, and omitting that made the guard fire on the two rows that had
+  ALREADY BEEN FIXED.**  Both 2026-12-15 corrections are written, correctly, as a quotation of the
+  retracted sentence followed by the measurement refuting it.  A guard that reads the quoted half as
+  live reports a row as stale **because it was fixed** — punishing the one practice the register most
+  needs, and guaranteeing the guard gets switched off.
+- **★ THE UNPARSEABLE LIST IS A WORK LIST, NOT A DUMPING GROUND — and shrinking it found two of the
+  three.**  Four rows write the search unquoted (*"grep multi_leaf_match_key over rust/src/ returns
+  nothing"*).  Reported as unparseable they were checked BY HAND, two were stale, and the extractor was
+  then widened to read that form — so the declared list is now **EMPTY and pinned at zero**.
+  ⛔ A guard that checks the claims it can read and ignores the rest reads as comprehensive and is not.
+- **⚠ WHAT IT CANNOT CHECK, stated so nobody reads more into a green run: it checks the SEARCH, never
+  the CONCLUSION drawn from it.**  `multifamily-mixfrag-sharing.test.ts` says *"grep for
+  multifamily/multi_family/MultiFamily across rust/src returns NOTHING, so no module exists to point
+  at"* — the grep **HOLDS** (no Rust item carries those names) while the inference is **STALE**: the
+  driver is ported as `bin/evolmoves/sharedtree.rs` + `engine/topology/shared_topology.rs`, named
+  `sharedtree` rather than `multifamily`, which is exactly why a name-based search cannot find it.
+  ★ That row also **CONTRADICTED ITSELF** — its own `blockers` already read *"nothing — PORTED
+  2026-12-21 (F-6)"*.  Found by hand; annotated, not silently fixed.
+- **✔ PROVEN TO BITE**, naming the row, the field, the pattern, the `file:line` where the symbol
+  actually is, and the row's own words.  ⛔ The register was copied first and restored from the copy
+  (`sha256sum -c` OK) — `git checkout` would have discarded the uncommitted work in that very file,
+  which is the mistake this file recorded on 2026-12-27.
+- **★ AND THE CENSUS CAUGHT ITS OWN TEST FILE, twice over.**  The new suite's first run reported
+  `cited-absences.test.ts` MISSING from the unit census — exactly as `unit-census.test.ts`'s own row
+  records happening to it — then demanded `STATED_COUNTS.rows` 347 → 348 and `tooling-or-io` 91 → 92.
+  Self-inclusion working, and the hand literals moving deliberately rather than drifting.
+- **GATES:** `cited-absences` + `unit-census` + `stat-successor-register` **37/37**;
+  `test-tier-partition` **4/4** (it DERIVES its ignore patterns, so a new suite is absorbed rather than
+  restated); **the FULL tier-1 suite re-measured 373 suites / 3300 tests / 0 failures / 284.9 s**, exactly
+  +1 suite / +12 tests over 372 / 3288 — this suite and its twelve cells, the arithmetic even; typecheck 0;
+  the bite proof and the byte-exact restore above.  ⛔ **`ts/` TEST
+  INFRASTRUCTURE ONLY** ⇒ no wasm rebuild, no backstop and no cargo run are owed — a property of the
+  change surface, not a skipped step.
 
 ### ⛔⛔ A CI JOB THAT HAD NEVER ONCE RUN — `wasm-tier` died at `wasm-pack: not found`, and the OBVIOUS fix would have MISDIAGNOSED the next failure (2026-12-28)
 The port's merge to `main` fired `ci.yml` for the first time since the billing block, and `wasm-tier`
