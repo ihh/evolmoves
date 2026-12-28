@@ -88,7 +88,7 @@ generator's own doc quoted monotonic rates measured on a DIFFERENT fixture (a sc
 different PRNG), carried over when the script was written; corrected by re-running. *A measurement
 inherited across a change of generator is not a measurement.*
 
-## 4. ⬜ NEXT — self-invalidating blockers
+## 4. ✅ DONE WHERE IT APPLIES — and MEASURED not-applicable for the Rust register
 
 Cause 4, fixed mechanically. `cited-absences.ts` (2026-12-28) proved the shape for one claim type:
 re-run the row's own stated grep and fail when the symbol it calls absent is present. Extend it so each
@@ -99,12 +99,61 @@ you finding out by re-measuring 15 rows by hand.
 ⚠ Scope honestly: the cited-absence census **moved no burn-down figure** when it shipped. Its value is
 that the next stale claim cannot survive thirteen days, not that it unblocks rows today.
 
-## 5. ⬜ NEXT — re-class the terminal rows out of `C::Port`
+### ✔ AND THE EXTENSION TO `refusals.rs` WAS MEASURED AND DECLINED — it has no target
 
-5 of the 15 are reference-defect refusals that **must never be lifted** (lifting one means reproducing
-a quantity the reference computes wrongly). They sit in the Port denominator making the queue read 15
-when the genuine remainder is ~10, and they get re-examined because they look like work. Give them a
-terminal class, the way `--auto`/`--chains`/`--asdsf` became `DroppedBecause` by owner exception.
+The obvious next step was to apply the same idea to the Rust refusal register's `C::Port` blockers.
+✔ MEASURED over all 11 rows, classifying what KIND of claim each blocker makes:
+
+```text
+  4 rows   an absence-of-a-SYMBOL phrase        <- the only candidate class
+  2 rows   an upstream GitHub issue (#73, #76)  <- checkable, but needs the network
+  4 rows   NO machine-checkable claim at all
+```
+
+⛔ **And the four "absence" phrases are NOT symbol claims** — read in full they are prose about design
+state, not greppable citations:
+```text
+  --shared-topology-beta   "the port owes a FIXTURE ... that does not exist yet"   (a fixture, not a symbol)
+  --replica                "MixDom has no ARM for it to read"                      (about a census's reach)
+  calibrate-weights        "calibrate-weights has no --sample-* FLAG"              (a CLI surface fact)
+```
+⇒ the Rust register makes **no claim of the form the TS census checks**, which confirms the clean
+negative recorded earlier the same day rather than contradicting it. Building the sibling census would
+produce a guard with nothing to assert — the vacuity failure this estate catalogues at length.
+
+★ **What already covers the checkable part:** the row-key census compares rows to the binary's actual
+`die()` sites as SETS IN BOTH DIRECTIONS, so a refusal that is REMOVED or REWORDED turns it red. That is
+the self-invalidation available here. What it cannot catch is a refusal still emitted whose stated REASON
+has gone stale — and reasons are prose, so **no census can**. The instrument for that is the one the
+2026-12-26 sweep and the 2026-12-28 shard run both used: **run the tier**. Which is item 2.
+
+## 5. ✅ DONE — the terminal rows are out of `C::Port`, under an owner exception
+
+✔ **MEASURED, AND THE FIGURE THIS PROJECT CARRIED WAS WRONG IN BOTH DIRECTIONS.** CLAUDE.md said *"5 are
+[S] and must NOT be lifted"*. Reading each row's own evidence says **FOUR**: `--families --gtr ×` a
+mixture is explicitly *"A CAPABILITY THE REFERENCE HAS, so it is a Port row under D-C"*, blocked on
+upstream **#73** — not a defect we must never match. ⚠ "≈5 terminal ⇒ ≈10 genuine" was repeated several
+times before anyone read the rows; measured, it is **4 terminal ⇒ 11 genuine**.
+
+★ **`C::Port` 15 → 11, `C::ReferenceDefect` 4.** The four: `--beta-power × --summed-out-msa` (the
+reference reports `log q = +60.22`, a log-conditional above zero — #76), `--final-target ×
+--weight-slice-branch` (a wrong stationary law — #77), `marginal-likelihood --bmtr-defer-pendant` (the
+reference declares the flag and silently drops it: −72.92 with AND without), and `--rate4site ×` three
+per-column owners (both tiers report **exactly 1.000000 at every site** — the prior, byte for byte).
+
+⛔⛔ **A GUARD BLOCKED THIS AND MADE IT BETTER.** Adding the class tripped
+`the_class_set_is_exactly_the_nine_and_none_is_a_permanent_narrowing`, whose own message reads *"a
+permanent-narrowing class has appeared; that needs an owner exception, not a code change"*. ⇒ reverted
+and asked. The exception granted is for a **CONDITIONAL** class, so it ships with
+`every_reference_defect_row_names_what_would_lift_it`: each member must cite an issue or state what the
+reference must do differently. **Without that assertion the class would become the permanent narrowing
+D-C bars, one undocumented row at a time.**
+
+★ Three things that guard caught, two of them self-inflicted: `--rate4site` genuinely named no exit (it
+now names two, on different events — and one of them, `--sample-tkfdp`, turns out to be a FIXTURE item,
+not a reference defect); the row-key census stopped an edit that appended prose to `message`, which is
+the real `die()` format string and half the row key; and the new predicate was brittle twice (reading
+`why` alone, then matching case-sensitive literals), either of which would have failed a correct row.
 
 ## 6. ✅ DECIDED — the remaining scrapers DO NOT MOVE; use the debug lane
 
