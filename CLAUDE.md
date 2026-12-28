@@ -351,6 +351,131 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### ⛔⛔⛔ ELEVEN `--help` STRINGS TOLD USERS A SHIPPED CAPABILITY WAS UNAVAILABLE — the one refusal tier nothing guarded (2026-12-28)
+Re-measuring the `--shared-topology-beta` W6.B row is what started this, and that row got a measured
+reason of its own: **it conflates two capabilities of very different size, and the stated blocker
+belongs to neither cleanly.**
+- **⛔ (A) `--shared-topology-beta`'s blocker is OVERSTATED.**  It reads *"owes the pooled importance
+  ratio, which this port does not compute"*.  ✔ `pooledCarriedEdgeScores` is literally **Σ_f over
+  `scoreCarriedEdge`** — β × the per-family carried-homology logSub, with a −∞ short-circuit — and
+  **every Rust piece already exists**: `CarriedClvScorer::score_edge` (the β-less twin the reference's
+  own comment names), `enumerate_attachment_candidates`, `pick_proportional_log`, `selection_log_q`,
+  **with the forward AND reverse selection ratio already assembled** at `attach.rs:324`/`:335` and again
+  at `moves.rs:905`.  ⇒ what is missing is the POOLING across families — an assembly, not new
+  machinery.  Plausibly **S-to-M**.
+- **★ (B) `--shared-topology-mtm > 1` is the genuine M**: an OUTER-LEVEL multiple-try move — K tries
+  each drawing a shared offset and realigning EVERY family, per-family pga-law weights pooled, a reverse
+  set of the selected try's home weight plus (K−1) reverse offset tries, four tail terms counted once.
+- **⛔ NOT PORTED HERE, deliberately.**  A biased sampler is the worst thing this register can let
+  through, so the refusal stands until (A) has its own cross-tier gate.  ⚠ Sizing the pair as one M is
+  what made the row look uniform; it is now two increments.  ★ Sized from the REFERENCE's producer, per
+  [[size-a-port-row-from-the-reference-producer]] — 3 of 4 earlier sizings named a native component the
+  reference does not use.
+- **⚠ AND ONE SUSPICION I CHECKED AND DROPPED:** `st_topology_moves` is computed at `commands/mcmc.rs`
+  and I could find no consumer by grep, which reads exactly like the silent-drop class.  ✔ It IS wired
+  — `mcmc.rs:4478` → `sharedtree.rs:353` → `engine_shared_topology_step` — so the row's *"`--shared-topology-moves`
+  ITSELF is supported"* claim is TRUE.  Worth recording that it was checked rather than reported.
+
+Re-measuring the `--shared-topology-beta` W6.B row turned up a contradiction two lines apart: the
+source comment said *"`--shared-topology-moves` is PORTED"* while the flag's own `--help` said
+*"Not available in this binary (single-family)"*.  Pulling that thread found a population.
+- **⛔⛔ `--help` IS THE WORST TIER FOR A STALE REFUSAL, AND IT WAS GUARDED BY NOTHING.**  The refusal
+  register guards the `die()` messages; the D-9 census guards `DEFERRED-BY-NAME` comments.  **Help
+  text had no guard at all** — and it is the tier a user reads *INSTEAD OF* trying the flag, so a stale
+  *"Not available"* does not merely mislead a maintainer: it **suppresses a shipped capability at the
+  point of use**.  ★ Nobody files a bug about a flag the tool told them it does not have.
+- **✔ MEASURED BY RUNNING THE BINARY, not by reading: of the 17 flags whose help claimed
+  unavailability, TEN RAN.**
+```text
+  --families            RUNS  "Multi-family: 2 families (1 primary + 1 via --families)"
+  --shared-tree         RUNS  "Mode-b shared tree: 2 families on ONE tree (5 branches)"
+  --family-workers      RUNS  accepted; families map serially, results identical
+  --manifest            RUNS  WROTE 8398 bytes
+  --diagnostics-json    RUNS  WROTE 1564 bytes {samples, iterations, finalLogLikelihood, stopReason, moves}
+  --nn-log-trajectories RUNS  WROTE 1271 bytes
+  --max-seconds         RUNS
+  --adapt-ladder        RUNS  (with --replica)
+  --ledger-tier         IMPLEMENTED — rejects only an unknown tier ("expected wasm-f64 or gpu-f32")
+  --leaf-annotations    IMPLEMENTED — parses the file, rejects only a bad ROW FORMAT
+  ---- genuinely refused, help correct (7) ----
+  --auto  --chains  --asdsf  --trace-dashboard  --rung-concurrency  --s-coup  --ladder-coup
+```
+  With `--shared-topology-moves` that is **ELEVEN of twenty** help strings denying a shipped
+  capability.  ⚠ `--families` is the sharpest case: the `die()` message beside it had ALREADY been
+  corrected — its comment reads *"the parenthetical used to read '(it is single-family, like
+  --families)', which is now false twice over: the binary runs multi-family, and `--families` is the
+  proof"* — and **the help string two files away was left saying the opposite**.
+- **★★ THE SINKS WERE VERIFIED TO WRITE, not merely to exit 0.**  `--manifest` /
+  `--diagnostics-json` / `--nn-log-trajectories` are pure sinks, so exit 0 proves nothing: a port that
+  accepted the flag and dropped it is the issue-#159 class these refusals existed to prevent.  Each
+  was checked for a NON-EMPTY file with real keys.
+- **⚠ AND THE EXIT CODE IS NOT THE INSTRUMENT.**  `--ledger-tier` and `--leaf-annotations` both exit
+  **1** — on a bad VALUE and a bad ROW FORMAT respectively, which is what an IMPLEMENTED flag does.
+  Reading exit codes would have scored both as refused; the probe reads the MESSAGE, which is the
+  [[an-invalid-probe-reads-as-the-answer]] discipline applied to a help audit.
+- **★★ THE GUARD IS THE FOLLOW-UP THIS FILE ALREADY NAMED** (the D-9 addendum: *"a check that no
+  `--help` text claims a refusal the refusal register does not carry a live row for"*).
+  `no_help_string_claims_a_flag_is_unavailable_unless_a_refusal_names_it` derives its population from
+  `args.rs`'s own `(/// doc, #[arg(long = "…")])` pairing and requires each claimant to be NAMED by a
+  refusal the binary can actually emit, using the register's existing **comment-aware** extractor —
+  the scraper hazard this estate recorded (*"a scraper read `die()` in COMMENTS as real refusals"*) is
+  already solved there, so it is reused rather than re-written.
+- **⛔⛔ AND THE BITE PROOF CAUGHT A FALSE NEGATIVE IN MY OWN CHECK — the first version was satisfied by
+  evidence of the OPPOSITE.**  Re-claiming unavailability on `--manifest` did NOT trip the
+  *"some refusal names this flag"* test, because the binary carries `--manifest serialize: {e}` and
+  `--manifest write {mpath}: {e}` — **I/O-error refusals that exist precisely BECAUSE the flag is
+  implemented**.  ⇒ a mention test passes for every well-implemented SINK, i.e. exactly where this
+  guard is most needed.  ★ The perturbation was caught only by the *second* assertion (the pinned SET),
+  and a guard whose primary check is inert while a secondary one happens to cover it is one bad refactor
+  from silent.  ⇒ the refusal must now also carry an unavailability IDIOM (*not ported* /
+  *deferred-by-name* / *does not have* / …), so the check means what its name says.
+  *A guard proven to bite has only been proven to bite on the case you tried.*
+- **★ IT IS ONE-DIRECTIONAL ON PURPOSE.**  The converse — *every refused flag's help says so* — is NOT
+  asserted: most refusals here are about flag COMBINATIONS (`--summed-out-msa × --align-aux uniform`),
+  and a flag that is fine alone should not have to apologise in its own help.  A guard demanding that
+  would fail on correct help, which is how a guard gets switched off.
+- **★ PLUS A NON-VACUITY FLOOR THAT IS NOT DECORATION:** the scan asserts it found **>200**
+  `#[arg(long = "…")]` attributes.  Reformat that attribute — a trailing comma, a multi-line form —
+  and the line scan silently matches nothing and the census passes having checked **zero** flags.
+  That floor is the only thing standing between this guard and vacuity.
+- **⚠ WHAT IT DOES NOT CATCH, said plainly:** a help string that is wrong in some OTHER way.  It keys
+  on the phrase *"not available in this binary"*, so a future author who invents a new way to say
+  *"unsupported"* is invisible to it — the same bounded-idiom limit the D-9 census has.
+- **★ THE D-9 DEFERRAL CENSUS FIRED ON ITS OWN, and its arithmetic was even:** `bin/evolmoves/args.rs`
+  **10 → 7** (`STATED_TOTAL` **104 → 101**), because three of the rewritten help strings had carried a
+  `deferred-by-name` marker for a flag that runs.  ⇒ the guard demanded the literal move deliberately,
+  which is exactly its job.
+- **⚠ AND THE REGISTER PROSE THAT QUOTES THAT TOTAL WAS ITSELF STALE BY EIGHT — the same class, found
+  while fixing the class.**  `port-debt-register.md`'s D-9 row read *"**109 as of 2026-12-26**"* while
+  the literal had already moved **109 → 107 → 104**.  ★ The census only ever checks the LITERAL, so
+  prose quoting it is exactly as unguarded as the help text this increment is about.  Corrected, with
+  the authority named (read the literal, not the sentence).
+- **★ AND THE REWRITES SAY WHAT THE FLAG DOES, per this file's own CLI-help rule** (user-facing; no
+  feature IDs, no `\secref`, no source paths, no issue numbers).  `--diagnostics-json` now names its
+  actual contents; `--leaf-annotations` names its actual file format (`name<TAB>state`), which the
+  old text never did because it believed the flag was refused.
+- **⚠ AND THE COMMENT INTRODUCING THE BLOCK WAS STALE IN THE SAME WAY.**  It read *"the EIGHT flags
+  below are PARSED so a command line copied from the TypeScript CLI gets a clear named refusal (exit 1)
+  instead of a clap 'unexpected argument' abort (exit 2)"* — describing the whole group as
+  refusal-only, when **nine of them now run**.  ⇒ corrected to say the block is MIXED, and to point at
+  the new census as the thing that holds the line.
+- **GATES:** cargo **1053 passed / 0 failed / 73 ignored across 32 binaries** (1052 + the new census,
+  the arithmetic even) · the bin crate **50/50** re-run after the final edit · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates **0** · typecheck **0** ·
+  `native-cli-flag-surface` + `native-cli-front-door-flags` + `native-cli-mcmc-manifest` **51/51** ·
+  the D-9 deferral census **4/4** after its literal moved · the 17-flag runtime probe and the bite
+  proof above.  ⛔ **`[[bin]]` + `#[cfg(test)]` + doc ONLY** ⇒ no wasm rebuild and no backstop are owed,
+  and this is a property of the surface rather than a skipped step: `args.rs` and `refusals.rs` are
+  `[[bin]]`, and `engine/deferral_census.rs` — the one file under `rust/src/` lib — is declared
+  `#[cfg(test)] mod` in `engine/mod.rs`, so the compiler excludes it from the non-test wasm build
+  entirely.  ⚠ A rebuild was CONSIDERED and rejected on purpose: regenerating `WASM-PROVENANCE.json`
+  against a different-but-equivalent artifact would assert that the engine moved when it did not,
+  which is worse than not running it.
+- **⚠ AND THE CLIPPY GATE'S OWN EXIT CODE NEARLY MISREAD AS A FAILURE.**  The batch ended `EXIT=1`,
+  which is `grep -c "^error"` finding **zero** errors — grep exits 1 on no match.  That is the PASS
+  condition.  The [[a-silent-gate-is-not-a-passing-gate]] family inverted: a gate that looks red while
+  being green trains you to ignore red.
+
 ### ★★★ THE CITED-ABSENCE CENSUS — the registers checked that a cited path EXISTS and never that a symbol they call ABSENT still is (2026-12-28)
 The queued survey finding, measured and closed.  `cited-paths.ts` has guarded *"this file exists"*
 since it shipped; nothing guarded the opposite claim, which is the one that decides whether a row is

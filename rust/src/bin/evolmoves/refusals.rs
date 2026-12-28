@@ -1574,7 +1574,9 @@ pub(crate) mod register {
             cls: C::Port,
             w6b: Some("W6.B table row — `--shared-tree` increment 6c (the SHARED-TOPOLOGY half only)"),
             size: Some(PortSize::M),
-            why: Some("★ RE-SCOPED 2026-12-20, L → M: `--shared-tree` ITSELF shipped, so what remains is the 6c \
+            why: Some("★★ RE-MEASURED 2026-12-28 AND THE ROW CONFLATES TWO CAPABILITIES OF VERY DIFFERENT \
+                SIZE. (A) `--shared-topology-beta`: the stated blocker — \"owes the pooled importance ratio, \
+                which this port does not compute\" — is OVERSTATED. `pooledCarriedEdgeScores`                 (`ts/multifamily-sharedtree.ts:772`) is literally Σ_f over `scoreCarriedEdge`, i.e.                 β × the per-family carried-homology logSub, with a −∞ short-circuit; and EVERY Rust piece                 already exists — `CarriedClvScorer::score_edge` (`engine/topology/carried_clv.rs:786`, the                 β-less twin the reference's own comment names), `enumerate_attachment_candidates`                 (`topology/attach.rs:111`), `pick_proportional_log` (`:188`) and `selection_log_q` (`:205`),                 with the FORWARD AND REVERSE selection ratio already assembled at `attach.rs:324`/`:335` and                 again at `moves.rs:905`. ⇒ what is missing is the POOLING across families, an assembly, not                 new machinery: build one scorer per family on the shared (j,x), sum, feed the existing pair.                 Plausibly S-to-M. (B) `--shared-topology-mtm > 1` is the genuine M: `proposeSharedTopologyMTM`                 (`:621`) is an OUTER-LEVEL multiple-try move — K tries each drawing a shared offset and                 realigning EVERY family, per-family pga-law weights pooled, a reverse set of the selected                 try's home weight plus (K−1) reverse offset tries, and four tail terms counted ONCE.                 ⚠ Port them as TWO increments; sizing the pair as one M is what made this row look uniform.                 ⛔ NOT ported here: the re-measurement is what ships, and a biased sampler is the worst thing                 this register can let through, so the refusal stands until (A) has its own cross-tier gate.                 ★ EARLIER, RE-SCOPED 2026-12-20, L → M: `--shared-tree` ITSELF shipped, so what remains is the 6c \
                 half alone — `proposeSharedTopologyStep` / `proposeSharedTopologyMTM` / `drawSharedAttachment` / \
                 `pooledCarriedEdgeScores`. ⚠ The reference DEFAULTS `--shared-topology-moves` to 0, so the shipped \
                 sampler is what a plain `--shared-tree` run does on BOTH tiers; this is an opt-in extension, not \
@@ -4770,5 +4772,143 @@ fn die(msg: String) -> ! { eprintln!(\"{msg}\"); exit(1) }
             "the register scraped ITSELF — the production-only cut has moved above the first #[cfg(test)]"
         );
         assert!(me.contains("codon/multi-char-alphabet init"), "the self-reference check is vacuous");
+    }
+
+    /// ★★★ **W6.B — a `--help` string may not tell a user a flag is unavailable when the binary RUNS it.**
+    ///
+    /// ⛔⛔ **This is the worst tier for a stale refusal, and it is the one nothing checked.**  The
+    /// refusal register guards the `die()` messages; the deferral census guards `DEFERRED-BY-NAME`
+    /// comments.  **`--help` was guarded by nothing** — and it is the tier a user reads *INSTEAD OF*
+    /// trying the flag, so a stale *"Not available in this binary"* does not merely mislead a
+    /// maintainer: it **suppresses a shipped capability at the point of use**.  Nobody files a bug
+    /// about a flag the tool told them it does not have.
+    ///
+    /// ✔ **MEASURED 2026-12-28, by running the binary with each of the 17 flags whose help claimed
+    /// unavailability: TEN of them RAN.**  `--families` printed *"Multi-family: 2 families"*;
+    /// `--shared-tree` printed *"Mode-b shared tree: 2 families on ONE tree"*; `--manifest`,
+    /// `--diagnostics-json` and `--nn-log-trajectories` each WROTE a non-empty file (8398 / 1564 /
+    /// 1271 bytes); `--max-seconds` and `--adapt-ladder` ran; `--ledger-tier` and `--leaf-annotations`
+    /// rejected only a bad VALUE or FORMAT, which is a flag that is implemented.  With
+    /// `--shared-topology-moves` — whose help said *"Not available"* while the source comment beside it
+    /// said *"is PORTED"* — that is **ELEVEN of twenty** help strings denying a shipped capability.
+    ///
+    /// ## ★ The rule, and why it is one-directional
+    /// A flag whose help claims unavailability MUST be named by a refusal the binary can actually
+    /// emit.  The converse — every refused flag's help says so — is deliberately NOT asserted: most
+    /// refusals here are about flag COMBINATIONS (`--summed-out-msa × --align-aux uniform`), and a
+    /// flag that is fine alone should not have to apologise in its own help text.  A guard that
+    /// demanded that would produce false failures on correct help, which is how a guard gets switched
+    /// off.
+    ///
+    /// ⚠ It reads the message text, never the exit code: a flag can exit non-zero for its own
+    /// precondition (`--adapt-ladder` without `--replica`) while being fully implemented, which is
+    /// exactly the invalid-probe trap this estate has recorded four times.
+    #[test]
+    fn no_help_string_claims_a_flag_is_unavailable_unless_a_refusal_names_it() {
+        let args_src = std::fs::read_to_string(native_bin_dir().join("args.rs")).expect("read args.rs");
+
+        // (doc comment, flag) pairs — a line scan, because the claim lives in the COMMENTS that the
+        // code lexer exists to strip.  The doc block is the run of `///` lines immediately above the
+        // `#[arg(long = "…")]` attribute, so it is bounded by the source's own structure.
+        let lines: Vec<&str> = args_src.lines().collect();
+        let mut claimed: BTreeSet<String> = BTreeSet::new();
+        for (i, l) in lines.iter().enumerate() {
+            let Some(rest) = l.trim().strip_prefix("#[arg(long = \"") else { continue };
+            let Some(flag) = rest.split('"').next() else { continue };
+            let mut doc = String::new();
+            let mut j = i;
+            while j > 0 && lines[j - 1].trim().starts_with("///") {
+                doc.insert_str(0, lines[j - 1].trim().trim_start_matches("///").trim());
+                doc.insert(0, ' ');
+                j -= 1;
+            }
+            let d = doc.to_ascii_lowercase();
+            if d.contains("not available in this binary") {
+                claimed.insert(flag.to_string());
+            }
+        }
+
+        // ⛔ NON-VACUITY: the scan must find the attribute idiom at all.  If `#[arg(long = …)]` is
+        //    ever reformatted (a trailing-comma style, a multi-line attribute) this loop silently
+        //    finds nothing and the test passes while checking zero flags.
+        let total_flags = lines
+            .iter()
+            .filter(|l| l.trim().starts_with("#[arg(long = \""))
+            .count();
+        assert!(
+            total_flags > 200,
+            "the args.rs flag scan found only {total_flags} `#[arg(long = \"…\")]` attributes — the \
+             attribute idiom has changed, so this census is reading nothing.  Fix the scan, do not \
+             relax the floor."
+        );
+
+        // Every refusal the binary can actually emit, from the shared comment-aware extractor.
+        let refusal_msgs: Vec<String> = extract_refusals().iter().map(|r| r.message.clone()).collect();
+        assert!(
+            refusal_msgs.len() > 100,
+            "the refusal extractor returned only {} messages — this census is reading nothing",
+            refusal_msgs.len()
+        );
+
+        // ⛔⛔ THE REFUSAL MUST NAME THE FLAG *AS UNAVAILABLE*, NOT MERELY MENTION IT — measured, because
+        //    the first version of this check was satisfied by evidence of the OPPOSITE.  Perturbing
+        //    `--manifest`'s help to re-claim unavailability did NOT trip it, because the binary carries
+        //    `--manifest serialize: {e}` and `--manifest write {mpath}: {e}` — I/O-error refusals that
+        //    exist precisely BECAUSE the flag is implemented.  A mention test would therefore pass for
+        //    every well-implemented sink, i.e. exactly where this guard is most needed.
+        let unavailable_idiom = |m: &str| {
+            let l = m.to_ascii_lowercase();
+            l.contains("not ported")
+                || l.contains("deferred-by-name")
+                || l.contains("not available")
+                || l.contains("does not have")
+                || l.contains("does not support")
+                || l.contains("is refused")
+                || l.contains("are not ported")
+                || l.contains("no meaning here")
+        };
+        let unavailable_msgs: Vec<&str> = refusal_msgs
+            .iter()
+            .filter(|m| unavailable_idiom(m))
+            .map(|s| s.as_str())
+            .collect();
+        let mut liars: Vec<String> = Vec::new();
+        for flag in &claimed {
+            let named = unavailable_msgs.iter().any(|m| m.contains(&format!("--{flag}")));
+            if !named {
+                liars.push(format!("--{flag}"));
+            }
+        }
+        assert!(
+            liars.is_empty(),
+            "{} `--help` string(s) claim \"Not available in this binary\" for a flag that NO refusal \
+             names, i.e. the binary accepts it:\n  {}\n\n⛔ `--help` is the tier a user reads INSTEAD \
+             of trying the flag, so a stale claim here suppresses a shipped capability at the point of \
+             use.  Either correct the help text to say what the flag DOES, or add the refusal it \
+             claims.  (Measured 2026-12-28: ten such strings had accumulated, including --families \
+             and --shared-tree, both of which run.)",
+            liars.len(),
+            liars.join("\n  ")
+        );
+
+        // ★ The checked literal: the seven flags whose unavailability is MEASURED TRUE.  Pinned as a
+        //   SET in both directions, so lifting one of these capabilities without correcting its help
+        //   turns this red — which is the whole failure mode, caught on the lift rather than months
+        //   later by somebody running the binary by hand.
+        let stated: BTreeSet<String> = [
+            "asdsf", "auto", "chains", "ladder-coup", "rung-concurrency", "s-coup", "trace-dashboard",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            claimed, stated,
+            "the set of flags whose help claims unavailability has changed.  Added: {:?}.  Removed: \
+             {:?}.  A REMOVED flag means a capability shipped — correct its help text and drop it from \
+             `stated`.  An ADDED flag means a new refusal — keep it only if the binary really refuses \
+             it by name.",
+            claimed.difference(&stated).collect::<Vec<_>>(),
+            stated.difference(&claimed).collect::<Vec<_>>()
+        );
     }
 }

@@ -577,7 +577,7 @@ down — but it is surprising while the doc promises less than the code does, so
 ⛔⛔ **THIS ROW'S OWN NUMBER WAS STALE BY 2.4× — the register failing in the way it warns about, inside
 the sentence proposing the fix.**  It said **54**.  ✔ MEASURED at the time: **123 blocks across 23 files** (127 when D-9 was written; `--adapt-ladder` ported 2026-12-21, the coupled `--sample-mixdom` refusal LIFTED 2026-12-22) (174 raw
 line matches, of which 42 sit in test modules and 5 are continuation lines of a block already counted).  ⚠ **Those figures are HISTORICAL and this prose is NOT the authority** — the live count is the census's own
-`STATED_TOTAL` (`rust/src/engine/deferral_census.rs`), **109 as of 2026-12-26**, which its test re-derives
+`STATED_TOTAL` (`rust/src/engine/deferral_census.rs`), **101 as of 2026-12-28** (⚠ this prose said **109 as of 2026-12-26** and was stale by EIGHT — the literal had moved 109 → 107 → 104 → 101 and this sentence never followed; the LITERAL is the authority, and re-read it rather than quoting here), which its test re-derives
 exactly; read it there rather than from this paragraph, which is hand-maintained and has already been stale once.
 
 ★ **The unit is a BLOCK and the key is a per-file COUNT, both on evidence.**  ✔ Keyed by LINE the

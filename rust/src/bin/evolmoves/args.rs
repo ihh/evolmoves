@@ -192,18 +192,31 @@ pub(crate) enum Cmd {
         /// the sampled chain and every output file are unchanged.
         #[arg(short = 'q', long = "quiet", default_value_t = false)]
         quiet: bool,
-        // The eight flags below are PARSED so a command line copied from the TypeScript CLI gets a clear
-        // named refusal (exit 1) instead of a clap "unexpected argument" abort (exit 2).  Their help text
-        // must stay USER-FACING: say what the flag would do and what to use instead.
-        /// Multi-family mode: additional alignment files run as a collection sharing substitution/indel
-        /// parameters.  Not available in this binary — run each family as its own `evolmoves mcmc`
-        /// invocation.
+        // ⛔ THIS COMMENT WAS STALE TOO, and in the same way as the help strings below it (2026-12-28).
+        // It read "the EIGHT flags below are PARSED so a command line copied from the TypeScript CLI gets a
+        // clear named refusal (exit 1) instead of a clap 'unexpected argument' abort (exit 2)" — which
+        // described the whole block as refusal-only.  ✔ MEASURED by running the binary: most of these now
+        // RUN (`--families`, `--family-workers`, `--shared-tree`, `--nn-log-trajectories`, `--max-seconds`,
+        // `--ledger-tier`, `--manifest`, `--diagnostics-json`, `--shared-topology-moves`), and the parse-then-
+        // refuse rationale applies only to the survivors (`--auto`, `--chains`, `--asdsf`,
+        // `--trace-dashboard`, plus `--shared-topology-beta`/`-mtm` beyond their default values).
+        // ⇒ the block is now MIXED, and help text must say which it is for each flag.
+        //
+        // Their help text must stay USER-FACING: what the flag DOES and its valid values — and for a flag
+        // that really is unavailable, what to use instead.  `refusals::census::
+        // no_help_string_claims_a_flag_is_unavailable_unless_a_refusal_names_it` now holds that line: a
+        // help string saying "Not available in this binary" for a flag no refusal names fails the build.
+        /// Multi-family mode: additional alignment files run as a collection sharing the substitution and
+        /// indel parameters given by -m.  Each family samples its own tree and alignment; per-family
+        /// output is written as <output-base>.fam<N>.sto.  Repeat the flag for more families.
         #[arg(long = "families", num_args = 1.., value_name = "FILES")]
         families: Vec<String>,
-        /// Number of families to run concurrently in multi-family mode.  Not available in this binary.
+        /// Number of families to run concurrently in multi-family mode.  Accepted, but families are run
+        /// one after another here, so this changes only wall-clock expectations and never the results.
         #[arg(long = "family-workers", value_name = "N")]
         family_workers: Option<usize>,
-        /// Multi-family mode: share ONE tree across the families.  Not available in this binary.
+        /// Multi-family mode: sample ONE tree shared by every family, with a per-family rate multiplier
+        /// scaling its branch lengths.  Needs --families.
         #[arg(long = "shared-tree", default_value_t = false)]
         shared_tree: bool,
         /// Hands-free mode, whose default stop is multi-chain topology convergence (ASDSF).  Not
@@ -228,8 +241,8 @@ pub(crate) enum Cmd {
         /// `mtrev` and `hivb` are not carried in this binary.
         #[arg(long = "subst-model", value_name = "NAME")]
         subst_model: Option<String>,
-        /// Write each prune-regraft move's attachment-selection trajectory as JSONL.  Not available in
-        /// this binary; it is a pure sink, so a run without it samples the identical chain.
+        /// Write each prune-regraft move's attachment-selection trajectory to this file as JSONL.  A pure
+        /// sink: a run with and without it samples the identical chain.
         #[arg(long = "nn-log-trajectories", value_name = "FILE")]
         nn_log_trajectories: Option<String>,
         /// Reject sequences containing unknown characters instead of decoding them as wildcards.
@@ -237,29 +250,36 @@ pub(crate) enum Cmd {
         /// wildcards, and map any unrecognized character to a full wildcard.  (TS `--strict-input`.)
         #[arg(long = "strict-input", default_value_t = false)]
         strict_input: bool,
-        /// Wall-clock budget in seconds.  Not available in this binary — deferred-by-name.
+        /// Wall-clock budget in seconds: stop the chain once this much time has elapsed, even if
+        /// --iterations has not been reached.
         #[arg(long = "max-seconds", value_name = "S")]
         max_seconds: Option<f64>,
-        /// Declared reproducibility tier for the ledger.  Not available in this binary — the tier is
-        /// selected by --reproducible (audit) vs the fast default.
+        /// Declared reproducibility tier recorded in the ledger: wasm-f64 or gpu-f32.
         #[arg(long = "ledger-tier", value_name = "TIER")]
         ledger_tier: Option<String>,
-        /// Write the run manifest JSON.  Not available in this binary — deferred-by-name.
+        /// Write the run manifest (inputs, resolved settings and output digests) to this file as JSON.
         #[arg(long = "manifest", value_name = "FILE")]
         manifest: Option<String>,
-        /// Write the convergence-diagnostics JSON.  Not available in this binary — deferred-by-name.
+        /// Write the convergence diagnostics (sample count, iterations, final log-likelihood, stop reason
+        /// and per-move acceptance) to this file as JSON.
         #[arg(long = "diagnostics-json", value_name = "FILE")]
         diagnostics_json: Option<String>,
         /// Write the standalone HTML trace dashboard.  Not available in this binary — deferred-by-name.
         #[arg(long = "trace-dashboard", value_name = "FILE")]
         trace_dashboard: Option<String>,
-        /// Multi-family shared-tree topology moves.  Not available in this binary (single-family).
+        /// Shared-tree topology moves per iteration: one uniform nearest-neighbour interchange on the
+        /// tree shared by all families, every family realigned, accepted over the pooled likelihood.
+        /// Needs --shared-tree (with --families).  Default 0 (no shared-topology moves).
         #[arg(long = "shared-topology-moves", value_name = "N")]
         shared_topology_moves: Option<usize>,
-        /// Multi-family shared-tree attachment β.  Not available in this binary (single-family).
+        /// Draw the shared-tree interchange in proportion to the pooled carried-homology substitution
+        /// score instead of uniformly.  Only 0 (the default, uniform) is supported: a weighted draw
+        /// needs a forward/reverse selection ratio this engine does not compute, and honouring the
+        /// flag without it would bias the sampler, so a positive value is refused rather than ignored.
         #[arg(long = "shared-topology-beta", value_name = "B")]
         shared_topology_beta: Option<f64>,
-        /// Multi-family shared-tree MTM K.  Not available in this binary (single-family).
+        /// Number of tries for the shared-tree multiple-try topology move.  Only 1 (the default) is
+        /// supported: K > 1 is a different proposal, which is refused rather than ignored.
         #[arg(long = "shared-topology-mtm", value_name = "K")]
         shared_topology_mtm: Option<usize>,
         /// Permit the pure-TypeScript kernel fallback when the WASM kernel fails to load.  Meaningless
@@ -269,7 +289,8 @@ pub(crate) enum Cmd {
         /// Number of replica rungs run concurrently.  Not available in this binary (serial rung path only).
         #[arg(long = "rung-concurrency", value_name = "N")]
         rung_concurrency: Option<usize>,
-        /// Adapt the replica temperature ladder during the run.  Not available in this binary.
+        /// Adapt the replica temperature ladder during the run so swap rates even out.  Needs --replica,
+        /// and the rungs must run serially (the only mode available here).
         #[arg(long = "adapt-ladder", default_value_t = false)]
         adapt_ladder: bool,
         /// Replica COUPLING-axis hot temperature.  Not available in this binary.
@@ -278,8 +299,8 @@ pub(crate) enum Cmd {
         /// Explicit replica coupling-axis ladder.  Not available in this binary.
         #[arg(long = "ladder-coup", value_name = "LIST")]
         ladder_coup: Option<String>,
-        /// Per-leaf annotation sidecars (`feature=file`).  Not available in this binary — the native
-        /// readers for the structured tree priors take their own `--*-deme-data` flags.
+        /// Per-leaf annotation sidecars, as `feature=file`.  Each file is a TSV of `name<TAB>state`, one
+        /// leaf per line.  Repeat or pass several pairs to attach more than one feature.
         ///
         /// ⚠ VARIADIC (`num_args = 1..`), matching the reference's `<feature=file...>`, and that is
         /// load-bearing even though the flag is refused: declared single-valued, a second pair was
