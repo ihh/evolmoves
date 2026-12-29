@@ -5000,6 +5000,24 @@ fn die(msg: String) -> ! { eprintln!(\"{msg}\"); exit(1) }
     /// exactly the invalid-probe trap this estate has recorded four times.
     #[test]
     fn no_help_string_claims_a_flag_is_unavailable_unless_a_refusal_names_it() {
+        // ★ ONE list, read by BOTH channels (hoisted 2026-12-29 when channel two was added — a second
+        //   copy is how the two halves would come to disagree about what a narrowing claim even is).
+        // ⛔⛔ THE IDIOM LIST IS WIDER THAN THE PHRASE THIS CENSUS SHIPPED WITH, AND A MEASURED MISS IS
+        //    WHY.  The first version keyed on *"not available in this binary"* alone, and its own
+        //    landmark named the limit: *"a future author who invents a new way to say 'unsupported' is
+        //    invisible to it"*.  ✔ That happened within 24 hours, to a flag the same programme had just
+        //    SHIPPED: `--shared-topology-beta`'s help still read *"Only 0 (the default, uniform) is
+        //    supported: a weighted draw needs a forward/reverse selection ratio this engine does not
+        //    compute"* a full day after the port computed it.
+        // ⚠ Deliberately NOT a general "sounds negative" heuristic: each entry is a phrase this codebase
+        //    has actually used to tell a user a flag is narrowed, and widening it further would start
+        //    firing on correct help (which is how a guard gets switched off).
+        const NARROWING_CLAIMS: [&str; 4] = [
+            "not available in this binary",
+            "not ported",
+            "refused rather than",
+            "is supported:",
+        ];
         let args_src = std::fs::read_to_string(native_bin_dir().join("args.rs")).expect("read args.rs");
 
         // (doc comment, flag) pairs — a line scan, because the claim lives in the COMMENTS that the
@@ -5029,16 +5047,68 @@ fn die(msg: String) -> ! { eprintln!(\"{msg}\"); exit(1) }
             // ⚠ Deliberately NOT a general "sounds negative" heuristic: each entry is a phrase this
             //    codebase has actually used to tell a user a flag is narrowed, and widening it further
             //    would start firing on correct help (which is how a guard gets switched off).
-            const NARROWING_CLAIMS: [&str; 4] = [
-                "not available in this binary",
-                "not ported",
-                "refused rather than",
-                "is supported:",
-            ];
             if NARROWING_CLAIMS.iter().any(|c| d.contains(c)) {
                 claimed.insert(flag.to_string());
             }
         }
+
+        // ★★ CHANNEL TWO — ADDED 2026-12-29 (port-debt I-30).  The same flag's help is AUTHORED TWICE:
+        //    `args.rs` doc comments become clap's `--help` (what a CLI user reads), and
+        //    `cli/options_spec_table.rs`'s `help:` fields are generated into `ts/options-spec.generated.ts`
+        //    and become the WEB UI's help (what a web user reads).  This census guarded only the first.
+        // ★ AND THE MEASURED ASYMMETRY IS THE OPPOSITE OF THE OBVIOUS GUESS: on all five flags of the
+        //    2026-12-28 help audit the AUTHORED SPEC was RIGHT and the clap help was WRONG —
+        //    `options_spec_table.rs` never carried a narrowing claim at all while `args.rs` claimed three
+        //    of them unavailable.  ⇒ the staleness is not *docs rot*, it is **the unguarded copy rots**,
+        //    which is exactly why the guard must cover both rather than the one that happened to be wrong.
+        // ⚠ It is NOT a string-equality check between the channels: the two are written for different
+        //    audiences and different lengths on purpose, so only the CLAIM is compared.
+        let spec_src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli/options_spec_table.rs"),
+        )
+        .expect("read options_spec_table.rs");
+        let spec_lines: Vec<&str> = spec_src.lines().collect();
+        let mut spec_pairs = 0usize;
+        let mut last_flag: Option<String> = None;
+        for l in spec_lines.iter() {
+            let t = l.trim();
+            // ⚠⚠ `find`, NOT `strip_prefix`, AND THE FLOOR IS WHAT CAUGHT THE DIFFERENCE.  In this table
+            //    `cli_flag:` shares its line with the field before it
+            //    (`manifest_role: ManifestRole::Binding, cli_flag: "-i, --input <file>",`), so a
+            //    prefix match finds NOTHING.  ✔ The first version of this scan paired **0** entries and
+            //    the non-vacuity floor fired immediately.
+            // ★ AND THE MEASUREMENT THAT "VALIDATED" THE IDIOM USED A DIFFERENT MATCHING RULE FROM THE
+            //    CODE: `grep -c 'cli_flag: "'` reports 484 because grep searches ANYWHERE in the line,
+            //    while `strip_prefix` anchors at the start.  Same string, same file, opposite answers —
+            //    the [[binary-sha-mismatch-proves-nothing]] family: *measure with the rule you will
+            //    actually run*.
+            if let Some(ix) = t.find("cli_flag: \"") {
+                let rest = &t[ix + "cli_flag: \"".len()..];
+                // `-i, --input <file>` / `--shared-topology-beta <x>` → the LONG flag, without dashes.
+                last_flag = rest
+                    .split('"')
+                    .next()
+                    .and_then(|f| f.split(',').map(str::trim).find(|p| p.starts_with("--")))
+                    .map(|f| f.trim_start_matches("--").split(' ').next().unwrap_or("").to_string());
+                continue;
+            }
+            let Some(rest) = t.strip_prefix("help: \"") else { continue };
+            let Some(flag) = last_flag.take() else { continue };
+            spec_pairs += 1;
+            let d = rest.to_ascii_lowercase();
+            if NARROWING_CLAIMS.iter().any(|c| d.contains(c)) && !flag.is_empty() {
+                claimed.insert(flag);
+            }
+        }
+        // ⛔ NON-VACUITY FOR CHANNEL TWO, and it needs its OWN floor rather than sharing channel one's:
+        //    the two scans key on completely different idioms, so a reformat of `cli_flag:`/`help:` would
+        //    leave the `args.rs` floor perfectly satisfied while this half silently read nothing.
+        assert!(
+            spec_pairs > 400,
+            "the options_spec_table.rs scan paired only {spec_pairs} (cli_flag, help) entries — the \
+             literal idiom has changed, so HALF this census is reading nothing while the other half's \
+             floor still passes.  Fix the scan, do not relax the floor."
+        );
 
         // ⛔ NON-VACUITY: the scan must find the attribute idiom at all.  If `#[arg(long = …)]` is
         //    ever reformatted (a trailing-comma style, a multi-line attribute) this loop silently

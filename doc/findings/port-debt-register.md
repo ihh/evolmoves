@@ -3145,6 +3145,42 @@ has never produced one cannot certify.
 after adding the check, asserting byte-identity to the pre-change binary; plus, if a fixture can be found
 that makes the check FIRE, a cross-tier cell proving both tiers then reject.
 
+### ✅ I-30 PARTLY CLOSED 2026-12-29 — the census now reads BOTH help channels; the codegen half stays open
+
+**✔ THE "CHEAP INTERIM" THIS ROW NAMED AS THE BETTER OF ITS TWO OPTIONS IS DONE.**
+`no_help_string_claims_a_flag_is_unavailable_unless_a_refusal_names_it` now scans
+`cli/options_spec_table.rs`'s 484 `(cli_flag, help)` pairs alongside `args.rs`'s doc comments, against ONE
+shared `NARROWING_CLAIMS` list (hoisted out of the first loop — a second copy is how the two halves would
+come to disagree about what a narrowing claim even is).  Channel two has its OWN non-vacuity floor
+(`> 400` pairs) rather than sharing channel one's, because the two scans key on completely different idioms
+and a reformat of either would otherwise leave the other's floor perfectly satisfied.
+
+**✔ PROVEN IN BOTH DIRECTIONS, and the second is the one that matters.**
+```text
+  claim --shared-tree unavailable in the WEB help (it RUNS, measured)   -> RED, naming --shared-tree
+  claim --asdsf      unavailable in the WEB help (a DECLARED DROP with  -> GREEN
+                     a live refusal naming it)
+```
+★ A guard that fires on CORRECT help is a guard somebody switches off, so the negative case is not
+decoration.  The source was restored byte-exact afterwards (`sha256sum -c` OK).
+
+**⛔⛔ AND THE FLOOR CAUGHT MY OWN SCAN ON ITS FIRST RUN — 0 pairs.**  In this table `cli_flag:` shares a
+line with the field before it (`manifest_role: ..., cli_flag: "-i, --input <file>",`), so `strip_prefix`
+matches nothing.  ★★ **AND THE MEASUREMENT THAT "VALIDATED" THE IDIOM USED A DIFFERENT MATCHING RULE FROM
+THE CODE**: `grep -c 'cli_flag: "'` reports **484** because grep searches ANYWHERE in a line, while
+`strip_prefix` anchors at the start.  Same string, same file, opposite answers — the
+[[binary-sha-mismatch-proves-nothing]] family: *measure with the rule you will actually run.*  ⇒ had the
+floor not been there, this half would have shipped reading nothing while the other half's floor passed.
+
+**⬜ STILL OPEN: the STRUCTURAL fix.**  Deriving clap's help from `options_spec_table.rs` so there is one
+authored string per flag is unchanged — `args.rs` doc comments are consumed by clap's derive macro at
+compile time, so it is build-time codegen, not a text move.  The census makes a divergence LOUD; it does not
+make the duplication go away.
+
+---
+
+#### The original row
+
 ### I-30. The binary has TWO help channels and nothing compares them (opened 2026-12-28)
 
 **Found while correcting three stale `--help` strings (see the help-census landmark).**
