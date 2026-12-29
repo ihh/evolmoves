@@ -3604,3 +3604,46 @@ A by-product of I-37's accounting, recorded because it is small and precisely sc
 (`blockyRateMatrixFromJSON`) has no Rust subject at all and never will: the engine holds a typed
 `CMixtureResident` with per-class Q.  ⇒ unblocking the sibling means giving `init` a representative Q, not
 porting a blocky matrix.
+
+### ⬜ I-39. CI coverage on `main` is NOT per-commit — three commits in a row got no run at all (opened 2026-12-29)
+
+✔ **MEASURED over the last 100 `main` runs** (`gh run list --branch main --limit 100`), keyed on `headSha`:
+
+```text
+  163ee288  success success success
+  f00a736e  success success success
+  a368aa67  success FAILURE success      <- repaired by 29a303ad
+  29a303ad  success success success
+  51a84c53  success success success
+  c37c1c00  NO RUN                       <- three consecutive commits with
+  2566efd5  NO RUN                          NO CI RECORD AT ALL
+  1e973dc2  NO RUN
+  7b115cbb  success success success + one CANCELLED `CI`
+  1a28c26a  (in progress)
+```
+
+**⛔ THE CAUSE IS `concurrency.cancel-in-progress: true`**, which this file already records from the other
+side (*"pushing while CI is in flight cancels it"*).  What was not recorded is the consequence for
+COVERAGE: in a burst of pushes the intermediate commits are not merely cancelled, they get **no run row
+at all**, so `gh run list` shows a clean history with holes in it rather than cancellations.  ⇒ *"the last
+commit's CI was green"* does not mean *"every commit's CI was green"*, and the gaps are invisible unless
+you key the query on `headSha` and compare against `git log`.
+
+- **⚠ WHAT IS AND IS NOT AT RISK.**  Nothing is untested *now*: the run on the newest commit exercises the
+  accumulated tree, so a green run there covers the three skipped commits' content.  The loss is
+  **ATTRIBUTION** — if that run goes red, there is no per-commit history to bisect against, which is
+  exactly the information `fail-fast: false` was added to preserve one level down.  (All three skipped
+  commits here were markdown/register-only, which is luck, not design.)
+- **⛔ AND MY OWN WATCHER REPORTED A FALSE PASS ON THE SAME DAY, from the same blind spot.**
+  `gh run list --commit <sha> --json …` returned **`[]`** for a commit whose runs were live under
+  `--branch main`, and the watcher computed `sum(1 for r in d if r['status'] != 'completed')` — **0 over an
+  empty list** — and printed `CI-DONE`.  ⇒ an empty result read as success, the
+  [[a-silent-gate-is-not-a-passing-gate]] shape in a waiter.  Fixed by requiring a MINIMUM RUN COUNT before
+  any verdict (`WAIT only %d of %d runs reporting`), so "not yet reporting" can never present as "done".
+  ★ **Any waiter that derives a verdict from a list must first assert the list is populated.**
+- **⬜ NOT FIXED, and the trade-off is real.** `cancel-in-progress: true` exists so a burst of pushes does
+  not queue hours of superseded work on a tier budgeted at 240 min.  The candidate fixes each cost
+  something: scope the concurrency group to exclude `main` (pays full CI per commit), or add a scheduled
+  run that fills gaps after the fact (cheap, but reports late and still cannot attribute).  ⇒ recorded, and
+  the cheap half that is NOT a trade-off is to **check coverage by `headSha` rather than trusting the
+  newest run**, which is what found this.
