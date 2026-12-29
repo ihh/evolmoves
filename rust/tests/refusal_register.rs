@@ -2165,7 +2165,7 @@ pub(crate) mod register {
                 repair term the move \"degenerates to a plain symmetric NNIAlign\", and a run whose acceptance \
                 table reports `tkfdpTopology` while a different move produced the trajectory is the worse \
                 failure. ⚠ The TKF-DP variant of the SAME move stays a Port row of its own: it additionally \
-                needs `repair_bookkeeping`/`annealed_repair`, ✔ MEASURED absent."),
+                needs `repair_bookkeeping`/`annealed_repair`, ✔ MEASURED absent.                 ★★ AUDITED 2026-12-29 (port-debt I-43), AND THE CLASS'S STATED JUSTIFICATION IS FALSE FOR THIS                 ROW — in the HARMLESS direction. `Precondition` means *'the reference requires the same, so                 refusing narrows nothing'*. ✔ MEASURED: the reference does NOT require it — it RUNS at exit 0                 — but SILENTLY IGNORES the flag, with the per-iteration trace BYTE-IDENTICAL with and without                 `--weight-cat-topology 1`. ⇒ the row's CONCLUSION holds (refusing narrows nothing real) while                 its stated REASON does not, and the native is the stricter and better tier. ★ It corroborates                 this row's own argument from the other side: the reference AGREES the move is meaningless                 without its owner, and expresses that by discarding the flag silently instead of saying so."),
         },
         Row {
             file: "commands/mcmc.rs",
@@ -2611,7 +2611,7 @@ pub(crate) mod register {
             cls: C::Precondition,
             w6b: None,
             size: None,
-            why: None,
+            why: Some("★★ AUDITED 2026-12-29 (port-debt I-43) AND THE CLASS'S STATED JUSTIFICATION IS FALSE HERE — in the HARMLESS direction. `Precondition` means *'the reference requires the same, so refusing narrows nothing'*. ✔ MEASURED: the reference does NOT require it — it RUNS to completion at exit 0 — but it SILENTLY IGNORES the flag: the per-iteration trace is BYTE-IDENTICAL with and without it. ⇒ refusing narrows nothing REAL, so the row's conclusion holds while its reason does not, and the NATIVE is the stricter and better tier (the issue-#159 silent-drop class, in the reference). ⚠ Recorded rather than re-classed: it is neither a `MirroredRefusal` (the reference does not refuse) nor a `Port` (there is no capability to gain — the flag does nothing there), and inventing a class for *'the reference accepts and discards'* on two rows would be a worse change than stating the measurement here."),
         },
         Row {
             file: "commands/mcmc.rs",

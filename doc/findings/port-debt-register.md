@@ -3878,3 +3878,57 @@ throughout (`-m lg.json --grid 1 --iterations 60 --seed 1`):
   faithfully would mean reproducing that.  Decide after #79, not before — and note this is exactly the
   `FAITHFUL-NOT-OPTIMAL` register's shape, one step worse: not "faithful but suboptimal" but *faithful to
   something that does not do what its own help text says*.
+
+### ✅ I-43. The `Precondition` audit I-34 asked for — ZERO real gaps in 11 probed rows, and the class's stated REASON is wrong for 2 of them (opened and closed 2026-12-29)
+
+**I-34 recorded that two capability gaps had been found hiding in `Precondition` and said plainly what it
+did NOT establish: *"the other 205 rows in those classes are unaudited."*  This is the audit, on a
+reproducible random sample.**
+
+**Method.** The register's 324 rows were extracted from `refusal_register.rs` (the parse is checked against
+`STATED_ROWS` = 324 and `Precondition` = 59, so the population is the real one), and **12 of the 59
+`Precondition` rows** were drawn with a FIXED seed so the sample is reproducible and not cherry-picked.
+Each was probed on BOTH tiers with argv chosen to trigger that row's own condition.
+
+```text
+  probed                                11 of 12   (row 8, --indel-kappa-max, needs a model AT the prior
+                                                    bound to trigger; not cheaply reachable, not probed)
+  MIRRORED (both tiers refuse)           9 of 11
+  reference RUNS but SILENTLY IGNORES    2 of 11   --trait-data (without --trait-ctmc)
+                                                   --weight-cat-topology (without --sample-cat)
+  real capability gaps                   0 of 11
+```
+
+- **★★ THE TWO HITS ARE THE CLASS'S REASON BEING WRONG, NOT A CAPABILITY LOSS — and that distinction is the
+  result.**  `Precondition` means *"the reference requires the same, so refusing narrows nothing"*.  ✔ The
+  reference does NOT require either flag's companion: it runs to exit 0.  ⛔ But it **silently ignores** the
+  flag — ✔ MEASURED, the per-iteration trace is BYTE-IDENTICAL with and without it in both cases.  ⇒ the
+  rows' CONCLUSION holds (refusing narrows nothing real) while their stated REASON is false, and the
+  **native is the stricter and better tier** (the issue-#159 silent-drop class, in the reference).
+  ⚠ Annotated in place rather than re-classed: neither `MirroredRefusal` (the reference does not refuse) nor
+  `Port` (there is no capability to gain) fits, and inventing an eleventh class for *"the reference accepts
+  and discards"* on two rows would be a worse change than recording the measurement on the rows.
+- **⇒ WHAT THIS SAYS ABOUT THE 2026-12-28 PAIR: they were not the tip of a systematic understatement.**  In
+  this sample the real-gap rate is **0 of 11**.  ⚠ With 11 observations that bounds the rate loosely, not
+  tightly — a rate of ~10 % would produce zero hits here about a third of the time — so the honest claim is
+  *"no evidence of a systematic understatement in `Precondition`"*, never *"there are none"*
+  ([[a-null-measurement-proves-less-than-you-think]]).
+- **⛔⛔ AND THREE OF MY TWELVE PROBES WERE INVALID ON THE FIRST PASS, ALL REPORTING "MIRRORED" FOR THE WRONG
+  REASON.**  The native's `consensus-tree` REQUIRES `--model`, which I omitted, so three rows exited **2** on
+  a clap argv error rather than on the refusal under test — and my verdict function read *"both non-zero"*
+  as mirrored.  ⇒ re-probed with `--model`, all three are genuinely mirrored.
+  ★ **A verdict function keyed on "both exit non-zero" cannot tell a mirrored refusal from two different
+  argv errors**, which is [[an-invalid-probe-reads-as-the-answer]] in the AGGREGATOR rather than in one
+  probe.  The fix that would have caught it automatically: require the native's stderr to CONTAIN the row's
+  own message before scoring the probe at all.
+- **⛔ AND MY FIRST EXTRACTOR SILENTLY SAMPLED FROM 81 % OF THE POPULATION.**  A regex over
+  `message: "([^"\\]|\\.)*"` found **261** of 324 rows and **52** of 59 `Precondition` — it cannot read the
+  backslash-newline continuations this file uses for long messages, so it dropped the LONG ones.  ⇒ the
+  sample would have been biased toward SHORT messages, i.e. toward the simple I/O preconditions and away
+  from the composition rows where a hidden gap would actually live.  ✔ Caught by checking the parse against
+  `STATED_ROWS` before drawing — which is the only reason this audit is about the real population.
+  ★ *Check a sampling frame against a known total before you sample from it.*
+- **⬜ STILL UNAUDITED:** the 65 `ArgumentValidation` and 86 `ErrorPropagation` rows, and the other 47
+  `Precondition` rows.  ⚠ The two classes left are a priori much less likely to hide a capability (they are
+  about malformed VALUES and I/O failures), which is why `Precondition` was sampled first — but that is a
+  prior, not a measurement, and it is exactly the kind of prior this register has been wrong about before.
