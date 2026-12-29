@@ -181,3 +181,52 @@ knowing that required measuring both, not reasoning about either.
 
 ⇒ Revisit ONLY if these censuses start being edited as often as the refusal register was (it was the
 file behind the 161.70 s measurement precisely because every row re-class touches it).
+
+---
+
+## The remaining `C::Port` queue is ~3 pieces of work, not 12 items (2026-12-28)
+
+⚠ **READ THE TWO HALVES SEPARATELY: one clustering is MEASURED, the other is a READING off the rows' own
+stated reasons — and this estate has had a stated reason refuted four times in one day.**
+
+### ✔ MEASURED (port-debt I-31)
+
+**The TKF-DP repair cluster — 3 rows are ONE FUNCTION WITH TWO BRANCHES.**
+`repairBookkeeping`'s own doc says its relabel branch is *"the path the S-1 pinned realign and reattachMTM
+use"* (`--tkfdp-realign`) while its born-only branch is what `--weight-tkfdp-topology` needs, and
+`--tkfdp-anneal-rungs` IS the annealed variant's `nRungs`.  One dispatch site,
+`ts/cluster/column-crp.ts:312-313`.
+⛔ Sized **L**, not the M the register claimed: ~606 lines of DB-critical cluster code of which the port has
+about 20.  `--s-coup` / `--ladder-coup` sit adjacent — they need a resident TKF-DP coupling term, which
+arrives with the same work.
+★ Recommended entry point: the **relabel** branch, which unblocks `--tkfdp-realign` alone and needs none of
+the β-ladder machinery.
+
+### ⚠ A READING, NOT A MEASUREMENT
+
+**A per-class `(Q_c, π_c)` seam appears in the stated reasons of about five rows** — the two C-mixture
+model rows (re-classed Port 2026-12-28, I-34), `--summed-out-msa × --gamma/--invariable/--sample-cmixture`,
+`posterior-predictive` mixture traces, and `--families --gtr ×` a mixture.  Each says, in its own words,
+that some machinery takes a single `(q, pi)` where a mixture needs per-class generators, and that assembling
+the blocky matrix densely is barred by [[blocky-matrix-stay-sparse]].
+⛔ **DO NOT PLAN FROM THIS PARAGRAPH.**  It is assembled from what the rows SAY, and on 2026-12-28 alone four
+stated reasons were refuted by measurement: the β blocker (overstated), the MTM blocker (overstated), the
+codon blocker (the guard stood in front of working code), and the `calibrate-weights` blocker (refuted for
+the second time).  ⇒ before treating these five as one lever, measure one of them — the cheapest is the
+re-classed `-m <mixture>.json` row, whose reference leg is already known to run at exit 0.
+
+### The remainder
+
+| row | state |
+|---|---|
+| `--replica × --summed-out-msa` | blocked on GitHub **#76** (= **#78**, one line — see I-32) |
+| `--rung-concurrency` | parallelism only; a serial run samples the same chains |
+| `calibrate-weights` on a codon model | I-33 — mechanism unknown, reference leg suspect, next step is a ≥ 6-taxon fixture |
+
+### Why this framing rather than a row count
+
+A row count answers *"how many refusals are there"*; it does not answer *"how many distinct pieces of work"*.
+✔ Measured today: three rows that share one function, two rows that were not in the funded queue at all, and
+two rows whose shared upstream cause is a single line of reference code.  ⇒ **the row count has been both
+over- and under-stating the work, in different places, at the same time** — which is why each cluster claim
+above carries its own evidence marker.
