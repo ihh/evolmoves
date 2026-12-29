@@ -3932,3 +3932,68 @@ Each was probed on BOTH tiers with argv chosen to trigger that row's own conditi
   `Precondition` rows.  ⚠ The two classes left are a priori much less likely to hide a capability (they are
   about malformed VALUES and I/O failures), which is why `Precondition` was sampled first — but that is a
   prior, not a measurement, and it is exactly the kind of prior this register has been wrong about before.
+
+### ◐ I-31 — SLICE 1 SHIPPED 2026-12-29 (the relabel branch), and the SIZING IS CORRECTED IN A SPECIFIC WAY
+
+**The row's `L` re-size stands for the cluster as a whole, and its *per-function* inventory was right —
+✔ re-verified 2026-12-29, 12 of the 14 named functions are still ABSENT.  What was wrong is the inference
+drawn from it.**
+
+**⛔⛔ THE INVENTORY COUNTED THE FOURTEEN NAMED FUNCTIONS AND NOT THE INFRASTRUCTURE BENEATH THEM.**
+✔ MEASURED: `rust/src/engine/submodels/tkfdp.rs` is **2,312 lines** and already carries
+`tkfdp_block_members`, `tkfdp_block_cluster_id`, `tkfdp_reassign_sweep`, `tkfdp_ppmarg`,
+`tkfdp_sub_logl`, `tkfdp_log_prior`, `TkfDpResident`/`TkfDpSampled` with the partition as
+`FxHashMap<String, String>`, and `tkfdp_block_sizes`; `engine/coord_keys.rs` has `column_coords_key`;
+and `topology/regraft.rs:723` already has the **`pin_cols` seam** that `split_and_align` consumes.
+⇒ **"does the port already have the pieces?" has a DIFFERENT ANSWER PER BRANCH** of this hook, and for the
+relabel branch the answer is **yes**.  ⚠ That does not soften the row: the born-only repair and the
+annealed ladder still need primitives that do not exist.  It means the row is a SEQUENCE of slices with
+very different sizes, not one L-shaped lump — which is what makes it startable at all.
+
+**✔ THE SPEC GATE IS CLEAR — checked FIRST, because a spec gap would be a permission question and not a
+coding one.**  `\secref{tkfdp-column-changing}` specifies the entire `unpair → realign → repair`
+decomposition, the accept ratio `\eqref{eq:tkfdp-column-changing-accept}`, the *"why the prior cancels"*
+argument, the **pinned-pair special case** (`C' = C`, no repair, no key redrawn), and the **annealed
+repair** paragraph with its ladder `f_β ∝ P_CRP·exp[β·ΔΣ_W]`, apex `β = 0`, foot `β = 1/T_coup^c`.
+⚠ `main.tex:6635` DOES say *"Two extensions are deferred: (i) the column-changing repair…"* — but that is
+the **CAT-Poisson** section deferring it for CAT, and it points *at* `\secref{tkfdp}` for the bookkeeping.
+⇒ **no amendment is owed**, and the port can be written against the spec with the reference as the
+executable check, which is the strongest position available.
+
+**✔ SHIPPED: `tkfdp_trees_equal`, `tkfdp_column_keys`, `tkfdp_reassign_bookkeeping`** — the relabel branch,
+i.e. the spec's pinned-pair case and the path the reference's own doc calls *"the path the S-1 pinned
+realign and reattachMTM use"*.  ★ **The oracle is the REFERENCE'S OWN TEST CASE, ported**:
+`ts/__tests__/column-crp-reassign.test.ts :: "drops dead columns, re-singletons orphans, adds new
+singletons, flags new+orphaned"` builds a fixture with one stale pair, one surviving pair, a dead
+singleton and two unpartitioned columns, and asserts the outcome entry by entry — so the expected values
+are the reference's, not re-derived from this port.  Plus three cells it does not have: the identity on an
+already-consistent partition, the n-ary shrink (a block of three losing one member), and the `trees_equal`
+discriminator.
+
+- **⛔⛔ AND MY FIRST FIXTURE COULD NOT EXPRESS WHAT IT WAS TESTING — caught by the non-vacuity assert.**
+  Omitting the INTERNAL-node rows the reference supplies (`['X','*****'],['Y','*****'],['Z','*****']`)
+  leaves no homology path between the leaves, so `build_msa` read the 4×5 alignment as **20
+  single-residue columns** and every "new singleton" assertion became unreachable.  ✔ The
+  `real.len() == 5` assert fired immediately.  ⇒ *a fixture ported without its ancestral rows is a
+  different fixture*, and the column-count floor is what distinguishes the two.
+- **⚠ ONE DELIBERATE DIVERGENCE, measured inert, and it must be re-settled by the NEXT slice.**  The
+  flagged set is CANONICAL (sorted) here and INSERTION-ORDERED in the reference (its `origBlocks` order is
+  the JS `Map` insertion order of the partition, which `FxHashMap` has no analogue for).  ✔ MEASURED
+  unobservable today: `cluster.toReassign` appears in `engine/slots.rs`'s vocabulary and is read by
+  **nothing** in `rust/src/`, and the shipped sweep's own doc records that `flagged` *"is empty under fixed
+  alignment and omitted, rng-identically"*.  ⛔ It becomes observable the moment a realign can create
+  columns, so `--tkfdp-realign` owes it an answer — and sorted is the side this project's own
+  canonical-enumeration rule is on.
+- **⚠ NO PRODUCTION CALLER YET, and the `#[allow(dead_code)]` says so with its retirement named.**  Nothing
+  user-visible changed: all three TKF-DP refusals still stand.  The allow is not *"might be useful later"* —
+  the functions are pinned by the reference's own case — and it comes off when the next slice lands.
+
+**⬜ THE NEXT SLICE, sized from the reference's producer:** the `proposeRealignAnchors` hook that
+`--tkfdp-realign` needs.  ✔ MEASURED: `ts/cluster/pinned-realign.ts` is **179 lines / 7 functions**
+(`pinnedRealignSpans`, `nSpansForRegion`, `selectPinnedRealignSpan`, `spanToEnvelopeCoords`,
+`relabelCoupledPartitionByDelta` + two predicates), and the Rust side it plugs into — `pin_cols` →
+`split_and_align` — **already exists**.  ⛔ It is NOT a mechanical port: it carries its own detailed-balance
+obligation, the env-proposal Hastings that `\secref{tkfdp-column-changing}` argues cancels exactly
+("pins preserved + partition (hence nSpans) invariant"), and that cancellation must be PROVEN rather than
+observed ([[reason-dont-experiment-for-db]]).  ⇒ its own increment, with its own byte-neutrality A/B on
+the realign movers it touches.

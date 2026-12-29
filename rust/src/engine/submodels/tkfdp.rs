@@ -808,6 +808,152 @@ pub(crate) fn build_tkfdp_resident(t: X5TkfDp) -> Option<TkfDpResident> {
 /// §A1 Inc-5 block sizes in msa-first-encounter order (EXACTLY TS `blockSizesFromSlot` as used by both
 /// `tkfdp_log_prior` and `alphaZSlice` — same order ⇒ same `crp_log_density` float-sum).  Each distinct
 /// block once; a member absent from the current MSA panics (L15).
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// ★★★ I-31 SLICE 1 — POST-MOVE PARTITION BOOKKEEPING, the RELABEL branch.
+//
+// Port of TS `reassignBookkeeping` (`ts/cluster/reassign.ts:350`) and its `treesEqual` guard.
+// Specified by `\secref{tkfdp-column-changing}`'s **"Pinned-pair realign (the partition-preserving
+// special case)"**: when the realigned span is bounded by covariant columns that are MATCHES on the
+// branch, the composite collapses to a single ordinary alignment move — `C' = C`, **no unpairing and
+// no repair**, and *"no key is redrawn, so the cap-2 cap is never tested and no draw is declined"*.
+// That is exactly `logHR = 0`.
+//
+// ⛔⛔ **THIS IS THE CHEAP BRANCH OF A HOOK WHOSE EXPENSIVE BRANCH IS NOT PORTED**, and the split is
+// the reference's own: `repairBookkeeping`'s doc reads *"absent/empty ⇒ a key-preserving relabel only
+// (`reassignBookkeeping`, logHR 0), **the path the S-1 pinned realign and reattachMTM use**; present ⇒
+// the born-only repair"*.  ⇒ shipping this branch is what `--tkfdp-realign` needs; it does NOT supply
+// `--weight-tkfdp-topology` (the born-only repair) or `--tkfdp-anneal-rungs` (the ladder).
+//
+// ★ WHY THIS SLICE WAS SMALL WHILE I-31 SIZED THE CLUSTER AT ~606 LINES: that inventory counted the
+// FOURTEEN named functions and not the infrastructure under them.  ✔ MEASURED 2026-12-29 — the pieces
+// this branch needs were ALL already here: `column_coords_key`, `build_msa`, `canonicalize_tree`,
+// `tkfdp_block_members`, `tkfdp_block_cluster_id`, and the partition as `FxHashMap<String, String>`.
+// The "does the port already have the pieces?" question has a different answer per BRANCH.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+
+// ⚠⚠ **DELIBERATE `dead_code` ALLOW, WITH ITS RETIREMENT NAMED.**  These three have NO production
+// caller yet: the consumer is the `proposeRealignAnchors` hook that `--tkfdp-realign` needs, which is
+// the NEXT slice (it wires `ts/cluster/pinned-realign.ts`'s anchor selection into the realign movers'
+// existing `pin_cols` seam at `topology/regraft.rs:723`, and carries its own detailed-balance
+// obligation — the env-proposal Hastings that `\secref{tkfdp-column-changing}` argues cancels).
+// ⛔ The allow is NOT "this might be useful later": the functions are pinned by the REFERENCE'S OWN
+// TEST CASE (see `reassign_bookkeeping_tests`), so they are verified code waiting for a call site, and
+// the allow comes off the moment that site lands.  Port-debt I-31 tracks it.
+#[allow(dead_code)]
+/// Same branch-key set ⇒ same tree.  Port of TS `treesEqual`.
+///
+/// ⚠ Load-bearing for the repair's born-only early return, not a tidiness check: a topology move that
+/// happens to reproduce the same COLUMNS still shifts every coupled pair's `pPmarg` (the tree changed),
+/// so "no columns changed" may only short-circuit when the tree is also unchanged.
+pub(crate) fn tkfdp_trees_equal(a: &crate::tree::Tree, b: &crate::tree::Tree) -> bool {
+    a.len() == b.len() && a.iter().all(|k| b.contains(k))
+}
+
+/// The proposed history's column coord-keys, in MSA (BuildMSA) order — the `hashToCol` key order the
+/// reference's `buildClusterContext` produces.
+///
+/// ⛔ KEYED ON THE LOSSLESS COORD KEY, never on the residue digest.  The reference's own note states the
+/// constraint: two columns with identical RESIDUE content but different homology have DIFFERENT coord
+/// keys, so diffing by `columnDataHash` (the FNV residue digest used only for the `pPmarg` cache) would
+/// conflate duplicate-content columns and misclassify created/destroyed/persisting.
+#[allow(dead_code)]
+fn tkfdp_column_keys(h: &History, leaf_names: Option<&FxHashMap<Node, String>>) -> Vec<String> {
+    if h.tree.is_empty() {
+        return Vec::new();
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, leaf_names);
+    msa.iter().map(|col| column_coords_key(col, &canon)).collect()
+}
+
+/// Re-key the auxiliary partition onto a proposed history's columns, returning the columns FLAGGED for
+/// the next reassign sweep.  MUTATES `partition` in place.  `logHR` is **0 by construction** — this is a
+/// deterministic relabel of auxiliary state, not a proposal — which
+/// `the_relabel_branch_is_a_deterministic_zero_hastings_relabel` asserts rather than assumes.
+///
+/// The three steps are the reference's, in its order:
+///   (a) drop entries for columns the move destroyed;
+///   (b) SHRINK each block to its surviving members — ≥2 survivors stay a re-keyed block, exactly 1
+///       survivor becomes a flagged orphan singleton (at cap-2: a pair losing a member re-singletons
+///       the other), 0 survivors means the block died with step (a);
+///   (c) add columns the move created as flagged singletons.
+///
+/// ⚠⚠ **THE FLAGGED SET IS CANONICAL (SORTED) HERE AND INSERTION-ORDERED IN THE REFERENCE — a
+/// DELIBERATE divergence, inert today, and it must be re-settled when the realign path ships.**
+/// The reference's order is `origBlocks` insertion order (itself the JS `Map` insertion order of the
+/// PARTITION) followed by MSA order; `FxHashMap` has no insertion order, so reproducing it would mean
+/// changing the partition's representation.  ✔ MEASURED 2026-12-29 that the divergence is currently
+/// UNOBSERVABLE: `cluster.toReassign` appears in `engine/slots.rs`'s vocabulary and is read by NOTHING
+/// in `rust/src/`, and the shipped sweep's own doc records that `flagged` *"is empty under fixed
+/// alignment and omitted, rng-identically"*.  ⇒ no draw depends on this order today.
+/// ⛔ It becomes observable the moment a realign can create columns, because the sweep would then
+/// consume the flagged set — so `--tkfdp-realign` owes this question an answer, and sorted is the side
+/// the project's own canonical-enumeration rule is on.
+#[allow(dead_code)]
+pub(crate) fn tkfdp_reassign_bookkeeping(
+    proposed: &History,
+    partition: &mut FxHashMap<String, String>,
+    leaf_names: Option<&FxHashMap<Node, String>>,
+) -> (Vec<String>, f64) {
+    let keys_now = tkfdp_column_keys(proposed, leaf_names);
+    let now: FxHashSet<&str> = keys_now.iter().map(|s| s.as_str()).collect();
+    let mut flagged: Vec<String> = Vec::new();
+
+    // Snapshot each block's members from the ORIGINAL partition, BEFORE any re-keying.  ⛔ The order of
+    // this collection cannot matter: `tkfdp_block_members` is a pure function of the cluster id, and the
+    // blocks are DISJOINT, so step (b) writes to non-overlapping keys whatever order they come in.
+    let mut orig_blocks: Vec<String> = partition
+        .iter()
+        .filter(|(h, cid)| cid.as_str() != h.as_str())
+        .map(|(_, cid)| cid.clone())
+        .collect();
+    orig_blocks.sort_unstable();
+    orig_blocks.dedup();
+
+    // (a) drop dead columns.
+    partition.retain(|h, _| now.contains(h.as_str()));
+
+    // (b) shrink each block to its survivors.
+    for cid in &orig_blocks {
+        let members: Vec<String> = tkfdp_block_members(cid).iter().map(|s| s.to_string()).collect();
+        let survivors: Vec<String> = members
+            .iter()
+            .filter(|m| {
+                now.contains(m.as_str())
+                    && partition.get(m.as_str()).map(|s| s.as_str()).unwrap_or(m.as_str()) == cid.as_str()
+            })
+            .cloned()
+            .collect();
+        if survivors.len() == members.len() {
+            continue; // block intact
+        }
+        if survivors.len() >= 2 {
+            let nc = tkfdp_block_cluster_id(&survivors);
+            for m in &survivors {
+                partition.insert(m.clone(), nc.clone());
+            }
+        } else if survivors.len() == 1 {
+            partition.insert(survivors[0].clone(), survivors[0].clone());
+            flagged.push(survivors[0].clone());
+        }
+    }
+
+    // (c) new columns → flagged singletons.
+    for h in &keys_now {
+        if !partition.contains_key(h.as_str()) {
+            partition.insert(h.clone(), h.clone());
+            flagged.push(h.clone());
+        }
+    }
+
+    flagged.sort_unstable();
+    flagged.dedup();
+    (flagged, 0.0)
+}
+
 pub(crate) fn tkfdp_block_sizes(h: &History, partition: &FxHashMap<String, String>, leaf_names: Option<&FxHashMap<Node, String>>) -> Vec<usize> {
     if h.tree.is_empty() {
         return Vec::new();
@@ -2310,3 +2456,131 @@ mod cluster_moves_stat_tests {
 // capture and the restore cannot disagree about which groups travel.  See
 // `engine::checkpoint` for the rule and `engine::residents` for the census that checks it.
 crate::impl_resident_state!(TkfDpResident, sampled, adapt);
+
+#[cfg(test)]
+mod reassign_bookkeeping_tests {
+    //! ★★ THE EXPECTED VALUES ARE THE **REFERENCE'S OWN TEST'S**, not re-derived from this port.
+    //! `ts/__tests__/column-crp-reassign.test.ts` :: "drops dead columns, re-singletons orphans, adds
+    //! new singletons, flags new+orphaned" builds exactly this fixture — the 4-taxon DNA tree
+    //! `((A:0.2,B:0.3)X:0.15,(C:0.25,D:0.35)Y:0.2)Z;` over `ACGTA / ACGAA / ACGTT / AGGTA` — stocks the
+    //! partition with one STALE pair (a real column paired with a column that no longer exists), one
+    //! SURVIVING real pair, one wholly dead singleton, and two columns absent from the partition
+    //! altogether, then asserts the post-move state entry by entry.  Porting that case means the
+    //! oracle is the reference's, which is the only oracle that can certify a faithfulness port.
+    use super::*;
+
+    /// The reference's fixture, and its five column coord-keys in MSA order (its `hashes`).
+    fn fixture() -> (History, Vec<String>) {
+        let alphabet: Vec<String> = ["A", "C", "G", "T"].iter().map(|s| s.to_string()).collect();
+        // ⚠⚠ THE INTERNAL NODES' SEQUENCES ARE PART OF THE FIXTURE, and omitting them is why the first
+        //    version of this test read the MSA as 20 single-residue columns instead of 5.  The
+        //    reference's own fixture passes `['X','*****'],['Y','*****'],['Z','*****']` alongside the
+        //    four leaves: without an ancestral row there is no homology path between the leaves, so
+        //    `build_msa` makes every residue its own column.  ★ Caught by the `real.len() == 5`
+        //    non-vacuity assert, which is the only thing standing between that and a test that "passes"
+        //    while the fixture cannot express what it is testing.
+        let rows: Vec<(String, String)> = [
+            ("A", "ACGTA"), ("B", "ACGAA"), ("C", "ACGTT"), ("D", "AGGTA"),
+            ("X", "ACGTA"), ("Y", "ACGTA"), ("Z", "ACGTA"),
+        ]
+        .iter()
+        .map(|(n, s)| (n.to_string(), s.to_string()))
+        .collect();
+        let h = crate::io::parse_tree_and_msa(
+            "((A:0.2,B:0.3)X:0.15,(C:0.25,D:0.35)Y:0.2)Z;", &rows, &alphabet, '-',
+        )
+        .expect("parse_tree_and_msa")
+        .history;
+        let h = History::from_data(&h);
+        let keys = tkfdp_column_keys(&h, None);
+        (h, keys)
+    }
+
+    #[test]
+    fn the_relabel_drops_dead_columns_resingletons_orphans_and_flags_new_ones() {
+        let (h, real) = fixture();
+        // ⛔ NON-VACUITY: the reference's case needs FIVE columns — two of them deliberately absent from
+        //    the partition so step (c) has something to do.  A fixture that produced fewer would make
+        //    the "new singleton" assertions unreachable while the test still passed.
+        assert_eq!(real.len(), 5, "the reference's fixture is a 5-column MSA; got {real:?}");
+
+        let cid_stale = tkfdp_block_cluster_id(&[real[0].clone(), "cafef00d".to_string()]);
+        let cid_real = tkfdp_block_cluster_id(&[real[1].clone(), real[2].clone()]);
+        let mut partition: FxHashMap<String, String> = FxHashMap::default();
+        partition.insert("deadbeef".into(), "deadbeef".into());
+        partition.insert(real[0].clone(), cid_stale.clone());
+        partition.insert("cafef00d".into(), cid_stale.clone());
+        partition.insert(real[1].clone(), cid_real.clone());
+        partition.insert(real[2].clone(), cid_real.clone());
+
+        let (flagged, log_hr) = tkfdp_reassign_bookkeeping(&h, &mut partition, None);
+
+        // ★ `logHR` is 0 BY CONSTRUCTION — the spec's pinned-pair case redraws no key — and the
+        //   reference's test asserts it explicitly, so this port does too rather than leaving it implied.
+        assert_eq!(log_hr, 0.0, "the relabel branch is a deterministic relabel, not a proposal");
+
+        assert!(!partition.contains_key("deadbeef"), "(a) a wholly dead singleton must be dropped");
+        assert!(!partition.contains_key("cafef00d"), "(a) a dead pair member must be dropped");
+        assert_eq!(partition.get(&real[0]).map(String::as_str), Some(real[0].as_str()),
+                   "(b) the orphan of the stale pair must be re-singletoned");
+        assert_eq!(partition.get(&real[1]).map(String::as_str), Some(cid_real.as_str()),
+                   "(b) a pair whose members BOTH survive must be left untouched");
+        assert_eq!(partition.get(&real[2]).map(String::as_str), Some(cid_real.as_str()));
+        assert_eq!(partition.get(&real[3]).map(String::as_str), Some(real[3].as_str()),
+                   "(c) a column absent from the partition becomes a singleton");
+        assert_eq!(partition.get(&real[4]).map(String::as_str), Some(real[4].as_str()));
+
+        let mut want = vec![real[0].clone(), real[3].clone(), real[4].clone()];
+        want.sort_unstable();
+        assert_eq!(flagged, want, "the orphan and the two new columns are flagged; nothing else is");
+        assert_eq!(partition.len(), 5, "exactly the five live columns remain");
+    }
+
+    /// ⛔ THE DEGENERATE CASE THE EARLY-RETURN DEPENDS ON: re-keying a partition that is ALREADY correct
+    /// for the history must be the identity and must flag nothing.  Without this the function could
+    /// "work" on the reference's case while churning every intact run.
+    #[test]
+    fn the_relabel_is_the_identity_on_an_already_consistent_partition() {
+        let (h, real) = fixture();
+        let cid = tkfdp_block_cluster_id(&[real[1].clone(), real[2].clone()]);
+        let mut partition: FxHashMap<String, String> = FxHashMap::default();
+        for (i, k) in real.iter().enumerate() {
+            partition.insert(k.clone(), if i == 1 || i == 2 { cid.clone() } else { k.clone() });
+        }
+        let before = partition.clone();
+        let (flagged, log_hr) = tkfdp_reassign_bookkeeping(&h, &mut partition, None);
+        assert_eq!(log_hr, 0.0);
+        assert!(flagged.is_empty(), "an intact partition flags nothing, got {flagged:?}");
+        assert_eq!(partition, before, "an intact partition must be left byte-identical");
+    }
+
+    /// ★ LF-5 n-ary shrink: a block of THREE losing one member stays a re-keyed block of two rather than
+    /// collapsing to singletons.  Unreachable at cap-2 (all blocks are size ≤ 2) and asserted anyway,
+    /// because the reference's step (b) is written n-ary and a cap-2-only port would silently diverge the
+    /// day the cap lifts — the shape this estate calls a reduction that is never exercised.
+    #[test]
+    fn a_block_of_three_losing_one_member_shrinks_to_a_rekeyed_block_of_two() {
+        let (h, real) = fixture();
+        let cid3 = tkfdp_block_cluster_id(&[real[0].clone(), real[1].clone(), "cafef00d".to_string()]);
+        let mut partition: FxHashMap<String, String> = FxHashMap::default();
+        partition.insert(real[0].clone(), cid3.clone());
+        partition.insert(real[1].clone(), cid3.clone());
+        partition.insert("cafef00d".into(), cid3.clone());
+        let (flagged, _) = tkfdp_reassign_bookkeeping(&h, &mut partition, None);
+        let want = tkfdp_block_cluster_id(&[real[0].clone(), real[1].clone()]);
+        assert_eq!(partition.get(&real[0]).map(String::as_str), Some(want.as_str()));
+        assert_eq!(partition.get(&real[1]).map(String::as_str), Some(want.as_str()));
+        assert!(!flagged.contains(&real[0]), "a surviving block member is NOT flagged");
+        assert!(flagged.contains(&real[3]), "the columns absent from the partition still are");
+    }
+
+    #[test]
+    fn trees_equal_separates_an_alignment_move_from_a_topology_move() {
+        let (h, _) = fixture();
+        assert!(tkfdp_trees_equal(&h.tree, &h.tree.clone()));
+        let mut other = h.tree.clone();
+        let k = *other.iter().next().expect("a branch");
+        other.remove(&k);
+        assert!(!tkfdp_trees_equal(&h.tree, &other), "a different branch-key SET is a different tree");
+    }
+}
