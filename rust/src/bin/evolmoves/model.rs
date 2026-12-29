@@ -502,8 +502,30 @@ pub(crate) fn load_cmixture_class_q_raw(model: &str, what: &str) -> Vec<Vec<f64>
                 "subrate": comp.get("subrate").cloned(),
                 "rootprob": comp.get("rootprob").cloned(),
             });
-            let (_a, q, _pi, _l, _mu, _r) = evolmoves::io::load_model_dense_json(&per_class.to_string())
+            let (_a, q, pi, _l, _mu, _r) = evolmoves::io::load_model_dense_json(&per_class.to_string())
                 .unwrap_or_else(|e| die(format!("-m {model} per-class dense: {e}")));
+            // ⛔⛔ THE ONE PLACE THE TWO TIERS' LOADERS CAN DISAGREE, AND IT IS REFUSED RATHER THAN RISKED.
+            // The reference builds a blocky model's blocks with `denseRateMatrixFromJSON`, which does NOT
+            // apply the #163 unit-rate rescale; this loader is the port of `loadModel`, which DOES
+            // (`io/mod.rs:662`: rescale iff `|rate−1| > 1e-9`).  On every mixture fixture in the repo the
+            // rescale is INERT — ✔ MEASURED 2026-12-29 through the reference's own blocks, lg-c10/c20/c30/c40
+            // at 4.441e-16 and lg-c50/c60 at 5.551e-16, all ~7 orders inside the guard — so the two agree
+            // and the shipped TKF-DP parity is unaffected.  ⚠ But that is a property of THESE FIXTURES, which
+            // is exactly what the D13 census warned would 'port and pass BY ACCIDENT OF THE FIXTURE'.
+            // ⇒ a non-unit-rate mixture file would make the tiers diverge SILENTLY, so it dies by name here
+            // instead.  (`footgun-safety-throw-or-migrate`: never just note a stale assumption.)
+            let rate: f64 = (0..pi.len()).fold(0.0f64, |acc, i| acc - pi[i] * q[i * pi.len() + i]);
+            if rate.is_finite() && rate > 0.0 && (rate - 1.0).abs() > 1e-9 {
+                die(format!(
+                    "-m {model}: mixture class has expected substitution rate {rate} (not 1). This \
+                     binary's per-class loader applies the #163 unit-rate rescale and the REFERENCE's \
+                     blocky loader (denseRateMatrixFromJSON) does NOT, so the two tiers would score this \
+                     class with generators differing by the factor {rate} — silently. Every mixture model \
+                     shipped with this project is unit-rate per class to ~5e-16, so this is refused rather \
+                     than risked. Deferred-by-name: normalise the class to unit expected rate, or pass a \
+                     dense single-class model."
+                ));
+            }
             q
         })
         .collect()
@@ -560,6 +582,70 @@ pub(crate) fn load_cmixture_model_file(path: &str) -> Result<CMixtureLoaded, Str
     }
     let (exchangeabilities, _freq0) = gtr_params_from_rate_matrix(&q0, &frequencies[0]);
     Ok(CMixtureLoaded { alphabet: alph, a, weights, frequencies, exchangeabilities })
+}
+
+/// The REPRESENTATIVE dense generator of a C-mixture profile-mixture model — the port of TS
+/// `BlockyRateMatrix.getRepresentativeDense()` (`ts/submat.ts:664`).  Returns `(q_row_major, pi_avg)`,
+/// the class-weighted average generator `Σ_c w_c·Q_c` with class-marginal equilibrium `Σ_c w_c·π_c`.
+///
+/// ★ **WHO NEEDS IT**: the consumers that take ONE dense `(Q, π)` rather than a `CMixtureResident` — the
+/// warm-start aligner behind `init` (the reference's own comment at `ts/cli/evolmoves.ts:2563` says
+/// reading `sub.getMatrix()` directly *"returned the full (C·A) block-diagonal matrix … a size mismatch
+/// that crashed `init -m lg-c10.json`"*), and `calibrate-weights`'s BioNJ distance step.
+///
+/// ⛔⛔ **TWO DIFFERENT SPELLINGS OF THE CLASS WEIGHT LIVE IN THIS ONE FUNCTION, and both are required.**
+/// The reference builds ONE array, `eqm[c·A+i] = weights[c]·π_c(i)` (mult-first), and then reads it two
+/// ways:
+///   * `w[c] = Σ_i eqm[c·A+i]` — the RECOMPUTED mass, which is [`class_weight`]'s fold and differs from
+///     the file's declared weight by 1–3 ULP on 8 of lg-c10's 10 classes (the 2026-10-30 canary).  This
+///     is what scales `Q_c`.
+///   * `pi_avg[a] = Σ_c eqm[c·A+a]` — the PRODUCTS summed directly, i.e. the DECLARED weight times π.
+/// ⇒ substituting either for the other is a silent 1-ULP divergence.  `class_weight` is reused rather
+/// than re-spelled so the first one shares its single-source fold with the engine's recompute sites.
+///
+/// ⚠ **THE DIAGONAL IS `-(Σ_j q[i][j])` OVER THE WHOLE ROW, not `-Σ_{j≠i}`** — `setNegativeDiagonal`
+/// reduces the full row, and the diagonal is still the constructor's `0` at that moment.  Adding an exact
+/// `0.0` cannot move a partial sum, so the two agree here; transcribed in the reference's shape anyway,
+/// because the equality is a property of the ZERO and not of the loop.
+pub(crate) fn cmixture_representative_dense(
+    m: &CMixtureLoaded,
+    class_q: &[Vec<f64>],
+) -> (Vec<f64>, Vec<f64>) {
+    let a = m.a;
+    let c = m.weights.len();
+    // w_c = the block's recomputed equilibrium mass (TS `getClassWeight`).
+    let w: Vec<f64> =
+        (0..c).map(|k| evolmoves::engine::class_weight(m.weights[k], &m.frequencies[k])).collect();
+    // pi_avg(a) = Σ_c eqm[c·A+a] = Σ_c (w_c^declared · π_c(a)), ascending c, from 0.0.
+    let mut pi_avg = vec![0.0f64; a];
+    for (sym, slot) in pi_avg.iter_mut().enumerate() {
+        for k in 0..c {
+            *slot += m.weights[k] * m.frequencies[k][sym];
+        }
+    }
+    // Q_avg[i][j] = Σ_c w_c · Q_c[i][j] for i != j, ascending c, from 0.0.
+    let mut q = vec![0.0f64; a * a];
+    for i in 0..a {
+        for j in 0..a {
+            if i == j {
+                continue;
+            }
+            let mut qij = 0.0f64;
+            for (k, &wk) in w.iter().enumerate() {
+                qij += wk * class_q[k][i * a + j];
+            }
+            q[i * a + j] = qij;
+        }
+    }
+    // The negative diagonal, from the averaged off-diagonals (ascending j, from 0.0).
+    for i in 0..a {
+        let mut row = 0.0f64;
+        for j in 0..a {
+            row += q[i * a + j];
+        }
+        q[i * a + i] = -row;
+    }
+    (q, pi_avg)
 }
 
 /// Is `name` a C-mixture PROFILE-MIXTURE model file (a JSON with a `mixture` array, e.g. `lg-c10.json`)?
@@ -620,16 +706,29 @@ pub(crate) fn require_profile_mixture_owner(model: &str, what: &str) {
 }
 
 /// The SIBLING of [`require_profile_mixture_owner`] for the analytics subcommands that resolve a `-m`
-/// model through `load_model_dense_json` rather than `model_spec`: `init`, `calibrate-weights`,
-/// `posterior-predictive`.  Those three CONSUME the dense `(Q, π, λ, μ, r)` (FSA distances / the
-/// calibration fixtures' chains / the forward simulator), so a profile mixture would have to become a
-/// real block-diagonal generator — the same seam `require_profile_mixture_owner` is blocked on.
+/// model through `load_model_dense_json` rather than `model_spec`: `calibrate-weights`,
+/// `posterior-predictive` and `simulate`.
 ///
-/// ★ WHY THIS EXISTS even though all three already exited 1.  A profile-mixture file carries its
+/// ★★ **`init` WAS THE FOURTH AND IS NOW PORTED (2026-12-29).**  It is the one consumer whose need the
+/// reference meets with a SUMMARY rather than with the real mixture — `getRepresentativeDense()`, the
+/// class-weighted average `Σ_c w_c·Q_c` — because a warm start only has to pick an initial alignment,
+/// which `mcmc` then re-scores against the real per-class law.  The others consume the dense
+/// `(Q, π, λ, μ, r)` as a LIKELIHOOD (`calibrate-weights`'s pilot chains, `posterior-predictive`'s forward
+/// simulator), where a lossy summary is a WRONG ANSWER rather than a rough start.
+/// ⚠ **That distinction is the whole reason one lifted and the rest did not — do not read the lift as
+/// evidence that they are close.**  ✔ MEASURED 2026-12-29: the reference RUNS
+/// `calibrate-weights -m lg-c10.json` at exit 0 (it reports `C_topology = 2`), so that one is a real
+/// surviving gap; and it now needs only the representative for its BioNJ distance step plus the
+/// fixed-mixture CHAIN, which shipped the same day — so it is the nearest of the three.
+/// ⛔ `simulate` is **NOT VALIDLY MEASURED** and is not claimed: the two tiers' `simulate` require
+/// DIFFERENT options (TS `-i/--input`, native `--newick`), so every like-for-like probe exited on an argv
+/// error rather than on this guard.  That comparison is its own increment.
+///
+/// ★ WHY THIS EXISTS even though all of them already exited 1.  A profile-mixture file carries its
 /// `subrate`/`rootprob` PER CLASS inside `mixture[]`, with none at the top level, so
 /// `load_model_dense_json` happened to bail with `loadModel: model JSON missing 'subrate'/'submat'`.
 /// That is a MISDIAGNOSIS — the keys are not missing, they are per-class — and it reads as a malformed
-/// file rather than an unported configuration.  The TS CLI SUCCEEDS on all three (`loadModel` branches
+/// file rather than an unported configuration.  The TS CLI SUCCEEDS on these (`loadModel` branches
 /// to `blockyRateMatrixFromJSON` for a `mixture` file), so this is a native NARROWING, and per the
 /// refuse-by-name rule it must say so in the same wording as its sibling.  (The alphabet-only consumers
 /// — `consensus-tree`, `consensus-alignment` — need no refusal: they are FIXED to match TS instead, via
@@ -640,8 +739,10 @@ pub(crate) fn refuse_profile_mixture_dense_only(model: &str, what: &str, subcomm
             "{what} '{model}' is a C-mixture profile-mixture model (a 'mixture' array), which requires a \
              profile-mixture substitution factor; `{subcommand}` consumes a SINGLE dense (Q, pi, lambda, \
              mu, r) and the native port has no block-diagonal path there — the per-class (Q_c, pi_c) \
-             generator seam is not ported (the same gap as the --sample-cmixture known divergence). Pass a \
-             dense single-class model .json instead. Deferred-by-name."
+             generator seam is not ported (the same gap as the --sample-cmixture known divergence). ★ \
+             `init` IS supported (it takes the REPRESENTATIVE dense, as the reference does); this \
+             subcommand needs the real per-class generator, not a summary of it. Pass a dense \
+             single-class model .json instead. Deferred-by-name."
         ));
     }
 }
@@ -786,5 +887,118 @@ mod default_omega_grid_tests {
         //    makes `site_omega_log_sub_h` return 0.0, i.e. a silently likelihood-free run).
         assert_eq!(default_omega_grid(1), vec![1.0]);
         assert_eq!(default_omega_grid(0), vec![1.0]);
+    }
+}
+
+#[cfg(test)]
+mod representative_dense_tests {
+    //! ★ THE ARITHMETIC, pinned against the REFERENCE'S OWN OUTPUT — never re-derived from the Rust,
+    //! which would be circular.  Every expected value below was printed by running TS
+    //! `blockyRateMatrixFromJSON(lg-c10.json).getRepresentativeDense()` and dumping
+    //! `getEqmProbs()` / `getMatrix()` at full precision.
+    //!
+    //! ⛔ **WHY A FUNCTION GATE AND NOT ONLY THE CROSS-TIER `init` CELLS.**  ✔ MEASURED 2026-12-29: on a
+    //! SIMPLE 20-column fixture, `init -m lg-c10.json` and `init -m lg.json` produce the **IDENTICAL**
+    //! alignment — so an end-to-end cell built there is satisfied by a port that silently fell back to
+    //! single-class LG.  The jest suite therefore uses a DIVERGENT fixture and asserts the mixture output
+    //! differs from LG's; this test closes the other half by pinning the numbers themselves.
+    use super::*;
+
+    fn lg_c10() -> String {
+        format!("{}/ts/__tests__/__data__/lg-c10.json", env!("CARGO_MANIFEST_DIR").trim_end_matches("/rust"))
+    }
+
+    #[test]
+    fn the_representative_dense_matches_the_reference_blocky_average() {
+        let path = lg_c10();
+        let m = load_cmixture_model_file(&path).expect("load lg-c10");
+        let class_q = load_cmixture_class_q_raw(&path, "test");
+        let (q, pi) = cmixture_representative_dense(&m, &class_q);
+        assert_eq!(m.a, 20);
+        assert_eq!(m.weights.len(), 10);
+        assert_eq!(pi.len(), 20);
+        assert_eq!(q.len(), 400);
+
+        // π_avg — the reference's `getRepresentativeDense().getEqmProbs()`, bit for bit.
+        const PI_AVG: [f64; 20] = [
+            0.10537575401659871, 0.04685816819948505, 0.04663810796228027, 0.05479858585501168,
+            0.010789855318668972, 0.04321633615838619, 0.06376387813852408, 0.041330612605088024,
+            0.02500890155361162, 0.07085989194406356, 0.08861298692232801, 0.055524168051337267,
+            0.025636387724268628, 0.04163071218276525, 0.01919107261772821, 0.0773802990187898,
+            0.057353644791802244, 0.006795197132934055, 0.03699670841383736, 0.08223873139249113,
+        ];
+        for (i, want) in PI_AVG.iter().enumerate() {
+            assert_eq!(pi[i].to_bits(), want.to_bits(), "pi_avg[{i}]: {} vs reference {want}", pi[i]);
+        }
+
+        // Row 0 of Σ_c w_c·Q_c, including the negative diagonal.
+        const Q_ROW0: [f64; 20] = [
+            -0.646157224642448, 0.012825007262438445, 0.008142237377164626, 0.01410792865446833,
+            0.015477547738521377, 0.02753976200702113, 0.04438385762880822, 0.05277466691253244,
+            0.005896725729072485, 0.004228525918846193, 0.01642099302851294, 0.019175405603811386,
+            0.014415123817122028, 0.004626635061739792, 0.014096489744912155, 0.2227627715790526,
+            0.07398937087624265, 0.000607739096426887, 0.003824669298812404, 0.09086176730694182,
+        ];
+        for (j, want) in Q_ROW0.iter().enumerate() {
+            assert_eq!(q[j].to_bits(), want.to_bits(), "q[0][{j}]: {} vs reference {want}", q[j]);
+        }
+        // Two more diagonals, so the negative-diagonal fold is pinned at more than one row.
+        assert_eq!(q[1 * 20 + 1].to_bits(), (-0.5298510807158323f64).to_bits());
+        assert_eq!(q[19 * 20 + 19].to_bits(), (-0.709048175855402f64).to_bits());
+    }
+
+    /// ⛔⛔ THE REPRESENTATIVE IS **NOT** UNIT-RATE, AND A "HELPFUL" NORMALISATION WOULD BE A BUG.
+    ///
+    /// ✔ MEASURED from the reference: its expected substitution rate is **0.617391043884981**, because
+    /// each `Q_c` is scaled by `w_c` while the average is taken against `π_avg` rather than per-class `π`.
+    /// The reference does NOT rescale it, so neither may this port — and the #163 unit-rate rescale that
+    /// `load_model_dense_json` applies to a *single-class* file must not be reached here.
+    /// ⚠ Without this test the natural "tidy-up" (run the representative through the same rescale every
+    /// other model file gets) is a 1.6× generator error that no byte gate on a UNIT-rate fixture could
+    /// distinguish from a missing rescale.
+    #[test]
+    fn the_representative_is_not_renormalised_to_unit_rate() {
+        let path = lg_c10();
+        let m = load_cmixture_model_file(&path).expect("load lg-c10");
+        let class_q = load_cmixture_class_q_raw(&path, "test");
+        let (q, pi) = cmixture_representative_dense(&m, &class_q);
+        let rate: f64 = (0..20).fold(0.0f64, |acc, i| acc - pi[i] * q[i * 20 + i]);
+        assert_eq!(
+            rate.to_bits(),
+            0.617391043884981f64.to_bits(),
+            "the representative's expected rate moved: {rate} (reference: 0.617391043884981). \
+             If a unit-rate rescale was added, REMOVE it — the reference does not apply one here."
+        );
+        assert!((rate - 1.0).abs() > 0.3, "the fixture must NOT be unit-rate, or this test is vacuous");
+    }
+
+    /// ★ Every row of `Σ_c w_c·Q_c` sums to zero — a structural invariant, DERIVED rather than frozen,
+    /// so it holds for any mixture rather than only for lg-c10.
+    #[test]
+    fn every_representative_row_sums_to_zero_for_every_shipped_mixture() {
+        let mut checked = 0usize;
+        for c in [10usize, 20, 30, 40, 50, 60] {
+            let path = format!(
+                "{}/ts/__tests__/__data__/lg-c{c}.json",
+                env!("CARGO_MANIFEST_DIR").trim_end_matches("/rust")
+            );
+            if !std::path::Path::new(&path).is_file() {
+                continue;
+            }
+            let m = load_cmixture_model_file(&path).expect("load");
+            let class_q = load_cmixture_class_q_raw(&path, "test");
+            let (q, pi) = cmixture_representative_dense(&m, &class_q);
+            let a = m.a;
+            for i in 0..a {
+                let row: f64 = (0..a).map(|j| q[i * a + j]).sum();
+                assert!(row.abs() < 1e-12, "lg-c{c} row {i} sums to {row}, not 0");
+            }
+            let mass: f64 = pi.iter().sum();
+            assert!((mass - 1.0).abs() < 1e-9, "lg-c{c} pi_avg sums to {mass}");
+            assert_eq!(m.weights.len(), c, "lg-c{c} must have {c} classes");
+            checked += 1;
+        }
+        // ⛔ NON-VACUITY: the loop must have found the fixtures at all.
+        assert_eq!(checked, 6, "all six lg-cN fixtures must be present and checked");
     }
 }

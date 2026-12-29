@@ -169,7 +169,7 @@ ported and the seven drops as well.  `portableAndOwed` is the queue figure, and 
 literals.
 
 ★★★ **WHERE THE PORT STANDS — MEASURED 2026-12-27 from the three CHECKED registers, not estimated.**
-**W6.B capability parity: 13 `C::Port` rows + 5 `C::ReferenceDefect`** (★★ 12 → 13 on 2026-12-29, and the direction is the uncomfortable one AGAIN: the PLAIN fixed profile-mixture chain was PORTED — 17 of 17 cross-tier cuts byte-identical — and lifting its blanket refusal made SIX compositions with a second substitution owner reachable that the blanket had masked. ✔ All six MEASURED to panic at exit 101 against a reference that exits 0. ⇒ the third time in two days that measuring a capability made the funded queue BIGGER, same mechanism each time: the work was always there and was not being counted. Port-debt I-37) (★★ 10 → 12 on 2026-12-28, and the direction is the uncomfortable one: TWO capability gaps were found HIDING IN THE `Precondition` CLASS, whose definition asserts *'the reference requires the same, so refusing narrows nothing'* — ✔ measured, the reference RUNS `mcmc -m <profile-mixture>.json` with no owner at exit 0. ⛔ They were never in the W6.B sized table either, so the PLAN understated too. Caught by a new census on the CONTRADICTION (a non-Port row whose own message says *'not ported'*); port-debt I-34, which also says plainly what it does NOT establish — the other 205 rows in those classes are unaudited) (★ 11 → 10 on 2026-12-28: `--shared-topology-mtm K` PORTED, which also closes the whole `--shared-topology-*` family) (★ 18 → 15 on 2026-12-28: the multi-chain ASDSF stop — `--auto`/`--chains`/`--asdsf`, THREE rows and ONE capability — became a DECLARED DROP by owner decision, recorded as an owner exception in `DECLARED_DROPS`; and the row had gone 17 → 18 the day before for the `posterior-predictive` narrowing)**.  W12: 145 of 220 (9 declared drops).  W5: 80 of 114 (7
+**W6.B capability parity: 14 `C::Port` rows + 5 `C::ReferenceDefect`** (★★ 12 → 13 on 2026-12-29, and the direction is the uncomfortable one AGAIN: the PLAIN fixed profile-mixture chain was PORTED — 17 of 17 cross-tier cuts byte-identical — and lifting its blanket refusal made SIX compositions with a second substitution owner reachable that the blanket had masked. ✔ All six MEASURED to panic at exit 101 against a reference that exits 0. ⇒ the third time in two days that measuring a capability made the funded queue BIGGER, same mechanism each time: the work was always there and was not being counted. Port-debt I-37) (★★ 10 → 12 on 2026-12-28, and the direction is the uncomfortable one: TWO capability gaps were found HIDING IN THE `Precondition` CLASS, whose definition asserts *'the reference requires the same, so refusing narrows nothing'* — ✔ measured, the reference RUNS `mcmc -m <profile-mixture>.json` with no owner at exit 0. ⛔ They were never in the W6.B sized table either, so the PLAN understated too. Caught by a new census on the CONTRADICTION (a non-Port row whose own message says *'not ported'*); port-debt I-34, which also says plainly what it does NOT establish — the other 205 rows in those classes are unaudited) (★ 11 → 10 on 2026-12-28: `--shared-topology-mtm K` PORTED, which also closes the whole `--shared-topology-*` family) (★ 18 → 15 on 2026-12-28: the multi-chain ASDSF stop — `--auto`/`--chains`/`--asdsf`, THREE rows and ONE capability — became a DECLARED DROP by owner decision, recorded as an owner exception in `DECLARED_DROPS`; and the row had gone 17 → 18 the day before for the `posterior-predictive` narrowing)**.  W12: 145 of 220 (9 declared drops).  W5: 80 of 114 (7
 drops).**  ≈ **70 % by suite count** once drops are removed (225 of 318) — and that figure FLATTERS it,
 because the mechanical middle is what is done.  ⛔⛔ **THE 10 CAPABILITY ROWS GATE BOTH BURN-DOWNS.**  ★★ **CORRECTED 2026-12-28, and the figure this file carried was wrong in BOTH directions:** it said *"5 are [S] and must NOT be lifted"*, and re-measuring each row's own evidence says **FOUR**, not five — `--families --gtr ×` a mixture is explicitly *"A CAPABILITY THE REFERENCE HAS, so it is a Port row under D-C"*, blocked on upstream GitHub **#73**, not a defect we must never match.  The four are now `C::ReferenceDefect`, a class added under an explicit OWNER EXCEPTION to D-C and kept CONDITIONAL by `every_reference_defect_row_names_what_would_lift_it`.  ⇒ the genuine funded remainder is **TEN**, one of which waits on a REFERENCE fix rather than on this binary.  ★★ **AND THE TEN ARE NOT TEN INDEPENDENT ITEMS — MEASURED 2026-12-28 (port-debt I-31): FIVE of them cite TKF-DP machinery, and three of those are ONE FUNCTION WITH TWO BRANCHES** (`repairBookkeeping`'s relabel branch is *"the path the S-1 pinned realign and reattachMTM use"*, which is what `--tkfdp-realign` wants; its born-only branch is what `--weight-tkfdp-topology` wants; `--tkfdp-anneal-rungs` IS the annealed variant's `nRungs`).  ⇒ the queue is nearer **six capabilities** than ten, and the TKF-DP repair is the single largest lever.  ⛔⛔ **AND IT IS THE ONE SIZING MEASURED AS UNDERSTATED**: the row claimed *"one repair hook plus its DB gate, L → M"*; the dependency surface is ~**606 lines** of DB-critical cluster code of which the port has about **20**, so it is re-sized **M → L**.  ★ The discriminator against the three OVERSTATED rows before it is concrete and worth reusing: those were **assemblies of primitives that already existed**; this needs **primitives that do not exist**.  Ask *"does the port already have the pieces?"*, never *"is the register pessimistic?"*  ⚠ Do not re-derive "≈5 terminal" from this paragraph's history: the register's own class counts are the authority.  And
 both queues are nearly empty behind them:** W5's `portableAndOwed` is **ZERO** (every one of its 27 owed
@@ -351,7 +351,7 @@ cargo test --features cli --manifest-path rust/Cargo.toml --lib <census_name>   
 ⛔ The register's SELF-SCRAPE guard moved with it and was RE-POINTED rather than deleted: the file still
 opens with `#[cfg(test)]`, so it is still the degenerate case the production-only cut must yield NOTHING
 for.  Deleting it as "no longer applicable" would have cost that cut its only real-world degenerate case.
- ✔ FULLY re-measured 2026-12-29 after the fixed-profile-mixture lift: **1055 passed / 0 failed / 73 ignored** across **33** binaries (1054 on 2026-12-28 after the MTM port) (⚠ the same day's earlier records read 1052 across 32 and 1053 across 33; the 33rd binary is the moved refusal register. Re-measure, never add — that is why this line keeps being wrong by one) (the five-bug port added 27 cells to the 1024 measured 2026-12-27) (⚠ the headline literal **959** that stood here was stale by 65; re-measure, never add) (⚠ the **959 / 70** this line carried was a 2026-12-20 figure, stale by 63 tests — the per-increment landmarks had moved past it and the headline never followed; re-measure, never add) across 32 binaries — 950 (I11) → 952 (the `--families` F-4/F-5 commits) → 959 here (+2 pooled-stats, +1 flux determinism, +4 branch-length-bin), the arithmetic even; the one new `#[ignore]`d cell takes the stat lane 69 → 70.  ★ And the full cargo STAT tier is **70 passed / 0 failed**, re-run because the flux harness's pair SELECTION changed and that reaches all 23 of its call sites.  Earlier measurement, after I11: **950 passed / 0 failed / 69 ignored** across 32 binaries — 933 (I8c) → 941 (I10's refusal census, +8) → 944 (I9's shared source census, +3) → 950 (I11's global-state census +4 and BranchKey canonicality +2) — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ✔ **the `--features "cli gpu"` figure is MEASURED (2026-12-21): 1008 passed / 0 failed / 75 ignored**,
+ ✔ FULLY re-measured 2026-12-29 after the `init` representative-Q port: **1058 passed / 0 failed / 73 ignored** across **33** binaries (1054 on 2026-12-28 after the MTM port) (⚠ the same day's earlier records read 1052 across 32 and 1053 across 33; the 33rd binary is the moved refusal register. Re-measure, never add — that is why this line keeps being wrong by one) (the five-bug port added 27 cells to the 1024 measured 2026-12-27) (⚠ the headline literal **959** that stood here was stale by 65; re-measure, never add) (⚠ the **959 / 70** this line carried was a 2026-12-20 figure, stale by 63 tests — the per-increment landmarks had moved past it and the headline never followed; re-measure, never add) across 32 binaries — 950 (I11) → 952 (the `--families` F-4/F-5 commits) → 959 here (+2 pooled-stats, +1 flux determinism, +4 branch-length-bin), the arithmetic even; the one new `#[ignore]`d cell takes the stat lane 69 → 70.  ★ And the full cargo STAT tier is **70 passed / 0 failed**, re-run because the flux harness's pair SELECTION changed and that reaches all 23 of its call sites.  Earlier measurement, after I11: **950 passed / 0 failed / 69 ignored** across 32 binaries — 933 (I8c) → 941 (I10's refusal census, +8) → 944 (I9's shared source census, +3) → 950 (I11's global-state census +4 and BranchKey canonicality +2) — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ✔ **the `--features "cli gpu"` figure is MEASURED (2026-12-21): 1008 passed / 0 failed / 75 ignored**,
 against `cli`'s 994 / 0 / 73 ⇒ **exactly +14 tests and +2 ignored**.  ★ The old note called the figure
 "STALE AND SELF-CONTRADICTORY" — it read "362" against a then-current 359 (+3) while the same sentence
 said "the extra 14"; the **"extra 14" half was RIGHT**.  The gpu tier is GREEN (0 failures).
@@ -371,6 +371,73 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ★★★ `init -m <profile-mixture>` PORTED — the reference SUMMARISES the mixture, and the obvious fixture was vacuous (2026-12-29)
+Opened as port-debt **I-38** hours earlier and closed the same day.  The blocker was an assembly whose
+second piece the fixed-chain lift had already extracted.  **13 cross-tier cells byte-identical.**
+- **★ THE REFERENCE DOES NOT CARRY THE MIXTURE HERE — IT SUMMARISES IT.**  `ts/cli/evolmoves.ts:2572` reads
+  `tkfParams.sub.getRepresentativeDense()` — the class-weighted average `Σ_c w_c·Q_c` with class-marginal
+  equilibrium `Σ_c w_c·π_c`.  ★ Its own comment says WHY that indirection exists: reading `sub.getMatrix()`
+  directly *"returned the full (C·A) block-diagonal matrix … a size mismatch that crashed
+  `init -m lg-c10.json`"*.  ⇒ ~30 lines of arithmetic, plus the per-class Q loader already factored out.
+  ⚠ **This is a WARM START, not a likelihood** — the representative is deliberately lossy and `mcmc`
+  re-scores against the real per-class law.  Matching the reference's CHOICE of summary is the requirement.
+- **⛔⛔ TWO DIFFERENT SPELLINGS OF THE CLASS WEIGHT LIVE IN ONE FUNCTION AND BOTH ARE REQUIRED — PROVEN BY
+  PERTURBATION, each exactly 1 ULP.**  The reference builds ONE array `eqm[c·A+i] = weights[c]·π_c(i)` and
+  reads it two ways: `w[c] = Σ_i eqm[c·A+i]` (the RECOMPUTED mass, which scales `Q_c`) and
+  `pi_avg[a] = Σ_c eqm[c·A+a]` (the PRODUCTS, i.e. the DECLARED weight × π).
+```text
+  declared weight in the Q fold   ->  q[0][0] = -0.6461572246424481   reference -0.646157224642448
+  recomputed mass in pi_avg       ->  pi[0]   =  0.1053757540165987   reference  0.10537575401659871
+```
+  ⇒ a claim in a doc comment became a gated fact.  ★ `class_weight` is REUSED for the first, so it shares
+  the single-source fold with the engine's three recompute sites rather than becoming a fifth copy.
+- **⛔⛔ AND THE OBVIOUS FIXTURE WAS VACUOUS — measured before the gate was written, not after.**  ✔ On a
+  simple 20-column protein fixture, `init -m lg-c10.json` and `init -m lg.json` produce the **IDENTICAL**
+  alignment.  So the six `lg-cN` cells built there are satisfied by a port that silently fell back to
+  single-class LG — exactly the failure the gate exists to catch.  `init-aligner-discriminating.fa`
+  (already in the repo) separates them, and the suite now **ASSERTS** the separation plus `c10 ≠ c60`.
+  ⇒ *before trusting N green parity cells, check that the fixture can tell the right answer from the
+  nearest wrong one.*  The six cells were run on both fixtures; only one set means anything.
+- **⛔⛔ THE REPRESENTATIVE IS NOT UNIT-RATE (✔ 0.617391043884981), and the natural tidy-up is a 1.6× error.**
+  Each `Q_c` is scaled by `w_c` while the average is taken against `π_avg` rather than per-class `π`; the
+  reference does not renormalise.  Pinned by its own cargo test with a *"the fixture must NOT be unit-rate,
+  or this test is vacuous"* floor — because **no byte gate on a unit-rate fixture can distinguish an added
+  rescale from a missing one**.
+- **⛔⛔ A NAMED TRAP IN THE D13 CENSUS WAS MEASURED, AND IS NOW A REFUSAL (I-40).**  The reference builds a
+  blocky model's blocks with `denseRateMatrixFromJSON`, which does NOT apply the #163 unit-rate rescale;
+  this binary's per-class loader is the port of `loadModel`, which DOES.  ✔ MEASURED through the
+  REFERENCE's own blocks: every class of every shipped mixture is unit-rate to ~5e-16 (`lg-c10..c40`
+  4.441e-16, `lg-c50/c60` 5.551e-16) — about seven orders inside the guard, so the two agree on everything
+  that exists and the shipped TKF-DP parity is untouched.  ⛔ A non-unit-rate file would diverge
+  **silently**, so it now dies by name at the shared loader.  ★ That is the census's own warning
+  (*"would port and pass BY ACCIDENT OF THE FIXTURE"*) turned from prose into a guard.
+- **⬜ THE THREE SIBLING CONSUMERS DID NOT FOLLOW, and the distinction is the reusable part.**  `init` needs
+  a rough START; `calibrate-weights`'s pilot chains and `posterior-predictive`'s forward simulator consume
+  the dense `(Q, π, λ, μ, r)` as a **LIKELIHOOD**, where a lossy summary is a wrong answer rather than a
+  rough start.  ✔ MEASURED: the reference RUNS `calibrate-weights -m lg-c10.json` at exit 0
+  (`C_topology = 2`) ⇒ a real surviving gap, and the nearest of the three (it needs the representative for
+  its BioNJ step plus the fixed-mixture chain, which shipped hours earlier).  ⛔ `simulate` is **NOT validly
+  measured and is not claimed**: the two tiers require DIFFERENT options (TS `-i/--input`, native
+  `--newick`), so every like-for-like probe exited on an argv error rather than on this guard.
+  ⚠ Two of my probes read as refusals before I checked the usage — [[an-invalid-probe-reads-as-the-answer]]
+  for the second time in two increments.
+- **★ ONE MORE D13 ROW FREED** (`substmodels.test.ts`, whose `blockers` named `getRepresentativeDense`
+  directly): `d13UnblockedRows` 149 → 150.  ⚠ Its `blockyRateMatrixFromJSON` half is
+  DROPPED-BECAUSE-STRUCTURAL and always will be — the engine holds a typed `CMixtureResident` with
+  per-class Q, never a blocky matrix.  Record the drop; do not schedule it.
+- **GATES:** cargo **1058 passed / 0 failed / 73 ignored across 33 binaries** (1055 + the three
+  representative pins) · `golden verify` exit 0 `KNOWN DEFECT=3 OK=42` **unmoved** · both clippy seam-gates
+  **0** · typecheck **0** · NEW `native-cli-init-profile-mixture` **13/13** · `native-cli-init` +
+  `native-cli-profile-mixture-siblings` + `native-cli-model-finder` **45/45** after the re-baseline · the
+  register lane **12/12** (`STATED_SITES` 373 → 377, `STATED_ROWS` 321 → 324, `C::Port` 13 → 14,
+  `C::ErrorPropagation` 84 → 86 — ★ FOUR sites for THREE rows, because the mixture branch's indel-error path
+  reuses an existing message; *"sites − rows"* is the only place a duplicated message is visible at all) ·
+  the D-9 deferral census (`model.rs` 3 → 4, `STATED_TOTAL` 98 → 99) · `unit-census` + `cited-absences` +
+  `stat-successor-register` **37/37** · the two 1-ULP bite proofs above, with the source restored
+  byte-exact (`sha256sum -c` OK).  ⛔ **`[[bin]]` + `#[cfg(test)]` + `ts/` + doc ONLY** ⇒ no wasm rebuild and
+  no backstop are owed, as a property of the surface: `git status` shows nothing under `rust/src/` but
+  `bin/evolmoves/**` and `engine/deferral_census.rs`, which `engine/mod.rs` declares `#[cfg(test)] mod`.
 
 ### ★★★ THE FIXED PROFILE-MIXTURE CHAIN PORTED — and lifting one blanket refusal ADDED a `C::Port` row (2026-12-29)
 Banked as port-debt **I-36** the day before, measured-good and reverted unshipped because it owed a
@@ -1252,43 +1319,11 @@ RUST ENGINE**, and the branch's value was telling us they exist.
   scorer and `posterior_predictive` are all pre/post-processing — which the 13-config A/B measures
   directly.
 
-### ⛔⛔ `--summed-out-msa × --sample-cmixture` — THE PANIC IS GONE; AN 85-NAT TARGET DIVERGENCE IS NOT (2026-12-27)
-The next W6.B `Port` row, re-measured before acting on it — and for the second time in two days the
-recorded SYMPTOM did not survive.  No code ships here: what ships is a measured blocker replacing a stale
-one, plus port-debt **I-23**.
-- **⛔ THE ROW SAID THE NATIVE PANICS, AND IT DOES NOT.**  The `why` read *"the native PANICS at
-  `engine/align/moves.rs:744` (exit 101) while the reference runs CLEAN"* — itself a 2026-12-25
-  correction of a still earlier claim.  ✔ With the guard lifted the native **RUNS**: exit 0, a written
-  trace, **7 distinct logL at `n=20` and 19 at `n=60`**.  An intervening increment closed the panic;
-  ⚠ WHICH one is NOT established (the B3 proposal-space work and this session's nine-site target-factor
-  fix are the candidates), and saying so beats attributing it to the increment that happened to find it.
-- **★★ WHAT SURVIVES IS A WRONG VALUE AT THE INITIAL STATE, which is stronger evidence than a crash.**
-  Cross-tier at `n=60`, **trace ROW 1**: `log_likelihood` native **−239.018** vs reference **−324.118** —
-  **85.10 nat** — with `tree_height`, `total_tree_length` AND `alignment_length` **ALL IDENTICAL**.  That
-  is the carried-likelihood signature (*the same state scored differently*), and at row 1 it is sharper
-  still: the tiers disagree about the TARGET before any move is proposed, so no proposal, rng-phase or
-  accept explanation can apply.  ⚠ `-o` is SAME at `n=20` and DIFFERS at `n=60` — the `-o`-is-blind trap
-  again, and the reason the localisation reads the TRACE.
-- **⚠ THE MECHANISM IS A HYPOTHESIS, NOT A MEASUREMENT, and it is labelled as one.**  `summed_out_ell`
-  and `summed_out_aux_total_mode` each take a single `(q, pi)`; a C-mixture's loader returns a
-  **PLACEHOLDER ZERO q** (its own comment says so), while the reference folds the mixture into
-  `params.sub` as a BLOCKY matrix — cmixture is `folded-exclusive`, so TS's override-ownership check
-  never fires and its summed-out target sees the real per-class generator.
-- **⛔ AND THE OBVIOUS FIX IS BARRED BY THIS PROJECT'S OWN RULE**, which is what re-sizes the row.
-  Passing the blocky generator means assembling the full `(C·A)²` exponential, which
-  [[blocky-matrix-stay-sparse]] forbids by name.  So the auxiliary needs PER-CLASS handling — plausibly
-  new machinery rather than the `SubSpace` rethread B3 established, which would make this row **L rather
-  than M**.  ⚠ Re-size it only after measuring where the per-class work falls; the paragraph above is a
-  reading.
-- **GATES:** `[[bin]]`-only (one `why` string) plus two markdown files ⇒ no wasm rebuild and no backstop
-  are owed — a property of the change surface, not a skipped step.  ★ The probe source was restored
-  **byte-exact** (`sha256sum -c` OK) and rebuilt before any gate ran.
-
 ---
 
 ## ⛔ THE LANDMARK ARCHIVE LIVES IN `doc/archive/landmarks.md` — GREP IT BEFORE RE-OPENING ANYTHING
 
-The **240 older landmarks** that used to sit here live in **`doc/archive/landmarks.md`** — 234 moved on
+The **241 older landmarks** that used to sit here live in **`doc/archive/landmarks.md`** — 234 moved on
 2026-12-27 and **five more graduated on 2026-12-28** (the 2026-12-26 batch), because five landmarks were
 added that day and this file had drifted back to **17**.  Only the newest 12 remain above.
 

@@ -35,18 +35,35 @@ pub(crate) fn run(cmd: Cmd) {
             exit(1);
         }
     }
-    // A C-mixture PROFILE-MIXTURE `-m` is refused BY NAME: the FSA pipeline below consumes the dense
-    // (Q, π, λ, μ, r), and the per-class (Q_c, π_c) generator seam is unported (the "mixture
-    // getRepresentativeDense" deferral noted just below).  Without this the file fell through to
-    // `load_model_dense_json`'s `missing 'subrate'/'submat'` — a MISDIAGNOSIS (the keys are per-class,
-    // not missing) for a configuration the TS CLI actually runs.
-    refuse_profile_mixture_dense_only(&model, "-m", "init");
+    // ★★ A C-mixture PROFILE-MIXTURE `-m` IS SUPPORTED HERE (ported 2026-12-29) — the refusal that stood
+    // at this line is LIFTED.  The FSA pipeline consumes ONE dense `(Q, π, λ, μ, r)`, and the reference
+    // supplies it the same way: `ts/cli/evolmoves.ts:2572` reads `tkfParams.sub.getRepresentativeDense()`,
+    // the class-weighted average `Σ_c w_c·Q_c` with class-marginal equilibrium.  ★ Its own comment records
+    // WHY that indirection exists: reading `sub.getMatrix()` directly *"returned the full (C·A)
+    // block-diagonal matrix + a length-(C·A) equilibrium, a size mismatch that crashed
+    // `init -m lg-c10.json`"* — so the warm-start needs no mixture- or alphabet-specific special-casing,
+    // only the representative.  ⚠ This is the WARM START, not a likelihood: the representative is a
+    // deliberately lossy summary used to pick an initial alignment, and `mcmc` then scores the real
+    // per-class mixture.  Matching the reference's choice of summary is the whole requirement.
     let model_text = fs::read_to_string(&model)
         .unwrap_or_else(|e| { eprintln!("Error: read model {model}: {e}"); exit(1) });
-    let (alphabet, q_flat, pi, lambda, mu, r) = load_model_dense_json(&model_text)
-        .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
-    // DEFERRED-BY-NAME: multi-char (codon) alphabet init + the mixture `getRepresentativeDense` model
-    // path (dense single-class model only here).
+    let (alphabet, q_flat, pi, lambda, mu, r) = if is_profile_mixture_model(&model) {
+        let m = load_cmixture_model_file(&model)
+            .unwrap_or_else(|e| { eprintln!("Error: -m {model}: {e}"); exit(1) });
+        let class_q = load_cmixture_class_q_raw(&model, "init -m <profile mixture>");
+        let (q, pi_avg) = cmixture_representative_dense(&m, &class_q);
+        let mv: serde_json::Value = serde_json::from_str(&model_text)
+            .unwrap_or_else(|e| { eprintln!("Error: parse -m {model}: {e}"); exit(1) });
+        let (lambda, mu, r) = read_model_indel_fields(&mv)
+            .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) });
+        (m.alphabet, q, pi_avg, lambda, mu, r)
+    } else {
+        load_model_dense_json(&model_text)
+            .unwrap_or_else(|e| { eprintln!("Error: {e}"); exit(1) })
+    };
+    // ★ The mixture `getRepresentativeDense` model path was DEFERRED-BY-NAME on this line until
+    // 2026-12-29 and is now implemented above — see the note there.  Nothing in this list is a deferral
+    // any more; it is kept as the record of two that were.
     //
     // ⚠ **"IUPAC-collapse tolerant decode" was in this list until 2026-11-25 and is now IMPLEMENTED**
     // (W6.A-5, see the two-part decode below).  An adversarial review found it still declared here —

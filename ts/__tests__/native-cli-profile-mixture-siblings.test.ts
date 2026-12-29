@@ -73,13 +73,17 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
       }
     });
 
-    // ── the three DENSE-GENERATOR consumers: a named refusal ─────────────────────────────────────
+    // ── the DENSE-GENERATOR consumers that are STILL refused (`init` was lifted 2026-12-29) ───────────────
     // Same opening clause as `require_profile_mixture_owner`, so one substring covers the family.
     const MIX_MSG = 'is a C-mixture profile-mixture model';
     const MISDIAGNOSIS = "missing 'subrate'/'submat'";
 
+    // ★★ `init` WAS THE FIRST ROW OF THIS TABLE AND IS NOW PORTED (2026-12-29) — its cell moved to
+    //    `native-cli-init-profile-mixture.test.ts`, which asserts it RUNS and is byte-identical to the
+    //    reference on a DISCRIMINATING fixture.  ⛔ It is not deleted from this file silently: the row
+    //    below replaces it and asserts the opposite, so the lift is visible HERE too rather than only in
+    //    the suite that took the question over.
     const denseCases: Array<{ sub: string; args: string[] }> = [
-      { sub: 'init', args: ['init', '--input', '@FA', '-m', '@M', '-o', '@DIR/i.sto', '--seed', '1'] },
       { sub: 'calibrate-weights', args: ['calibrate-weights', '-m', '@M', '--input', '@STO', '--iterations', '5', '--reps', '1', '--grid', '1', '--seed', '1'] },
       { sub: 'posterior-predictive', args: ['posterior-predictive', '--observed', '@STO', '--posterior', '@STO', '-m', '@M', '-o', '@DIR/p.sto', '--num-samples', '1', '--seed', '1'] },
     ];
@@ -96,6 +100,20 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
         expect(r.stderr).not.toContain(MISDIAGNOSIS);
       });
     }
+
+    // ── `init`: PORTED, so it must now SUCCEED ─────────────────────────────────────────────
+    test('init -m <profile-mixture>: PORTED — runs via the representative dense, no longer refuses', () => {
+      const out = path.join(dir, 'i-mix.sto');
+      const r = runNative(['init', '--input', fa, '-m', LG_C10, '-o', out, '--seed', '1']);
+      expect(r.stderr).not.toContain('panicked at');
+      expect(r.stderr).not.toContain(MIX_MSG);
+      expect(r.stderr).not.toContain(MISDIAGNOSIS);
+      expect(r.status).toBe(0);
+      expect(fs.readFileSync(out, 'utf-8')).toContain('# STOCKHOLM 1.0');
+      // ⚠ The PARITY claim belongs to `native-cli-init-profile-mixture.test.ts`, which compares against
+      //    the reference on a fixture where the mixture's representative differs from single-class LG.
+      //    This row only asserts that the refusal is gone.
+    });
 
     // ── the two ALPHABET-ONLY consumers: they must now SUCCEED (TS does) ──────────────────────────
     test('consensus-tree -m <profile-mixture>: runs (the model is only loaded for its alphabet)', () => {

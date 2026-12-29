@@ -577,7 +577,7 @@ down — but it is surprising while the doc promises less than the code does, so
 ⛔⛔ **THIS ROW'S OWN NUMBER WAS STALE BY 2.4× — the register failing in the way it warns about, inside
 the sentence proposing the fix.**  It said **54**.  ✔ MEASURED at the time: **123 blocks across 23 files** (127 when D-9 was written; `--adapt-ladder` ported 2026-12-21, the coupled `--sample-mixdom` refusal LIFTED 2026-12-22) (174 raw
 line matches, of which 42 sit in test modules and 5 are continuation lines of a block already counted).  ⚠ **Those figures are HISTORICAL and this prose is NOT the authority** — the live count is the census's own
-`STATED_TOTAL` (`rust/src/engine/deferral_census.rs`), **98 as of 2026-12-29** (⚠ THE SAME DRIFT, AGAIN, AND IN A SENTENCE THAT WARNS ABOUT IT — this prose read **101 as of 2026-12-28**, and before that **109 as of 2026-12-26** when the literal had already moved 109 → 107 → 104 → 101 → 98. ★ It is the strongest argument for the row's own proposal: nothing checks a number written in prose, so the only durable fix is to stop quoting one. **Read `STATED_TOTAL` itself; this sentence is not the authority and has now been wrong twice.**), which its test re-derives
+`STATED_TOTAL` (`rust/src/engine/deferral_census.rs`), **99 as of 2026-12-29** (⚠ THE SAME DRIFT, AGAIN, AND IN A SENTENCE THAT WARNS ABOUT IT — this prose read **101 as of 2026-12-28**, and before that **109 as of 2026-12-26** when the literal had already moved 109 → 107 → 104 → 101 → 98. ★ It is the strongest argument for the row's own proposal: nothing checks a number written in prose, so the only durable fix is to stop quoting one. **Read `STATED_TOTAL` itself; this sentence is not the authority and has now been wrong twice.**), which its test re-derives
 exactly; read it there rather than from this paragraph, which is hand-maintained and has already been stale once.
 
 ★ **The unit is a BLOCK and the key is a per-file COUNT, both on evidence.**  ✔ Keyed by LINE the
@@ -3647,3 +3647,64 @@ you key the query on `headSha` and compare against `git log`.
   run that fills gaps after the fact (cheap, but reports late and still cannot attribute).  ⇒ recorded, and
   the cheap half that is NOT a trade-off is to **check coverage by `headSha` rather than trusting the
   newest run**, which is what found this.
+
+### ✅ I-38 CLOSED 2026-12-29 (same day it opened) — `init -m <profile-mixture>` ported via the representative dense
+
+The blocker was an assembly, and one of its two pieces had been built hours earlier.  ✔ **13 cross-tier
+cells byte-identical**, all six `lg-cN` sizes × three aligners × a degenerate-residue input.
+
+- **★ THE REFERENCE DOES NOT CARRY THE MIXTURE HERE — IT SUMMARISES IT.**  `ts/cli/evolmoves.ts:2572` reads
+  `tkfParams.sub.getRepresentativeDense()`: the class-weighted average `Σ_c w_c·Q_c` with class-marginal
+  equilibrium `Σ_c w_c·π_c`.  Its own comment records why the indirection exists — reading
+  `sub.getMatrix()` directly *"returned the full (C·A) block-diagonal matrix … a size mismatch that crashed
+  `init -m lg-c10.json`"*.  ⇒ the port is ~30 lines of arithmetic plus the per-class Q loader that the
+  fixed-chain lift had already extracted into `load_cmixture_class_q_raw`.
+- **⛔⛔ TWO DIFFERENT SPELLINGS OF THE CLASS WEIGHT LIVE IN THAT ONE FUNCTION, AND BOTH ARE REQUIRED.**  The
+  reference builds ONE array `eqm[c·A+i] = weights[c]·π_c(i)` and reads it two ways: `w[c] = Σ_i eqm[c·A+i]`
+  (the RECOMPUTED mass, which scales `Q_c`) and `pi_avg[a] = Σ_c eqm[c·A+a]` (the PRODUCTS, i.e. the
+  DECLARED weight × π).  ✔ **PROVEN BY PERTURBATION, both directions, each exactly 1 ULP:** using the
+  declared weight in the Q fold gives `-0.6461572246424481` against the reference's `-0.646157224642448`;
+  using the recomputed mass in `π_avg` gives `0.1053757540165987` against `0.10537575401659871`.  ⇒ the
+  "two spellings" claim is a gated fact, not a reading.
+- **⛔⛔ THE REPRESENTATIVE IS NOT UNIT-RATE — ✔ MEASURED 0.617391043884981 — and a "helpful" rescale would
+  be a 1.6× generator error.**  Each `Q_c` is scaled by `w_c` while the average is taken against `π_avg`
+  rather than per-class `π`; the reference does not renormalise.  Pinned by its own cargo test, because no
+  byte gate on a unit-rate fixture could tell that tidy-up from a missing rescale.
+- **⛔⛔ AND THE FIXTURE IS LOAD-BEARING: the obvious one is VACUOUS.**  ✔ MEASURED: on a simple 20-column
+  protein fixture, `init -m lg-c10.json` and `init -m lg.json` produce the **IDENTICAL** alignment — so all
+  six `lg-cN` cells built there are satisfied by a port that silently fell back to single-class LG, which is
+  the exact failure the gate exists to catch.  `init-aligner-discriminating.fa` (already in the repo)
+  separates them, and the suite ASSERTS the separation plus `lg-c10 ≠ lg-c60` rather than assuming either.
+- **★ THE D13 ROW IT FREES is `substmodels.test.ts`**, whose `blockers` named `getRepresentativeDense`
+  directly (`d13UnblockedRows` 149 → 150).  ⚠ Its `blockyRateMatrixFromJSON` half is
+  DROPPED-BECAUSE-STRUCTURAL and always will be — the engine holds a typed `CMixtureResident` with
+  per-class Q, never a blocky matrix.  Record the drop; do not schedule it.
+- **⬜ THE THREE SIBLING CONSUMERS DID NOT FOLLOW, and the reason is the distinction worth keeping.**  `init`
+  needs a rough START (`mcmc` re-scores against the real per-class law); `calibrate-weights`'s pilot chains
+  and `posterior-predictive`'s forward simulator consume the dense `(Q, π, λ, μ, r)` as a LIKELIHOOD, where
+  a lossy summary is a wrong answer rather than a rough start.  ✔ MEASURED: the reference RUNS
+  `calibrate-weights -m lg-c10.json` at exit 0 (`C_topology = 2`), so that one is a real surviving gap — and
+  the NEAREST of the three, since it now needs only the representative for its BioNJ distance step plus the
+  fixed-mixture chain, which shipped the same day.  ⛔ `simulate` is **NOT validly measured**: the two tiers'
+  `simulate` require DIFFERENT options (TS `-i/--input`, native `--newick`), so every like-for-like probe
+  exited on an argv error rather than on this guard.  Said plainly rather than guessed.
+
+### ⬜ I-40. The two tiers' per-class mixture loaders differ by the #163 rescale — inert on every fixture in the repo, now refused rather than risked (opened 2026-12-29)
+
+The D13 unit census had named this as a **trap** (*"would port and pass BY ACCIDENT OF THE FIXTURE"*); this
+is its measurement.  The reference builds a blocky model's blocks with `denseRateMatrixFromJSON`, which does
+**not** apply the #163 unit-rate rescale.  This binary's per-class loader is the port of `loadModel`, which
+**does** (rescale iff `|rate−1| > 1e-9`).
+
+✔ **MEASURED 2026-12-29 through the REFERENCE's own blocks:** every class of every shipped mixture is
+unit-rate to within ~5e-16 — `lg-c10/c20/c30/c40` at **4.441e-16**, `lg-c50/c60` at **5.551e-16**, about
+seven orders inside the guard.  ⇒ the two loaders agree on everything that exists, which is why the shipped
+TKF-DP parity (which reaches the same function) is unaffected, and why the representative pins bit-exactly.
+
+⛔ **But a non-unit-rate mixture file would make the tiers score a class with generators differing by the
+rate factor, SILENTLY**, with no gate able to see it.  ⇒ it now **dies by name** at the shared loader.
+⚠ Classed `Port`, not `Precondition`: the reference ACCEPTS such a file and this binary does not, which is a
+capability difference however narrow.  ★ The fix is small and named — a per-class loader that skips the
+rescale, i.e. a true port of `denseRateMatrixFromJSON` rather than of `loadModel`.  Not taken here because
+it re-opens a byte-gated shipped path for an input that does not yet exist; the guard costs nothing until
+one does.

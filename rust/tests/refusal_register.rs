@@ -843,17 +843,21 @@ pub(crate) mod register {
         // compositions with a second substitution owner that the blanket had masked — all six MEASURED to
         // panic at exit 101 against a reference that exits 0.  The same direction, for the same reason, as
         // the 2026-12-28 Precondition finding: the work was always there and was not being counted.
-        pub(crate) const STATED_SITES: usize = 373;
-        pub(crate) const STATED_ROWS: usize = 321;
+        // 2026-12-29b, `init -m <profile-mixture>` ported: 373 -> 377 sites, 321 -> 324 rows.  FOUR sites
+        // for THREE rows — the mixture branch's indel-field error path reuses `init.rs`'s existing
+        // `Error: {e}` message, so that row gained a second site without a new key.  ★ Worth noting
+        // because "sites - rows" is the only place a duplicated message shows up at all.
+        pub(crate) const STATED_SITES: usize = 377;
+        pub(crate) const STATED_ROWS: usize = 324;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 10] = [
-        (C::Port, 13),
+        (C::Port, 14),
         (C::ReferenceDefect, 5),
         (C::MirroredRefusal, 43),
         (C::CompositionGuard, 9),
         (C::DroppedBecause, 6),
         (C::Precondition, 59),
         (C::ArgumentValidation, 65),
-        (C::ErrorPropagation, 84),
+        (C::ErrorPropagation, 86),
         (C::NativeOnlyTooling, 33),
         (C::InternalInvariant, 4),
     ];
@@ -3714,12 +3718,41 @@ pub(crate) mod register {
             message: "{what} '{model}' is a C-mixture profile-mixture model (a 'mixture' array), which requires a \
                 profile-mixture substitution factor; `{subcommand}` consumes a SINGLE dense (Q, pi, lambda, mu, r) \
                 and the native port has no block-diagonal path there — the per-class (Q_c, pi_c) generator seam is \
-                not ported (the same gap as the --sample-cmixture known divergence). Pass a dense single-class model \
-                .json instead. Deferred-by-name.",
+                not ported (the same gap as the --sample-cmixture known divergence). ★ `init` IS supported (it \
+                takes the REPRESENTATIVE dense, as the reference does); this subcommand needs the real \
+                per-class generator, not a summary of it. Pass a dense single-class model .json instead. \
+                Deferred-by-name.",
             cls: C::Port,
             w6b: Some("\u{26d4}\u{26d4} NOT IN THE W6.B SIZED TABLE AT ALL, and that is the finding rather than an omission in this row. The W6.B table enumerates the capability gaps the programme funds; this gap was classed `Precondition` \u{2014} a class whose definition ASSERTS the reference requires the same \u{2014} so it was never a candidate for that table and never counted. \u{2714} MEASURED 2026-12-28: the reference runs `mcmc -m lg-c10.json` with no owner at exit 0. \u{21d2} the funded queue was UNDERSTATED by two rows, and the W6.B table owes an entry; it is named here rather than invented, because sizing it needs the per-class seam measured first (port-debt I-34)."),
             size: Some(PortSize::M),
             why: Some("\u{26d4}\u{26d4} RE-CLASSED Precondition \u{2192} Port on 2026-12-28, because the Precondition class's OWN DEFINING CLAIM is measurably false here. That class means *'a flag needs its companion data or model to mean anything \u{2026} THE REFERENCE REQUIRES THE SAME, so refusing narrows nothing'*. \u{2714} MEASURED: the reference RUNS `mcmc -m lg-c10.json` with NO owner flag at exit 0, so refusing narrows a capability it has. \u{2605} Found by a syntactic census over the register itself, after the codon row (also Precondition, also carrying *'not yet ported'*) turned out to be a guard standing in front of WORKING code: a Precondition row is about missing companion DATA, so *'not ported'* can never be a precondition reason, and the two phrases cannot both be right in one row. \u{26a0} UNLIKE the codon row, this one's stated MECHANISM is NOT refuted and looks genuine \u{2014} the align/topology proposal emission needs per-class (Q_c, pi_c) which `MixtureCfg` cannot carry, corroborated by the 85-nat `--sample-cmixture` divergence (port-debt I-23). \u{21d2} correctly DESCRIBED, wrongly CLASSED: the work is real and was simply not being counted. \u{26a0} SIZE UNMEASURED \u{2014} do not infer one from I-23; it shares the per-class seam but not the scope."),
+        },
+        // ★ NEW 2026-12-29 — `init -m <profile-mixture>` is PORTED, so the two error paths its mixture
+        //   branch can take are now reachable refusals and need rows.
+        Row {
+            file: "commands/init.rs",
+            message: "Error: -m {model}: {e}",
+            cls: C::ErrorPropagation,
+            w6b: None,
+            size: None,
+            why: None,
+        },
+        Row {
+            file: "commands/init.rs",
+            message: "Error: parse -m {model}: {e}",
+            cls: C::ErrorPropagation,
+            w6b: None,
+            size: None,
+            why: None,
+        },
+        // ⛔⛔ THE ONE PLACE THE TWO TIERS' PER-CLASS LOADERS CAN DISAGREE — refused rather than risked.
+        Row {
+            file: "model.rs",
+            message: "-m {model}: mixture class has expected substitution rate {rate} (not 1). This binary's per-class loader applies the #163 unit-rate rescale and the REFERENCE's blocky loader (denseRateMatrixFromJSON) does NOT, so the two tiers would score this class with generators differing by the factor {rate} — silently. Every mixture model shipped with this project is unit-rate per class to ~5e-16, so this is refused rather than risked. Deferred-by-name: normalise the class to unit expected rate, or pass a dense single-class model.",
+            cls: C::Port,
+            w6b: Some("Not in the W6.B sized table and arguably should not be — it is a CONDITIONAL narrowing on an                 input shape that does not exist in this repository, raised to a named refusal so a future one                 cannot diverge in silence. ⚠ It is classed `Port` rather than `Precondition` on purpose: the                 REFERENCE accepts a non-unit-rate mixture class and this binary does not, which is a capability                 difference however narrow. Size XS — the fix is a no-rescale per-class loader."),
+            size: Some(PortSize::S),
+            why: Some("★★ A LATENT SILENT DIVERGENCE, TURNED INTO A LOUD ONE.  The reference builds a blocky model's                 blocks with `denseRateMatrixFromJSON`, which does NOT apply the #163 unit-rate rescale; this                 binary's per-class loader is the port of `loadModel`, which DOES (rescale iff |rate−1| > 1e-9).                 ✔ MEASURED 2026-12-29 through the REFERENCE's own blocks: on every mixture fixture in the repo                 the rescale is INERT — lg-c10/c20/c30/c40 at 4.441e-16 and lg-c50/c60 at 5.551e-16, about seven                 orders inside the guard — so the two loaders agree and the shipped TKF-DP parity is unaffected.                 ⛔ But that is a property of THESE FIXTURES, which is exactly what the D13 unit census warned                 would 'port and pass BY ACCIDENT OF THE FIXTURE'. A non-unit-rate mixture file would have the                 two tiers score a class with generators differing by the rate factor, with no gate able to see                 it. ⇒ refused by name at the shared loader, which also protects the TKF-DP path that reaches                 the same function. ★ THE FIX IS SMALL AND NAMED: a per-class loader that skips the rescale, i.e.                 a true port of `denseRateMatrixFromJSON` rather than of `loadModel`. Not taken here because it                 would re-open a byte-gated shipped path for an input that does not exist yet."),
         },
         Row {
             file: "util.rs",

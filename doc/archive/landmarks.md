@@ -15233,3 +15233,35 @@ ACCEPTING AND REJECTING, 17-92 distinct logL per cut).
   regenerated in the SAME commit, `test:wasm-tier` reproducing **4 of 4** FROZEN trajectory digests.
   ★ The ~93-min backstop is OWED here and was RUN, not reasoned about: the TARGET factor's construction
   changed on a path TypeScript reaches over wasm.
+
+### ⛔⛔ `--summed-out-msa × --sample-cmixture` — THE PANIC IS GONE; AN 85-NAT TARGET DIVERGENCE IS NOT (2026-12-27)
+The next W6.B `Port` row, re-measured before acting on it — and for the second time in two days the
+recorded SYMPTOM did not survive.  No code ships here: what ships is a measured blocker replacing a stale
+one, plus port-debt **I-23**.
+- **⛔ THE ROW SAID THE NATIVE PANICS, AND IT DOES NOT.**  The `why` read *"the native PANICS at
+  `engine/align/moves.rs:744` (exit 101) while the reference runs CLEAN"* — itself a 2026-12-25
+  correction of a still earlier claim.  ✔ With the guard lifted the native **RUNS**: exit 0, a written
+  trace, **7 distinct logL at `n=20` and 19 at `n=60`**.  An intervening increment closed the panic;
+  ⚠ WHICH one is NOT established (the B3 proposal-space work and this session's nine-site target-factor
+  fix are the candidates), and saying so beats attributing it to the increment that happened to find it.
+- **★★ WHAT SURVIVES IS A WRONG VALUE AT THE INITIAL STATE, which is stronger evidence than a crash.**
+  Cross-tier at `n=60`, **trace ROW 1**: `log_likelihood` native **−239.018** vs reference **−324.118** —
+  **85.10 nat** — with `tree_height`, `total_tree_length` AND `alignment_length` **ALL IDENTICAL**.  That
+  is the carried-likelihood signature (*the same state scored differently*), and at row 1 it is sharper
+  still: the tiers disagree about the TARGET before any move is proposed, so no proposal, rng-phase or
+  accept explanation can apply.  ⚠ `-o` is SAME at `n=20` and DIFFERS at `n=60` — the `-o`-is-blind trap
+  again, and the reason the localisation reads the TRACE.
+- **⚠ THE MECHANISM IS A HYPOTHESIS, NOT A MEASUREMENT, and it is labelled as one.**  `summed_out_ell`
+  and `summed_out_aux_total_mode` each take a single `(q, pi)`; a C-mixture's loader returns a
+  **PLACEHOLDER ZERO q** (its own comment says so), while the reference folds the mixture into
+  `params.sub` as a BLOCKY matrix — cmixture is `folded-exclusive`, so TS's override-ownership check
+  never fires and its summed-out target sees the real per-class generator.
+- **⛔ AND THE OBVIOUS FIX IS BARRED BY THIS PROJECT'S OWN RULE**, which is what re-sizes the row.
+  Passing the blocky generator means assembling the full `(C·A)²` exponential, which
+  [[blocky-matrix-stay-sparse]] forbids by name.  So the auxiliary needs PER-CLASS handling — plausibly
+  new machinery rather than the `SubSpace` rethread B3 established, which would make this row **L rather
+  than M**.  ⚠ Re-size it only after measuring where the per-class work falls; the paragraph above is a
+  reading.
+- **GATES:** `[[bin]]`-only (one `why` string) plus two markdown files ⇒ no wasm rebuild and no backstop
+  are owed — a property of the change surface, not a skipped step.  ★ The probe source was restored
+  **byte-exact** (`sha256sum -c` OK) and rebuilt before any gate ran.
