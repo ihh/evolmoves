@@ -3605,48 +3605,48 @@ A by-product of I-37's accounting, recorded because it is small and precisely sc
 `CMixtureResident` with per-class Q.  ⇒ unblocking the sibling means giving `init` a representative Q, not
 porting a blocky matrix.
 
-### ⬜ I-39. CI coverage on `main` is NOT per-commit — three commits in a row got no run at all (opened 2026-12-29)
+### ⛔ I-39 — **CORRECTED 2026-12-29, a few hours after it was filed: my stated mechanism was HALF WRONG**
 
-✔ **MEASURED over the last 100 `main` runs** (`gh run list --branch main --limit 100`), keyed on `headSha`:
+**What the row originally claimed:** that three consecutive `main` commits got no CI run, and that
+`concurrency.cancel-in-progress: true` was the cause.  ⛔ **I reasoned from a mechanism this project already
+documents instead of reading the trigger, which took one command.**
+
+✔ **MEASURED properly** — each commit's files tested against `ci.yml`'s actual `paths:` filter
+(`ts/** rust/** scripts/golden/** package*.json tsconfig*.json jest.config* .github/workflows/ci.yml`):
 
 ```text
-  163ee288  success success success
-  f00a736e  success success success
-  a368aa67  success FAILURE success      <- repaired by 29a303ad
-  29a303ad  success success success
-  51a84c53  success success success
-  c37c1c00  NO RUN                       <- three consecutive commits with
-  2566efd5  NO RUN                          NO CI RECORD AT ALL
-  1e973dc2  NO RUN
-  7b115cbb  success success success + one CANCELLED `CI`
-  1a28c26a  (in progress)
+  c37c1c00  3 files,  1 CI-triggering (rust/tests/refusal_register.rs)   SHOULD have fired   -> a real hole
+  2566efd5  2 files,  1 CI-triggering (rust/tests/refusal_register.rs)   SHOULD have fired   -> a real hole
+  1e973dc2  1 file,   0 CI-triggering (doc only)                         correctly NO RUN
+  52702f2c  1 file,   0 CI-triggering (doc only)                         correctly NO RUN
 ```
 
-**⛔ THE CAUSE IS `concurrency.cancel-in-progress: true`**, which this file already records from the other
-side (*"pushing while CI is in flight cancels it"*).  What was not recorded is the consequence for
-COVERAGE: in a burst of pushes the intermediate commits are not merely cancelled, they get **no run row
-at all**, so `gh run list` shows a clean history with holes in it rather than cancellations.  ⇒ *"the last
-commit's CI was green"* does not mean *"every commit's CI was green"*, and the gaps are invisible unless
-you key the query on `headSha` and compare against `git log`.
+⇒ **two of the four "holes" were never holes** — they were the path filter doing its job, which is the
+behaviour you want.  Two are genuine, both pushed in a burst, so `cancel-in-progress` is the plausible cause
+*there*.  The row's reassuring half survives unchanged (the later green run covers the skipped content); its
+diagnosis did not.
 
-- **⚠ WHAT IS AND IS NOT AT RISK.**  Nothing is untested *now*: the run on the newest commit exercises the
-  accumulated tree, so a green run there covers the three skipped commits' content.  The loss is
-  **ATTRIBUTION** — if that run goes red, there is no per-commit history to bisect against, which is
-  exactly the information `fail-fast: false` was added to preserve one level down.  (All three skipped
-  commits here were markdown/register-only, which is luck, not design.)
-- **⛔ AND MY OWN WATCHER REPORTED A FALSE PASS ON THE SAME DAY, from the same blind spot.**
-  `gh run list --commit <sha> --json …` returned **`[]`** for a commit whose runs were live under
-  `--branch main`, and the watcher computed `sum(1 for r in d if r['status'] != 'completed')` — **0 over an
-  empty list** — and printed `CI-DONE`.  ⇒ an empty result read as success, the
-  [[a-silent-gate-is-not-a-passing-gate]] shape in a waiter.  Fixed by requiring a MINIMUM RUN COUNT before
-  any verdict (`WAIT only %d of %d runs reporting`), so "not yet reporting" can never present as "done".
-  ★ **Any waiter that derives a verdict from a list must first assert the list is populated.**
-- **⬜ NOT FIXED, and the trade-off is real.** `cancel-in-progress: true` exists so a burst of pushes does
-  not queue hours of superseded work on a tier budgeted at 240 min.  The candidate fixes each cost
-  something: scope the concurrency group to exclude `main` (pays full CI per commit), or add a scheduled
-  run that fills gaps after the fact (cheap, but reports late and still cannot attribute).  ⇒ recorded, and
-  the cheap half that is NOT a trade-off is to **check coverage by `headSha` rather than trusting the
-  newest run**, which is what found this.
+★★ **THE LESSON IS SHARPER THAN THE ORIGINAL ROW: the cause you already know about is the one you will
+over-attribute to.**  `cancel-in-progress` was in CLAUDE.md, fresh in mind, and genuinely explained *some*
+of the observation — which is exactly what made it feel sufficient.  One `yaml.safe_load` of the workflow
+would have halved the claim before it was written.
+
+★★★ **AND LOOKING PROPERLY FOUND A REAL GAP THE WRONG ROW HAD MISSED — now FIXED.**
+✔ MEASURED: **five suites read FIXTURE DATA out of `doc/examples/beast/`** — `beast-roundtrip`,
+`beast-roundtrip-corpus` and `io-beast-xml` in tier-1, plus `native-cli-import-manifest` and
+`native-cli-import-sidecars` in the native-cli tier — and `doc/**` appeared in **no** workflow's `paths:`
+filter.  ⇒ a commit that changed or deleted one of those XMLs ran **no CI at all** while five suites
+depended on it.  `doc/examples/**` is now in `ci.yml`'s `paths:`.
+⚠ Scoped to `examples/` deliberately: the rest of `doc/` IS prose and must keep skipping CI — widening to
+`doc/**` would run a 70-minute tier on every landmark edit, which is how a path filter gets deleted.
+⬜ **STILL NOT FIXED** (unchanged from the original row, and still a real trade-off): the two genuine holes
+from burst pushes.  The cheap half that is not a trade-off — check coverage by `headSha` rather than
+trusting the newest run — is what found this, twice.
+
+★ **The watcher fix held.**  On the doc-only commit the rewritten waiter reported
+`CI-WATCH-TIMEOUT … only 0 of 3 runs reporting` instead of the false `CI-DONE` its predecessor produced on
+an empty list.  ⚠ Here the timeout was the *wrong alarm for a correct state* — no run was owed — so the
+next refinement is for the waiter to consult the `paths:` filter before waiting at all.  Named, not taken.
 
 ### ✅ I-38 CLOSED 2026-12-29 (same day it opened) — `init -m <profile-mixture>` ported via the representative dense
 

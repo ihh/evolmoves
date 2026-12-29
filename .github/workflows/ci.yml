@@ -71,6 +71,14 @@ on:
       - 'tsconfig*.json'
       - 'jest.config*'
       - '.github/workflows/ci.yml'
+      # ★★ ADDED 2026-12-29 — a MEASURED gap, not a precaution.  `doc/examples/beast/**` is FIXTURE DATA,
+      # not prose: FIVE suites read XML out of it (`beast-roundtrip`, `beast-roundtrip-corpus`,
+      # `io-beast-xml` in tier-1, plus `native-cli-import-manifest` / `native-cli-import-sidecars` in the
+      # native-cli tier).  Without this entry a commit that changed or deleted one of those XMLs ran NO CI
+      # AT ALL while five suites depended on it.  ⚠ Scoped to `examples/` on purpose: the rest of `doc/`
+      # IS prose and must keep skipping CI — widening to `doc/**` would run a 70-minute tier on every
+      # landmark edit, which is how a path filter gets deleted.
+      - 'doc/examples/**'
       # ⚠ NO entry for `rust/tests/golden/**`: `rust/**` above already matches it.  One was added with
       # W1-7 on the reasoning that "a PR that ONLY re-mints cells would otherwise skip CI" — an
       # adversarial review measured that to be a strict NO-OP and the justification false (Pattern 8),
