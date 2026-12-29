@@ -726,7 +726,11 @@ prediction that the **M** sizing was overstated.  ✔ Both held, and I-28 closed
   (the selected try's histories already carry effective lengths, so scaling again scales twice), and it
   checks `valid` only — **no `isValidHistory`** — because a reverse trial's history is never adopted and
   only its WEIGHT is read.
-- **⬜ AND THE PORT FOUND A GAP IN THE SHIPPED SINGLE-TRY MOVER — recorded as port-debt I-29, not fixed
+- **✅ AND THE PORT FOUND A GAP IN THE SHIPPED SINGLE-TRY MOVER — port-debt I-29, **CLOSED 2026-12-29**:
+  the check is in, byte-neutral across 24 A/B configs, and an instrumented counter measured it EVALUATED
+  2,300 times and FIRED 0 times while the finiteness half beside it fired 42 (so the reject arm is live,
+  not dead).  ⚠ The port's short-circuit order is REVERSED from the reference's by necessity, which has an
+  observable consequence under a length cap — see the register.  Originally recorded as not fixed
   here and not silent.**  The reference's forward loop reads
   `if (!isValidHistory(proposed) || !Number.isFinite(pgaLogHR)) return reject;`; the native checks only
   the finiteness half, so a structurally invalid proposal is **accepted natively and rejected by the

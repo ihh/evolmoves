@@ -413,7 +413,31 @@ pub fn engine_shared_topology_step(
                 + (bd.log_prob_sampled_paths_prime - bd.log_prob_sampled_paths)
                 + (bd.log_lh_prime - bd.log_lh_history)
         };
-        if !pga.is_finite() { return reject(n); }
+        // ⛔⛔ THE REFERENCE CHECKS **BOTH** HALVES HERE and this mover checked only the finiteness one
+        //    until 2026-12-29 (port-debt I-29, found by transcribing the MTM loop line by line):
+        //        ts/multifamily-sharedtree.ts:515
+        //            if (!isValidHistory(proposed) || !Number.isFinite(pgaLogHR)) return reject;
+        //    A proposal that fails STRUCTURAL validation was therefore accepted natively and rejected by
+        //    the reference — a silent divergence, not a crash.  `requireBinaryTree` is `false`, matching
+        //    `defaultIsValidHistoryOpts` (`ts/history.ts:80`); the MTM sibling at the analogous point
+        //    carries the identical pair.
+        // ⚠⚠ THE ORDER IS **REVERSED** FROM THE REFERENCE'S, DELIBERATELY, AND THAT IS WORTH SAYING OUT
+        //    LOUD RATHER THAN LETTING THE LINE LOOK LIKE A TRANSCRIPTION.  The reference tests validity
+        //    FIRST (`!isValidHistory(proposed) || !Number.isFinite(pgaLogHR)`); this tests finiteness
+        //    first.  Both arms `reject`, and `isValidHistory` is a PURE predicate with no side effect, so
+        //    the OUTCOME is identical either way — but the order here is required: when `bd.valid` is
+        //    false `pga` is `NEG_INF`, so `!pga.is_finite()` is true and `||` must stop BEFORE
+        //    `is_valid_history` reads `bd.h_prime`, which an invalid breakdown is not required to have
+        //    populated.
+        // ⚠ THE OBSERVABLE CONSEQUENCE, measured rather than reasoned: under a length cap the validity
+        //    half is NEVER CONSULTED — ✔ `--max-seq-length 3` gives 32 finiteness rejections and **0**
+        //    validity evaluations, because every rejection short-circuits first.  So if a length-capped
+        //    run were ever the configuration that produced a structurally invalid history, this check
+        //    would not be the thing that caught it.  The reference, testing validity first, would consult
+        //    it there — and would still reject, so no trajectory differs.
+        if !pga.is_finite() || is_valid_history(&bd.h_prime, false).is_err() {
+            return reject(n);
+        }
         sum_pga_log_hr += pga;
         proposed.push(history_to_data(&bd.h_prime));
         proposed_hists.push(bd.h_prime);

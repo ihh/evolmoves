@@ -3068,6 +3068,49 @@ in {1, 3} × β in {0, 0.2}: K=1 must be byte-identical to the NON-MTM run (the 
 must be byte-identical cross-tier. ⚠ Check the reference's acceptance table shows the move actually
 firing before reading any green as meaningful.
 
+### ✅ I-29 CLOSED 2026-12-29 — the check is in, byte-neutral across 24 A/B configs, and fired 0 times in 2,300 evaluations
+
+**✔ FIXED.** `engine_shared_topology_step` now carries the reference's validity half beside its finiteness
+one, matching the MTM sibling.  The row's own gate was run verbatim: **24 of 24 configurations byte-identical
+to the pre-change binary** (5 seeds × 4 move counts, β = 0.2/0.5, a 300-iteration run, and a `nostree`
+control) on every family output, `-o`, stdout, stderr and exit code; `native-cli-shared-topology` +
+`native-cli-shared-tree` **29/29**.
+
+**★★ AND THE INSTRUMENTED MEASUREMENT SAYS MORE THAN THE A/B COULD.**  A temporary counter on the new arm,
+across 35 runs (7 seeds × 5 move counts × 200 iterations) plus five degenerate/capped probes:
+```text
+  validity half EVALUATED      2,300
+  validity half FIRED              0
+  finiteness half FIRED           42   <- under --max-seq-length 3 (32) and --band-width 1 (10)
+```
+⇒ byte-neutrality is explained by *the new half never firing*, NOT by the reject arm being dead — the arm
+is demonstrably live, which makes the 0 mean more than it otherwise would.  ⚠ It is still **0 at N**, never
+*unreachable*: no fixture here produced a structurally invalid proposal, and a corpus that has never produced
+one cannot certify that none exists ([[a-null-measurement-proves-less-than-you-think]]).
+
+**⛔⛔ THE PORT'S SHORT-CIRCUIT ORDER IS REVERSED FROM THE REFERENCE'S, AND THAT IS NOW SAID IN THE SOURCE
+RATHER THAN LEFT TO READ AS A TRANSCRIPTION.**  The reference tests validity FIRST
+(`!isValidHistory(proposed) || !Number.isFinite(pgaLogHR)`); the port tests finiteness first, because when
+`bd.valid` is false `pga` is `NEG_INF` and `||` must stop before `is_valid_history` reads a `h_prime` an
+invalid breakdown need not have populated.  Both arms reject and the predicate is pure, so no trajectory
+differs — but ✔ MEASURED, the order has an OBSERVABLE consequence: under `--max-seq-length 3` the validity
+half is consulted **0** times against 32 finiteness rejections.  ⇒ if a length-capped run were ever the
+configuration producing invalid histories, this check would not be what caught it.  Found only because the
+counter separated *evaluated* from *fired* instead of counting rejections.
+
+**⚠ AND MY OWN A/B HARNESS REPORTED 23 of 24 DIFFER FIRST — the SAME CLASS as the MTM A/B's false DIFFER,
+re-introduced.**  The output glob `$oa*` swept in the harness's own `.err`/`.out` logs, which embed the
+`a-`/`b-` tagged output path, so they differed by construction.  ★ The `nostree` control is what exposed it
+(a run not touching the changed code cannot legitimately differ) — the same tell as last time.  ⇒ fixed
+STRUCTURALLY rather than by widening the normaliser: outputs now live in `$D/out` and logs in `$D/log`, so a
+prefix glob **cannot reach a log**.  *Last time the lesson was “an existence guard on one compare is not an
+existence guard on the probe”; the sharper form is **never glob a prefix your harness also writes logs
+under**.*
+
+---
+
+#### The original row, kept for its transcription trail
+
 ### I-29. The shared-topology single-try mover omits the reference's `isValidHistory` check (opened 2026-12-28)
 
 **Found while porting the MTM half (I-28), by transcribing the reference's forward loop line by line.**
