@@ -3276,6 +3276,31 @@ never reads λ/μ/r (mixdom.rs's own note calls them *"the DECOUPLED base that s
 densities"*), so a MixDom indel slide would score `new_ll == cur_ll` and accept on the prior alone.  ⇒ refused
 by name with that reason, and threading the proposed rates into the ordered forward is its own increment.
 
+
+★★★ **AND #78 IS THE SAME DEFECT AS #76 — ONE LINE, TWO REFUSALS.**  Traced after filing:
+`logTkf92AlignmentAux` (`ts/alignment-auxiliary.ts:224-237`) divides a **live-params numerator** by a
+**frozen-params normaliser**.
+```ts
+  const hmm  = new TKF92JointPairHMM(params, t, false);     // numerator: the LIVE params
+  const logZ = opts?.forwardCache
+    ? opts.forwardCache.forward(x, y, t, neutral)           // normaliser: the cache's FROZEN params
+    : tkf92PairForward(x, y, t, params, neutral);           // uncached path: live params -- CORRECT
+  return logJoint - logZ;
+```
+⇒ the two open issues are the two ways the live params can move:
+```text
+  #76  T_sub != 1 tempers the numerator, normaliser stays untempered   log q = +103.80  (must be <= 0)
+  #78  an indel move changes lambda/mu/r in the numerator only         target ignores the sampled param
+```
+★ The UNCACHED branch one line below is correct, so the defect is introduced by the cache alone — which is
+why it is invisible on every path that supplies no `forwardCache`.
+⇒ **ONE upstream fix lifts TWO native refusals**: `--replica × --summed-out-msa` (I-32's sibling, already
+classed `ReferenceDefect` under #76) and `--summed-out-msa × --sample-indel` (this row).  Keying `cacheFor`
+on the whole `params` rather than `params.sub` does both, since tempering and the indel rates both live
+outside `params.sub`.
+⚠ Both issues are now cross-referenced with this analysis, and #78 is flagged as the cheaper reproduction:
+it needs no tempered rung.
+
 **⬜ WHAT WOULD LIFT I-32:** a fix to #78.  The day it lands, the `native-cli-summed-out-claimants` cell
 requiring the reference to RUN the composition still passes, so the leg that dates the narrowing is the
 cross-tier trace comparison — re-run the 6-cut sweep then, and the refusal comes off deliberately.

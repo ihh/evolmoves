@@ -429,6 +429,15 @@ stale-cached.  **`C::Port` stays 10; `C::ReferenceDefect` 4 → 5.  GitHub #78 f
 - **⚠ A NOT-TO-CONTAIN GUARD ON THE RETIRED WORDING IS UNUSABLE, and the suite already said so.**  This
   estate's refusals QUOTE what they retire, so such a guard fires on the correction itself.  The new cell's
   needles are POSITIVE and name the measured mechanism plus the issue number.
+- **★★★ AND #78 TURNED OUT TO BE THE SAME DEFECT AS #76 — ONE LINE, TWO REFUSALS.**  Traced after filing:
+  `logTkf92AlignmentAux` divides a **live-params numerator** by a **frozen-params normaliser**, and the two
+  open issues are simply the two ways the live params can move — #76 tempers the numerator and leaves the
+  normaliser untempered (`log q = +103.80`, where a log-conditional must be ≤ 0); #78 moves λ/μ/r in the
+  numerator only.  ★ The UNCACHED branch one line below passes the live params and is CORRECT, so the cache
+  alone introduces it.  ⇒ **one upstream fix lifts TWO native refusals** (`--replica × --summed-out-msa`
+  under #76 and this one), and keying `cacheFor` on the whole `params` rather than `params.sub` does both.
+  ⚠ Both issues are cross-referenced with the analysis, and #78 is flagged as the cheaper reproduction — it
+  needs no tempered rung.
 - **GATES:** cargo **1054 passed / 0 failed / 73 ignored across 33 binaries** · `golden verify` exit 0
   `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates **0** · typecheck **0** ·
   `native-cli-summed-out-claimants` **16/16** · the register census 11/11 (`C::ReferenceDefect` 4 → 5) · the
