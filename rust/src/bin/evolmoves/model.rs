@@ -472,6 +472,43 @@ impl CMixtureLoaded {
     }
 }
 
+/// LOADED raw per-class Q (row-major A·A each) for a C-mixture profile-mixture model FILE, bit-matching
+/// TS's `blockyRateMatrixFromJSON` → `denseRateMatrixFromJSON(subrate)` `getClassDense(c)`.
+///
+/// ⛔⛔ **ONE SPELLING, TWO CONSUMERS — that is why this is a function and not twelve inline lines.**  Both
+/// the cap-2 TKF-DP path and the plain FIXED profile-mixture chain need the LOADED raw Q rather than an
+/// `extract → build_gtr_q` round-trip: that round-trip is ~1e-15 off for empirical mixtures (lg-c10) and
+/// accumulates to a branch-length accept flip.  Hand-spelling the extraction at a second site is this
+/// estate's highest-severity measured class (a likelihood factor re-spelled, inert until a flag makes the
+/// two spellings differ), so the TKF-DP path and the fixed chain read the SAME function.
+///
+/// `what` names the caller in the “needs a `mixture` array” refusal only; the other three failure modes are
+/// I/O- or parse-level and read the same for every caller.
+pub(crate) fn load_cmixture_class_q_raw(model: &str, what: &str) -> Vec<Vec<f64>> {
+    let model_text = fs::read_to_string(model).unwrap_or_else(|e| die(format!("read -m {model}: {e}")));
+    let mv: serde_json::Value =
+        serde_json::from_str(&model_text).unwrap_or_else(|e| die(format!("parse -m {model}: {e}")));
+    let alphabet_field = mv.get("alphabet").cloned().unwrap_or(serde_json::Value::Null);
+    let mixture = mv
+        .get("mixture")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_else(|| die(format!("-m {model}: {what} needs a profile-mixture model with a 'mixture' array")));
+    mixture
+        .iter()
+        .map(|comp| {
+            let per_class = serde_json::json!({
+                "alphabet": alphabet_field,
+                "subrate": comp.get("subrate").cloned(),
+                "rootprob": comp.get("rootprob").cloned(),
+            });
+            let (_a, q, _pi, _l, _mu, _r) = evolmoves::io::load_model_dense_json(&per_class.to_string())
+                .unwrap_or_else(|e| die(format!("-m {model} per-class dense: {e}")));
+            q
+        })
+        .collect()
+}
+
 /// Load a C-mixture model (`{alphabet, mixture: [{weight, rootprob, subrate}]}`) → the decoded fields.
 /// Mirrors TS `blockyRateMatrixFromJSON`: per-class frequency = that class's `rootprob` (what the loaded
 /// dense's eqm is, = gtrParamsFromRateMatrix(classDense).frequencies), per-class weight = the file's
@@ -550,25 +587,34 @@ pub(crate) fn is_profile_mixture_model(name: &str) -> bool {
 /// file as a 200-state `BlockyRateMatrix`); `--gtr` additionally panicked in
 /// `gtr_params_from_rate_matrix` ("non-positive exchangeability sum") after seeding from the zeros.
 ///
-/// Why REFUSE rather than build the real generator: the proposal half is not expressible.
-/// `MixtureCfg` (the only mixture the align/topology PROPOSAL machinery can carry) is strictly a RATE
-/// mixture — one shared π, scaled rates — and `build_smide_emission_tables` reads that single shared `pi`.
-/// Per-class π lives only behind `PeelSpec::profile_mixture` / `PeelBlock::OwnQ`, which the proposal path
-/// cannot reach.  A plain run has `alignNode` / `alignSubtree` / `reattachMtm` at nonzero DEFAULT weight,
-/// so installing a fixed resident would fix the TARGET and leave those three proposals wrong — and zeroing
-/// them would silently NARROW what TS runs at default weights.  That is the same seam already pinned as the
-/// `--sample-cmixture` known divergence in `ts/__tests__/native-cli-default-weights-parity.test.ts`, whose
-/// comment warns that widening before the per-class `(Q_c, π_c)` proposal seam lands "would turn a
-/// silently-narrowed run into a silently-WRONG one".  So a named refusal is the faithful minimum here, and
-/// the real-generator fix is blocked on that seam (deferred-by-name, NOT dropped).
-pub(crate) fn require_profile_mixture_owner(model: &str, mixture_owner_active: bool, what: &str) {
-    if is_profile_mixture_model(model) && !mixture_owner_active {
+/// ★★ **THE BLANKET VERSION OF THIS REFUSAL WAS LIFTED ON 2026-12-29, and what it claimed is worth
+/// recording because it was MEASURABLY FALSE.**  It said a fixed resident would "fix the TARGET and leave
+/// `alignNode` / `alignSubtree` / `reattachMtm` wrong", because `MixtureCfg` — the only mixture the
+/// align/topology PROPOSAL machinery can carry — is strictly a RATE mixture (one shared π, scaled rates)
+/// while per-class π lives behind `PeelSpec::profile_mixture` / `PeelBlock::OwnQ`, which the proposal path
+/// cannot reach.  ✔ The SEAM description is still true; the CONCLUSION was not.  All three moves fire and
+/// ACCEPT with counts matching the reference exactly (6/6, 7/11, 7/22, with 7 topology changes), because
+/// **the reference does not reach that seam on this path either** — its own proposal emission reads the
+/// blocky `params.sub`'s folded equilibrium, not per-class π.  ⇒ parity needs the TARGET, which is exactly
+/// what a fixed `CMixtureResident` supplies.  `--sample-cmixture` IS the configuration that reaches the
+/// per-class proposal seam, and its divergence stays pinned on its own.
+///
+/// ⚠ **WHAT SURVIVES, and why these two consumers are different from the chain.**  Both resolve the model
+/// through their OWN params path rather than through `mcmc`'s `cmixture_wire` chain: `--final-target`
+/// builds a `PluggableFinalTarget` from one `(Q, π)` pair, and `marginal-likelihood` drives its rungs from
+/// the dense `(Q, π, λ, μ, r)` triple.  Neither has a `CMixtureResident` slot to install the fixed factor
+/// into, so for them the placeholder zero generator is still what would peel.  ✔ The reference RUNS both
+/// (its `loadModel` branches a `mixture` file to `blockyRateMatrixFromJSON` whatever the consumer), so this
+/// is a real NARROWING and is refused BY NAME — deferred, not dropped.
+pub(crate) fn require_profile_mixture_owner(model: &str, what: &str) {
+    if is_profile_mixture_model(model) {
         die(format!(
-            "{what} '{model}' is a C-mixture profile-mixture model (a 'mixture' array), which requires a \
-             profile-mixture substitution factor (--sample-cmixture or --sample-tkfdp); the plain \
-             fixed-profile-mixture native path is not ported — the align/topology proposal emission needs \
-             per-class (Q_c, pi_c), which MixtureCfg cannot carry (see the --sample-cmixture known \
-             divergence). Deferred-by-name."
+            "{what} '{model}' is a C-mixture profile-mixture model (a 'mixture' array). ★ The plain \
+             `mcmc -m <mixture>.json` CHAIN *is* supported — the native installs a FIXED profile-mixture \
+             substitution factor (mixture move weights zeroed), byte-identical to the reference — as are \
+             --sample-cmixture and --sample-tkfdp. This CONSUMER is what is not ported: it resolves the \
+             model through its own params path, which carries ONE A×A generator and has no \
+             CMixtureResident slot for C per-class (Q_c, pi_c). Deferred-by-name."
         ));
     }
 }

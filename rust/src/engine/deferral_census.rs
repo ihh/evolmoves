@@ -109,8 +109,14 @@ const STATED_PER_FILE: &[(&str, usize)] = &[
     ("bin/evolmoves/args.rs", 6),
     ("bin/evolmoves/commands/calibrate_weights.rs", 1),
     ("bin/evolmoves/commands/init.rs", 1),
-    ("bin/evolmoves/commands/mcmc.rs", 38),
-    ("bin/evolmoves/model.rs", 4),
+    // 2026-12-29, the fixed-profile-mixture lift: mcmc.rs 38 -> 39 (the new second-substitution-owner
+    // composition guard, which IS a deferral: the reference runs all six members) and model.rs 4 -> 3
+    // (the blanket `require_profile_mixture_owner` doc lost its deferral clause when the plain CHAIN was
+    // ported; the function survives for the two dense-only consumers and still defers for them).
+    // ★ The TOTAL is unchanged at 98 — one deferral moved file rather than appearing or vanishing — which
+    // is exactly the move a total-only census would have been blind to.
+    ("bin/evolmoves/commands/mcmc.rs", 39),
+    ("bin/evolmoves/model.rs", 3),
     ("bin/evolmoves/replica.rs", 1),
     ("cli/launch.rs", 1),
     ("cli/validate_composition.rs", 1),

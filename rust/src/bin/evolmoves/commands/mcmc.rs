@@ -990,11 +990,14 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // A3 modelless path (port of TS buildModellessParams): `--alphabet <spec>` with `-m` NOT an explicit
     // FILE routes to the auto-picked built-in matrix + modelless indel {0.01,0.011,0.5} (TS precedence:
     // a `-m` FILE wins; otherwise `--alphabet` wins over a `-m` built-in NAME).
-    // ★ A C-mixture profile-mixture `-m` model resolves to a PLACEHOLDER zero generator (see
-    // `model.rs require_profile_mixture_owner` for why the real one is not expressible in the triple), so
-    // it is INERT only when an owner that builds a real `CMixtureResident` from the file is active.  Refuse
-    // every other config BY NAME before anything peels — this is the guard the silent zero-Q mis-score
-    // (plain `-m lg-c10.json`, and `--gtr`'s panic) needed.
+    // ★ A C-mixture profile-mixture `-m` model resolves to a PLACEHOLDER zero generator in the
+    // `(alphabet, q, pi)` triple (a profile mixture is C per-class `(Q_c, π_c)` pairs and the triple holds
+    // ONE A×A generator), so the real law must arrive as a `CMixtureResident`.  ★★ ALL THREE WAYS TO
+    // INSTALL ONE NOW EXIST: `--sample-cmixture` (sampling), `--sample-tkfdp` (cap-2 TKF-DP), and — since
+    // the 2026-12-29 lift — the PLAIN chain, which installs the same resident with every mixture move
+    // weight zeroed (see the `cmixture_wire` chain).  ⇒ the blanket `require_profile_mixture_owner` refusal
+    // that used to stand HERE is gone; what survives is `--gtr`'s seed, which reads the placeholder triple
+    // and is refused by name below.
     // ★ 2026-10-28 sweep — `-m` is OPTIONAL (it used to carry `default_value = "jc69"`), so "the user
     // asked for jc69" is now distinguishable from "the user gave no model".  TS's precedence is
     // `if (modelPath) loadModel(modelPath) else buildModellessParams(--alphabet ?? detectAlphabet(input))`,
@@ -1016,7 +1019,74 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         None
     };
     let model = model.unwrap_or_else(|| "jc69".to_string());
-    require_profile_mixture_owner(&model, sample_cmixture || sample_tkfdp, "-m");
+    // ★★ THE PLAIN FIXED PROFILE-MIXTURE CHAIN — `-m <lg-cN.json>` with NO mixture-owner flag.  ONE
+    // predicate, read by the composition guard immediately below and by the `cmixture_wire` chain that
+    // installs the fixed resident; deriving it twice is how the two would drift.
+    // ⚠ It is defined HERE, and not beside the wire, because `--gtr` seeds its block-Gibbs prior from the
+    // placeholder generator ~700 lines earlier than the wire is built — a guard placed at the wire exits
+    // 101 from inside `gtr_params_from_rate_matrix` instead of 1 from the CLI.  MEASURED, not foreseen: the
+    // first version of this guard sat at the wire and `--gtr` still panicked.
+    let fixed_profile_mixture = is_profile_mixture_model(&model) && !sample_cmixture && !sample_tkfdp;
+    // ★★★ THE PLAIN FIXED PROFILE-MIXTURE CHAIN × A SECOND SUBSTITUTION OWNER — new on 2026-12-29, the
+    // day the plain chain was lifted.  Until then `require_profile_mixture_owner` refused every no-owner
+    // `-m <mixture>.json` run, so none of these compositions was reachable; lifting the chain makes all of
+    // them reachable at once, and ⛔ MEASURED, SIX OF THEM PANIC (exit 101) rather than refuse.
+    //
+    //   ✔ MEASURED 2026-12-29 on both tiers (mix4.sto × lg-c10.json, -n 6), native probe = this block
+    //     lifted:
+    //       --gtr                   nat 101 (kernels/block_gibbs.rs:332 "gtr_params_from_rate_matrix:
+    //                               non-positive exchangeability sum")   ts 1 (a bare wasm
+    //                               `RuntimeError: unreachable`, no message)      => MIRROR
+    //       --sample-cat            nat 101 (engine/state.rs:897 mutual exclusion)  ts 0  => GAP
+    //       --sample-raser          nat 101 (same assert)                           ts 0  => GAP
+    //       --sample-raser-persite  nat 101 (same assert)                           ts 0  => GAP
+    //       --partition             nat 101 (same assert)                           ts 0  => GAP
+    //       --mixdom/--sample-mixdom nat 101 (same assert)                          ts 0  => GAP
+    //     The codon-only owners (--sample-mutsel / --sample-site-omega / --sample-gy-omega /
+    //     --branch-omega / --branch-site-omega / --sample-mutsel-sites) already exit 1 cleanly on a
+    //     protein mixture: their "requires a codon model" guard fires first, which is the right answer.
+    //
+    // ⛔⛔ WHY A CLI REFUSAL AND NOT AN ENGINE FIX: `EngineState::new` asserts these owners are mutually
+    // exclusive (they all own the substitution generator), and the CAPABILITY_MIRRORS rule says every bit
+    // the engine asserts on must have a CLI mirror to `die()` on — otherwise the binary exits 101 carrying
+    // a correct message instead of exiting 1.  The reference's semantics here are an OVERRIDE (its
+    // `loadModel` makes `params.sub` blocky and the owner's factor plugin then overrides it), which is a
+    // different law from "two owners", and reproducing it is its own increment.
+    // ⚠ `--gtr` is the one member where the native panics EARLIER than the assert — it seeds its
+    // block-Gibbs prior from the PLACEHOLDER ZERO generator in the `(alphabet, q, pi)` triple, which has no
+    // positive exchangeability sum.  The reference traps in wasm on the same configuration, so refusing is
+    // the better-worded tier rather than a narrowing.
+    if fixed_profile_mixture {
+        // ★ THE MESSAGE ECHOES `'{model}'` ON PURPOSE, and a golden cell depends on it: this refusal is
+        // what `mcmc/narrow-profile-mixture-no-owner` was RE-POINTED to when the plain chain was lifted,
+        // and that cell is the W1-3 path-normalisation demo — its whole question is that a rendered
+        // ABSOLUTE path is frozen as the ARGV TOKEN that produced it.  A refusal with no path in it makes
+        // `a_normalised_cell_verifies_from_a_different_work_dir` pass while proving nothing.
+        // ⚠ Echoing the path is also the better message: it names WHICH file tripped the guard.
+        const FIXED_MIX_FIX: &str =
+            "Run them separately: `mcmc -m <profile-mixture>.json` alone (or composed with a NON-substitution option \
+             — --sample-indel / --time-tree / --electric-monk / --sample-mixfrag / --weight-align are each \
+             byte-identical native == TS) is the supported fixed-mixture chain.";
+        for (flag, active, mirrored, why) in [
+            ("--gtr", gtr, true, "--gtr seeds its Holmes-Rubin block-Gibbs prior from the `-m` model's SINGLE dense generator, and a profile mixture resolves to a PLACEHOLDER ZERO one (the triple holds one A×A matrix; the real law arrives as a CMixtureResident). ✔ MEASURED 2026-12-29: with this guard lifted the native PANICS in gtr_params_from_rate_matrix (\"non-positive exchangeability sum (degenerate rate matrix)\", exit 101) and the REFERENCE dies on the same argv with a bare wasm `RuntimeError: unreachable` and no message at all"),
+            ("--sample-cat", sample_cat, false, "both own the substitution generator. ✔ MEASURED 2026-12-29: with this guard lifted the native PANICS on the engine's mutual-exclusion assert (engine/state.rs:897, exit 101) while the REFERENCE RUNS at exit 0 — its `loadModel` makes params.sub blocky and the CAT factor plugin then OVERRIDES it, which is an override law rather than two owners"),
+            ("--sample-raser", sample_raser, false, "both own the substitution generator. ✔ MEASURED 2026-12-29: with this guard lifted the native PANICS on the engine's mutual-exclusion assert (engine/state.rs:897, exit 101) while the REFERENCE RUNS at exit 0 (override, not co-ownership)"),
+            ("--sample-raser-persite", sample_raser_persite, false, "both own the substitution generator. ✔ MEASURED 2026-12-29: with this guard lifted the native PANICS on the engine's mutual-exclusion assert (engine/state.rs:897, exit 101) while the REFERENCE RUNS at exit 0 (override, not co-ownership)"),
+            ("--partition", partition.is_some(), false, "both own the substitution generator. ✔ MEASURED 2026-12-29 (with a VALID spec, `--partition 1-5:A` — `--partition 2` is a spec parse error and reads as a refusal if you do not check): with this guard lifted the native PANICS on the engine's mutual-exclusion assert (engine/state.rs:897, exit 101) while the REFERENCE RUNS at exit 0 (override, not co-ownership)"),
+            ("--mixdom / --sample-mixdom", mixdom || sample_mixdom, false, "MixDom owns BOTH factors and the fixed profile mixture owns the substitution one. ✔ MEASURED 2026-12-29: with this guard lifted the native PANICS on the engine's mutual-exclusion assert (engine/state.rs:897, exit 101) while the REFERENCE RUNS at exit 0 (override, not co-ownership)"),
+        ] {
+            if active {
+                if mirrored {
+                    die(format!(
+                        "{flag} with a plain `-m '{model}'` (a C-mixture profile-mixture model, with no --sample-cmixture / --sample-tkfdp) is refused by name: {why}. ⇒ BOTH tiers fail on this composition, so this is a MIRROR rather than a capability this binary lacks, and it is the better-worded tier (one named line against an uncaught wasm trap). {FIXED_MIX_FIX}"
+                    ));
+                }
+                die(format!(
+                    "{flag} with a plain `-m '{model}'` (a C-mixture profile-mixture model, with no --sample-cmixture / --sample-tkfdp) is refused by name: {why}. Deferred-by-name. ⛔ This IS funded work under D-C: the REFERENCE RUNS it (exit 0), so this binary is the narrower tier here. {FIXED_MIX_FIX}"
+                ));
+            }
+        }
+    }
     let (alphabet, q, pi, model_indel) =
         if let Some(spec) = &modelless_spec {
             let (a, q, pi, ind) = build_modelless_params(spec, fixed_subst.as_deref()).unwrap_or_else(|e| die(e));
@@ -1620,7 +1690,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // Same placeholder-generator hazard as `-m`: the swap target would be the zero matrix.  (The
         // owner-plugin refusal above already excludes --sample-cmixture/--sample-tkfdp here, so there is no
         // mixture owner that could make it inert ⇒ `false`.)
-        require_profile_mixture_owner(ft, false, "--final-target");
+        require_profile_mixture_owner(ft, "--final-target");
         let (swap_alph, swap_q, swap_pi, _swap_indel) = resolve_model_with_rates(ft).unwrap_or_else(|e| die(e));
         if swap_alph != alphabet {
             die(format!("--final-target alphabet '{}' must match -m alphabet '{}'.", swap_alph.join(""), alphabet.join("")));
@@ -2150,6 +2220,43 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             profile_k: 4, profile_s: 80.0, exch_k: 8,
             class_q: Vec::new(), // --sample-cmixture RESAMPLES freq/exch ⇒ rebuild each Q (both tiers round-trip)
         })
+    } else if fixed_profile_mixture {
+        // ★★ THE PLAIN FIXED PROFILE-MIXTURE CHAIN — `mcmc -m <lg-cN.json>` with NO mixture-owner flag.
+        // TS's `loadModel` branches a `mixture` file to `blockyRateMatrixFromJSON`, so the reference runs
+        // this configuration as an ORDINARY chain whose `params.sub` is a C·A-state blocky generator and
+        // whose mixture parameters never move.  The native reaches the same law by installing the SAME
+        // `CMixtureResident` the `--sample-cmixture` owner installs, with every mixture MOVE WEIGHT ZEROED
+        // — a fixed resident, not a sampler.
+        //
+        // ⛔ `weights` is the file's RAW `m.weights`, NOT `m.seed_weights()`, and that was settled by
+        // MEASUREMENT rather than by reading: `seed_weights()` renormalises to the Σπ mass and differs
+        // from the declared weight by 1–3 ULP on 8 of lg-c10's 10 classes, which surfaces as a trace
+        // divergence at iteration 12 (the 2026-10-30 canary).  The `--sample-cmixture` arm above needs the
+        // re-derived seed because TS's `mixtureParamsFromRateMatrix` pushes `getClassWeight(c)` into the
+        // `mix.weights` SLOT it then samples; a fixed chain seeds no such slot, so the file's own weights
+        // are what TS's blocky carries — the same reason the TKF-DP arm below keeps them raw.
+        //
+        // ⛔ `class_q` is the LOADED raw per-class Q for the same reason TKF-DP needs it: the
+        // `extract → build_gtr_q` round-trip is ~1e-15 off for an empirical mixture and that accumulates
+        // to a branch-length accept flip.
+        //
+        // ★ WHY THE REFUSAL THIS REPLACES WAS WRONG, measured not argued.  It said a fixed resident would
+        // “fix the TARGET and leave `alignNode` / `alignSubtree` / `reattachMtm` wrong”, because the
+        // proposal emission cannot carry per-class (Q_c, π_c).  ✔ All three fire and ACCEPT with counts
+        // matching the reference exactly (6/6, 7/11, 7/22 with 7 topology changes): the per-class proposal
+        // seam is still inexpressible through `MixtureCfg`, but THE REFERENCE DOES NOT REACH IT ON THIS
+        // PATH EITHER, so parity does not require it.  `--sample-cmixture` is the configuration that does,
+        // and its divergence stays pinned separately.
+        let m = load_cmixture_model_file(&model).unwrap_or_else(|e| {
+            die(format!("-m {model} is a profile-mixture model but could not be loaded: {e}"))
+        });
+        Some(CMixtureWire {
+            weights: m.weights, frequencies: m.frequencies, exchangeabilities: m.exchangeabilities,
+            normalize: !no_cmixture_normalize, a: m.a, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
+            w_weight: 0.0, w_profile: 0.0, w_exch: 0.0, // FIXED: no mixture move runs
+            profile_k: 4, profile_s: 80.0, exch_k: 8,
+            class_q: load_cmixture_class_q_raw(&model, "-m (fixed profile mixture)"),
+        })
     } else {
         None
     };
@@ -2186,19 +2293,10 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // raw Q directly; the extract→`build_gtr_q` round-trip is ~1e-15 off for empirical mixtures
         // (lg-c10), which accumulates to a branch-length accept flip.  Pass the loaded Q so the engine
         // (via `CMixtureResident::class_q_raw`) scores exactly as TS does.
-        let class_q_raw: Vec<Vec<f64>> = {
-            let model_text = fs::read_to_string(&model).unwrap_or_else(|e| die(format!("read -m {model}: {e}")));
-            let mv: serde_json::Value = serde_json::from_str(&model_text).unwrap_or_else(|e| die(format!("parse -m {model}: {e}")));
-            let alphabet_field = mv.get("alphabet").cloned().unwrap_or(serde_json::Value::Null);
-            let mixture = mv.get("mixture").and_then(|x| x.as_array()).cloned()
-                .unwrap_or_else(|| die(format!("-m {model}: --sample-tkfdp needs a profile-mixture model with a 'mixture' array")));
-            mixture.iter().map(|comp| {
-                let per_class = serde_json::json!({ "alphabet": alphabet_field, "subrate": comp.get("subrate").cloned(), "rootprob": comp.get("rootprob").cloned() });
-                let (_a, q, _pi, _l, _mu, _r) = evolmoves::io::load_model_dense_json(&per_class.to_string())
-                    .unwrap_or_else(|e| die(format!("-m {model} per-class dense: {e}")));
-                q
-            }).collect()
-        };
+        // ★ SHARED with the plain FIXED profile-mixture chain below (`model.rs
+        // load_cmixture_class_q_raw`) — both need the LOADED raw Q, and a second hand-spelling of the
+        // extraction is the class this estate has paid for nine times in one increment.
+        let class_q_raw: Vec<Vec<f64>> = load_cmixture_class_q_raw(&model, "--sample-tkfdp");
         // ⛔ RAW `m.weights` here, NOT `m.seed_weights()`: TKF-DP seeds no `mix.weights` slot — TS
         // `columnCRPCap2Prior` reads `params.sub` (the blocky as loaded) and applies `getClassWeight`
         // itself inside `tkfdp_class_weight`.  Pre-folding here would apply the `Σπ≠1` factor TWICE and
@@ -3406,6 +3504,7 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
         // (flag, active, MIRRORED?, why)
         for (flag, active, mirrored, why) in [
             ("--sample-cmixture", sample_cmixture, false, "both claim the substitution factor. \u{2605}\u{2605} RE-MEASURED 2026-12-27 and the recorded SYMPTOM is GONE: this said 'the native PANICS at engine/align/moves.rs:744 (exit 101) while the reference runs CLEAN', itself a 2026-12-25 correction of an earlier claim. \u{2714} With the guard lifted the native now RUNS \u{2014} exit 0, a written trace, 7 distinct logL at n=20 and 19 at n=60 \u{2014} so an intervening increment closed the panic (the B3 proposal-space work and the nine-site target-factor fix are the candidates; which one is NOT established). \u{26d4} What survives is a WRONG VALUE, not a crash: cross-tier the two tiers differ at TRACE ROW 1 by 85.10 nat (native -239.018 vs reference -324.118) with tree height, total tree length AND alignment length ALL IDENTICAL \u{2014} the carried-likelihood signature, at the INITIAL state, so the disagreement is about the TARGET itself and not about any move. \u{26a0} The mechanism is a HYPOTHESIS, not a measurement: `summed_out_ell` and `summed_out_aux_total_mode` both take a single `(q, pi)`, and a C-mixture's loader returns a PLACEHOLDER ZERO q, while the reference folds the mixture into `params.sub` as a BLOCKY matrix (cmixture is `folded-exclusive`, so TS's override-ownership check never fires). \u{26d4} The obvious fix \u{2014} pass the blocky generator \u{2014} is barred by this project's own rule that a BlockyRateMatrix stays SPARSE (never assemble the full (C\u{b7}A)\u{b2} exp), so the auxiliary would need PER-CLASS handling. That is plausibly new machinery rather than a rethread, which would make this row L rather than M; re-size it only after measuring, never on this reading"),
+            ("-m <profile-mixture>.json (the plain FIXED chain, no owner flag)", fixed_profile_mixture, false, "both claim the substitution factor — the FIXED profile-mixture resident owns it exactly as the sampling owner does. ✔ MEASURED 2026-12-29, with this guard lifted: the native PANICS at engine/align/moves.rs:852 ('NaN logAccept (kernel bug)') while the REFERENCE RUNS at exit 0 and reports a `summedOutFixedPairHMM.resampleAncestral 4/6` acceptance row, so this is a real capability gap and not a mirror. ⚠ The mechanism is the SAME HYPOTHESIS recorded for `--sample-cmixture` one row above and is labelled as one: `summed_out_ell` / `summed_out_aux_total_mode` each take a single `(q, pi)` and a profile mixture's loader returns a PLACEHOLDER ZERO q, so the auxiliary has no generator to score with — a NaN rather than the 85-nat wrong value the sampling owner produces, because the fixed path reaches the auxiliary at a different point. ⛔ The obvious fix is barred by the same rule: a BlockyRateMatrix stays SPARSE, so the auxiliary needs PER-CLASS handling. ★ This entry is NEW on 2026-12-29 because the plain chain was lifted that day; before then `require_profile_mixture_owner` refused it first and the composition was unreachable"),
             ("--sample-cat", sample_cat, true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native RUNS at exit 0, so the refusal is what stops it emitting a trajectory the reference cannot produce"),
             ("--sample-raser", sample_raser, true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native PANICS at kernels/felsenstein_probspace.rs ('observed symbol 40 is outside the observation table (covers 0..20)') — an incoherent (generator, table) pair, i.e. the native fails WORSE than the reference and the guard is the only clean exit"),
             ("--sample-raser-persite", sample_raser_persite, true, "both claim the substitution factor. ✔ MEASURED 2026-12-26: with this guard lifted the native PANICS at the m·A compound obs-table coherence assert"),

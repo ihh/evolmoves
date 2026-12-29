@@ -577,7 +577,7 @@ down — but it is surprising while the doc promises less than the code does, so
 ⛔⛔ **THIS ROW'S OWN NUMBER WAS STALE BY 2.4× — the register failing in the way it warns about, inside
 the sentence proposing the fix.**  It said **54**.  ✔ MEASURED at the time: **123 blocks across 23 files** (127 when D-9 was written; `--adapt-ladder` ported 2026-12-21, the coupled `--sample-mixdom` refusal LIFTED 2026-12-22) (174 raw
 line matches, of which 42 sit in test modules and 5 are continuation lines of a block already counted).  ⚠ **Those figures are HISTORICAL and this prose is NOT the authority** — the live count is the census's own
-`STATED_TOTAL` (`rust/src/engine/deferral_census.rs`), **101 as of 2026-12-28** (⚠ this prose said **109 as of 2026-12-26** and was stale by EIGHT — the literal had moved 109 → 107 → 104 → 101 and this sentence never followed; the LITERAL is the authority, and re-read it rather than quoting here), which its test re-derives
+`STATED_TOTAL` (`rust/src/engine/deferral_census.rs`), **98 as of 2026-12-29** (⚠ THE SAME DRIFT, AGAIN, AND IN A SENTENCE THAT WARNS ABOUT IT — this prose read **101 as of 2026-12-28**, and before that **109 as of 2026-12-26** when the literal had already moved 109 → 107 → 104 → 101 → 98. ★ It is the strongest argument for the row's own proposal: nothing checks a number written in prose, so the only durable fix is to stop quoting one. **Read `STATED_TOTAL` itself; this sentence is not the authority and has now been wrong twice.**), which its test re-derives
 exactly; read it there rather than from this paragraph, which is hand-maintained and has already been stale once.
 
 ★ **The unit is a BLOCK and the key is a per-file COUNT, both on evidence.**  ✔ Keyed by LINE the
@@ -3525,3 +3525,82 @@ for its callers; it has **three** and only one was ported (`--final-target <mixt
 The compiler caught it.  (2) My deletion cut mid-token and left a stray `p`, and the resulting parse error was
 hidden from me by a `head -16` on the build output — the same truncation hazard recorded in I-29 for a grep,
 one tool along.
+
+### ✅ I-36 CLOSED 2026-12-29 — the lift shipped, and the re-mint it owed turned out to be a RE-POINT plus a NEW cell
+
+Everything I-36 specified was re-applied and shipped.  ★ Its gate design held verbatim (assert the acceptance
+counts, with the owed move set **derived from the reference's own table** — and `reattachMtm` is indeed
+legitimately absent under `--time-tree`, now asserted rather than assumed).  ⛔ **One thing it got wrong, and
+it is the part worth recording: "re-mint the cell as a parity cell" was not possible as stated.**
+`mcmc/narrow-profile-mixture-no-owner` is the W1-3 **path-normalisation demo**, and TWO cargo tests read it
+by id — `a_normalised_cell_verifies_from_a_different_work_dir` (which asserts
+`spec.normalizes_paths("stderr.txt")` and that stripping the declaration turns the cell red) and
+`path_normalizer_pairs_are_not_a_naive_zip`.  Converting it to a parity cell deletes its `stderr.txt` layer
+and leaves the first test with no subject — **vacuous without failing**, the relocation hazard this estate
+recorded when the refusal register moved file.  ⇒ the cell was **RE-POINTED to a surviving narrowing**
+(`--sample-cat`, per its own note's instruction) and the lifted argv was frozen as a **new** parity cell,
+`mcmc/profile-mixture-fixed`.  `golden verify`: `KNOWN DEFECT=3 OK=42`, up from OK=41.
+
+**⛔⛔ AND A MINT LEAVES NO TRACE OF WHAT IT REPLACED — measured while doing this, not known in advance.**
+`cli/golden.rs` appends to `history[]` **only on `regen`**; `mint` carries the prior history forward
+unchanged.  So the declared-narrowing design — *"when the capability is ported this cell fails at its
+exit-code layer and must be re-minted"* — ends with the narrowing record **erased** (`declared_narrowing`
+simply becomes absent).  ⇒ the lineage has to live in the cell's `note`, which comes from `INDEX.json` and
+therefore survives; both cells now carry it explicitly.  ⬜ Making `mint` append a history entry when it
+REPLACES a prior cell is a real follow-up and is **not** taken here.
+
+### I-37. Porting the fixed profile-mixture chain ADDED a `C::Port` row — six compositions a blanket refusal had masked (opened 2026-12-29)
+
+**`C::Port` 12 → 13 on the day a capability shipped, and that is not bookkeeping noise.**
+
+The blanket `require_profile_mixture_owner` refusal made *every* no-owner `-m <mixture>.json` run
+unreachable — so no composition of one with a second substitution owner was reachable either.  Lifting the
+plain chain made six reachable in one step, and ✔ **MEASURED on both tiers 2026-12-29, all six PANICKED**:
+
+```text
+  --gtr                     nat 101  kernels/block_gibbs.rs:332 "gtr_params_from_rate_matrix:
+                                     non-positive exchangeability sum"      ts 1 (bare wasm
+                                     `RuntimeError: unreachable`, NO message)        => MIRROR
+  --sample-cat              nat 101  engine/state.rs:897 mutual-exclusion    ts 0   => GAP
+  --sample-raser            nat 101  (same assert)                          ts 0   => GAP
+  --sample-raser-persite    nat 101  (same assert)                          ts 0   => GAP
+  --partition 1-5:A         nat 101  (same assert)                          ts 0   => GAP
+  --mixdom / --sample-mixdom nat 101 (same assert)                          ts 0   => GAP
+```
+
+- **★ THE REFERENCE'S LAW IS AN OVERRIDE, NOT CO-OWNERSHIP.**  Its `loadModel` makes `params.sub` a blocky
+  matrix and the owner's factor plugin then *overrides* it.  The native engine asserts the substitution
+  owners are mutually exclusive, which is a different law — so this is refused rather than widened, and the
+  refusals are the CLI mirror the `CAPABILITY_MIRRORS` rule requires (without one the binary exits **101**
+  carrying a correct message instead of exiting 1).
+- **★ SIZED FROM THE REFERENCE'S PRODUCER, and it is the first row in a while that is NOT an assembly.**  The
+  last four lifted `C::Port` rows were all assemblies of primitives the port already had.  An override law
+  needs pieces that do not exist: there is no `BlockyRateMatrix` in Rust and the project rule keeps one
+  SPARSE.  ⇒ ask *"does the port already have the pieces?"*, and here it does not.  **M**, and do not read it
+  as S because the last four were.
+- **⚠ THE CODON-ONLY OWNERS ARE DELIBERATELY NOT IN THE LIST** (`--sample-mutsel` / `--sample-site-omega` /
+  `--sample-gy-omega` / `--branch-omega` / `--branch-site-omega` / `--sample-mutsel-sites`): their
+  *"requires a codon model"* guard fires FIRST on a protein mixture, which is the right answer.
+- **⛔ `--gtr` PANICKED EARLIER THAN THE OTHER FIVE AND THAT MOVED THE GUARD.**  Its block-Gibbs seed is taken
+  at `gtr_wire` construction, ~700 lines before the point where the guard first sat, so the first version
+  still exited 101.  The predicate is now derived immediately after the `-m` default resolution.  ⚠ Measured
+  by running the binary, not foreseen by reading it — placing a composition guard "next to the thing it
+  guards" is wrong whenever an earlier site already consumed the quantity.
+- **⬜ ALSO STILL OWED, and distinct:** `--summed-out-msa` with a plain mixture (the native NaNs where the
+  reference runs — the same auxiliary gap as `--sample-cmixture`, now reachable by a second path), and the
+  two consumers with no `CMixtureResident` slot, `--final-target <mixture>` and
+  `marginal-likelihood -m <mixture>`, which keep the narrowed `require_profile_mixture_owner` refusal.
+
+### ⬜ I-38. `evolmoves init -m <profile-mixture>.json` is still refused, and it is now the ONLY thing blocking a W12 row's sibling (opened 2026-12-29)
+
+A by-product of I-37's accounting, recorded because it is small and precisely scoped.  ✔ MEASURED
+2026-12-29: `init -m lg-c10.json` exits 1 via `refuse_profile_mixture_dense_only`, which also covers
+`calibrate-weights` and `posterior-predictive`.  Those three consume a **single dense** `(Q, π, λ, μ, r)`.
+
+★ **WHY IT IS WORTH A ROW NOW**: the fixed-chain lift freed exactly ONE D13 unit row
+(`substmodels-cmixture-ops.test.ts`, whose `blockers` named the plain-model resident by name;
+`d13UnportedAndUnblocked` 1 → 2) and left its sibling `substmodels.test.ts` blocked — on `init` alone, since
+`getRepresentativeDense` is the warm-start Q source and `init` is its consumer.  ⚠ That row's OTHER half
+(`blockyRateMatrixFromJSON`) has no Rust subject at all and never will: the engine holds a typed
+`CMixtureResident` with per-class Q.  ⇒ unblocking the sibling means giving `init` a representative Q, not
+porting a blocky matrix.

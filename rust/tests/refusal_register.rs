@@ -835,17 +835,25 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 370;
-        pub(crate) const STATED_ROWS: usize = 318;
+        // 2026-12-29, the fixed-profile-mixture lift: 370 -> 373 sites, 318 -> 321 rows.  The three are
+        // the loader error the new branch can raise plus the TWO dies of the composition guard the lift
+        // made reachable.  Port 12 -> 13 and MirroredRefusal 42 -> 43 with them.
+        // ⛔⛔ PORTING A CAPABILITY MOVED `C::Port` UP, and that is not a bookkeeping artefact: the plain
+        // `-m <mixture>` chain shipped byte-identical, and lifting its blanket refusal exposed SIX
+        // compositions with a second substitution owner that the blanket had masked — all six MEASURED to
+        // panic at exit 101 against a reference that exits 0.  The same direction, for the same reason, as
+        // the 2026-12-28 Precondition finding: the work was always there and was not being counted.
+        pub(crate) const STATED_SITES: usize = 373;
+        pub(crate) const STATED_ROWS: usize = 321;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 10] = [
-        (C::Port, 12),
+        (C::Port, 13),
         (C::ReferenceDefect, 5),
-        (C::MirroredRefusal, 42),
+        (C::MirroredRefusal, 43),
         (C::CompositionGuard, 9),
         (C::DroppedBecause, 6),
         (C::Precondition, 59),
         (C::ArgumentValidation, 65),
-        (C::ErrorPropagation, 83),
+        (C::ErrorPropagation, 84),
         (C::NativeOnlyTooling, 33),
         (C::InternalInvariant, 4),
     ];
@@ -2399,8 +2407,13 @@ pub(crate) mod register {
             size: None,
             why: None,
         },
+        // ★ THESE FOUR MOVED `commands/mcmc.rs` → `model.rs` ON 2026-12-29, and the `{what}` in the third
+        //   is why: the per-class raw-Q extraction gained a SECOND consumer (the plain FIXED
+        //   profile-mixture chain beside the cap-2 TKF-DP path), so it became
+        //   `model.rs load_cmixture_class_q_raw` rather than a second hand-spelling. The caller is now a
+        //   parameter instead of a hardcoded `--sample-tkfdp`.
         Row {
-            file: "commands/mcmc.rs",
+            file: "model.rs",
             message: "read -m {model}: {e}",
             cls: C::ErrorPropagation,
             w6b: None,
@@ -2408,7 +2421,7 @@ pub(crate) mod register {
             why: None,
         },
         Row {
-            file: "commands/mcmc.rs",
+            file: "model.rs",
             message: "parse -m {model}: {e}",
             cls: C::ErrorPropagation,
             w6b: None,
@@ -2416,16 +2429,24 @@ pub(crate) mod register {
             why: None,
         },
         Row {
-            file: "commands/mcmc.rs",
-            message: "-m {model}: --sample-tkfdp needs a profile-mixture model with a 'mixture' array",
+            file: "model.rs",
+            message: "-m {model}: {what} needs a profile-mixture model with a 'mixture' array",
             cls: C::Precondition,
             w6b: None,
             size: None,
             why: None,
         },
         Row {
-            file: "commands/mcmc.rs",
+            file: "model.rs",
             message: "-m {model} per-class dense: {e}",
+            cls: C::ErrorPropagation,
+            w6b: None,
+            size: None,
+            why: None,
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "-m {model} is a profile-mixture model but could not be loaded: {e}",
             cls: C::ErrorPropagation,
             w6b: None,
             size: None,
@@ -3655,15 +3676,38 @@ pub(crate) mod register {
         },
         Row {
             file: "model.rs",
-            message: "{what} '{model}' is a C-mixture profile-mixture model (a 'mixture' array), which requires a \
-                profile-mixture substitution factor (--sample-cmixture or --sample-tkfdp); the plain \
-                fixed-profile-mixture native path is not ported — the align/topology proposal emission needs \
-                per-class (Q_c, pi_c), which MixtureCfg cannot carry (see the --sample-cmixture known divergence). \
-                Deferred-by-name.",
+            message: "{what} '{model}' is a C-mixture profile-mixture model (a 'mixture' array). ★ The plain \
+                `mcmc -m <mixture>.json` CHAIN *is* supported — the native installs a FIXED profile-mixture \
+                substitution factor (mixture move weights zeroed), byte-identical to the reference — as are \
+                --sample-cmixture and --sample-tkfdp. This CONSUMER is what is not ported: it resolves the \
+                model through its own params path, which carries ONE A×A generator and has no \
+                CMixtureResident slot for C per-class (Q_c, pi_c). Deferred-by-name.",
             cls: C::Port,
             w6b: Some("\u{26d4}\u{26d4} NOT IN THE W6.B SIZED TABLE AT ALL, and that is the finding rather than an omission in this row. The W6.B table enumerates the capability gaps the programme funds; this gap was classed `Precondition` \u{2014} a class whose definition ASSERTS the reference requires the same \u{2014} so it was never a candidate for that table and never counted. \u{2714} MEASURED 2026-12-28: the reference runs `mcmc -m lg-c10.json` with no owner at exit 0. \u{21d2} the funded queue was UNDERSTATED by two rows, and the W6.B table owes an entry; it is named here rather than invented, because sizing it needs the per-class seam measured first (port-debt I-34)."),
             size: Some(PortSize::M),
-            why: Some("\u{26d4}\u{26d4} RE-CLASSED Precondition \u{2192} Port on 2026-12-28, because the Precondition class's OWN DEFINING CLAIM is measurably false here. That class means *'a flag needs its companion data or model to mean anything \u{2026} THE REFERENCE REQUIRES THE SAME, so refusing narrows nothing'*. \u{2714} MEASURED: the reference RUNS `mcmc -m lg-c10.json` with NO owner flag at exit 0, so refusing narrows a capability it has. \u{2605} Found by a syntactic census over the register itself, after the codon row (also Precondition, also carrying *'not yet ported'*) turned out to be a guard standing in front of WORKING code: a Precondition row is about missing companion DATA, so *'not ported'* can never be a precondition reason, and the two phrases cannot both be right in one row. \u{26a0} UNLIKE the codon row, this one's stated MECHANISM is NOT refuted and looks genuine \u{2014} the align/topology proposal emission needs per-class (Q_c, pi_c) which `MixtureCfg` cannot carry, corroborated by the 85-nat `--sample-cmixture` divergence (port-debt I-23). \u{21d2} correctly DESCRIBED, wrongly CLASSED: the work is real and was simply not being counted. \u{26a0} SIZE UNMEASURED \u{2014} do not infer one from I-23; it shares the per-class seam but not the scope. \u{2605}\u{2605}\u{2605} AND THE MECHANISM IS NOW MEASURED, NOT JUST STATED (2026-12-28, the probe the velocity doc named as the cheapest). With the guard lifted the native RUNS at exit 0 and DIVERGES: at TRACE ROW 1 \u{2014} the INITIAL state, before any move \u{2014} native -209.76954030980625 against the reference's -170.70011779664418, a 39.07-nat gap, with the ALIGNMENT LENGTH IDENTICAL (40). \u{21d2} the carried-likelihood signature at the initial state: the two tiers disagree about the TARGET itself, so no proposal, rng-phase or accept explanation can apply, and the stated reason (a single folded generator where a profile mixture needs per-class (Q_c, pi_c)) is exactly what that looks like. \u{2605} CONTRAST WITH THE CODON ROW, which carried the same self-contradicting shape and whose chain turned out byte-identical: this one is a REAL gap. \u{26a0} The 39.07 nat is a DIFFERENT magnitude from I-23's 85.10 nat (`--summed-out-msa \u{d7} --sample-cmixture`), and both are initial-state target disagreements on a mixture \u{2014} which CORROBORATES a shared per-class seam without establishing it; they are different call paths and neither has been traced to a common site."),
+            why: Some("\u{26d4}\u{26d4} RE-CLASSED Precondition \u{2192} Port on 2026-12-28, because the Precondition class's OWN DEFINING CLAIM is measurably false here. That class means *'a flag needs its companion data or model to mean anything \u{2026} THE REFERENCE REQUIRES THE SAME, so refusing narrows nothing'*. \u{2714} MEASURED: the reference RUNS `mcmc -m lg-c10.json` with NO owner flag at exit 0, so refusing narrows a capability it has. \u{2605} Found by a syntactic census over the register itself, after the codon row (also Precondition, also carrying *'not yet ported'*) turned out to be a guard standing in front of WORKING code: a Precondition row is about missing companion DATA, so *'not ported'* can never be a precondition reason, and the two phrases cannot both be right in one row. \u{26a0} UNLIKE the codon row, this one's stated MECHANISM is NOT refuted and looks genuine \u{2014} the align/topology proposal emission needs per-class (Q_c, pi_c) which `MixtureCfg` cannot carry, corroborated by the 85-nat `--sample-cmixture` divergence (port-debt I-23). \u{21d2} correctly DESCRIBED, wrongly CLASSED: the work is real and was simply not being counted. \u{26a0} SIZE UNMEASURED \u{2014} do not infer one from I-23; it shares the per-class seam but not the scope. \u{2605}\u{2605}\u{2605} AND THE MECHANISM IS NOW MEASURED, NOT JUST STATED (2026-12-28, the probe the velocity doc named as the cheapest). With the guard lifted the native RUNS at exit 0 and DIVERGES: at TRACE ROW 1 \u{2014} the INITIAL state, before any move \u{2014} native -209.76954030980625 against the reference's -170.70011779664418, a 39.07-nat gap, with the ALIGNMENT LENGTH IDENTICAL (40). \u{21d2} the carried-likelihood signature at the initial state: the two tiers disagree about the TARGET itself, so no proposal, rng-phase or accept explanation can apply, and the stated reason (a single folded generator where a profile mixture needs per-class (Q_c, pi_c)) is exactly what that looks like. \u{2605} CONTRAST WITH THE CODON ROW, which carried the same self-contradicting shape and whose chain turned out byte-identical: this one is a REAL gap. \u{26a0} The 39.07 nat is a DIFFERENT magnitude from I-23's 85.10 nat (`--summed-out-msa \u{d7} --sample-cmixture`), and both are initial-state target disagreements on a mixture \u{2014} which CORROBORATES a shared per-class seam without establishing it; they are different call paths and neither has been traced to a common site. ★★★ AND THE CHAIN HALF IS NOW PORTED (2026-12-29), WHICH NARROWS THIS ROW TO TWO CONSUMERS. ✔ MEASURED: `mcmc -m <lg-cN.json>` with no owner flag is BYTE-IDENTICAL to the reference on the per-iteration TRACE *and* `-o` across 17 of 17 cross-tier cuts — three seeds at 200 iterations, lg-c10/c20/c60, a degenerate-residue fixture, a gapped fixture, a realign-heavy cut, and the compositions --sample-indel / --time-tree / --electric-monk / --sample-mixfrag / --bl-prior-rate / --weight-batch-reattach / --weight-nni, plus the --sample-cmixture owner control. The fix is to install the SAME CMixtureResident the sampling owner installs, with every mixture move weight ZEROED. ⛔⛔ AND THE STATED MECHANISM WAS TRUE WHILE ITS CONCLUSION WAS FALSE, which is the useful half. The row said a fixed resident would leave `alignNode`/`alignSubtree`/`reattachMtm` wrong because `MixtureCfg` cannot carry per-class (Q_c, pi_c). ✔ All three fire and ACCEPT with counts matching the reference EXACTLY (6/6, 7/11, 7/22 with 7 topology changes at one seed; 22/22, 15/22, 12/79 with 12 topology changes at another), because THE REFERENCE DOES NOT REACH THAT SEAM ON THIS PATH EITHER: its own proposal emission reads the blocky `params.sub`'s FOLDED equilibrium, not per-class pi. ⇒ parity needed the TARGET alone. ★ Both halves of the 2026-12-28 reading were right at once: there WAS a real target gap (the 39-nat initial-state divergence), and the stated BLOCKER on closing it was overstated. ⚠ WHAT THIS ROW STILL COVERS is the two consumers with no resident slot: `--final-target <mixture>` and `marginal-likelihood -m <mixture>`, both of which the reference RUNS. The COMPOSITION narrowing the lift exposed (a plain mixture with a SECOND substitution owner) is its own row, not this one."),
+        },
+        // ★★ NEW 2026-12-29, AND NEW BECAUSE A CAPABILITY SHIPPED.  Lifting the plain fixed profile-mixture
+        //   chain made six compositions reachable that the blanket refusal had masked, and all six PANICKED.
+        //   The pair below is ONE templated loop with TWO dies, so the mirror cannot borrow the gap row's
+        //   "IS funded work under D-C" sentence — the self-contradicting-refusal shape this estate paid for
+        //   on 2026-12-28.
+        Row {
+            file: "commands/mcmc.rs",
+            message: "{flag} with a plain `-m '{model}'` (a C-mixture profile-mixture model, with no --sample-cmixture / --sample-tkfdp) is refused by name: {why}. Deferred-by-name. ⛔ This IS funded work under D-C: the REFERENCE RUNS it (exit 0), so this binary is the narrower tier here. {FIXED_MIX_FIX}",
+            cls: C::Port,
+            w6b: Some("⛔⛔ NOT IN THE W6.B SIZED TABLE, and it could not have been: this narrowing did not EXIST until 2026-12-29. The blanket `require_profile_mixture_owner` refusal made every no-owner `-m <mixture>` run unreachable, so no composition of one with a second substitution owner was reachable either. Lifting the plain chain made SIX of them reachable in one step, and ✔ MEASURED, ALL SIX PANICKED (exit 101). ⇒ the W6.B table owes an entry, and the honest accounting is that porting a capability ADDED a Port row rather than removing one — the same direction as the 2026-12-28 Precondition finding and for the same reason: the work was always there and was not being counted."),
+            size: Some(PortSize::M),
+            why: Some("★★ THE SIX COMPOSITIONS THE FIXED-MIXTURE LIFT MADE REACHABLE, each MEASURED ON BOTH TIERS 2026-12-29 (mix4.sto × lg-c10.json, -n 6; the native probe is this guard lifted): --sample-cat, --sample-raser, --sample-raser-persite, --partition (with a VALID spec — `--partition 2` is a spec PARSE error and reads as a refusal if you do not check) and --mixdom/--sample-mixdom each PANIC at exit 101 on `engine/state.rs:897`, the engine's mutual-exclusion assert over the substitution owners, while the REFERENCE exits 0. ★ The reference's law there is an OVERRIDE, not co-ownership: its `loadModel` makes `params.sub` blocky and the owner's factor plugin then overrides it. Reproducing that is a different increment from installing a fixed resident, which is why this is refused rather than widened with it. ⚠ The codon-only owners (--sample-mutsel / --sample-site-omega / --sample-gy-omega / --branch-omega / --branch-site-omega / --sample-mutsel-sites) are deliberately NOT in this list: their 'requires a codon model' guard fires FIRST on a protein mixture, which is the right answer and needs no entry. ⛔ AND THE CLI MIRROR IS THE POINT RATHER THAN A NICETY: `EngineState::new` ASSERTS the exclusion, and the CAPABILITY_MIRRORS rule says every bit the engine asserts on needs a CLI `die()` to mirror it, or the binary exits 101 carrying a correct message instead of exiting 1. ★ SIZE, from the REFERENCE's producer: an override law needs native pieces that do not exist (there is no BlockyRateMatrix, and this project's rule keeps one SPARSE), so this is NOT the assembly-of-existing-primitives shape the last four lifted rows turned out to be. Ask 'does the port already have the pieces?' — here it does not."),
+        },
+        Row {
+            file: "commands/mcmc.rs",
+            message: "{flag} with a plain `-m '{model}'` (a C-mixture profile-mixture model, with no --sample-cmixture / --sample-tkfdp) is refused by name: {why}. ⇒ BOTH tiers fail on this composition, so this is a MIRROR rather than a capability this binary lacks, and it is the better-worded tier (one named line against an uncaught wasm trap). {FIXED_MIX_FIX}",
+            cls: C::MirroredRefusal,
+            w6b: Some("No W6.B row — the ONE member of the fixed-mixture composition set on which BOTH tiers fail, \
+                split out so the gap row's funded-work sentence cannot attach to it. Nothing is owed."),
+            size: None,
+            why: Some("★ `--gtr` with a plain `-m <profile-mixture>.json`. It seeds its Holmes-Rubin block-Gibbs prior from the `-m` model's SINGLE dense generator, and a profile mixture resolves to a PLACEHOLDER ZERO one — the `(alphabet, q, pi)` triple holds one A×A matrix while the real law arrives as a `CMixtureResident`. ✔ MEASURED 2026-12-29 on both tiers: with the guard lifted the native PANICS in `gtr_params_from_rate_matrix` ('non-positive exchangeability sum (degenerate rate matrix)', exit 101) and the REFERENCE dies on the same argv with a bare wasm `RuntimeError: unreachable` and no message at all — so this is the `--weight-timevalid-slide` shape: both tiers refuse and the native is the better-worded one. ⚠ IT PANICKED EARLIER THAN THE OTHER FIVE AND THAT MOVED THE GUARD: the GTR seed happens at `gtr_wire` construction, ~700 lines before the point where this guard first sat, so the first version of it exited 101 anyway. The predicate is now derived immediately after the `-m` default resolution. MEASURED, not foreseen."),
         },
         Row {
             file: "model.rs",

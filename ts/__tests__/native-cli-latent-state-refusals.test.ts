@@ -6,13 +6,18 @@
  *     real `CMixtureResident`.  `model.rs model_spec` can only return a PLACEHOLDER zero generator there —
  *     the engine's `(alphabet, q, pi)` triple holds ONE A×A matrix while a profile mixture is C per-class
  *     `(Q_c, π_c)` pairs — so with no resident installed that zero `q` became BOTH the target generator and
- *     the align-proposal base (`exp(0·ℓ) = I`), and `pi` was class-0-only.  MEASURED: a plain
- *     `-m lg-c10.json` run exited 0 and produced a completely different tree from the TS CLI (which loads
- *     the file as a 200-state `BlockyRateMatrix`); `--gtr` additionally PANICKED in
- *     `gtr_params_from_rate_matrix`; `marginal-likelihood` printed `log p(D) = -inf ± NaN` and exited 0.
- *     The real-generator fix is blocked on the per-class `(Q_c, π_c)` PROPOSAL seam (`MixtureCfg` is a RATE
- *     mixture — one shared π), i.e. the same gap pinned as the `--sample-cmixture` `known-divergence` case
- *     in `native-cli-default-weights-parity.test.ts`; so a named refusal is the faithful minimum.
+ *     the align-proposal base (`exp(0·ℓ) = I`), and `pi` was class-0-only.
+ *     ★★ **RE-BASELINED 2026-12-29: THE PLAIN CHAIN IS PORTED AND THAT ROW NOW ASSERTS IT RUNS.**  The
+ *     native installs the SAME `CMixtureResident` with every mixture move weight ZEROED — a fixed resident,
+ *     not a sampler — and is byte-identical to the reference on the per-iteration TRACE and `-o` across 17
+ *     of 17 cross-tier cuts (`native-cli-fixed-mixture.test.ts`, the gate that owns the parity claim).
+ *     ⛔ WHAT SURVIVES HERE IS NARROWER AND IS STILL REAL: the COMPOSITIONS with a second substitution owner
+ *     (`--gtr` / `--sample-cat` / `--sample-raser` / `--sample-raser-persite` / `--partition` / `--mixdom`),
+ *     each of which PANICKED at exit 101 the day the chain was lifted — and the two OTHER entry points,
+ *     `--final-target <mixture>` and `marginal-likelihood -m <mixture>`, which resolve the model through
+ *     their own params path and have no `CMixtureResident` slot to install the fixed factor into.
+ *     ⚠ These rows keep the ORIGINAL symptoms in their tags: `--gtr` PANICKED in
+ *     `gtr_params_from_rate_matrix` and `marginal-likelihood` printed `log p(D) = -inf ± NaN` at exit 0.
  *
  *  2. `--replica` with an owner whose latent state is not in `replica.rs RungCarry` — each inter-swap block
  *     rebuilds the run config from the template, so the owner's state silently RESETS every swap interval.
@@ -74,16 +79,38 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
     // ── 1. the profile-mixture placeholder generator ────────────────────────────────────────────────
     const MIX_MSG = 'is a C-mixture profile-mixture model';
 
+    // ★★ RE-BASELINED 2026-12-29, STRICTLY STRONGER rather than loosened.  The plain chain used to be the
+    //    first row of this table as a REFUSAL; it is now PORTED, so the row asserts it RUNS AND WRITES AND
+    //    that the retired wording is GONE.  ⛔ Every other row still refuses, but by a DIFFERENT message
+    //    (the composition guard, not the blanket one), so each needle moved with it — keeping `MIX_MSG`
+    //    here would have pinned a sentence the binary no longer emits on these argv.
+    test('-m <profile-mixture> plain (no owner flag): PORTED — runs, writes, and no longer refuses', () => {
+      const out = path.join(dir, 'fixmix.sto');
+      const r = runNative(['mcmc', '--input', mixIn, '-m', LG_C10, '--seed', '1', '--iterations', '5',
+        '-o', out]);
+      expect(r.stderr).not.toContain('panicked at');
+      expect(r.stderr).not.toContain(MIX_MSG);
+      expect(r.stderr).not.toContain('Deferred-by-name');
+      expect(r.status).toBe(0);
+      expect(fs.readFileSync(out, 'utf-8')).toContain('# STOCKHOLM 1.0');
+      // ⚠ The PARITY claim is NOT made here — it belongs to `native-cli-fixed-mixture.test.ts`, which
+      //    compares the per-iteration trace cross-tier.  This row only asserts the refusal is gone.
+    });
+
+    // The COMPOSITION guard: a second substitution owner.  ✔ MEASURED 2026-12-29, with it lifted ALL of
+    // these PANIC at exit 101 — `--gtr` in `gtr_params_from_rate_matrix` (seeding from the placeholder zero
+    // generator) and the rest on the engine's mutual-exclusion assert — so the refusal is the only clean
+    // exit, not a formality.
+    const COMP_MSG = 'a C-mixture profile-mixture model, with no --sample-cmixture / --sample-tkfdp';
     const mixCases: Array<{ tag: string; args: string[] }> = [
-      { tag: 'plain (no owner flag) — was a silent mis-score, exit 0', args: [] },
       // Was a Rust PANIC: `gtr_params_from_rate_matrix: non-positive exchangeability sum` after seeding
       // GTR from the zero matrix.  (TS also fails here — a WASM `unreachable` — so both tiers exit 1.)
       { tag: '--gtr — was a panic in gtr_params_from_rate_matrix', args: ['--gtr'] },
-      // TS REFUSES +Γ over a blocky `params.sub` ("composition over an existing BlockyRateMatrix is not
-      // yet supported"); native used to run it to `-inf` and exit 0.
-      { tag: '--gamma — TS refuses; native used to print -inf and exit 0', args: ['--gamma', '4'] },
-      { tag: '--sample-cat — a DIFFERENT owner, still no CMixtureResident', args: ['--sample-cat'] },
+      { tag: '--sample-cat — a DIFFERENT owner; the reference OVERRIDES, the engine refuses co-ownership', args: ['--sample-cat'] },
       { tag: '--sample-raser — ditto', args: ['--sample-raser'] },
+      { tag: '--sample-raser-persite — ditto', args: ['--sample-raser-persite'] },
+      { tag: '--partition — ditto (a VALID spec; `--partition 2` is a parse error and reads as a refusal)', args: ['--partition', '1-5:A'] },
+      { tag: '--mixdom — owns BOTH factors', args: ['--mixdom'] },
     ];
     for (const c of mixCases) {
       test(`-m <profile-mixture> ${c.tag}: named refusal`, () => {
@@ -91,10 +118,21 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(LG) && fs.existsSync(LG_C10
           '-o', path.join(dir, 'x.sto'), ...c.args]);
         expect(r.status).toBe(1); // a clean die(), not the engine's 101
         expect(r.stderr).not.toContain('panicked at');
-        expect(r.stderr).toContain(MIX_MSG);
-        expect(r.stderr).toContain('Deferred-by-name');
+        expect(r.stderr).toContain(COMP_MSG);
+        expect(r.stderr).toContain(c.args[0]); // names WHICH owner, not just that there was one
       });
     }
+
+    // ⚠ `--gamma` refuses at a DIFFERENT layer — the engine's `needs_trivial_mix` row, which predates the
+    //    lift and is a MIRROR (the reference throws "composition over an existing BlockyRateMatrix is not
+    //    yet supported").  It is kept apart because its message is not the composition guard's.
+    test('-m <profile-mixture> --gamma: refused by the trivial-mix row, not the composition guard', () => {
+      const r = runNative(['mcmc', '--input', mixIn, '-m', LG_C10, '--seed', '1', '--iterations', '5',
+        '-o', path.join(dir, 'x.sto'), '--gamma', '4']);
+      expect(r.status).toBe(1);
+      expect(r.stderr).not.toContain('panicked at');
+      expect(r.stderr).toContain('C-mixture owns the substitution factor');
+    });
 
     // The same placeholder leaks through two OTHER entry points, both guarded by the one shared helper.
     test('--final-target <profile-mixture>: named refusal (the swap target would be the zero matrix)', () => {

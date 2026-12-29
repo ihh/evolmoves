@@ -119,7 +119,9 @@ const GATES: Record<string, string> = {
   'cli/import-sidecars':
     'ts/__tests__/native-cli-import-sidecars.test.ts :: import-A "m-coalescent-relaxed-clock.xml: input.sto + dates.tsv + trait.tsv byte-identical" (the SIDECAR layers; native == TS byte-for-byte on every sidecar the conversion writes) AND import-A2 "stdout is token-equal across tiers, and every recorded ts_stderr_needle is in BOTH stderrs" (the two PROCESS-STREAM layers). \u2b50 import-A2 exists because a completeness critic MEASURED that import-A alone could not be this cell\'s evidence: it runs `import \u2026 -q`, which zeroes stderr (1086 B -> 0 B) and never reads stdout, while this cell\'s argv has no -q and freezes both. import-A2 RENDERS THE CELL\'S OWN ARGV, so "the gate asks the cell\'s question" is true by construction.',
   'mcmc/narrow-profile-mixture-no-owner':
-    'ts/__tests__/native-cli-latent-state-refusals.test.ts :: "-m <profile-mixture> plain (no owner flag) \u2014 was a silent mis-score, exit 0: named refusal" (the mixCases row with args [], which asserts the native exit 1 + MIX_MSG + Deferred-by-name + the absence of a panic)',
+    'ts/__tests__/native-cli-latent-state-refusals.test.ts :: "-m <profile-mixture> --sample-cat \u2014 a DIFFERENT owner; the reference OVERRIDES, the engine refuses co-ownership: named refusal" (the mixCases row with args [\'--sample-cat\'], which asserts the native exit 1 + the composition message + the NAME of the second owner + the absence of a panic).  \u2605 RE-POINTED 2026-12-29 with the cell: the gate used to name the `args: []` row, i.e. the PLAIN chain, which is now PORTED \u2014 that row still exists in the same suite and now asserts the opposite (runs, writes, no refusal wording).  \u26d4 Leaving the gate pointed there would have named a green test that proves the cell FALSE.',
+  'mcmc/profile-mixture-fixed':
+    'ts/__tests__/native-cli-fixed-mixture.test.ts :: "plain-s1: native == TS byte-for-byte on the per-iteration trace AND -o" (and its five sibling cuts).  \u2605 That test ALSO derives the owed move set from the REFERENCE\'s own acceptance table and compares every accepted/proposed pair, so the cell\'s `move-stats.tsv` layer is tied to reference-measured counts rather than to the native\'s own report \u2014 which is what `[[a-byte-gate-can-be-green-against-a-dead-sampler]]` asks for.',
 };
 
 /** `--cross-check` entries per cell.  `ts-only` is the honest marker for a cell with NO independent
@@ -182,10 +184,18 @@ const CROSS_CHECKS: Record<string, string[]> = {
     'stderr-needles-measured-in-the-reference: \u2605 MEASURED, the reference CLI emits the SAME two WARN sentences word for word (the UCLN clock mapping and the --electric-monk advice) plus the same `Wrote 3 file(s) to` summary; they are recorded needle-by-needle in minted.ts_stderr_needles and re-checked against BOTH tiers by import-A2 on every run. \u26d4 This cell shipped with certified_by native-self and ZERO needles because the whole needle REQUIREMENT was gated on `is_refusal()` and this is the first non-refusal cell to freeze stderr -- the evidence existed and no mechanism asked for it (a completeness critic found it; the gate is now un-gated in both tiers)',
     'manifest-DELIBERATELY-unfrozen: manifest.json carries a wall-clock timestamp + the absolute out-dir 2-3 times (3 on THIS fixture: options.input, options.dates, inputs[].inputAbsPath -- re-measured 2026-11-23, and the plan 4.5 row saying "twice" is an undercount), so it stays refused until W1-5 makes the generator deterministic at source',
   ],
+  'mcmc/profile-mixture-fixed': [
+    'ts-only',
+    "gate-argv-reproduced: native -o AND the full --trace == TS at the gate's own argv (the native-only sinks and the trace flags stripped for the gate-shaped leg)",
+    'reference-certified-acceptance-counts: \u2605 MEASURED, every accepted/proposed pair in the frozen move-stats.tsv is the REFERENCE\'s own acceptance table read off its stderr -- alignBranch 22/22, alignNode 15/22, alignSubtree 12/39, branchSlide 19/26, reattachMtm 12/79 (12 topology changes), treeScale 9/12 -- so the non-vacuity is not the native vouching for itself',
+    'fixed-mixture-pinned-by-the-layer: the frozen move-stats reads `termOperator 0 0` because the three mixture movers are wired at weight ZERO. require has no `at_most` form, but the LAYER is frozen byte-for-byte, so a change that silently installed the movers moves that line. \u26a0 Load-bearing: the reference\'s no-owner and --sample-cmixture runs share trace rows 1-2 and first diverge at row 3, so a row-1 parity check cannot see it',
+    'replaces-a-declared-narrowing: this argv was frozen as `mcmc/narrow-profile-mixture-no-owner` until 2026-12-29 (native exit 1, reference exit 0). \u26d4 A MINT carries `history[]` forward but does NOT append to it -- only `regen` does -- so the lineage is recorded in this cell\'s note and in the predecessor\'s, which is where to read it',
+  ],
   'mcmc/narrow-profile-mixture-no-owner': [
     'ts-only',
     "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
     'reference-runs-this: MEASURED, the reference CLI exits 0 here (it loads the file as a 200-state BlockyRateMatrix) -- so this cell freezes a DECLARED NARROWING and its exit code is native-self, not reference-certified',
+    're-pointed-not-deleted: \u2605 RE-POINTED 2026-12-29. The argv gained --sample-cat because the question it used to ask (the PLAIN chain) was PORTED, and the cell failed at its exit-code layer exactly as its own text predicted. The declared narrowing it pins now is the COMPOSITION, measured on both tiers the same day: native 101 -> 1, reference 0',
     "path-normalised: the refusal echoes the -m argument, so stderr is frozen with every rendered path replaced by the ARGV TOKEN that produced it (W1-3); the frozen bytes contain no absolute path, which `a_normalised_cell_verifies_from_a_different_work_dir` re-proves on every run",
   ],
   'mcmc/narrow-replica-masco-adapt-interval': [
@@ -211,6 +221,7 @@ const TS_UNSUPPORTED_FLAGS: Record<string, string[]> = {
   'mcmc/refuse-tkfdp-gamma': [],
   'mcmc/narrow-replica-masco-adapt-interval': [],
   'mcmc/narrow-profile-mixture-no-owner': [],
+  'mcmc/profile-mixture-fixed': ['--trajectory-hash', '--move-stats'],
   'cli/import-sidecars': [],
   'cli/import-manifest': [],
 };
@@ -248,16 +259,22 @@ const TS_STDERR_NEEDLES: Record<string, string[]> = {
  *  and it must be re-minted as a parity cell.  That failure is the point. */
 const DECLARED_NARROWINGS: Record<string, string> = {
   'mcmc/narrow-profile-mixture-no-owner':
-    'MEASURED: the reference CLI RUNS this configuration and exits 0 -- it loads the profile-mixture ' +
-    'file as a 200-state BlockyRateMatrix (SPRA+pendant 1/2, treeScale 1/1 at this seed) -- while the ' +
-    'native binary refuses by name because `model_spec` can only return a PLACEHOLDER ZERO generator ' +
-    'with no owner installing a real CMixtureResident, and that zero would become BOTH the target ' +
-    'generator AND the align-proposal base (exp(0*l) = I).  Refusing is the faithful minimum: the same ' +
-    'argv used to exit 0 with a completely different tree from the reference, i.e. a SILENT wrong ' +
-    'answer, and the sibling --gtr case PANICKED.  The real-generator fix is blocked on the per-class ' +
-    '(Q_c, pi_c) PROPOSAL seam, which MixtureCfg (a RATE mixture, one shared pi) cannot express.  So ' +
-    'this cell is temporary by construction under the no-capability-losses directive: when that seam ' +
-    'is built the native exit moves to 0 and this cell fails at its exit-code layer.',
+    'MEASURED 2026-12-29 on both tiers: the reference CLI RUNS `mcmc -m <profile-mixture>.json --sample-cat` ' +
+    'and exits 0 -- its loadModel makes params.sub a 200-state BlockyRateMatrix and the CAT factor plugin then ' +
+    'OVERRIDES it -- while the native binary refuses by name, because `EngineState::new` asserts the ' +
+    'substitution owners are MUTUALLY EXCLUSIVE and an override law is not the same law as co-ownership.  ' +
+    '\u2605\u2605 RE-POINTED 2026-12-29, which is this cell design working rather than churn: it used to pin the PLAIN ' +
+    'no-owner chain, that chain is now PORTED (17 of 17 cross-tier cuts byte-identical on the trace and -o, ' +
+    'frozen as mcmc/profile-mixture-fixed), and this cell duly failed at its exit-code layer exactly as its ' +
+    'own prior text predicted.  \u26d4 The surviving narrowing is a SET of six compositions behind one templated ' +
+    'die (--gtr / --sample-cat / --sample-raser / --sample-raser-persite / --partition / --mixdom), and ' +
+    '\u2714 ALL SIX PANICKED at exit 101 the day the chain was lifted -- --gtr in gtr_params_from_rate_matrix ' +
+    '(seeding from the placeholder zero generator) and the other five on the mutual-exclusion assert -- so ' +
+    'the refusal is the only clean exit rather than a formality.  \u26a0 The cell asks --sample-cat because that ' +
+    'member is measured on both tiers, and a fourth content needle pins WHICH member, so lifting one of the ' +
+    'six cannot leave this cell green on another.  \u2b1c When the override law is ported the native exit moves ' +
+    'to 0 again and this cell fails at its exit-code layer once more: re-point it to a surviving member, or, ' +
+    'if none survives, re-mint it as a parity cell.',
   'mcmc/narrow-replica-masco-adapt-interval':
     'MEASURED: the reference CLI runs this configuration and exits 0 (a 2-rung replica chain under the ' +
     'MASCO structured coalescent at --swap-interval 100), while the native binary refuses by name.  ' +
@@ -293,6 +310,7 @@ const GATE_STRIP_FLAGS: Record<string, string[]> = {
   'cli/init': [],
   'mcmc/refuse-tkfdp-gamma': [],
   'mcmc/narrow-profile-mixture-no-owner': [],
+  'mcmc/profile-mixture-fixed': ['--trajectory-hash', '--move-stats', '--trace', '--thinning'],
   'cli/import-sidecars': [],
   'cli/import-manifest': [],
 };

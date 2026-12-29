@@ -225,6 +225,22 @@ plausibly S-to-M: wiring, not machinery.**
 asking first is *"does another code path already do this correctly?"*, and the cheapest way to ask is to run
 the nearest supported sibling and compare its numbers against the reference's unsupported-path numbers.
 
+✔✔ **AND IT SHIPPED THE NEXT DAY (2026-12-29), CONFIRMING THE RE-SIZE: wiring, ~45 lines, 17 of 17 cross-tier
+cuts byte-identical on the TRACE and `-o`.**  The fix is to install the SAME `CMixtureResident` the owner path
+installs, with every mixture move weight ZEROED.  ★ The sibling probe predicted the size and the shape, which
+is the strongest result this section has produced — **run the nearest supported sibling first** is now a
+measured method rather than a suggestion.
+⛔⛔ **BUT READ THE LEDGER HONESTLY: the lift took `C::Port` 12 → 13.**  The blanket refusal had made every
+no-owner `-m <mixture>` run unreachable, so SIX compositions with a second substitution owner were unreachable
+too; lifting it made all six reachable and ✔ all six PANICKED (exit 101) against a reference that exits 0.
+⇒ **"the remaining work is consistently SMALLER than the registers say" is NOT what this one measured.**  The
+*sizing* was smaller, the *queue* got longer, and both are true at once because a blanket refusal hides its own
+compositions.  ★ THE TRANSFERABLE FORM: before predicting that lifting a row shrinks the queue, ask **what
+else that refusal was making unreachable** — and for a guard keyed on a MODEL rather than a flag, the answer is
+every flag that model could be combined with.  ⚠ The new row is also the FIRST in a while that is not an
+assembly: an override law needs pieces the port does not have (no `BlockyRateMatrix`, and the rule keeps one
+SPARSE).  Port-debt I-37.
+
 ⚠ It CORROBORATES the cluster without establishing it: I-23's `--summed-out-msa × --sample-cmixture` gap is
 **85.10 nat** on a different call path, and neither has been traced to a common site.  One row measured, four
 still read off their own prose.

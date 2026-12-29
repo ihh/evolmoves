@@ -967,6 +967,7 @@
         "-m", "{{in:lgc10}}",
         "--seed", "1",
         "--iterations", "5",
+        "--sample-cat",
         "-o", "{{out}}"
       ],
       "inputs": [
@@ -983,7 +984,7 @@
             "check": "layer-absent",
             "layer": "stderr.txt",
             "needle": "panicked at",
-            "why": "MANDATORY on every refusal cell. This configuration's history is exactly why: with no owner installing a real CMixtureResident the native tier used to run to -inf and exit 0, and the sibling --gtr case PANICKED in gtr_params_from_rate_matrix. A needle set alone cannot tell a clean deferral from either. MEASURED at mint: no `panicked at`."
+            "why": "MANDATORY on every refusal cell, and on THIS composition it is the whole point rather than a formality: \u2714 MEASURED 2026-12-29, with the guard lifted the native PANICS at engine/state.rs:897 -- the engine's mutual-exclusion assert over the substitution owners, exit 101 -- while the reference exits 0. A needle set alone cannot tell a clean deferral from a panic, and this configuration is one where the native USED to panic. MEASURED at mint: no `panicked at`."
           },
           {
             "check": "layer-min-occurrences",
@@ -995,9 +996,9 @@
           {
             "check": "layer-min-occurrences",
             "layer": "stderr.txt",
-            "needle": "is a C-mixture profile-mixture model",
+            "needle": "a C-mixture profile-mixture model, with no --sample-cmixture / --sample-tkfdp",
             "at_least": 1,
-            "why": "Pins the REASON. MEASURED present 1x at mint. Before this guard existed the same argv exited 0 with a completely different tree from the reference, because model_spec could only return a PLACEHOLDER ZERO generator and that zero became both the target generator and the align-proposal base (exp(0*l) = I)."
+            "why": "Pins the REASON. MEASURED present 1x at mint. \u2605 RE-WORDED 2026-12-29 with the cell: it used to read `is a C-mixture profile-mixture model`, the wording of the BLANKET refusal that is now LIFTED. Keeping the old substring would have pinned a sentence the binary no longer emits -- the cell would have gone red for the RIGHT reason and been read as a regression."
           },
           {
             "check": "layer-min-occurrences",
@@ -1005,11 +1006,47 @@
             "needle": "Deferred-by-name",
             "at_least": 1,
             "why": "MEASURED present 1x at mint. Distinguishes a NAMED deferral from an incidental failure -- the repo's own rule is that a refusal must say which guard fired, and an exit code cannot."
+          },
+          {
+            "check": "layer-min-occurrences",
+            "layer": "stderr.txt",
+            "needle": "--sample-cat",
+            "at_least": 1,
+            "why": "\u2605 NEW 2026-12-29, and it is what keeps the re-pointing honest. The surviving narrowing is a SET of six compositions (--gtr / --sample-cat / --sample-raser / --sample-raser-persite / --partition / --mixdom) behind ONE templated die(), so without this needle the cell would verify against any member -- and a port that lifted --sample-cat while leaving --sample-raser refused would stay green on a capability it no longer narrows. MEASURED present 1x at mint."
           }
         ]
       },
       "trust": "single-oracle",
-      "note": "REFUSAL cell, DECLARED-NARROWING shape, NORMALISED paths -- the first cell to exercise all three W1 mechanisms at once, and ★ the cell doc/plans/rust-endgame.md SS6 originally named as the first one to freeze. It could NOT be frozen by W1-1/W1-2 alone, for two MEASURED reasons: (1) the refusal message embeds the -m file's ABSOLUTE PATH, so a byte-frozen stderr would verify only in the checkout that minted it -- that is what W1-3's token-reverse substitution fixes, and the second content needle asserts the TOKEN rather than the path; (2) MEASURED 2026-11-23, the reference CLI RUNS this configuration and exits 0 (it loads the file as a 200-state BlockyRateMatrix; SPRA+pendant 1/2, treeScale 1/1), so the exit code cannot be certified by equality and the cell carries a CHECKED minted.declared_narrowing instead. Under the no-capability-losses directive this cell is temporary by construction: the real-generator fix is blocked on the per-class (Q_c, pi_c) PROPOSAL seam, and when it lands the native exit moves to 0 and this cell fails at its exit-code layer."
+      "note": "REFUSAL cell, DECLARED-NARROWING shape, NORMALISED paths -- the only cell to exercise all three W1 mechanisms at once, and the W1-3 path-normalisation demo that BOTH `a_normalised_cell_verifies_from_a_different_work_dir` and `path_normalizer_pairs_are_not_a_naive_zip` read. \u2605\u2605 RE-POINTED 2026-12-29, which is this cell's own design working rather than churn -- exactly as its prior note predicted: *when that seam is built the native exit moves to 0 and this cell fails at its exit-code layer*. It did. The PLAIN `mcmc -m <profile-mixture>.json` chain is PORTED and byte-identical to the reference across 17 of 17 cross-tier cuts, and that argv is now the parity cell `mcmc/profile-mixture-fixed`. \u26d4 WHAT IT PINS NOW IS A COMPOSITION, NOT THE CHAIN. Lifting the chain made six compositions reachable at once, and \u2714 MEASURED, ALL SIX PANICKED natively (exit 101) against a reference that exits 0: --gtr seeds its block-Gibbs prior from the placeholder zero generator in the (alphabet, q, pi) triple, and --sample-cat / --sample-raser / --sample-raser-persite / --partition / --mixdom each trip the engine's mutual-exclusion assert over the substitution owners. The reference's law there is an OVERRIDE -- its loadModel makes params.sub blocky and the owner's factor plugin overrides it -- which is a different law from two co-owners and is its own increment. \u26a0 The cell asks --sample-cat because that member is MEASURED on both tiers; the fourth content needle pins WHICH member, so lifting one of the six cannot leave this cell green on another. \u2b1c When the override law is ported the native exit moves to 0 again and this cell fails at its exit-code layer once more: re-point it to a surviving member, or, if none survives, re-mint it as a parity cell. \u2605 Its predecessor question is preserved in git and in doc/findings/port-debt-register.md I-36."
+    },
+    {
+      "id": "mcmc/profile-mixture-fixed",
+      "family": "mcmc",
+      "file": "cells/mcmc/profile-mixture-fixed.json",
+      "argv": [
+        "mcmc",
+        "--input", "{{in:mix}}",
+        "-m", "{{in:lgc10}}",
+        "--seed", "1",
+        "--iterations", "200",
+        "--thinning", "1",
+        "-o", "{{out}}",
+        "--trace", "{{trace}}",
+        "--trajectory-hash", "{{hash}}",
+        "--move-stats", "{{stats}}"
+      ],
+      "inputs": [
+        { "token": "mix", "file": "inputs/d2db68a981b9845b/mix4.sto" },
+        { "token": "lgc10", "file": "inputs/efa34662b2662ed6/lg-c10.json" }
+      ],
+      "layers": ["trajectory-digest", "trace.tsv", "out.sto", "move-stats.tsv"],
+      "require": {
+        "proposed": ["alignSubtree", "alignBranch", "alignNode", "reattachMtm", "treeScale", "branchSlide"],
+        "accepted": ["alignSubtree", "alignBranch", "alignNode", "reattachMtm", "treeScale", "branchSlide"],
+        "term_operator_proposed_at_least": 0
+      },
+      "trust": "single-oracle",
+      "note": "THE FIXED PROFILE-MIXTURE CHAIN -- `mcmc -m <lg-cN.json>` with NO mixture-owner flag, PORTED 2026-12-29. \u2605 This cell takes over the question `mcmc/narrow-profile-mixture-no-owner` used to ask: that cell froze this same argv as a DECLARED NARROWING (native exit 1, reference exit 0) and said in its own text that porting the capability would make it fail at its exit-code layer. It did, so the question moved here as a PARITY cell and the narrowing cell was re-pointed to a surviving composition. \u2714 THE EVIDENCE: 17 of 17 cross-tier cuts byte-identical on the per-iteration TRACE *and* `-o` -- three seeds at 200 iterations, lg-c10 / lg-c20 / lg-c60, a degenerate-residue (`X`) fixture, a gapped fixture, a realign-heavy `--weight-align 4` cut, the compositions --sample-indel / --time-tree / --electric-monk / --sample-mixfrag / --bl-prior-rate / --weight-batch-reattach / --weight-nni+--weight-nnia, and the --sample-cmixture owner control (unchanged by the lift). \u26d4\u26d4 WHY 200 ITERATIONS AND NOT THE PREDECESSOR'S 5: a refusal cell needs no chain and a parity cell does. \u2714 MEASURED, at 200 iterations all SIX movers fire AND accept -- alignBranch 22/22, alignNode 15/22, alignSubtree 12/39, branchSlide 19/26, reattachMtm 12/79 (with 12 topology changes), treeScale 9/12 -- and every one of those counts is the REFERENCE'S OWN acceptance table, read off its stderr rather than re-derived natively. At 5 iterations most movers never run, so the `require` lists would be unsatisfiable and a frozen cell would certify an inert chain. \u2605\u2605 THE FIXED-NESS IS PINNED BY `move-stats.tsv`, NOT BY A THRESHOLD: the mixture's three movers (mixWeightGibbs / mixProfileGibbs / mixExchGibbs) are wired at weight ZERO, so the frozen stats read `termOperator 0 0`. `require` has no `at_most` form, but that layer is frozen BYTE-FOR-BYTE, so a change that silently installed the movers moves the line and the cell goes red. \u26a0 That matters concretely: the reference's no-owner and owner runs share trace rows 1 and 2 and first diverge at row 3, so a port that installed the movers would pass any row-1 parity check and then drift."
     },
     {
       "id": "cli/import-sidecars",

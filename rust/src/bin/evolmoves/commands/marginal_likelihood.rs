@@ -104,7 +104,7 @@ pub(crate) fn run(cmd: Cmd) {
     // can NEVER be inert here: the placeholder zero generator would silently reduce every stepping-stone
     // rung (measured: `log p(D) = -inf ± NaN`, exit 0).  Refuse by name (see
     // `model.rs require_profile_mixture_owner`).
-    require_profile_mixture_owner(&model, false, "-m");
+    require_profile_mixture_owner(&model, "-m");
     let (alphabet, q, pi, model_indel) = resolve_model_with_rates(&model).unwrap_or_else(|e| die(e));
     let lam = model_indel.map(|x| x.0).unwrap_or(0.05);
     let muv = model_indel.map(|x| x.1).unwrap_or(0.06);

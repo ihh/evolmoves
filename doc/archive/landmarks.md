@@ -15105,3 +15105,131 @@ The measurement below sized this at M-to-L and said step 2 was the hard part.  �
   census (`port` 18 → 17, `composition-guard` 8 → 9, and it REFUSED the re-classed row until its
   `size` was dropped), and — the one worth recording — `engine_likelihood_sites_read_the_resident_indel_factor`,
   which caught `chain_target` naming its parameter `indel` instead of the resident spelling.
+
+### ⛔⛔ `--final-target × --gamma/--invariable` PORTED — the row named the WRONG blocker, and the real one was NINE HAND-SPELLINGS of the target (2026-12-27)
+The next W6.B `Port` row, re-measured before acting on it.  ✔ **32 cross-tier cuts BYTE-IDENTICAL on the
+per-iteration TRACE *and* `-o`, across TWO fixtures** — 22 mixture cuts (`--gamma 4` / `--invariable` /
+both × 4 seeds × 120-200 iterations, a mover-forced and a `--gtr` and a `--sample-indel` cut, five
+controls, each run on a canonical AND an IUPAC fixture) plus 10 composition cuts (`--gamma 4` ×
+{`--sample-mixfrag`, `--electric-monk`, `--time-tree`, `--bl-prior-rate`, `--weight-batch-reattach`,
+the slide movers}) — strongly non-vacuous (alphaSlide up to **32/39** accepted, pInvSlide **29/36**,
+ACCEPTING AND REJECTING, 17-92 distinct logL per cut).
+**`port` stays 17; the row's SCOPE collapses from a whole rate mixture to one opt-in move.**
+- **⛔ THE ROW'S STATED BLOCKER WAS MEASURABLY FALSE, and it named its own unblocker as a large project.**
+  It said the target must peel at C=1 while the proposal peels at C=K *"and the two roles currently share
+  one observation table whose width is `peel_blocks·A`; splitting it is the B3 obs-table derivation, not
+  this seam."*  ✔ `obs_table` and `scorer_table` have been **SEPARATE FIELDS since B3** and merely held
+  equal values, so `resync_obs_tables` can derive one at C=1 and the other at C=K in two lines.  ⚠ And on a
+  canonical-residue fixture NEITHER is rebuilt: `rederive_blocks` returns `None` for the legacy family,
+  whose replication branch serves any C — so the table was never the obstacle at all.
+- **⛔⛔ THE REAL BLOCKER: TWO HAND-SPELLINGS OF THE TARGET'S SUBSTITUTION IDENTITY, each sitting beside a
+  sibling that read the target space.**  `MoveCtx::sub_factor()` built its `SubFactor` from
+  `self.q`/`self.pi`/`self.sub.mix` while its own neighbour `target_likelihood()` read
+  `spaces.target().table()`; `apply_score_accept` took a loose `(q, pi, sub, table)` used at EXACTLY ONE
+  line, three of them hand-spelled and the fourth from the space.  ★ Both are **inert for every shipped
+  config** — the chain's and the target's `(q, pi, mix)` are the same values — and a SILENT WRONG ANSWER the
+  moment `--final-target` made them differ: ✔ **2.58 nat off the reference after one realign accept, with
+  `-o` BYTE-IDENTICAL.**  This is the estate's own highest-severity class (*"a move site RE-SPELLING a
+  likelihood factor by hand"*), and `sub_factor`'s own doc comment describes that class.
+  ⇒ fixed as a CLASS: each now reads the `TargetSpace`, so `apply_score_accept` and
+  `fbd_sa_toggle_move` have no loose mixture in scope to pass by mistake — unrepresentable rather
+  than merely fixed.  ★★ **AND A TENTH IS NOW A RED TEST RATHER THAN A MEASUREMENT**:
+  `engine_likelihood_sites_read_the_target_space_substitution_factor` is the sibling of the existing
+  INDEL-argument census, keyed on the owner-dispatch spelling that was wrong in 9 of 9 cases — the
+  class-level fix the nine instances bought.  ✔ Proven to bite, naming the exact site and function.
+- **★★ THE DIAGNOSIS IS THE REUSABLE HALF, and three measurements did it where reading could not.**
+  **(1)** `-o` BYTE-IDENTICAL at `-n 3` while the trace logL differed by 2.58 nat, with tree height and
+  total tree length identical at the first differing row ⇒ **the same state scored differently** — a
+  carried-likelihood divergence, not a proposal one.  **(2)** The decisive **2×2**: a FROZEN history with
+  only the mixture mover live (alphaSlide **23/25**, pInvSlide **22/25** accepted — the mixture genuinely
+  moved) reports a **CONSTANT logL on BOTH tiers**, proving the swap target really does ignore the mixture;
+  and a realign with the mixture FROZEN is byte-identical.  Only the COMBINATION diverged.  **(3)** After
+  the first fix the divergence **MOVED** (first differing row 9→17, 3→15) instead of closing — this file's
+  own recorded signature for *"the change is reaching one consumer of the quantity and not another;
+  enumerate the consumers"*, which is what found the second site.
+- **⚠⚠ A PER-MOVE ISOLATION NAMED A MOVE, AND ITS REALIGN CELLS WERE VACUOUS — read that table with care.**
+  Running each mover alone, every one was SAME except `sliceBranch`.  ⛔ But `alignBranch` reached **ONE
+  distinct logL in 60 iterations even at weight 8**, and `alignSubtree` two: a full-envelope Gibbs realign
+  accepts and lands back on the same alignment on this fixture (this file already records that shape), so
+  those SAMEs proved nothing.  ⇒ the DEFAULT-WEIGHT combination remains the load-bearing gate, and the
+  isolation is a localiser, not a certificate.
+- **★★ ONE NEWLY-REACHABLE CELL IS REFUSED, because the REFERENCE is the wrong tier there (GitHub #77).**
+  `sliceBranchMoveProposal` takes **no `TargetConfig`** and scores `makePeeledLogSub` on the BASE
+  `params.sub`, so under a mixture its slice density is the mixture-folded base while its own target is the
+  single-class swap model.  `ts/factor-registry.ts:32-35` states the consequence in its own words — *"a
+  WRONG STATIONARY LAW, not a rejected proposal"* — and `:74` unions `disablesMoves: ['sliceBranch']` into
+  every `override-single-class` FACTOR PLUGIN; a `PluggableFinalTarget` is not a plugin, so it is the one
+  override that rule does not reach.  ✔ MEASURED with a CLEAN ATTRIBUTION: byte-identical cross-tier with
+  NO mixture (35 distinct logL), and **BOTH mixture members diverge once the move actually fires** —
+  40.6 nat apart at iteration 1 with `--gamma 4`, and `--invariable` likewise at `--weight-slice-branch`
+  1 and 8 (30 SliceBranch proposals on the reference's own table), freezing the native chain to 2 distinct values.  ⇒ refused by name (the `--beta-power ×
+  --summed-out-msa` precedent — matching would mean sampling a law the reference documents as wrong), and
+  the gate PINS that the reference still RUNS it, so the day it is fixed the cell goes red and the
+  narrowing is lifted deliberately.  ⚠ `--weight-slice-branch` defaults to **0**: an opt-in only.
+- **★★★ AND THE FIXTURE COULD NOT EXPRESS THE THING I CHANGED — AN IUPAC PROBE FOUND A PANIC THE WHOLE
+  12-CUT SWEEP WAS BLIND TO.**  The lift's central mechanism is deriving the TARGET's obs table at C=1 and
+  the PROPOSAL's at C=K.  ⛔ On a CANONICAL-residue fixture that mechanism NEVER RUNS: `rederive_blocks`
+  returns `None` for the legacy family, both tables keep `aug == 0`, and the coherence assert OPTS OUT — so
+  a mixture/table MISMATCH is silent there.  ✔ Re-run on a fixture carrying two `X` residues, the native
+  **PANICS (exit 101)** on `--gamma 4` / `--invariable` / both while the reference exits 0, and the assert
+  names BOTH widths: *"the table was DERIVED for an augmented space of 20 states, but this spec is 4
+  block(s) × 20 base symbols"*.  ★ The backtrace named a FOURTH hand-spelling of the same class, in
+  `run.rs`'s chain loop rather than in `run_move`: the `final_log_sub_untempered` readout paired `s.sub.mix`
+  with `s.obs_table`.  ⚠ It was ALREADY wrong before the lift (the readout is the TARGET's untempered
+  logSub, and under `--final-target` that is the swap model) — merely unreachable, and invisible on every
+  canonical fixture.  ★★ Widening the sweep with that fixture then found THREE MORE sites in one
+  pass — all three indel slides hand-spelled the same pair, which made `--final-target --gamma 4
+  --sample-indel` DIVERGE on the canonical fixture AND PANIC on the IUPAC one.  ⇒ and widening once more to the compositions `--final-target` does NOT
+  refuse found `--time-tree` too (the two Mode-2 dated arms) and, via the new census, a ninth in
+  `fbd_sa_toggle_move`.  **NINE sites in all, across SIX distinct expressions.**  ⇒ the IUPAC fixture is the SHARPER INSTRUMENT here and is now in the gate and the
+  sweep: it is the only configuration in which the two table roles genuinely differ in width, so it is the
+  only one where the assert has teeth.  *A fixture that cannot express the mechanism certifies nothing
+  about it, however many cuts it runs.*
+- **⚠⚠ THREE INVALID PROBES, AND MY OWN A/B HARNESS LACKED THE GUARD ITS SIBLING HAD.**  A duplicate `-m`
+  and a `--trait-ctmc` fed a TRACE file both exited **2** on BOTH binaries, and `cmp` on two MISSING files
+  returns non-zero ⇒ two confident `DIFFER` verdicts that were argv errors; re-run validly, both are SAME.
+  ⛔ The cross-tier harness already asserted exit-0-and-non-empty and the A/B harness did not — the same
+  guard, absent from the second copy.  A third probe re-ingested a run's own `-o` to re-score it, which is
+  not the same state (the `*` internal rows change the ingest) and matched neither tier.
+- **⛔⛔ AND THE CLASS-LEVEL FIX INTRODUCED A DIFFERENT CLASS — `ctx.sub_factor()` IS NOT THE RIGHT
+  DISPATCH EVERYWHERE, AND MY OWN CENSUS ADVISED IT.**  `MoveCtx.sub_owner` deliberately ZEROES
+  `cat`/`branch_site_omega`/`tkfdp` (they are handed `&mut` to the diverting realign arms, and
+  `SubOwnerRef` has a single lifetime parameter), so `ctx.sub_factor()` returns the DECOUPLED BASE for
+  those three owners — which is exactly right for a realign/topology `cur_ll` refresh and exactly wrong
+  for a TERM-OP or dated arm.  Routing all five term-op/dated sites through it therefore scored a
+  DIFFERENT TARGET: ✔ MEASURED, `--sample-cat --time-tree` moved against the pre-change binary.
+  ⇒ those five now take `(q, pi, mix)` and the table from `ctx.spaces.target()` while dispatching on the
+  FULL local `sub_owner`; the realign sites keep `ctx.sub_factor()`.  ⛔ The census could not have caught
+  it — it bans the chain-mixture pairing, not an owner mismatch — and its REMEDY TEXT told the next
+  author to use `ctx.sub_factor()`, i.e. it would have propagated the bug.  Both the doc and the failure
+  message now name the two cases separately.  ★ What caught it was the pre-existing
+  `native-cli-combination-matrix` cell `cat × realign × Mode-2`, and the attribution took one command:
+  the same argv against a HEAD-worktree binary.  *A guard that advises a remedy is part of the remedy —
+  if the advice is wrong for a subset, the guard spreads what it was built to stop.*
+- **⛔⛔ AND A DESTRUCTIVE RESTORE COST THE WHOLE FILE'S UNCOMMITTED WORK — `git checkout <file>` IS NOT
+  AN UNDO FOR A PERTURBATION.**  Proving a new census bites means perturbing a site and restoring it; I
+  restored with `git checkout rust/src/engine/state.rs`, which reverts to **HEAD** and therefore discarded
+  every uncommitted edit in that file (sixteen of them), not just the one-line perturbation.  ✔ Recovered
+  only because each edit was an anchored, asserted replacement recorded in the session, so the whole set
+  could be re-applied mechanically and verified marker by marker.  ⇒ **copy the file first and restore
+  from the copy** (`cp f f.safe` … `cp f.safe f`), then `sha256sum -c` it — which is what the second,
+  successful bite-proof did.  The sibling of [[never-edit-by-string-index]], one tool along: the hazard is
+  a command whose blast radius is the FILE when the intent was one LINE.
+- **✔ BYTE-NEUTRAL, MEASURED NOT ARGUED: 30 of 30 compared configurations** identical to the pre-change binary on
+  `-o`, the full `--trace --thinning 1`, stdout, stderr AND the exit code — every move family (base, gtr,
+  +Γ4, +I, both, sample-indel, cat, raser, raser-persite, mixfrag, electric-monk, mixdom, summed-out,
+  time-tree ± yule, cmixture, tkfdp, bl-prior, BMTR, a realign-heavy cut, trait ± forced movers) plus the
+  three shipped `--final-target` siblings, on BOTH a canonical and an IUPAC fixture.  ⛔ That breadth is
+  owed rather than generous: the fixes sit on EVERY move's target-factor path.  ⚠ A 31st configuration
+  (`--sample-raser` on the IUPAC fixture) is REFUSED IDENTICALLY by both binaries — the pre-existing
+  `composes_with_extended_leaf_obs: false` narrowing — and the harness reports it `BAD-CONFIG` rather than
+  comparing two missing files, which is the exit-0-and-non-empty guard this increment added working.
+- **GATES:** cargo **1024 passed / 0 failed / 73 ignored across 32 binaries** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 · jest **173/173** across
+  the five suites this reaches (`native-cli-final-target*`, `native-cli-combination-matrix`,
+  `native-cli-owner-caps`, the 2026-10-28 sweep, `native-cli-mutsel-topology`, `native-cli-timevalid`)
+  · the 22-cut mixture sweep + the 10-cut composition sweep + the 30-config A/B + a 13-cut
+  diverting-owner A/B, all above.  ⛔ **ENGINE SOURCE MOVED** ⇒ wasm rebuilt + `WASM-PROVENANCE.json`
+  regenerated in the SAME commit, `test:wasm-tier` reproducing **4 of 4** FROZEN trajectory digests.
+  ★ The ~93-min backstop is OWED here and was RUN, not reasoned about: the TARGET factor's construction
+  changed on a path TypeScript reaches over wasm.

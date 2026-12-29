@@ -12,6 +12,7 @@
       "1",
       "--iterations",
       "5",
+      "--sample-cat",
       "-o",
       "{{out}}"
     ],
@@ -29,7 +30,7 @@
       }
     ],
     "expect_exit": 1,
-    "input_digest": "955e1845bb5751d4098d17dc600189ea753a3ed05f94099356877eda89a71f75"
+    "input_digest": "a69ce573dadf4a9c77c3bf291015e6159a5e819a3e6702932283522a945fa91e"
   },
   "artifacts": [
     {
@@ -44,8 +45,8 @@
       "layer": "stderr.txt",
       "file": "cells/mcmc/narrow-profile-mixture-no-owner.stderr.txt",
       "value": null,
-      "sha256": "7ef3339fd519273b315f4c819ea4b2c0f6848f4a20fcb12b0be92f72a3e7de2b",
-      "bytes": 401,
+      "sha256": "33ba88a5d7eb6b770e62509b216e1f147a16519f0aac5800ffb66d579bba9401",
+      "bytes": 899,
       "certified_by": "native-self"
     }
   ],
@@ -54,24 +55,25 @@
   },
   "non_vacuity": [],
   "minted": {
-    "date": "2026-12-15",
+    "date": "2026-12-29",
     "oracle": "ts-cli",
-    "git_sha": "060cc19f07f438effa9587943419abd5a246fcda",
-    "gate_at_mint": "ts/__tests__/native-cli-latent-state-refusals.test.ts :: \"-m <profile-mixture> plain (no owner flag) — was a silent mis-score, exit 0: named refusal\" (the mixCases row with args [], which asserts the native exit 1 + MIX_MSG + Deferred-by-name + the absence of a panic)",
+    "git_sha": "1e973dc2063c407efc7e5908336e328638b772ac",
+    "gate_at_mint": "ts/__tests__/native-cli-latent-state-refusals.test.ts :: \"-m <profile-mixture> --sample-cat — a DIFFERENT owner; the reference OVERRIDES, the engine refuses co-ownership: named refusal\" (the mixCases row with args ['--sample-cat'], which asserts the native exit 1 + the composition message + the NAME of the second owner + the absence of a panic).  ★ RE-POINTED 2026-12-29 with the cell: the gate used to name the `args: []` row, i.e. the PLAIN chain, which is now PORTED — that row still exists in the same suite and now asserts the opposite (runs, writes, no refusal wording).  ⛔ Leaving the gate pointed there would have named a green test that proves the cell FALSE.",
     "cross_checks": [
       "ts-only",
       "gate-argv-identical: this cell passes no native-only sink, so the gate's argv IS the cell's argv (asserted, not assumed)",
       "reference-runs-this: MEASURED, the reference CLI exits 0 here (it loads the file as a 200-state BlockyRateMatrix) -- so this cell freezes a DECLARED NARROWING and its exit code is native-self, not reference-certified",
+      "re-pointed-not-deleted: ★ RE-POINTED 2026-12-29. The argv gained --sample-cat because the question it used to ask (the PLAIN chain) was PORTED, and the cell failed at its exit-code layer exactly as its own text predicted. The declared narrowing it pins now is the COMPOSITION, measured on both tiers the same day: native 101 -> 1, reference 0",
       "path-normalised: the refusal echoes the -m argument, so stderr is frozen with every rendered path replaced by the ARGV TOKEN that produced it (W1-3); the frozen bytes contain no absolute path, which `a_normalised_cell_verifies_from_a_different_work_dir` re-proves on every run"
     ],
     "non_vacuity_at_mint": "",
     "declared_narrowing": {
       "ts_exit_code": "0",
-      "why": "MEASURED: the reference CLI RUNS this configuration and exits 0 -- it loads the profile-mixture file as a 200-state BlockyRateMatrix (SPRA+pendant 1/2, treeScale 1/1 at this seed) -- while the native binary refuses by name because `model_spec` can only return a PLACEHOLDER ZERO generator with no owner installing a real CMixtureResident, and that zero would become BOTH the target generator AND the align-proposal base (exp(0*l) = I).  Refusing is the faithful minimum: the same argv used to exit 0 with a completely different tree from the reference, i.e. a SILENT wrong answer, and the sibling --gtr case PANICKED.  The real-generator fix is blocked on the per-class (Q_c, pi_c) PROPOSAL seam, which MixtureCfg (a RATE mixture, one shared pi) cannot express.  So this cell is temporary by construction under the no-capability-losses directive: when that seam is built the native exit moves to 0 and this cell fails at its exit-code layer."
+      "why": "MEASURED 2026-12-29 on both tiers: the reference CLI RUNS `mcmc -m <profile-mixture>.json --sample-cat` and exits 0 -- its loadModel makes params.sub a 200-state BlockyRateMatrix and the CAT factor plugin then OVERRIDES it -- while the native binary refuses by name, because `EngineState::new` asserts the substitution owners are MUTUALLY EXCLUSIVE and an override law is not the same law as co-ownership.  ★★ RE-POINTED 2026-12-29, which is this cell design working rather than churn: it used to pin the PLAIN no-owner chain, that chain is now PORTED (17 of 17 cross-tier cuts byte-identical on the trace and -o, frozen as mcmc/profile-mixture-fixed), and this cell duly failed at its exit-code layer exactly as its own prior text predicted.  ⛔ The surviving narrowing is a SET of six compositions behind one templated die (--gtr / --sample-cat / --sample-raser / --sample-raser-persite / --partition / --mixdom), and ✔ ALL SIX PANICKED at exit 101 the day the chain was lifted -- --gtr in gtr_params_from_rate_matrix (seeding from the placeholder zero generator) and the other five on the mutual-exclusion assert -- so the refusal is the only clean exit rather than a formality.  ⚠ The cell asks --sample-cat because that member is measured on both tiers, and a fourth content needle pins WHICH member, so lifting one of the six cannot leave this cell green on another.  ⬜ When the override law is ported the native exit moves to 0 again and this cell fails at its exit-code layer once more: re-point it to a surviving member, or, if none survives, re-mint it as a parity cell."
     }
   },
   "build": {
-    "rustc_version": "rustc 1.96.0 (ac68faa20 2026-05-25); binary: rustc; commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96; commit-date: 2026-05-25; host: x86_64-unknown-linux-gnu; release: 1.96.0; LLVM version: 22.1.2",
+    "rustc_version": "rustc 1.101.0 (4fe83d837 2026-12-22); binary: rustc; commit-hash: 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25; commit-date: 2026-12-22; host: x86_64-unknown-linux-gnu; release: 1.101.0; LLVM version: 23.1.8",
     "target_triple": "x86_64-unknown-linux-gnu",
     "target_features": "fxsr,sse,sse2",
     "fma_enabled": false,
