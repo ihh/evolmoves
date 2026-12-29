@@ -3460,3 +3460,68 @@ task and localised it to a named struct.
 style sweep.  ⛔ The gate must include a cell proving the mixture stays FIXED (the reference's rows 1–2 /
 row 3 split above is the oracle), or a port that silently installed the movers would pass a parity check at
 row 1 and diverge later exactly as the owner run does.
+
+### I-36. The fixed-profile-mixture lift WORKS and was REVERTED unshipped — it owes a golden cell re-mint (opened 2026-12-28)
+
+**Everything below was measured on a working implementation, then reverted because the increment was not
+finishable: the lift turns a DECLARED-NARROWING golden cell red by design, and re-minting it is a
+certification operation across five sites, not a rider.**
+
+★★ **THE IMPLEMENTATION IS ~45 LINES AND IT IS KNOWN-GOOD.**  In `commands/mcmc.rs`, an `else if` on the
+`cmixture_wire` chain:
+```text
+  } else if is_profile_mixture_model(&model) && !sample_tkfdp {
+      let m = load_cmixture_model_file(&model)?;
+      let class_q = <per-class dense Q, exactly as the TKF-DP fixed path extracts it>;
+      Some(CMixtureWire {
+          weights: m.weights,                       // RAW, not seed_weights() -- see below
+          frequencies: m.frequencies, exchangeabilities: m.exchangeabilities,
+          normalize: !no_cmixture_normalize, a: m.a, alpha_w: 1.0, a_pi: 1.0, a_rho: 1.0, b_rho: 1.0,
+          w_weight: 0.0, w_profile: 0.0, w_exch: 0.0,   // MOVE WEIGHTS ZEROED
+          profile_k: 4, profile_s: 80.0, exch_k: 8,
+          class_q,
+      })
+  }
+```
+plus removing the `require_profile_mixture_owner(&model, …)` call at the `mcmc` chain site.
+
+**✔ MEASURED, on that implementation:**
+* **8 of 8 cross-tier cuts byte-identical** on the trace AND `-o` (3 seeds, 200 iterations,
+  × `--sample-indel` / `--time-tree` / a realign-heavy `--weight-align 4` cut / the `--sample-cmixture`
+  owner control).  The one BAD was `--gamma 4`, refused identically by BOTH tiers.
+* **The three proposals the old refusal predicted would be wrong all FIRE AND ACCEPT, with counts matching
+  the reference exactly**: `alignNode` 6/6, `alignSubtree` 7/11, `reattachMtm` 7/22 — the reference
+  additionally reporting **7 topology changes**.  ⇒ the refusal's stated reason (*"would fix the TARGET and
+  leave those three proposals wrong"*) is **measurably false for parity purposes**: the per-class `(Q_c,
+  pi_c)` proposal seam is still inexpressible through `MixtureCfg`, but **the reference does not reach it on
+  this path either**, so parity does not require it.
+* **RAW `m.weights`, not `m.seed_weights()`** — settled by measurement, not reasoning.  `seed_weights()`
+  renormalises to the Σπ mass and differs by 1–3 ULP on 8 of lg-c10's 10 classes, surfacing at ITERATION 12
+  (the 2026-10-30 canary); the 20- and 60-iteration cells run past it and are byte-identical with RAW.
+
+**⛔⛔ WHY IT WAS REVERTED: `mcmc/narrow-profile-mixture-no-owner` goes red, exactly as its own text
+predicted.**  The cell's `declared_narrowing.why` ends: *"when that seam is built the native exit moves to 0
+and this cell fails at its exit-code layer"*.  ✔ It did — `ENGINE CHANGED=1`, first failing layer `exit-code`.
+⇒ the correct response is a **re-mint as a reference-certified PARITY cell** (`golden mint`), **not**
+`golden regen`, which would mark it *uncertified* — a downgrade, when the point is that parity now holds.
+⚠ That means editing the cell's spec across **five sites in `scripts/golden/mint.ts`**
+(`GATE_AT_MINT`, `CROSS_CHECKS`, `NON_VACUITY`, `DECLARED_NARROWING`, and one more) plus `expect_exit` in
+the cell JSON — and `mint.ts:525` refuses a cell that declares a narrowing while `expect_exit` is absent, so
+those edits are coupled.  Minting is the one part of the harness allowed to run TypeScript, and its own
+header names the dominant risk as *freezing a WRONG value*.  ⇒ not a rider on an already-long increment.
+
+**⬜ THE NEXT INCREMENT, fully specified:** re-apply the branch above, remove the one call site, re-mint the
+cell as a parity cell, and restore the gate.  ★ The gate design is worth not re-deriving: it must assert the
+**acceptance counts** and not only the bytes, with the owed move set **derived from the reference's own
+table** rather than hardcoded — ⚠ because `reattachMtm` is legitimately ABSENT under `--time-tree` (Mode-2
+disables the Mode-1 topology movers), which a hardcoded three-move requirement got wrong on its first run.
+A cell pinning that the mixture stays FIXED is also owed: the reference's no-owner and owner runs share trace
+rows 1–2 and diverge at row 3, so a port that silently installed the movers would pass a row-1 parity check
+and drift.
+
+**⚠ AND TWO PROCESS NOTES FROM THE ATTEMPT.**  (1) I deleted `require_profile_mixture_owner` before grepping
+for its callers; it has **three** and only one was ported (`--final-target <mixture>.json` and
+`marginal-likelihood -m` survive, and ✔ the reference RUNS the former at exit 0, so that half is a real gap).
+The compiler caught it.  (2) My deletion cut mid-token and left a stray `p`, and the resulting parse error was
+hidden from me by a `head -16` on the build output — the same truncation hazard recorded in I-29 for a grep,
+one tool along.
