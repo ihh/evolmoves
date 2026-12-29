@@ -835,10 +835,10 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 371;
-        pub(crate) const STATED_ROWS: usize = 319;
+        pub(crate) const STATED_SITES: usize = 370;
+        pub(crate) const STATED_ROWS: usize = 318;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 10] = [
-        (C::Port, 11),
+        (C::Port, 10),
         (C::ReferenceDefect, 4),
         (C::MirroredRefusal, 42),
         (C::CompositionGuard, 9),
@@ -1611,22 +1611,6 @@ pub(crate) mod register {
                 post-run-tooling omission. ⚠ It IS a refused flag, so it must appear in a register of refusals — but \
                 its disposition is \"deliberately omitted\", not PORT. Listing it as a port item would overstate the \
                 programme by one XL-adjacent readout."),
-        },
-        Row {
-            file: "commands/mcmc.rs",
-            message: "--shared-topology-mtm > 1 (the offset-only multiple-try variant) is not ported — \
-             deferred-by-name. It is a DIFFERENT proposal: one shared attachment is drawn once, then K \
-             tries each draw a shared offset and realign EVERY family, the joint weight pools the \
-             per-family pga-law weights, and the reverse set is the selected try's pooled home weight \
-             plus (K-1) reverse offset tries. \
-             --shared-topology-moves and --shared-topology-beta ARE supported: one interchange on the \
-             shared tree per move, EVERY family realigned, accepted over the pooled Sum_f — uniformly \
-             at beta 0, or drawn proportional to exp(Sum_f beta * carried-logSub_f) with its \
-             forward/reverse importance ratio at beta > 0. Use --shared-topology-mtm 1 (the default).",
-            cls: C::Port,
-            w6b: Some("W6.B table row — `--shared-tree` increment 6c, the MTM half only. ★ NARROWED                 2026-12-28: `--shared-topology-beta` is PORTED, so this row is now the offset-only                 multiple-try variant alone."),
-            size: Some(PortSize::M),
-            why: Some("★★ `--shared-topology-beta` IS PORTED (2026-12-28) — ✔ MEASURED byte-identical to the                 reference on BOTH family outputs at β = 0, 0.1, 0.2 and 0.3, on an 8-taxon 2-family fixture                 where EVERY adjacent β pair separates, with all four acceptance tables matching exactly.                 ★ The 2026-12-28 re-measurement had predicted this: the row's old blocker (*\"owes the pooled                 importance ratio, which this port does not compute\"*) was OVERSTATED —                 `pooledCarriedEdgeScores` is Σ_f over a per-family score Rust already had, and the                 forward/reverse selection ratio was already assembled in two other movers. The work was an                 ASSEMBLY, as predicted, plus one hoist.                 ⛔ WHAT REMAINS IS THE MTM VARIANT, and it is genuinely different: `proposeSharedTopologyMTM`                 draws ONE shared attachment then runs K tries, each drawing a shared offset and realigning                 EVERY family; the joint weight pools the per-family pga-law weights; and the reverse set is                 the selected try's pooled home weight plus (K−1) reverse offset tries, with the four tail                 terms counted ONCE. That is new machinery, not an assembly — hence M rather than S. ⚠ RE-SIZE PENDING: port-debt I-28 carries the full                 transcription and ✔ MEASURED that EVERY primitive already exists (`orient_gibbs_target`,                 all six `PGAForwardBreakdown` weight fields, `pooled_edge_scores` from the β port), so what                 is missing is a loop structure and two seed formulas — the SECOND consecutive row whose stated 'new machinery' was assembly. ★ And K=1 selects DETERMINISTICALLY with NO rng draw, which                 is why the shipped single-try path already IS the K=1 corner.                 ⚠ K = 1 is the reference's own default, so this is an opt-in extension of an opt-in                 extension: `--shared-topology-moves` defaults to 0 and `--shared-topology-mtm` to 1.                 ★ THE β PORT ALSO EXPOSED A READOUT BUG worth knowing about before taking the MTM half: the                 native counted only SCORED steps as proposed while the reference's `tProposed++` is                 unconditional, so β > 0 reported 19/35 against the reference's 19/40 — ACCEPTS identical,                 DENOMINATOR wrong. The MTM path adds more self-reject arms and would hit the same class."),
         },
         Row {
             file: "sharedtree.rs",
@@ -4895,7 +4879,24 @@ fn die(msg: String) -> ! { eprintln!(\"{msg}\"); exit(1) }
                 j -= 1;
             }
             let d = doc.to_ascii_lowercase();
-            if d.contains("not available in this binary") {
+            // ⛔⛔ THE IDIOM LIST IS WIDER THAN THE PHRASE THIS CENSUS SHIPPED WITH, AND A MEASURED
+            //    MISS IS WHY.  The first version keyed on *"not available in this binary"* alone, and
+            //    its own landmark named the limit: *"a future author who invents a new way to say
+            //    'unsupported' is invisible to it"*.  ✔ That happened within 24 hours, to a flag the
+            //    same programme had just SHIPPED: `--shared-topology-beta`'s help still read *"Only 0
+            //    (the default, uniform) is supported: a weighted draw needs a forward/reverse
+            //    selection ratio this engine does not compute"* a full day after the port computed it.
+            //    ⇒ a narrowing CLAIM is not one phrase, so the census reads the family.
+            // ⚠ Deliberately NOT a general "sounds negative" heuristic: each entry is a phrase this
+            //    codebase has actually used to tell a user a flag is narrowed, and widening it further
+            //    would start firing on correct help (which is how a guard gets switched off).
+            const NARROWING_CLAIMS: [&str; 4] = [
+                "not available in this binary",
+                "not ported",
+                "refused rather than",
+                "is supported:",
+            ];
+            if NARROWING_CLAIMS.iter().any(|c| d.contains(c)) {
                 claimed.insert(flag.to_string());
             }
         }
@@ -4938,6 +4939,15 @@ fn die(msg: String) -> ! { eprintln!(\"{msg}\"); exit(1) }
                 || l.contains("is refused")
                 || l.contains("are not ported")
                 || l.contains("no meaning here")
+                // ★ THE VALUE-ENUMERATION FORM.  A flag can be live while ONE of its VALUES is not, and
+                //   the way this binary says so is `--reattach-attach must be likelihood|uniform` — an
+                //   argument validation that refuses `nn` by omitting it.  Without this the census
+                //   reports such a flag as lying when its help is exactly right, and a guard that fails
+                //   on correct help is a guard somebody switches off.
+                // ⛔ It does NOT re-open the false negative this list was built for: the `--manifest`
+                //   hole was an I/O-error refusal (`--manifest serialize: {e}`), which carries no "must
+                //   be".  ✔ Checked, not assumed — that perturbation still bites.
+                || l.contains("must be")
         };
         let unavailable_msgs: Vec<&str> = refusal_msgs
             .iter()
@@ -4963,12 +4973,22 @@ fn die(msg: String) -> ! { eprintln!(\"{msg}\"); exit(1) }
             liars.join("\n  ")
         );
 
-        // ★ The checked literal: the seven flags whose unavailability is MEASURED TRUE.  Pinned as a
+        // ★ The checked literal: the TWELVE flags whose narrowing is MEASURED TRUE.  Pinned as a
         //   SET in both directions, so lifting one of these capabilities without correcting its help
         //   turns this red — which is the whole failure mode, caught on the lift rather than months
         //   later by somebody running the binary by hand.
+        // ★★ 7 → 12 on 2026-12-28 when the claim idiom was widened past *"not available in this
+        //   binary"*.  ⛔ That is NOT five new refusals: all five were ALREADY refused and already had
+        //   rows; the census simply could not SEE their help text before.  The same widening found
+        //   THREE genuinely stale strings in the same pass — `--max-branch-length` (its refusal lifted
+        //   2026-12-07, so the help had been wrong for 21 days), `--align-aux` ('uniform' is threaded
+        //   end-to-end and ✔ MEASURED to change the trace) and `--trait-kind` (lifted under S7, whose
+        //   own source comment records the kind as deliberately inert natively) — none of which the
+        //   original idiom could reach.  ⇒ the census's blind spot was bigger than its catch.
         let stated: BTreeSet<String> = [
-            "asdsf", "auto", "chains", "ladder-coup", "rung-concurrency", "s-coup", "trace-dashboard",
+            "allow-ts-fallback", "asdsf", "auto", "chains", "ladder-coup", "reattach-attach",
+            "rung-concurrency", "s-coup", "tkfdp-anneal-rungs", "tkfdp-realign", "trace-dashboard",
+            "weight-tkfdp-topology",
         ]
         .iter()
         .map(|s| s.to_string())

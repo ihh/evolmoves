@@ -169,9 +169,9 @@ ported and the seven drops as well.  `portableAndOwed` is the queue figure, and 
 literals.
 
 ★★★ **WHERE THE PORT STANDS — MEASURED 2026-12-27 from the three CHECKED registers, not estimated.**
-**W6.B capability parity: 11 `C::Port` rows + 4 `C::ReferenceDefect`** (★ 18 → 15 on 2026-12-28: the multi-chain ASDSF stop — `--auto`/`--chains`/`--asdsf`, THREE rows and ONE capability — became a DECLARED DROP by owner decision, recorded as an owner exception in `DECLARED_DROPS`; and the row had gone 17 → 18 the day before for the `posterior-predictive` narrowing)**.  W12: 145 of 220 (9 declared drops).  W5: 80 of 114 (7
+**W6.B capability parity: 10 `C::Port` rows + 4 `C::ReferenceDefect`** (★ 11 → 10 on 2026-12-28: `--shared-topology-mtm K` PORTED, which also closes the whole `--shared-topology-*` family) (★ 18 → 15 on 2026-12-28: the multi-chain ASDSF stop — `--auto`/`--chains`/`--asdsf`, THREE rows and ONE capability — became a DECLARED DROP by owner decision, recorded as an owner exception in `DECLARED_DROPS`; and the row had gone 17 → 18 the day before for the `posterior-predictive` narrowing)**.  W12: 145 of 220 (9 declared drops).  W5: 80 of 114 (7
 drops).**  ≈ **70 % by suite count** once drops are removed (225 of 318) — and that figure FLATTERS it,
-because the mechanical middle is what is done.  ⛔⛔ **THE 11 CAPABILITY ROWS GATE BOTH BURN-DOWNS.**  ★★ **CORRECTED 2026-12-28, and the figure this file carried was wrong in BOTH directions:** it said *"5 are [S] and must NOT be lifted"*, and re-measuring each row's own evidence says **FOUR**, not five — `--families --gtr ×` a mixture is explicitly *"A CAPABILITY THE REFERENCE HAS, so it is a Port row under D-C"*, blocked on upstream GitHub **#73**, not a defect we must never match.  The four are now `C::ReferenceDefect`, a class added under an explicit OWNER EXCEPTION to D-C and kept CONDITIONAL by `every_reference_defect_row_names_what_would_lift_it`.  ⇒ the genuine funded remainder is **ELEVEN**, one of which waits on a REFERENCE fix rather than on this binary.  ⚠ Do not re-derive "≈5 terminal" from this paragraph's history: the register's own class counts are the authority.  And
+because the mechanical middle is what is done.  ⛔⛔ **THE 10 CAPABILITY ROWS GATE BOTH BURN-DOWNS.**  ★★ **CORRECTED 2026-12-28, and the figure this file carried was wrong in BOTH directions:** it said *"5 are [S] and must NOT be lifted"*, and re-measuring each row's own evidence says **FOUR**, not five — `--families --gtr ×` a mixture is explicitly *"A CAPABILITY THE REFERENCE HAS, so it is a Port row under D-C"*, blocked on upstream GitHub **#73**, not a defect we must never match.  The four are now `C::ReferenceDefect`, a class added under an explicit OWNER EXCEPTION to D-C and kept CONDITIONAL by `every_reference_defect_row_names_what_would_lift_it`.  ⇒ the genuine funded remainder is **TEN**, one of which waits on a REFERENCE fix rather than on this binary.  ⚠ Do not re-derive "≈5 terminal" from this paragraph's history: the register's own class counts are the authority.  And
 both queues are nearly empty behind them:** W5's `portableAndOwed` is **ZERO** (every one of its 27 owed
 rows is BLOCKED), and of W12's 66 owed rows only **NINE** are unblocked today, with 13 citing a W6.B
 capability BY NAME.  ★ And the 17 split badly: **5 are [S] and must NOT be lifted** — every one is a
@@ -351,7 +351,7 @@ cargo test --features cli --manifest-path rust/Cargo.toml --lib <census_name>   
 ⛔ The register's SELF-SCRAPE guard moved with it and was RE-POINTED rather than deleted: the file still
 opens with `#[cfg(test)]`, so it is still the degenerate case the production-only cut must yield NOTHING
 for.  Deleting it as "no longer applicable" would have cost that cut its only real-world degenerate case.
- ✔ FULLY re-measured 2026-12-28: **1052 passed / 0 failed / 73 ignored** across 32 binaries (the five-bug port added 27 cells to the 1024 measured 2026-12-27) (⚠ the headline literal **959** that stood here was stale by 65; re-measure, never add) (⚠ the **959 / 70** this line carried was a 2026-12-20 figure, stale by 63 tests — the per-increment landmarks had moved past it and the headline never followed; re-measure, never add) across 32 binaries — 950 (I11) → 952 (the `--families` F-4/F-5 commits) → 959 here (+2 pooled-stats, +1 flux determinism, +4 branch-length-bin), the arithmetic even; the one new `#[ignore]`d cell takes the stat lane 69 → 70.  ★ And the full cargo STAT tier is **70 passed / 0 failed**, re-run because the flux harness's pair SELECTION changed and that reaches all 23 of its call sites.  Earlier measurement, after I11: **950 passed / 0 failed / 69 ignored** across 32 binaries — 933 (I8c) → 941 (I10's refusal census, +8) → 944 (I9's shared source census, +3) → 950 (I11's global-state census +4 and BranchKey canonicality +2) — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ✔ **the `--features "cli gpu"` figure is MEASURED (2026-12-21): 1008 passed / 0 failed / 75 ignored**,
+ ✔ FULLY re-measured 2026-12-28 after the MTM port: **1054 passed / 0 failed / 73 ignored** across **33** binaries (⚠ the same day's earlier records read 1052 across 32 and 1053 across 33; the 33rd binary is the moved refusal register. Re-measure, never add — that is why this line keeps being wrong by one) (the five-bug port added 27 cells to the 1024 measured 2026-12-27) (⚠ the headline literal **959** that stood here was stale by 65; re-measure, never add) (⚠ the **959 / 70** this line carried was a 2026-12-20 figure, stale by 63 tests — the per-increment landmarks had moved past it and the headline never followed; re-measure, never add) across 32 binaries — 950 (I11) → 952 (the `--families` F-4/F-5 commits) → 959 here (+2 pooled-stats, +1 flux determinism, +4 branch-length-bin), the arithmetic even; the one new `#[ignore]`d cell takes the stat lane 69 → 70.  ★ And the full cargo STAT tier is **70 passed / 0 failed**, re-run because the flux harness's pair SELECTION changed and that reaches all 23 of its call sites.  Earlier measurement, after I11: **950 passed / 0 failed / 69 ignored** across 32 binaries — 933 (I8c) → 941 (I10's refusal census, +8) → 944 (I9's shared source census, +3) → 950 (I11's global-state census +4 and BranchKey canonicality +2) — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ✔ **the `--features "cli gpu"` figure is MEASURED (2026-12-21): 1008 passed / 0 failed / 75 ignored**,
 against `cli`'s 994 / 0 / 73 ⇒ **exactly +14 tests and +2 ignored**.  ★ The old note called the figure
 "STALE AND SELF-CONTRADICTORY" — it read "362" against a then-current 359 (+3) while the same sentence
 said "the extra 14"; the **"extra 14" half was RIGHT**.  The gpu tier is GREEN (0 failures).
@@ -371,6 +371,108 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ★★★ `--shared-topology-mtm K` PORTED — the THIRD consecutive row whose "new machinery" was an assembly, and the gate its own spec named was too weak (2026-12-28)
+Written up hours earlier as port-debt **I-28** with a step-by-step transcription and an explicit
+prediction that the **M** sizing was overstated.  ✔ Both held, and I-28 closed the same day it opened.
+**`C::Port` 11 → 10, and the whole `--shared-topology-*` family is now shipped.**
+- **✔ MEASURED: 9 of 9 cross-tier cells BYTE-IDENTICAL** on both family outputs with matching acceptance
+  tallies — K ∈ {1, 2, 3, 4, 5} × β ∈ {0, 0.2, 0.5}, five seeds, two move counts, on the 8-taxon corpus
+  fixture.  **β COMPOSES WITH MTM for free**, because the attachment is drawn once per move OUTSIDE the
+  try loop, so the selection ratio is the same object under both movers.
+- **⛔⛔ THE GATE I-28 SPECIFIED WAS RUN AND ONE OF ITS LEGS WAS MEASURABLY TOO WEAK — the most useful
+  thing here.**  The row said to *"check the reference's acceptance table shows the move actually
+  firing"*.  ✔ There is no such table: the shared-tree banner's `moves: a/b` **POOLS the rate, sweep and
+  topology movers**, on BOTH tiers.  ⛔ And the obvious substitute is worse than useless — *"the output
+  changes with K"* proves nothing, because **K tries consume K rng draws**, so an MTM path that only
+  burned draws and never accepted would separate exactly the same way.
+  ★ The instrument that does work: the **OUTPUT TOPOLOGY**, branch lengths and internal labels stripped,
+  compared to the input's — only an ACCEPTED topology move can change it.  ✔ **9 of 9 runs reached a
+  different topology**, and K=3 reached a different one from K=1 *on the same seed*.
+  ⇒ [[check-the-move-actually-fired]] has a sharper form: *when the readout POOLS movers, find a state
+  the move alone can change, not a number it contributes to.*
+- **★★ THE K=1 REDUCTION IS NOW MEASURED, AND THE MECHANISM I-28 RECORDED WAS THE WRONG ONE.**  The row
+  said K=1 selects deterministically with no rng draw, so the single-try path is the K=1 corner — and
+  flagged that I had verified it by READING.  ✔ Run: the reference's `--shared-topology-mtm 1` is
+  byte-identical to its own no-flag run, and the native's no-flag run matches both.  ⛔ But that
+  in-function branch is **UNREACHABLE from the CLI**: `ts/multifamily-sharedtree.ts:401` dispatches
+  `topologyMtmK > 1 ? MTM : Step`, so **the DISPATCHER carries the reduction**.
+- **⛔⛔ AND THERE IS A SECOND REASON NOT TO UNIFY THE MOVERS THAT I-28 DID NOT NAME: the fold
+  ASSOCIATION differs.**  MTM pools per-family pga-**LAW** weights (`lhPrime − split − paths` forward,
+  `lhHistory − splitPrime − pathsPrime` home); the single-try sums the pga **HASTINGS RATIO**.
+  `forward − home` is that HR **analytically** — and the two sum the same addends in a DIFFERENT ORDER,
+  which is this estate's **Class-E** shape (a shared addend moves the fold seed), paid for six times.
+  ⇒ unifying would re-phase K=1 *and* re-associate its float fold, moving every shipped `--shared-tree`
+  run twice over.  A cell now pins K=1 ≡ no-flag on BOTH tiers so a future "simplification" goes red.
+- **★ THE SHARED SPELLING IS A STRUCT, NOT A SECOND COPY.**  The mixture + observation-table derivation
+  is now `FamilyCfg`, read by both movers.  ⛔ Duplicating it into the new function would have been the
+  estate's own highest-severity measured class — nine sites hand-spelled a likelihood factor in one
+  increment, every one inert until a flag made the two spellings differ.  ✔ The refactor is **BYTE-NEUTRAL
+  BY MEASUREMENT, not by argument: 44 of 44 configurations** identical to the pre-change binary on every
+  family output, `-o`, stdout, stderr AND exit code.
+- **⛔⛔ MY OWN A/B HARNESS REPORTED 44 OF 44 *DIFFER* FIRST, AND BOTH CAUSES WERE IN THE HARNESS.**
+  stderr **echoes the output path**, which carried the `a-`/`b-` tag; and a multi-family run writes no
+  `-o` file, so `cmp` on two missing files exits 2, which `||` reads as a difference.  ⇒ it reported a
+  run that does not touch the changed code at all (`nostree`) as DIFFER, which is what exposed it.
+  ★ The guard I *had* written covered the family files and neither of these — *an existence guard on one
+  compare is not an existence guard on the probe.*
+- **⛔ AND THE REVERSE ORIENTATION CANNOT USE THE REFERENCE'S ORDER, so it uses a PROOF instead.**  The
+  reference builds `neighboursR` by an inline scan of its tree's own iteration order; Rust's `Tree` is an
+  `FxHashSet`, whose order is arbitrary and is not the reference's — relying on it is the
+  canonical-enumeration hazard this project bans by name.  ✔ The orders give the same answer, and it is
+  provable rather than hopeful: `PruneGraftAlign` reuses `j` as the new midpoint, so in the proposed tree
+  `j`'s neighbours are exactly `{l, n, x}` — degree 3 — and `orient_gibbs_target` then picks `i` by
+  subtree containment (unique) and `k` as the one neighbour left.  An `assert_eq!(…, 3)` keeps that proof
+  honest if a future graft ever changes the midpoint's degree.
+- **⛔ THE TWO SEED FORMULAS ARE TRANSCRIBED, NOT DERIVED:** forward `t·(N+1) + (f+1)` — the `(N+1)`
+  stride, not `N` — and reverse `(aRngBase ^ 0x5a5a5a5a) + (tr·(N+1) + (f+1))·STRIDE`, the XOR separator
+  that keeps a reverse trial's per-family stream off a forward try's.  ⚠ Getting either wrong gives a move
+  that proposes the right number of times with CORRELATED tries: a biased selection no single-try byte
+  gate can see.
+- **⚠ THE REVERSE HALF IS ASYMMETRIC WITH THE FORWARD ON PURPOSE, twice.**  Its `l_lm` is **NOT** `r`-scaled
+  (the selected try's histories already carry effective lengths, so scaling again scales twice), and it
+  checks `valid` only — **no `isValidHistory`** — because a reverse trial's history is never adopted and
+  only its WEIGHT is read.
+- **⬜ AND THE PORT FOUND A GAP IN THE SHIPPED SINGLE-TRY MOVER — recorded as port-debt I-29, not fixed
+  here and not silent.**  The reference's forward loop reads
+  `if (!isValidHistory(proposed) || !Number.isFinite(pgaLogHR)) return reject;`; the native checks only
+  the finiteness half, so a structurally invalid proposal is **accepted natively and rejected by the
+  reference**.  ★ Not a missing function: `topology/moves.rs` applies it at the analogous point with the
+  comment *"TS checks `isValidHistory(hPrime)` on BOTH paths at this point"* — the same guard, present in
+  one mover and skipped in its sibling.  ⚠ Adding it to a byte-gated mover is byte-neutral **iff it never
+  fires**, which has to be measured rather than argued, so it is its own increment.
+- **⚠⚠ AND A `head` ON A COMPLETENESS GREP NEARLY HID THE EVIDENCE FOR I-29.**
+  `grep -rn "is_valid_history(" rust/src/ | head -10` shows **only test call sites** — `history.rs` sorts
+  first and has more than ten matches, so `head` truncated both production sites away, and I briefly
+  concluded the function was test-only.  ⇒ *never `head` a grep whose COMPLETENESS is the question.*
+- **⛔⛔ THE BANNER WAS STALE FOR β TOO, AND NO PARITY CELL WAS WATCHING IT.**  The reference emits
+  `` (MTM K=${mtmK}${beta > 0 ? `, data-guided β=${beta}` : ''}) ``; the native hardcoded `" (MTM K=1)"`.
+  ✔ MEASURED cross-tier: native `… moves/round 2 (MTM K=1).` against the reference's
+  `… moves/round 2 (MTM K=1, data-guided β=0.5).`  ⇒ once β shipped, the native silently stopped reporting
+  a mode the reference announces, and a K=3 run announced itself as K=1.  ★ It survived because every
+  parity cell compares the family FILES and the acceptance TALLY SUBSTRING — never the banner.  **The same
+  class as the proposal counter the β port exposed: a readout nothing was watching.**  β is rendered
+  through `js_number_to_string`, the reference's own number formatting, because Rust's `{}` never uses
+  exponential notation and JS does below 1e-6.
+- **★★ AND THE DEBT CI CAUGHT ME ON WAS PAID THE OTHER WAY THIS TIME.**  The first fully-completed
+  `native-cli` run on `main` went red in exactly one place — `native-cli-shared-topology` still pinned β
+  as refused, because the β commit re-baselined ONE of the three suites that name the flag.  ⇒ this
+  increment started by **grepping `ts/__tests__/` for the flag** and found the sibling pin in
+  `native-cli-shared-tree` BEFORE running anything.  *The three-second grep is the whole fix.*
+- **GATES:** cargo **1054 passed / 0 failed / 73 ignored across 33 binaries** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates **0** · `native-cli-shared-topology` +
+  `native-cli-shared-tree` **29/29** (24 → 29: four `test.each` MTM cells + the K=1 reduction cell + the
+  separation cell, minus the retired refusal cell — the arithmetic even) · the register census 11/11
+  (`C::Port` 11 → 10, `STATED_ROWS` 319 → 318, `STATED_SITES` 371 → 370) · the D-9 deferral census, which
+  fired on its own (`args.rs` 7 → 6, `commands/mcmc.rs` 40 → 39, `STATED_TOTAL` 101 → 99) · the 9-cell
+  cross-tier sweep, **RUN TWICE — before and after the canonical-order sort, 18 of 18 family outputs
+  byte-identical across it**, which turns the degree-3 order-independence argument into a measurement ·
+  the 9-of-9 topology-moved proof · the 44-config byte-neutrality A/B · typecheck 0.
+  ⛔ **ENGINE SOURCE MOVED** (`engine/topology/shared_topology.rs`) ⇒ wasm rebuilt + `WASM-PROVENANCE.json`
+  regenerated in the SAME commit, chained with `&&`.  ★ The ~93-min backstop is **NOT** owed, as a property
+  of the surface rather than a skipped step: the refactor is measured byte-neutral across 44 configs and
+  adds no float operation, and the MTM function is NEW code reachable only through
+  `--shared-topology-mtm > 1`, which no backstop case passes.
 
 ### ★★★ `--shared-topology-beta` PORTED — the row's own re-measurement predicted the size, and the port exposed a readout bug only β could reach (2026-12-28)
 Written up 24 hours earlier as port-debt **I-27** with a 12-step transcription and an explicit prediction:
@@ -1196,68 +1298,6 @@ decomposition is what the port owes"*).  ✔ Measured.  Port-debt **I-21**.
   were restored **byte-exact** (`sha256sum -c` OK on each) and `git status` verified clean before
   anything shipped — the measurement is what ships here, and it converts a hypothesis into a fact that
   the next increment starts from.
-
-### ★★ `--replica × --time-tree` LIFTED — the blocker was ONE FIELD, and the refusal that replaced it was OVER-BROAD (2026-12-27)
-The LAST member of the `--replica` model-coverage row.  Its stated blocker — *"the native `--replica`
-driver is Mode-1 only; carrying the dated tree state … is its own increment"* — did not survive
-re-measurement, and neither did the refusal I first wrote to replace it.
-- **★ EVERY PIECE WAS ALREADY BUILT BUT ONE FIELD.**  `MoveChainOut` already emitted `final_mode2`,
-  `NativeRunConfig` already took `resume_mode2`, and `run.rs`'s restore already re-derived the
-  Mode-2 DERIVED branch lengths from the restored (ages, rates) and re-scored `cur_ll` — that is the
-  `--resume` path, shared verbatim.  Missing was a **`RungCarry.mode2` twin**: `Mode2State` is NOT a
-  checkpoint resident (`declare_checkpoint_residents!` names FIELD GROUPS and it is a flat 216-field
-  struct), so the generic `extra` channel carries nothing for it — which is why the SNAPSHOT uses its
-  own bespoke `Snapshot.mode2`.  `carries.swap(c, c+1)` exchanges the whole struct, so the dated
-  state rides an accepted swap for free.
-- **⛔⛔ THE CARRY ALONE IS NOT ENOUGH, AND THE CONTRAST IS WHAT LOCALISED THE SECOND HALF.**  With the
-  carry but no draw skip, the DEFAULT constant coalescent is byte-identical while **`--yule`
-  separates at trace row 11 — the FIRST row past the first swap block**.  The tree-prior
-  `sampleInitial` draws ran at EVERY block and then had their values OVERWRITTEN by the restore,
-  burning rng the reference does not consume (TS `runMCMC` skips a term's `sampleInitial` when its
-  slot is already in `resumeExtra`).  The coalescent is immune only because its fixed Ne draws
-  nothing.  ★ That is **CO-7's rule, which `run.rs` already applied to `resume_sub_mix` and psi** —
-  the tree prior was the family left out.  ⚠ Single-chain `--resume` is byte-identical either way:
-  `resume_rng_hex` sets the ABSOLUTE stream position AFTER the draw phase (`run.rs:1126`), so the
-  extra draws were being discarded anyway — checked at the line, not inferred from the comment.
-- **✔ MEASURED: 14 cross-tier cuts byte-identical on the TRACE *and* `-o`** — every SIMPLE dated prior
-  (coalescent / yule / birth-death / fbd / bdsky / bdsir / phydyn / epiinf / growth-exp /
-  growth-logistic), strict clock, 3 seeds, n = 60/120/200 — with swaps genuinely ACCEPTED (0↔1 at
-  17-83 %, 1↔2 up to 17 % on the longer runs).
-- **⛔⛔ AND THE REFUSAL I FIRST WROTE FOR THE STRUCTURED PRIORS WAS OVER-BROAD BY MEASUREMENT — which
-  is the reusable half.**  I inferred it from a doc comment (*"BDMM / MASCO / SEIR … are refused
-  upstream"*) and shipped a blanket refusal on the three.  ✔ Re-measured with the guard lifted,
-  `--masco` and `--bdmm` are **byte-identical at the default swap interval**.  What is real is a
-  CONDITION: their slides adapt at `(iter+1) % 100 == 0`, a replica block runs from iteration 0, and
-  `Mode2ResumeState` does not carry that adaptation ⇒ a block reaches the boundary iff its length is
-  ≥ 100.  ★ **The boundary is MEASURED, not chosen**: SAME at `--swap-interval` 99, DIFFERS at 100
-  (first differing row 118), and at 120 it diverges at **row 245 — just past the SECOND boundary**,
-  which is exactly where a σ adapted inside block 1 first has to cross.  ⇒ the predicate is
-  `min(swap_interval, iterations) >= 100`, DERIVED from the engine's own adapt rule.
-  ⚠ *A refusal written from a doc comment is a guess wearing a citation.*
-- **★★ THE GOLDEN DECLARED-NARROWING CELL WAS RE-POINTED FOR THE THIRD TIME, and it is now a
-  CONDITION rather than a model.**  `mcmc/narrow-replica-time-tree` →
-  **`mcmc/narrow-replica-masco-adapt-interval`**, whose argv sits ONE STEP past the measured boundary
-  (`--swap-interval 100 --iterations 100`) — and because the refusal is config-time the cell costs
-  nothing to verify.  Its needle moved from `Mode-1 only` to `REACHES THE ADAPTATION BOUNDARY`, and
-  it additionally requires BOTH retired reasons to be ABSENT.  ✔ The reference RUNS that argv (exit
-  0, with `mascot.NeSlide 5/5` and `migSlide 3/3` firing in its own acceptance table), so the
-  declaration is checked rather than claimed.  The re-point travelled to all five places that name
-  the cell plus the new content-addressed deme input.
-- **⚠ AND A PRE-EXISTING DEFECT FOUND AS A CONTROL, recorded not fixed (port-debt I-20).**
-  Classifying a `--time-tree --yule --replica -b 200` divergence needed the same run WITHOUT
-  `--time-tree`, and that control diverges too: `--replica` with a nonzero `--burn-in` writes **1
-  trace row natively against the reference's 161**, with `-o` SAME.  The native applies the burn-in
-  PER BLOCK, so a burn-in larger than `--swap-interval` burns every block entirely.  ⚠ UNGATED — no
-  suite passes `-b` under `--replica`, which is why it survived.
-- **⚠ FIFTH INSTANCE OF [[never-edit-by-string-index]], and typecheck is what caught it.**  My
-  `s[:i] + new + s[j:]` rewrite of a `mint.ts` entry ate a TABLE BOUNDARY — the `};` plus the next
-  table's declaration — silently merging two `Record`s of different value types.  Nothing in the
-  text looked wrong; `tsc` reported `Type 'never[]' is not assignable to type 'string'`.
-  ⇒ recovered the removed lines from `git diff` rather than retyping them.
-- **GATES:** see the commit.  ⛔ **ENGINE SOURCE MOVED** (`engine/run.rs`'s draw skip) ⇒ wasm rebuilt
-  + `WASM-PROVENANCE.json` regenerated in the SAME commit.  ★ The ~93-min backstop is NOT owed, as a
-  property of the surface: the skip is a BOOLEAN GUARD on a draw phase that only fires when
-  `resume_mode2` is present, which no backstop case supplies, and it adds no float operation.
 
 ---
 

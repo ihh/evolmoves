@@ -2959,7 +2959,41 @@ output-only gate was MEASURED blind to it.
 **What remains** is the MTM half (`--shared-topology-mtm > 1`), which is genuinely new machinery and
 stays `C::Port` at size M — and it will hit the same counting class, since it adds more self-reject arms.
 
-### I-28. `--shared-topology-mtm > 1` — the full transcription, and the sizing is OVERSTATED again (opened 2026-12-28)
+### I-28. `--shared-topology-mtm > 1` — ✔ **CLOSED 2026-12-28, the same day it was opened.**  The transcription below is kept verbatim as the artifact that made it cheap (opened 2026-12-28)
+
+★★ **CLOSED — PORTED, and the prediction in this row's own "sizing is overstated" paragraph held for the
+THIRD consecutive row.**  ✔ MEASURED: **9 of 9 cross-tier cells byte-identical** on both family outputs
+with matching acceptance tallies, at K ∈ {1, 2, 3, 4, 5} × β ∈ {0, 0.2, 0.5}, across 5 seeds and two move
+counts — and **9 of 9 reached a DIFFERENT topology than the input**, so the move genuinely accepted in
+every cell rather than merely burning draws.
+
+★ **THE GATE THIS ROW SPECIFIED WAS RUN AND ONE OF ITS LEGS WAS MEASURABLY TOO WEAK, which is worth more
+than the green.**  The row said to *"check the reference's acceptance table shows the move actually firing"*
+— ⛔ but the shared-tree banner's `moves: a/b` **POOLS the rate, sweep and topology movers**, so no
+acceptance table in either tier reports the topology move on its own.  And the obvious substitute — *"the
+output changes with K"* — is **not proof either**: K tries consume K rng draws, so a dead MTM path that
+only burned draws would separate too.  ⇒ the instrument that does work is the OUTPUT TOPOLOGY with branch
+lengths and internal labels stripped, compared to the input's: only an ACCEPTED topology move can change it.
+That is now the gate's non-vacuity leg.
+
+★★ **AND THE K=1 REDUCTION IS MEASURED RATHER THAN READ — the one claim this row flagged as resting on
+reading.**  ✔ The reference's `--shared-topology-mtm 1` run is BYTE-IDENTICAL to its own no-flag run, and
+the native's no-flag run matches both.  ⛔ But the MECHANISM is not the one this row recorded: the
+in-function `K === 1 ? deterministic` branch is **UNREACHABLE from the CLI**, because
+`ts/multifamily-sharedtree.ts:401` dispatches `topologyMtmK > 1 ? MTM : Step` — **the DISPATCHER carries the
+reduction, not the branch**.  ⇒ the native mirrors the dispatcher, and that is load-bearing for a second
+reason this row did not name: the MTM pools pga-LAW weights where the single-try sums the pga HASTINGS
+RATIO, which is the same sum in a DIFFERENT ASSOCIATION, so the reduction is exact analytically and **not
+in f64**.  Unifying the two movers would re-phase K=1 *and* re-associate its fold.
+
+⬜ **ONE GAP FOUND WHILE PORTING, NOT FIXED HERE AND NOT SILENT — see I-29**: the single-try mover omits the
+reference's `isValidHistory(proposed)` check, which `topology/moves.rs` applies at the analogous point with
+an explicit *"TS checks this on BOTH paths"* comment.  The MTM half carries it (it is in the reference's MTM
+loop too); the single-try half still does not.
+
+---
+
+### I-28 (original transcription, 2026-12-28)
 
 **Why this row exists.**  `--shared-topology-beta` shipped the same day it was specified, and the reason it
 was cheap is that **I-27 wrote the assembly down step by step instead of recording a conclusion** — the
@@ -3033,3 +3067,69 @@ MEASURED blind to it for the whole time.
 in {1, 3} × β in {0, 0.2}: K=1 must be byte-identical to the NON-MTM run (the reduction above), and K=3
 must be byte-identical cross-tier. ⚠ Check the reference's acceptance table shows the move actually
 firing before reading any green as meaningful.
+
+### I-29. The shared-topology single-try mover omits the reference's `isValidHistory` check (opened 2026-12-28)
+
+**Found while porting the MTM half (I-28), by transcribing the reference's forward loop line by line.**
+
+⛔ **THE REFERENCE CHECKS IT AND THE NATIVE SINGLE-TRY DOES NOT.**
+```text
+  ts/multifamily-sharedtree.ts:515   if (!isValidHistory(proposed) || !Number.isFinite(pgaLogHR)) return reject;
+  rust .../shared_topology.rs        if !pga.is_finite() { return reject(n); }      <- the validity half is ABSENT
+```
+⇒ a proposed history that fails structural validation is **accepted natively and rejected by the
+reference**: a silent divergence, not a crash.
+
+★ **IT IS NOT A MISSING FUNCTION — the port has one and uses it elsewhere.**
+`engine/history.rs:456` `is_valid_history` is live at `topology/moves.rs:666` and `:1298`, and the second
+of those carries the comment *"TS checks `isValidHistory(hPrime)` on BOTH paths at this point"*.  ⇒ this is
+the hand-spelling/omission class: the same guard, applied in one mover and skipped in its sibling.
+
+⚠ **AND A GREP NEARLY MISSED THE EVIDENCE.**  `grep -rn "is_valid_history(" rust/src/ | head -10` shows
+**only `history.rs` test call sites** — because `history.rs` sorts first and has more than ten matches, so
+`head` truncated the two production sites away.  ⇒ *do not `head` a grep whose completeness is the
+question*; it is the [[a-silent-gate-is-not-a-passing-gate]] shape in a shell pipeline.
+
+**⬜ NOT FIXED HERE, deliberately.**  The MTM half carries the check (it is in the reference's MTM loop),
+so the new code is faithful.  Adding it to the SHIPPED single-try path is a reject arm on a byte-gated
+mover: it cannot move a float, only convert an accept into a reject, so it is byte-neutral **iff it never
+fires** — which has to be MEASURED across the existing cross-tier cuts rather than argued, and that
+measurement is its own increment.  ⚠ Do not read "byte-neutral in the cuts we have" as "unreachable": the
+cuts are 8- and 5-taxon DNA fixtures, and an invalid proposal is exactly the kind of thing a fixture that
+has never produced one cannot certify.
+
+**Gate it would owe:** the existing `native-cli-shared-topology` + `native-cli-shared-tree` sweeps re-run
+after adding the check, asserting byte-identity to the pre-change binary; plus, if a fixture can be found
+that makes the check FIRE, a cross-tier cell proving both tiers then reject.
+
+### I-30. The binary has TWO help channels and nothing compares them (opened 2026-12-28)
+
+**Found while correcting three stale `--help` strings (see the help-census landmark).**
+
+⛔ **THE SAME FLAG'S HELP IS AUTHORED TWICE, AND ONLY ONE COPY IS GUARDED.**
+```text
+  rust/src/bin/evolmoves/args.rs            /// doc comments -> clap `--help`        <- what a CLI user reads
+  rust/src/cli/options_spec_table.rs        `help:` field    -> ts/options-spec.generated.ts
+                                                             -> the WEB UI's help     <- what a web user reads
+```
+The second is generated into a CHECKED artifact with a regenerate-and-diff test
+(`native-cli-options-spec-generated.test.ts`); the first had **no guard at all** until 2026-12-28.
+
+★★ **AND THE MEASURED CONSEQUENCE IS THE OPPOSITE OF THE OBVIOUS GUESS: the AUTHORED spec was right and
+the clap help was wrong.**  ✔ Checked all five flags involved in the 2026-12-28 help audit —
+`--shared-topology-beta`, `--shared-topology-mtm`, `--align-aux`, `--max-branch-length`, `--trait-kind`.
+`options_spec_table.rs` describes every one of them correctly and **never carried a narrowing claim at
+all**, while `args.rs` claimed three of them unavailable.  ⇒ the staleness is not "docs rot"; it is
+*the unguarded copy rots*.
+
+**⬜ THE STRUCTURAL FIX, NAMED NOT TAKEN:** derive clap's help from `options_spec_table.rs` so there is one
+authored string per flag.  ⚠ Not a rider on any increment — `args.rs` doc comments are consumed by clap's
+derive macro at compile time, so this is a build-time codegen change, not a text move.
+
+**⬜ THE CHEAP INTERIM, also named not taken:** a census comparing the two channels per flag.  ⚠ It cannot
+be string equality — the two are deliberately written for different audiences and different lengths — so
+it would have to compare CLAIMS (does one say "not ported" while the other describes a working feature?),
+which is the shape the help census already has.  ⇒ the honest version is: extend
+`no_help_string_claims_a_flag_is_unavailable_unless_a_refusal_names_it` to read BOTH channels, so a
+narrowing claim in either one has to be justified by a live refusal.  That is a small, well-scoped
+increment and the better of the two.

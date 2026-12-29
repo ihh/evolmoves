@@ -28,9 +28,18 @@
  *     prior differences read off family 0, valid because `r_0 ≡ 1`).  Counting any per family targets
  *     `prior^F` — a different stationary law, not a slower chain.
  *
- * ⚠ **STILL REFUSED, and the predicate is on the VALUE not `is_some()`:** `--shared-topology-mtm > 1`,
- * a different proposal (an outer-level multiple-try move).  Passing the reference's own defaults
- * EXPLICITLY must still run.
+ * ★★★ **NOTHING HERE IS REFUSED ANY MORE — both knobs shipped on 2026-12-28.**  `--shared-topology-beta`
+ * (the data-guided pick with its pooled forward/reverse importance ratio) and `--shared-topology-mtm K`
+ * (the outer-level multiple-try move) are both PORTED, and the refusal pins that used to stand here are
+ * replaced by parity cells rather than deleted.
+ *
+ * ⛔⛔ **THE DISPATCH PREDICATE IS `K > 1`, ON BOTH TIERS, AND IT IS NOT A TIDINESS CHOICE.**
+ * `ts/multifamily-sharedtree.ts:401` reads `topologyMtmK > 1 ? MTM : Step`, so K=1 never enters the MTM
+ * function on either tier.  The MTM pools per-family pga-LAW weights where the single-try sums the pga
+ * HASTINGS RATIO; `forward − home` is that HR **analytically**, so K=1 reduces — but the two sum the same
+ * addends in a DIFFERENT ASSOCIATION, so the reduction is not exact in f64.  ⇒ unifying the movers would
+ * re-phase K=1 *and* re-associate its fold, moving every shipped `--shared-tree` run twice over.  The
+ * K=1 reduction cell below pins that on BOTH tiers so a future "simplification" goes red.
  *
  * ★★ **`--shared-topology-beta` IS NO LONGER REFUSED — it SHIPPED on 2026-12-28**, and the pin that
  * used to stand here is replaced by a parity cell rather than deleted.  The retired wording claimed it
@@ -154,22 +163,98 @@ const tally = (s: string) => /moves: (\d+)\/(\d+)/.exec(s)?.[0] ?? 'NO-TALLY';
     }
   });
 
-  test('--shared-topology-mtm > 1 is REFUSED BY NAME, and the RETIRED beta wording is gone', () => {
-    const o = path.join(dir, 'ref-mtm3.sto');
-    const r = runN([...argv('d0', ['d1'], 'dna', '1', '10', '2', o), '--shared-topology-mtm', '3']);
-    expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(/--shared-topology-mtm/);
-    // ⛔ The message must NOT claim the MOVE is unported — it is; only this half is.  ⚠ And it must
-    //    name β as WORKING, not merely stay silent about it: β shipped on 2026-12-28 and a user
-    //    reading this refusal must not conclude the data-guided pick is unavailable too.
-    expect(r.stderr).toMatch(/--shared-topology-moves and --shared-topology-beta ARE supported/);
-    // ⛔⛔ AND the RETIRED blocker wording must be gone.  The row used to read that β *"owes the
-    //    pooled importance ratio, which this port does not compute"*; it now computes it, and the
-    //    message says so positively.  Keying on the flag NAME would be wrong here — the message names
-    //    β on purpose — so this keys on the retired CLAIM instead.
-    expect(r.stderr).not.toMatch(/does not compute/);
+  // ★★ `--shared-topology-mtm K` SHIPPED (2026-12-28).  The refusal cell that stood here is replaced
+  //    by a parity cell — strictly STRONGER than the exit-1 it replaces.
+  //    ⛔⛔ THE TOPOLOGY-MOVED LEG IS LOAD-BEARING AND THE TALLY CANNOT SUPPLY IT.  The native's
+  //    `Shared tree/param moves: a/b` line POOLS the rate, sweep and topology movers, so a run where the
+  //    topology move never accepted still reports a healthy rate.  And "the outputs differ across K" is
+  //    NOT proof either: K tries consume K rng draws, so a dead MTM path that merely burned draws would
+  //    also separate.  ⇒ the cell compares the OUTPUT TOPOLOGY (branch lengths and internal labels
+  //    stripped) against the input's, which only an ACCEPTED topology move can change.
+  //    ✔ MEASURED across the 9-cell cross-tier sweep: 9 of 9 reached a different topology, and K=3
+  //    reached a different one from K=1 on the same seed.
+  const bareTopology = (stoPath: string): string => {
+    const nh = fs.readFileSync(stoPath, 'utf8').split('\n').find((l) => l.startsWith('#=GF NH'));
+    if (!nh) throw new Error(`no #=GF NH in ${stoPath}`);
+    // ⛔⛔ THE LABEL STRIP MUST COVER `*1`-STYLE LABELS, AND A FIRST VERSION DID NOT — which would have
+    //    made this whole leg VACUOUS.  The writer emits `)*1`/`)*2` for internal nodes the INPUT left
+    //    unnamed, and `*` is not in `[A-Za-z_0-9.]`, so the stripped output kept its labels while the
+    //    input had none: every comparison would report "topology moved" whether it had or not.
+    //    ✔ Caught by printing both sides on the real fixture instead of trusting the regex:
+    //      input  `((A,B),(C,D),E)`   output `((A,C)*1,(B,D)*2,E)*3`
+    //    ⚠ It did NOT show up on the 8-taxon corpus fixture, whose input NAMES its internals (P/Q/U/…),
+    //    so they matched the old class and were stripped — i.e. the bug was invisible on the fixture the
+    //    port was developed against and live on the one this suite uses.
+    return nh.slice(8).replace(/:[0-9.eE+-]+/g, '').replace(/\)[^,():;]*/g, ')').trim().replace(/;$/, '');
+  };
+
+  test.each([['1', '0'], ['3', '0'], ['3', '0.2'], ['5', '0']])(
+    '--shared-topology-mtm %s (beta %s): byte-identical cross-tier, tallies agree, topology MOVED',
+    (k, b) => {
+      const nOut = path.join(dir, `mtm-n-${k}-${b}.sto`);
+      const tOut = path.join(dir, `mtm-t-${k}-${b}.sto`);
+      const extra = ['--shared-topology-mtm', k, '--shared-topology-beta', b];
+      const n = runN([...argv('d0', ['d1'], 'dna', '1', '20', '2', nOut), ...extra]);
+      const t = runT([...argv('d0', ['d1'], 'dna', '1', '20', '2', tOut), ...extra]);
+      expect([`K=${k} native`, n.status]).toEqual([`K=${k} native`, 0]);
+      expect([`K=${k} reference`, t.status]).toEqual([`K=${k} reference`, 0]);
+      const nf = famFiles(nOut);
+      const tf = famFiles(tOut);
+      expect(nf.length).toBe(2);
+      expect(tf.length).toBe(2);
+      for (let f = 0; f < nf.length; f++) {
+        expect([`K=${k} fam${f}`, fs.readFileSync(nf[f], 'utf8')])
+          .toEqual([`K=${k} fam${f}`, fs.readFileSync(tf[f], 'utf8')]);
+      }
+      expect([`K=${k} tally`, tally(n.stderr)]).toEqual([`K=${k} tally`, tally(t.stderr)]);
+      expect(tally(n.stderr)).not.toBe('NO-TALLY');
+      // ★ The banner must REPORT K — it hardcoded "(MTM K=1)" until this port, so a run under K=3
+      //   announced itself as K=1.  The reference emits `(MTM K=${k}[, data-guided β=...])`.
+      expect(n.stderr).toContain(`(MTM K=${k}${b !== '0' ? `, data-guided β=${b}` : ''})`);
+      expect(n.stderr).toContain(`(MTM K=${k}`);
+      // ⛔ THE NON-VACUITY LEG: an accepted topology move, proven by the TREE, not the tally.
+      const inputTopo = bareTopology(files.d0);
+      expect([`K=${k} topology moved`, bareTopology(nf[0]) !== inputTopo])
+        .toEqual([`K=${k} topology moved`, true]);
+    },
+    1_800_000,
+  );
+
+  // ★★ THE K=1 REDUCTION, MEASURED ON BOTH TIERS RATHER THAN READ.  `ts/multifamily-sharedtree.ts:401`
+  //    dispatches `topologyMtmK > 1 ? MTM : Step`, so K=1 must be the single-try path exactly — it
+  //    reduces ANALYTICALLY but not in f64 (the MTM pools pga-LAW weights where the single-try sums the
+  //    HR, a different association), which is why the two movers are kept separate on both tiers.
+  //    ⛔ If a future refactor "unifies" them this cell goes red, which is the point.
+  test('--shared-topology-mtm 1 is byte-identical to passing no MTM flag at all, on BOTH tiers', () => {
+    const base = argv('d0', ['d1'], 'dna', '1', '20', '2', path.join(dir, 'red-n-none.sto'));
+    const nNone = runN(base);
+    const nOne = runN([...argv('d0', ['d1'], 'dna', '1', '20', '2', path.join(dir, 'red-n-k1.sto')),
+      '--shared-topology-mtm', '1']);
+    const tNone = runT(argv('d0', ['d1'], 'dna', '1', '20', '2', path.join(dir, 'red-t-none.sto')));
+    const tOne = runT([...argv('d0', ['d1'], 'dna', '1', '20', '2', path.join(dir, 'red-t-k1.sto')),
+      '--shared-topology-mtm', '1']);
+    for (const [tag, r] of [['n-none', nNone], ['n-k1', nOne], ['t-none', tNone], ['t-k1', tOne]] as const) {
+      expect([tag, r.status]).toEqual([tag, 0]);
+    }
+    const read = (stem: string) => fs.readFileSync(path.join(dir, `${stem}.fam0.sto`), 'utf8');
+    expect(['native K=1 == native no-flag', read('red-n-k1')])
+      .toEqual(['native K=1 == native no-flag', read('red-n-none')]);
+    expect(['reference K=1 == reference no-flag', read('red-t-k1')])
+      .toEqual(['reference K=1 == reference no-flag', read('red-t-none')]);
+    expect(['native == reference', read('red-n-none')]).toEqual(['native == reference', read('red-t-none')]);
   }, 1_800_000);
 
+  // ⛔ K > 1 MUST NOT REDUCE: if it did, every parity cell above would be satisfied by the single-try
+  //    mover and the MTM code could be dead.  ⚠ This asserts SEPARATION ONLY — it deliberately does not
+  //    claim the separation comes from an accepted MTM move, which is what the topology leg above is for.
+  test('--shared-topology-mtm 3 does NOT reduce to the single-try move', () => {
+    const one = path.join(dir, 'sep-k1.sto');
+    const three = path.join(dir, 'sep-k3.sto');
+    expect(runN([...argv('d0', ['d1'], 'dna', '1', '20', '2', one), '--shared-topology-mtm', '1']).status).toBe(0);
+    expect(runN([...argv('d0', ['d1'], 'dna', '1', '20', '2', three), '--shared-topology-mtm', '3']).status).toBe(0);
+    expect(fs.readFileSync(path.join(dir, 'sep-k3.fam0.sto'), 'utf8'))
+      .not.toBe(fs.readFileSync(path.join(dir, 'sep-k1.fam0.sto'), 'utf8'));
+  }, 1_800_000);
   // ★★ `--shared-topology-beta` SHIPPED.  This cell replaces the refusal pin that stood here, and
   //    is strictly STRONGER than the exit-1 it replaces: the flag must RUN, agree with the reference
   //    BYTE-FOR-BYTE on every family, agree on the acceptance TALLY, and — the leg a parity check

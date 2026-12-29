@@ -140,6 +140,12 @@ pub(crate) struct SharedTreeOpts {
     /// positive value draws the interchange ∝ exp(Σ_f β·carried-logSub_f) and carries the
     /// forward/reverse importance ratio.  ⚠ The reference's validated range is β ≤ 0.3.
     pub(crate) topology_beta: f64,
+    /// `--shared-topology-mtm K`.  1 = the reference's default = the single-try move.
+    /// ⛔ The dispatch predicate is `> 1`, mirroring `ts/multifamily-sharedtree.ts:401`
+    /// (`topologyMtmK > 1 ? MTM : Step`) — NOT `is_some()`.  K=1 must take the single-try path on
+    /// both tiers: it reduces analytically but NOT in f64, so routing it through the MTM fold would
+    /// re-associate the sum and move every shipped `--shared-tree` run.
+    pub(crate) topology_mtm: usize,
 }
 
 impl Default for SharedTreeOpts {
@@ -153,6 +159,7 @@ impl Default for SharedTreeOpts {
             bl_prior_rate: DEFAULT_BL_PRIOR_RATE,
             topology_moves_per_round: 0,
             topology_beta: 0.0,
+            topology_mtm: 1,
         }
     }
 }
@@ -355,10 +362,22 @@ pub(crate) fn run_shared_tree(
             let mats: Vec<HistoryData> = (0..n)
                 .map(|f| materialize_effective_lengths(&hist[f], &b_e, rate[f]))
                 .collect();
-            let res = evolmoves::engine::engine_shared_topology_step(
-                &mats, &b_e, &rate, &sub_mix, q_row_major, pi, cfg, opts.bl_prior_rate,
-                opts.topology_beta, &mut t_rng, a_rng_base,
-            );
+            // ⛔ THE PREDICATE IS `> 1`, NOT `is_some()` — the reference's own dispatch
+            //    (`ts/multifamily-sharedtree.ts:401`).  ✔ MEASURED, not read: the reference's
+            //    `--shared-topology-mtm 1` run is BYTE-IDENTICAL to its no-flag run, so K=1 belongs on
+            //    the single-try path.  Unifying the two would re-phase K=1 (the MTM selection draw)
+            //    AND re-associate its float fold (law weights vs the HR), moving shipped runs twice.
+            let res = if opts.topology_mtm > 1 {
+                evolmoves::engine::engine_shared_topology_mtm_step(
+                    &mats, &b_e, &rate, &sub_mix, q_row_major, pi, cfg, opts.bl_prior_rate,
+                    opts.topology_beta, opts.topology_mtm, &mut t_rng, a_rng_base,
+                )
+            } else {
+                evolmoves::engine::engine_shared_topology_step(
+                    &mats, &b_e, &rate, &sub_mix, q_row_major, pi, cfg, opts.bl_prior_rate,
+                    opts.topology_beta, &mut t_rng, a_rng_base,
+                )
+            };
             // ⛔⛔ THE COUNTER IS UNCONDITIONAL, and the comment that used to stand here was MEASURABLY
             //    WRONG.  It read *"Only scored steps are counted as proposed, so the rate the gate reads
             //    is the rate the reference reports"* — ✔ the reference's `tProposed++`
@@ -422,6 +441,8 @@ pub(crate) fn run_shared_tree_cli(
     topology_moves: usize,
     // `--shared-topology-beta`.  0 = the reference's default = UNIFORM interchange selection.
     topology_beta: f64,
+    // `--shared-topology-mtm`.  1 = the reference's default = the single-try move.
+    topology_mtm: usize,
     output: Option<&str>,
     quiet: bool,
 ) {
@@ -443,6 +464,7 @@ pub(crate) fn run_shared_tree_cli(
     let opts = SharedTreeOpts {
         topology_moves_per_round: topology_moves,
         topology_beta,
+        topology_mtm,
         ..SharedTreeOpts::default()
     };
     if !quiet {
@@ -458,7 +480,34 @@ pub(crate) fn run_shared_tree_cli(
             histories.len(),
             histories[0].branch_length.len(),
             topology_moves,
-            if topology_moves > 0 { " (MTM K=1)" } else { "" }
+            // ⛔⛔ THE PARENTHETICAL IS THE REFERENCE'S, AND IT WAS STALE FOR β.  `ts/cli/evolmoves.ts:704`
+            //    emits ` (MTM K=${mtmK}${beta > 0 ? `, data-guided β=${beta}` : ''})`; this line
+            //    hardcoded `" (MTM K=1)"`, so once `--shared-topology-beta` shipped the native silently
+            //    stopped reporting a mode the reference announces.  ✔ MEASURED cross-tier before the fix:
+            //    native `... moves/round 2 (MTM K=1).` against the reference's
+            //    `... moves/round 2 (MTM K=1, data-guided β=0.5).`
+            //    ⚠ It survived the β port's gates because every parity cell compares the family FILES and
+            //    the acceptance TALLY SUBSTRING, never the banner — a readout nothing was watching, which
+            //    is the same class as the proposal counter that port exposed.
+            //    ⚠ `js_number_to_string` is the reference's own number formatting (JS switches to
+            //    exponential below 1e-6; Rust's `{}` never does), so β is rendered through it rather than
+            //    through `{}` — the divergence would be cosmetic but it would be a divergence.
+            if topology_moves > 0 {
+                format!(
+                    " (MTM K={}{})",
+                    topology_mtm,
+                    if topology_beta > 0.0 {
+                        format!(
+                            ", data-guided \u{03b2}={}",
+                            evolmoves::io::newick::js_number_to_string(topology_beta)
+                        )
+                    } else {
+                        String::new()
+                    }
+                )
+            } else {
+                String::new()
+            }
         );
     }
 

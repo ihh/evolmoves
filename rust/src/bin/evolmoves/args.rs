@@ -273,13 +273,15 @@ pub(crate) enum Cmd {
         #[arg(long = "shared-topology-moves", value_name = "N")]
         shared_topology_moves: Option<usize>,
         /// Draw the shared-tree interchange in proportion to the pooled carried-homology substitution
-        /// score instead of uniformly.  Only 0 (the default, uniform) is supported: a weighted draw
-        /// needs a forward/reverse selection ratio this engine does not compute, and honouring the
-        /// flag without it would bias the sampler, so a positive value is refused rather than ignored.
+        /// score instead of uniformly: weight each candidate edge by exp(sum over families of B times
+        /// that family's carried substitution log-likelihood).  0 (the default) draws uniformly;
+        /// larger values concentrate the draw on better-scoring edges.
         #[arg(long = "shared-topology-beta", value_name = "B")]
         shared_topology_beta: Option<f64>,
-        /// Number of tries for the shared-tree multiple-try topology move.  Only 1 (the default) is
-        /// supported: K > 1 is a different proposal, which is refused rather than ignored.
+        /// Number of tries for the shared-tree multiple-try topology move.  1 (the default) proposes a
+        /// single shared offset per move; K > 1 draws K offsets, realigns every family under each, and
+        /// picks one in proportion to its pooled weight, which usually raises the acceptance rate at K
+        /// times the cost per move.
         #[arg(long = "shared-topology-mtm", value_name = "K")]
         shared_topology_mtm: Option<usize>,
         /// Permit the pure-TypeScript kernel fallback when the WASM kernel fails to load.  Meaningless
@@ -314,8 +316,10 @@ pub(crate) enum Cmd {
         /// shared geometric grid; piecewise-constant lookup.
         #[arg(long = "tabulate-time-grid", value_name = "SPEC")]
         tabulate_time_grid: Option<String>,
-        /// The leaf-annotation registry KIND key the trait is stored/read under.  The native binary uses
-        /// the DEFAULT key only; a different key is refused rather than silently ignored.
+        /// The annotation key the discrete trait is stored under (default: phylogeography.deme).  Its one
+        /// effect here is to keep the trait distinct from MASCO's deme: --masco and --trait-ctmc both claim
+        /// the default key, so give the trait its own (e.g. trait.host) to run them together.  Trait data
+        /// itself is read from --trait-data, not from a key.
         #[arg(long = "trait-kind", default_value = "phylogeography.deme")]
         trait_kind: String,
         // ── The cap>2 TKF-DP DYNAMIC LATENT FIELD family (`--sample-dynfield` + its 25 companions).
@@ -512,10 +516,8 @@ pub(crate) enum Cmd {
         #[arg(long = "forward-memory-budget", default_value_t = f64::INFINITY)]
         forward_memory_budget: f64,
         // S31 move-tuning scalars (TS options-spec defaults).
-        /// Max branch length cap.  Currently only the default (no cap) is supported: a finite value is
-        /// refused, because the reference mis-carries its likelihood across a cap reversion and matching it
-        /// would mean reproducing that.  --max-seq-length / --max-internal-seq-len-ratio / --scale-bound are
-        /// unaffected.
+        /// Reject any branch-length proposal that would exceed this length (default: no cap).  Applies to
+        /// the branch-length movers and to the realigning topology moves' proposed lengths.
         #[arg(long = "max-branch-length", default_value_t = f64::INFINITY)]
         max_branch_length: f64,
         /// Max internal/leaf sequence-length ratio for proposals (TS --max-internal-seq-len-ratio, default 2).
@@ -964,8 +966,9 @@ pub(crate) enum Cmd {
         /// sanity/reference mode that reproduces the base-TKF92 chain).
         #[arg(long = "summed-out-model", default_value = "fixed-pairhmm")]
         summed_out_model: String,
-        /// With --summed-out-msa: the Service-A alignment-auxiliary P(align|seqs) model.  'tkf92' (default).
-        /// ('uniform' is not ported to the native engine — deferred-by-name.)
+        /// With --summed-out-msa: the Service-A alignment-auxiliary P(align|seqs) model — 'tkf92' (default;
+        /// the TKF92 pair-HMM alignment density) or 'uniform' (a flat density over alignments, which makes
+        /// the auxiliary term constant and leaves the summed-out sequence model to carry the alignment).
         #[arg(long = "align-aux", default_value = "tkf92")]
         align_aux: String,
 

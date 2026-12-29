@@ -185,22 +185,28 @@ const ready = fs.existsSync(NATIVE);
   //    `native-cli` run find it is the whole lesson of the five stale pins that run surfaced earlier the
   //    same day — *a commit that lifts a refusal owes the tier that pins it*, and this is that debt paid
   //    at the moment it is incurred.
-  test('only the MTM half is refused, and the message says the MOVE and BETA both work', () => {
+  // ⛔⛔ RE-BASELINED AGAIN 2026-12-28, hours after the β re-baseline above: `--shared-topology-mtm K`
+  //    is PORTED too, so NOTHING in this family is refused any more.  ★ Found by GREPPING for the flag
+  //    across `ts/__tests__/` before running anything — which is exactly the three-second check that was
+  //    skipped during the β port, letting CI's first completed `native-cli` run find a stale pin in the
+  //    SIBLING suite.  The grep lists three files; β's commit touched one.
+  test('no --shared-topology knob is refused any more, and each one RUNS', () => {
     const f0 = write('stm-f0', DNA_TREE, DNA.f0);
     const f1 = write('stm-f1', DNA_TREE, DNA.f1);
     const base = ['--input', f0, '--families', f1, '--alphabet', 'dna', '--seed', '42',
       '--iterations', '10', '-o', path.join(dir, 'stm.sto'), '--shared-tree', '--shared-topology-moves', '2'];
     {
       const n = runNative([...base, '--shared-topology-mtm', '3']);
-      expect(n.status).not.toBe(0);
-      expect(n.stderr).toContain('--shared-topology-mtm');
-      // ⛔ …and it must say what DOES work, or a reader concludes the whole feature is missing and does
-      //    not use what shipped.  Now that β is ported the message must name BOTH working halves.
-      expect(n.stderr).toContain('--shared-topology-beta ARE supported');
+      if (n.status !== 0) { /* eslint-disable-next-line no-console */ console.error('[st mtm]', n.stderr); }
+      expect(n.status).toBe(0);
       expect(n.stderr).not.toContain('panicked at');
-      // ⛔ And the RETIRED wording must be GONE: a message still claiming β is unported would send a
-      //    reader away from a capability that shipped.
-      expect(n.stderr).not.toContain('--shared-topology-beta (data-guided interchange selection) and');
+      // ★ The banner must REPORT K.  It hardcoded "(MTM K=1)" until this port, so a K=3 run announced
+      //   itself as K=1 — a readout no parity cell was watching, because they compare the family FILES
+      //   and the acceptance TALLY SUBSTRING, never the banner.
+      expect(n.stderr).toContain('(MTM K=3)');
+      // ⛔ And the RETIRED refusal wording must be GONE in BOTH its forms.
+      expect(n.stderr).not.toContain('is not ported');
+      expect(n.stderr).not.toContain('deferred-by-name');
     }
     // ★ β IS NO LONGER REFUSED — the direction this cell used to assert.
     {
