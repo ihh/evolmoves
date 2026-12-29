@@ -838,12 +838,12 @@ pub(crate) mod register {
         pub(crate) const STATED_SITES: usize = 370;
         pub(crate) const STATED_ROWS: usize = 318;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 10] = [
-        (C::Port, 10),
+        (C::Port, 12),
         (C::ReferenceDefect, 5),
         (C::MirroredRefusal, 42),
         (C::CompositionGuard, 9),
         (C::DroppedBecause, 6),
-        (C::Precondition, 61),
+        (C::Precondition, 59),
         (C::ArgumentValidation, 65),
         (C::ErrorPropagation, 83),
         (C::NativeOnlyTooling, 33),
@@ -3660,10 +3660,10 @@ pub(crate) mod register {
                 fixed-profile-mixture native path is not ported — the align/topology proposal emission needs \
                 per-class (Q_c, pi_c), which MixtureCfg cannot carry (see the --sample-cmixture known divergence). \
                 Deferred-by-name.",
-            cls: C::Precondition,
-            w6b: None,
-            size: None,
-            why: None,
+            cls: C::Port,
+            w6b: Some("\u{26d4}\u{26d4} NOT IN THE W6.B SIZED TABLE AT ALL, and that is the finding rather than an omission in this row. The W6.B table enumerates the capability gaps the programme funds; this gap was classed `Precondition` \u{2014} a class whose definition ASSERTS the reference requires the same \u{2014} so it was never a candidate for that table and never counted. \u{2714} MEASURED 2026-12-28: the reference runs `mcmc -m lg-c10.json` with no owner at exit 0. \u{21d2} the funded queue was UNDERSTATED by two rows, and the W6.B table owes an entry; it is named here rather than invented, because sizing it needs the per-class seam measured first (port-debt I-34)."),
+            size: Some(PortSize::M),
+            why: Some("\u{26d4}\u{26d4} RE-CLASSED Precondition \u{2192} Port on 2026-12-28, because the Precondition class's OWN DEFINING CLAIM is measurably false here. That class means *'a flag needs its companion data or model to mean anything \u{2026} THE REFERENCE REQUIRES THE SAME, so refusing narrows nothing'*. \u{2714} MEASURED: the reference RUNS `mcmc -m lg-c10.json` with NO owner flag at exit 0, so refusing narrows a capability it has. \u{2605} Found by a syntactic census over the register itself, after the codon row (also Precondition, also carrying *'not yet ported'*) turned out to be a guard standing in front of WORKING code: a Precondition row is about missing companion DATA, so *'not ported'* can never be a precondition reason, and the two phrases cannot both be right in one row. \u{26a0} UNLIKE the codon row, this one's stated MECHANISM is NOT refuted and looks genuine \u{2014} the align/topology proposal emission needs per-class (Q_c, pi_c) which `MixtureCfg` cannot carry, corroborated by the 85-nat `--sample-cmixture` divergence (port-debt I-23). \u{21d2} correctly DESCRIBED, wrongly CLASSED: the work is real and was simply not being counted. \u{26a0} SIZE UNMEASURED \u{2014} do not infer one from I-23; it shares the per-class seam but not the scope."),
         },
         Row {
             file: "model.rs",
@@ -3672,10 +3672,10 @@ pub(crate) mod register {
                 and the native port has no block-diagonal path there — the per-class (Q_c, pi_c) generator seam is \
                 not ported (the same gap as the --sample-cmixture known divergence). Pass a dense single-class model \
                 .json instead. Deferred-by-name.",
-            cls: C::Precondition,
-            w6b: None,
-            size: None,
-            why: None,
+            cls: C::Port,
+            w6b: Some("\u{26d4}\u{26d4} NOT IN THE W6.B SIZED TABLE AT ALL, and that is the finding rather than an omission in this row. The W6.B table enumerates the capability gaps the programme funds; this gap was classed `Precondition` \u{2014} a class whose definition ASSERTS the reference requires the same \u{2014} so it was never a candidate for that table and never counted. \u{2714} MEASURED 2026-12-28: the reference runs `mcmc -m lg-c10.json` with no owner at exit 0. \u{21d2} the funded queue was UNDERSTATED by two rows, and the W6.B table owes an entry; it is named here rather than invented, because sizing it needs the per-class seam measured first (port-debt I-34)."),
+            size: Some(PortSize::M),
+            why: Some("\u{26d4}\u{26d4} RE-CLASSED Precondition \u{2192} Port on 2026-12-28, because the Precondition class's OWN DEFINING CLAIM is measurably false here. That class means *'a flag needs its companion data or model to mean anything \u{2026} THE REFERENCE REQUIRES THE SAME, so refusing narrows nothing'*. \u{2714} MEASURED: the reference RUNS `mcmc -m lg-c10.json` with NO owner flag at exit 0, so refusing narrows a capability it has. \u{2605} Found by a syntactic census over the register itself, after the codon row (also Precondition, also carrying *'not yet ported'*) turned out to be a guard standing in front of WORKING code: a Precondition row is about missing companion DATA, so *'not ported'* can never be a precondition reason, and the two phrases cannot both be right in one row. \u{26a0} UNLIKE the codon row, this one's stated MECHANISM is NOT refuted and looks genuine \u{2014} the align/topology proposal emission needs per-class (Q_c, pi_c) which `MixtureCfg` cannot carry, corroborated by the 85-nat `--sample-cmixture` divergence (port-debt I-23). \u{21d2} correctly DESCRIBED, wrongly CLASSED: the work is real and was simply not being counted. \u{26a0} SIZE UNMEASURED \u{2014} do not infer one from I-23; it shares the per-class seam but not the scope."),
         },
         Row {
             file: "util.rs",
@@ -4523,6 +4523,84 @@ mod census {
                 "an undeclared DROPPED-BECAUSE row: [{a}].  That column is CLOSED without an owner exception."
             );
         }
+    }
+
+    /// ★★★ **NO NON-PORT ROW MAY CARRY A PORT IDIOM — the class whose own definition contradicts its
+    /// message.**  Added 2026-12-28 after TWO capability gaps were found hiding in `Precondition`.
+    ///
+    /// ⛔⛔ **WHY THIS SHAPE IS INVISIBLE TO EVERY OTHER GUARD.**  `Precondition` means *"a flag needs its
+    /// companion data or model to mean anything … THE REFERENCE REQUIRES THE SAME, so refusing narrows
+    /// nothing"*, and `every_row_whose_class_does_not_determine_its_disposition_says_what_it_is` therefore
+    /// asks a `Precondition` row for NOTHING — its class is taken to settle it.  So a row that says
+    /// *"… is not ported"* while classed `Precondition` asserts both *"there is no gap"* and *"there is a
+    /// gap"*, and no census was reading the contradiction.
+    ///
+    /// ✔ **BOTH HITS WERE REAL, AND IN OPPOSITE WAYS — which is why the check is on the CONTRADICTION and
+    /// not on the conclusion.**
+    /// * `-m <codon.json>` with no codon owner: the message claimed *"the standalone fixed-codon-Q native
+    ///   path is not yet ported"*.  MEASURED byte-identical cross-tier on 13 of 13 cuts ⇒ **the guard stood
+    ///   in front of WORKING CODE** and was deleted.
+    /// * `-m <profile-mixture>.json` with no owner: the message claims the per-class `(Q_c, pi_c)` seam is
+    ///   unported.  MEASURED that the REFERENCE runs it at exit 0 ⇒ **a genuine gap**, correctly described
+    ///   and wrongly classed, re-classed to `Port`.
+    /// ⇒ one was an over-refusal and one was an under-counted port; the single thing they shared was a
+    /// non-Port class carrying a Port idiom.
+    ///
+    /// ⚠ **SCOPED TO THE THREE CLASSES WHERE THE PHRASE IS NEVER LEGITIMATE.**  `MirroredRefusal` is
+    /// deliberately EXCLUDED: a mirrored row's message may say *"deferred-by-name"* while the row records
+    /// that the reference refuses too, and ✔ all six current such rows were read by hand and are correct.
+    /// Including them would make this fire on correct rows, which is how a guard gets switched off.
+    #[test]
+    fn no_non_port_row_claims_something_is_unported() {
+        const PORT_IDIOMS: [&str; 3] = ["not ported", "not yet ported", "deferred-by-name"];
+        // ⛔ These three say, by definition, that there is NO capability gap.  `MirroredRefusal` says the
+        //   reference refuses too, which is compatible with the phrase; it is excluded on purpose.
+        let suspect: Vec<String> = ROWS
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.cls,
+                    RefusalClass::Precondition
+                        | RefusalClass::ArgumentValidation
+                        | RefusalClass::ErrorPropagation
+                )
+            })
+            .filter(|r| {
+                let m = r.message.to_ascii_lowercase();
+                PORT_IDIOMS.iter().any(|i| m.contains(i))
+            })
+            .map(|r| format!("[{}] {} {}", r.cls.name(), r.file, &r.message[..r.message.len().min(140)]))
+            .collect();
+        assert!(
+            suspect.is_empty(),
+            "{} row(s) are classed as needing no port while their own message says something is NOT \
+             PORTED.  A `precondition` is about missing companion DATA and an `argument-validation` about \
+             a malformed VALUE \u{2014} neither can be a port gap, so the row contradicts itself and the \
+             capability is going uncounted.  Decide which half is true: if the reference REQUIRES the same \
+             thing, drop the port idiom from the message; if the reference RUNS it, the row is a `Port` \
+             (or a `ReferenceDefect`) and belongs in the funded queue.\n  {}",
+            suspect.len(),
+            suspect.join("\n  ")
+        );
+
+        // ⛔ NON-VACUITY: the three classes must actually be POPULATED, or this passes by having nothing
+        //   to look at.  (Measured 2026-12-28: 59 + 65 + 83 = 207 of the 318 rows.)
+        let scanned = ROWS
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.cls,
+                    RefusalClass::Precondition
+                        | RefusalClass::ArgumentValidation
+                        | RefusalClass::ErrorPropagation
+                )
+            })
+            .count();
+        assert!(
+            scanned > 150,
+            "only {scanned} rows are in the three scanned classes \u{2014} either the classes were renamed or \
+             the register shrank dramatically; this census is reading almost nothing."
+        );
     }
 
     #[test]

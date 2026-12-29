@@ -3366,3 +3366,54 @@ from the other 268.  ⇒ an idiom-keyed census would be inert on exactly the cla
 [[inherited-tolerance-cannot-fail]] shape.  **The working instrument already exists: the 5-way sharded
 `native-cli` tier, which now completes in ~35 min.**  The discipline is to grep for the pins a message change
 touches and run those suites BEFORE pushing; the tier is the backstop, not the plan.
+
+### I-34. TWO capability gaps were hiding in the `Precondition` class, where the class definition asserts there cannot be one (opened 2026-12-28)
+
+**`C::Port` 10 → 12.  The funded queue was UNDERSTATED, and so was the W6.B sized table.**
+
+⛔⛔ **THE SHAPE, AND WHY NO EXISTING GUARD COULD SEE IT.**  `Precondition` is defined as *"a flag needs its
+companion data or model to mean anything … **THE REFERENCE REQUIRES THE SAME, so refusing narrows nothing**"*
+— and `every_row_whose_class_does_not_determine_its_disposition_says_what_it_is` therefore asks a
+`Precondition` row for **nothing**, because its class is taken to settle its disposition.  ⇒ a row that says
+*"… is not ported"* while classed `Precondition` asserts simultaneously that there IS a gap and that there is
+NOT one, and no census was reading the contradiction.
+
+**✔ BOTH HITS WERE REAL, AND IN OPPOSITE DIRECTIONS — which is why the check must be on the CONTRADICTION,
+never on the conclusion.**
+```text
+  -m <codon.json>, no codon owner    message: "the standalone fixed-codon-Q native path is not yet ported"
+                                     MEASURED byte-identical cross-tier, 13/13  => an OVER-REFUSAL;
+                                     the guard stood in front of WORKING CODE.  Row deleted (I-33).
+  -m <mixture>.json, no owner        message: the per-class (Q_c, pi_c) seam is unported
+                                     MEASURED: the REFERENCE RUNS it at exit 0  => a GENUINE GAP,
+                                     correctly described and wrongly classed.  Re-classed Port (×2 rows).
+```
+⇒ one was an over-refusal, one was an under-counted port; the only thing they shared was a non-Port class
+carrying a Port idiom.
+
+**★★ AND THE W6.B SIZED TABLE NEVER COVERED THEM, which is the sharper half.**  That table enumerates the
+capability gaps the programme FUNDS.  Because these were `Precondition`, they were never candidates for it —
+so the understatement was not a counting slip in the register, it was a gap in the PLAN.  Their new `w6b`
+fields say exactly that rather than inventing a table row.
+
+**★ THE CENSUS: `no_non_port_row_claims_something_is_unported`.**  No `Precondition` /
+`ArgumentValidation` / `ErrorPropagation` row may carry `not ported` / `not yet ported` /
+`deferred-by-name`.  ✔ Proven to bite (one row re-classed back → red, naming the row and both halves of the
+contradiction), restored byte-exact (`sha256sum -c` OK).  Plus a non-vacuity floor: the three scanned classes
+must hold > 150 rows (measured 59 + 65 + 83 = 207 of 318).
+⚠ **`MirroredRefusal` is EXCLUDED on purpose** — a mirrored row's message may legitimately say
+*"deferred-by-name"* while the row records that the reference refuses too.  ✔ All six such rows were read by
+hand and are correct; including them would make the census fire on correct rows, which is how a guard gets
+switched off.
+
+**⚠ WHAT THIS DOES NOT ESTABLISH.**  It checks the CONTRADICTION, not the classification.  A
+`Precondition` row that is really a Port gap but whose message never says *"not ported"* is still invisible,
+and so is an `ArgumentValidation` row the reference accepts.  ⇒ the general question — *for each of the 207
+rows in these three classes, does the reference really require the same thing?* — is **207 probes and is NOT
+answered here**.  Two were found because they contradicted themselves in writing; the rest would have to be
+run.  ⛔ Do not read this row as having audited the class.
+
+**⬜ NAMED, NOT DONE:** a sampling audit of the three classes against the reference.  ⚠ Sizing it honestly:
+each probe is a two-tier run, most need a fixture and a model, and the 2-of-8 hit rate on the *self-
+contradicting* subset says nothing about the base rate in the other 199.  Worth doing as a batch with the
+fixture corpus, not as a rider.
