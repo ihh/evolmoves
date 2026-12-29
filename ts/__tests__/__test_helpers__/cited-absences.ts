@@ -80,7 +80,16 @@ export interface CitedAbsenceAudit {
  * registers use the capitalisation as emphasis and a case-insensitive match also catches the unrelated
  * ordinary word (*"nothing blocking"*, which is a `blockers: 'nothing'` value and not a search result).
  */
-const EMPTINESS = String.raw`(?:returns?\s+(?:ZERO\s+hits|NOTHING|nothing|no\s+hits|empty)|ZERO\s+hits|: ?ZERO\s+hits)`;
+// ⛔⛔ WIDENED 2026-12-29 with the `is/are EMPTY` form, and a MEASURED miss is why — the SECOND time
+// this estate has paid for a bounded idiom list in a census (the help census's `NARROWING_CLAIMS` was
+// widened once for exactly the same reason).  The W5 row `_stat_pinned_realign_db.test.ts` writes its
+// claim as ``grep -rn "…" rust/src` is EMPTY`, which matched NONE of the forms below, so
+// `absenceClauses` returned 0 for it and the census stayed green on a claim it never read.
+// ⚠ The limit is STRUCTURAL, not an oversight: this census's own doc says *"a future author who invents
+// a new way to say it is invisible to it"*, and here the "future author" was a row that already existed
+// when the census shipped.  Widening the list does not remove the limit — only the `claimed` COUNT
+// literal does, by making a silent drop to zero visible in review.
+const EMPTINESS = String.raw`(?:returns?\s+(?:ZERO\s+hits|NOTHING|nothing|no\s+hits|empty)|ZERO\s+hits|: ?ZERO\s+hits|(?:is|are)\s+EMPTY)`;
 
 /** Sentence terminators that bound a clause, so a neighbouring claim cannot vouch for this one. */
 const TERMINATOR = /[.;\n]/;
@@ -324,7 +333,19 @@ export function rustDefinitionSearch(
       if (/^fn\s+[A-Za-z_][A-Za-z0-9_]*$/.test(a)) {
         probes.push(new RegExp(`\\b${a.replace(/\s+/g, '\\s+')}\\b`));
       } else if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(a)) {
-        probes.push(new RegExp(`\\b${RUST_DEFINERS}\\s+${a}\\b`));
+        // ★★ THE NAME MAY CARRY A MODULE PREFIX — `[A-Za-z0-9_]*` before it, not `\\s+` — and that
+        //    relaxation is a MEASURED fix, 2026-12-29.  The W5 row for the pinned-pair realign claimed
+        //    `grep -rn "propose_realign_anchors|pinned_realign_spans" rust/src` is EMPTY; the selector was
+        //    then ported as `tkfdp_pinned_realign_spans` (the prefix is this module's own convention —
+        //    `tkfdp_block_members`, `tkfdp_reassign_sweep`, …), so the row's literal grep returns FOUR hits
+        //    while a `\\s+`-anchored probe matched nothing and the census stayed green on a false claim.
+        // ⚠ Substring-in-the-NAME, never substring-anywhere: the `RUST_DEFINERS` anchor still stands, so a
+        //    bare CALL SITE does not count as a peer.  That distinction is the point — a call site falsifies
+        //    "grep returns nothing" but does NOT answer "is there a Rust peer", which is what these rows ask.
+        // ⛔ And the definer anchor is NOT what excludes comment mentions — `stripRustComments` already did
+        //    that before any probe runs.  The anchor's only remaining job is the call-site exclusion above,
+        //    which is why loosening the NAME half costs nothing it was protecting.
+        probes.push(new RegExp(`\\b${RUST_DEFINERS}\\s+[A-Za-z0-9_]*${a}\\b`));
       }
       // ⛔ Anything else — regex metacharacters, an attribute like `#[test]`, a prose fragment — is NOT
       //    probed. A claim scoped to one file ("readouts.rs has no #[test]") cannot be answered by a

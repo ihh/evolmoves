@@ -87,8 +87,14 @@ const STAT_FIELDS = ['subject', 'reference', 'blockers', 'successor'] as const;
  * claim must move this number deliberately.
  */
 const STATED = {
-  unitClaims: 11,
-  statClaims: 1,
+  // 11 → 12 and 1 → 2 on 2026-12-29: the `EMPTINESS` idiom gained the `is/are EMPTY` form, which
+  // brought TWO previously-UNREAD claims under audit — `dp6b-annealed-repair` (repair_bookkeeping /
+  // annealed_repair / coupling_beta_ladder) and `_stat_mixdom_train_sbc` (simulate_mixdom).  ★ Both HOLD;
+  // the one that did NOT (`_stat_pinned_realign_db`, falsified by I-31 slice 2) is corrected in its row.
+  // ⚠ These counts are the ONLY thing that makes a silent drop to zero visible: a census whose idiom list
+  // stops matching reads as “no claims to check”, which is indistinguishable from “every claim passed”.
+  unitClaims: 12,
+  statClaims: 2,
   /** ⛔ MUST be 0: a claim the extractor cannot read is a claim nobody checks. */
   unparseable: 0,
 } as const;

@@ -4052,3 +4052,45 @@ for shipping them separately is that each is verified against the reference's ow
 work is now a single-purpose, DB-bearing change to byte-gated movers instead of a change entangled with
 four unported primitives.  ⛔ The case against is real too: a third such slice without wiring would be
 avoidance, so **the next increment on this row must be (1)+(2) or nothing.**
+
+### ⛔⛔ I-44. The cited-absence census could not read the claim my own port falsified — TWO independent holes, both measured (opened and closed 2026-12-29)
+
+**Found by asking, immediately after I-31 slice 2, whether my own instrument caught the claim that slice
+had just made false.  It did not — and the reasons were two separate defects, neither of which is the
+limitation the census documents about itself.**
+
+The W5 row `_stat_pinned_realign_db.test.ts` carried, as blocker (1), *"port `pinnedRealignSpans` + the
+`proposeRealignAnchors` seam into the Rust engine (`grep -rn "propose_realign_anchors|pinned_realign_spans"
+rust/src` is EMPTY)"*.  Slice 2 ported the selector, so that grep now returns **four hits**.  The census
+stayed GREEN.
+
+- **⛔ HOLE 1 — THE EMPTINESS IDIOM DID NOT INCLUDE "is EMPTY".**  `EMPTINESS` matched *"returns
+  nothing / no hits / empty"* and *"ZERO hits"*; the row writes *"… is EMPTY"*, so `absenceClauses`
+  returned **0** for it and the claim was never read at all.  ⚠ This is the SECOND bounded-idiom miss this
+  estate has paid for in a census today — the help census's `NARROWING_CLAIMS` list was widened once for
+  exactly the same reason, and its landmark had NAMED the limit (*"a future author who invents a new way to
+  say it is invisible to it"*).  Here the "future author" was a row that already existed when the census
+  shipped.  ⇒ widened.
+- **⛔ HOLE 2 — THE DEFINITION PROBE COULD NOT SEE A MODULE-PREFIXED NAME.**  The probe was
+  `\b(?:fn|struct|…)\s+<name>\b`, so `fn tkfdp_pinned_realign_spans` does not match a claim about
+  `pinned_realign_spans` — the `\s+` anchors the name to the keyword.  ★ And the prefix is not a mistake:
+  `tkfdp_` is that module's own convention (`tkfdp_block_members`, `tkfdp_reassign_sweep`, …), so the name
+  is right for the codebase and invisible to the census.  ⇒ relaxed to `\s+[A-Za-z0-9_]*<name>\b`.
+  ⚠ **The `RUST_DEFINERS` anchor STAYS**, and the distinction is the point: a bare CALL SITE falsifies
+  *"grep returns nothing"* but does NOT answer *"is there a Rust peer"*, which is what these rows ask.
+  ⛔ And the anchor is NOT what excludes comment mentions — `stripRustComments` already does that before any
+  probe runs — so loosening the NAME half costs nothing it was protecting.
+- **✔ THE PAYOFF IS LARGER THAN THE ONE ROW.**  Widening the idiom brought **two previously-unread claims**
+  under audit: `dp6b-annealed-repair` (`repair_bookkeeping|annealed_repair|coupling_beta_ladder`) and
+  `_stat_mixdom_train_sbc` (`simulate_mixdom`).  Both HOLD.  The one that did not — `_stat_pinned_realign_db`
+  — is corrected in its row, which now names the Rust symbols and says plainly that the SEAM, not the
+  selector, is the surviving half.
+- **★ WHAT MADE THIS FINDABLE AT ALL: asking the instrument about a change I had just made.**  Nothing
+  prompted it — the census was green and the port was done.  ⇒ *after landing a change that should falsify
+  a register claim, check that the register NOTICED*; a green census after such a change is evidence about
+  the census, not about the register.
+- **⚠ WHAT IS STILL TRUE AND UNFIXED:** the census checks the SEARCH, never the CONCLUSION drawn from it
+  (its own documented limit, with `multifamily` → `sharedtree` as the recorded instance).  And the idiom
+  lists remain bounded — the `claimed` COUNT literals (now 12 unit / 2 stat) are the only thing that makes
+  a silent drop to zero visible in review, because a census whose idioms stop matching reads as *"no claims
+  to check"*, which is indistinguishable from *"every claim passed"*.
