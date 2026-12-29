@@ -3081,7 +3081,7 @@ fn tkfdp_and_mixfrag_own_separate_factors_and_compose_orthogonally() {
                  sampled: TkfDpSampled { partition: FxHashMap::default(), potts_slot: vec![0.0; 10], alpha_z: 1.0 },
                  adapt: TkfDpAdapt { potts_sigma: 0.3, potts_win: (0, 0) },
                  prior: TkfDpPrior { alphaz_shape: 1.0, alphaz_rate: 1.0 },
-                 cfg: TkfDpCfg { leaf_names: None, sigma_h: 1.0, alphaz_weight: 0.0, w_reassign: 0.0, w_potts: 0.0, w_alphaz: 0.0, subsample_fraction: 1.0, alphaz_slice_width: 1.0 },
+                 cfg: TkfDpCfg { pinned_realign: false, leaf_names: None, sigma_h: 1.0, alphaz_weight: 0.0, w_reassign: 0.0, w_potts: 0.0, w_alphaz: 0.0, subsample_fraction: 1.0, alphaz_slice_width: 1.0 },
              };
     let dp_sub = SubFactor::TkfDp(&dp, 1.0);
     let rates = IndelFactor::Rates { lambda: 0.05, mu: 0.06, r: 0.4, temp_indel: 1.0 };

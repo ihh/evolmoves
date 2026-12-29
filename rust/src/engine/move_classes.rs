@@ -938,7 +938,36 @@ pub(crate) fn owner_active(tag: &str, p: &OwnerPresence) -> bool {
 /// Check one owner's declared move capabilities against the configured weights.  `Err(msg)` carries the
 /// row's refusal message — the SAME text the hand-rolled `assert!` produced, so the refusal tests that
 /// pin on stderr are unaffected.  A row that allows everything can never fail.
-pub(crate) fn check_owner_caps(caps: &OwnerCaps, w: &MoveWeights) -> Result<(), &'static str> {
+/// ★★ `pinned_align_branch` — the `--tkfdp-realign` OPT-IN, passed in rather than read off the row.
+///
+/// ⛔⛔ WHY A PARAMETER AND NOT A ROW EDIT, which is the `owns_indel` lesson applied in advance for the
+/// second time: `OWNER_CAPS` is a `const` array, so a row cannot depend on run configuration — flipping
+/// `tkfdp.allows_align` to `AlignSet::BRANCH` unconditionally would make a PLAIN `--sample-tkfdp` run accept
+/// `alignBranch`, which the reference refuses (`run-analysis.ts:288` disables it unless the flag is on).
+/// ★ The condition is MEASURED from the reference, not chosen: `run-analysis.ts:286-287` reads
+/// `const keepAlignBranch = !!opts.tkfdpRealign;` and filters the disable list with
+/// `!(keepAlignBranch && k === 'alignBranch')` — so the flag keeps **alignBranch alone** live and leaves
+/// alignNode / alignSubtree disabled.  Spelling that as one narrowly-scoped parameter keeps the row honest
+/// (it still says what a DEFAULT tkfdp chain allows) and makes the exception visible at the call site.
+pub(crate) fn check_owner_caps(caps: &OwnerCaps, w: &MoveWeights, pinned_align_branch: bool) -> Result<(), &'static str> {
+    // The opt-in lifts the align-BRANCH bar for the tkfdp row only; every other bar, and every other
+    // owner, is untouched.
+    if pinned_align_branch && caps.tag == "tkfdp" {
+        let t = &caps.allows_topology;
+        let a = &caps.allows_align;
+        let bad = (!a.node && w.align_node != 0.0)
+            || (!a.subtree && w.align_subtree != 0.0)
+            || (!t.prune_graft && w.prune_graft != 0.0)
+            || (!t.prune_graft_align && w.prune_graft_align != 0.0)
+            || (!t.slide_node && w.slide_node != 0.0)
+            || (!t.slide_node_align && w.slide_node_align != 0.0)
+            || (!t.reattach_mtm && w.reattach_mtm != 0.0)
+            || (!t.nni && w.nni != 0.0)
+            || (!t.nnia && w.nnia != 0.0)
+            || (!t.batch_reattach && w.batch_reattach != 0.0)
+            || (!t.dated && w.dated_topo);
+        return if bad { Err(caps.msg) } else { Ok(()) };
+    }
     let a = &caps.allows_align;
     let t = &caps.allows_topology;
     let bad = (!a.branch && w.align_branch != 0.0)
@@ -1128,8 +1157,16 @@ pub fn owner_caps_refusal(cfg: &NativeRunConfig) -> Option<&'static str> {
     let indel_rates_sampled = cfg.indel_prior_h > 0.0;
     let dated = m2.is_some();
     let trait_present = !cfg.trait_json.is_empty();
+    // ★ The `--tkfdp-realign` opt-in, read from the WIRE (this runs upstream of resident construction).
+    //   ⚠ A malformed/absent wire reads as `false`, i.e. the DEFAULT refusal — the safe direction: a parse
+    //   failure can only make the CLI refuse a composition, never let one through.
+    let pinned_align_branch = cfg
+        .tkfdp_json
+        .as_ref()
+        .and_then(|j| serde_json::from_str::<crate::engine::submodels::X5TkfDp>(j).ok())
+        .is_some_and(|t| t.pinned_realign);
     OWNER_CAPS.iter().filter(|c| owner_active(c.tag, &p)).find_map(|c| {
-        if let Err(msg) = check_owner_caps(c, &w) {
+        if let Err(msg) = check_owner_caps(c, &w, pinned_align_branch) {
             return Some(msg);
         }
         if c.needs_trivial_mix && mix_structurally_present {
@@ -1594,7 +1631,7 @@ mod tests {
     #[test]
     fn check_owner_caps_is_per_weight_exact() {
         for caps in OWNER_CAPS.iter() {
-            assert!(check_owner_caps(caps, &MoveWeights::default()).is_ok(), "{}: all-zero weights must pass", caps.tag);
+            assert!(check_owner_caps(caps, &MoveWeights::default(), false).is_ok(), "{}: all-zero weights must pass", caps.tag);
             // Each probe sets exactly one weight; the expectation is the matching capability flag.
             let probes: [(MoveWeights, bool); 12] = [
                 (MoveWeights { align_branch: 1.0, ..Default::default() }, caps.allows_align.branch),
@@ -1611,7 +1648,7 @@ mod tests {
                 (MoveWeights { dated_topo: true, ..Default::default() }, caps.allows_topology.dated),
             ];
             for (w, allowed) in probes.iter() {
-                assert_eq!(check_owner_caps(caps, w).is_ok(), *allowed, "{}: per-weight check drifted ({w:?})", caps.tag);
+                assert_eq!(check_owner_caps(caps, w, false).is_ok(), *allowed, "{}: per-weight check drifted ({w:?})", caps.tag);
             }
         }
     }

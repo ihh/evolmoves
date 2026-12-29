@@ -4094,3 +4094,50 @@ stayed GREEN.
   lists remain bounded — the `claimed` COUNT literals (now 12 unit / 2 stat) are the only thing that makes
   a silent drop to zero visible in review, because a census whose idioms stop matching reads as *"no claims
   to check"*, which is indistinguishable from *"every claim passed"*.
+
+### ◐ I-31 — (1)+(2) ATTEMPTED 2026-12-29: the CAPS half is done and inert, the MOVER is not, and I am saying so rather than reporting a third slice
+
+**⛔ I DID NOT FINISH WHAT WAS ASKED.**  The previous note committed to *"(1)+(2) or nothing"* — the
+`tkfdp_realign_fold` plus the arm wiring.  What landed is the **capability half**: the `pinned_realign`
+opt-in on the wire/config and the conditional align-branch bar.  The MOVER did not.  Stopping at a clean
+boundary beat leaving a half-wired capability in a byte-gated mover, and `--tkfdp-realign` is still
+REFUSED, so nothing here is reachable.
+
+**✔ WHAT LANDED, and it is infrastructure rather than another orphan primitive:**
+* `X5TkfDp::pinned_realign` + `TkfDpCfg::pinned_realign` — the port of TS `opts.pinnedRealign`.
+* `check_owner_caps` gained a `pinned_align_branch` parameter that lifts the align-BRANCH bar for the
+  `tkfdp` row ALONE, supplied from the resident in `EngineState::new` and from the wire in
+  `owner_caps_refusal`.  ⚠ A malformed/absent wire reads `false`, i.e. the default refusal — the safe
+  direction, since a parse failure can only make the CLI refuse a composition, never admit one.
+
+**★★ AND THE SCOPE COLLAPSED ON A MEASUREMENT I SHOULD HAVE TAKEN FIRST.**  ✔ `run-analysis.ts:286-287`:
+`const keepAlignBranch = !!opts.tkfdpRealign;` filtered with `!(keepAlignBranch && k === 'alignBranch')`.
+⇒ the flag keeps **`alignBranch` ALONE** live; alignNode and alignSubtree stay disabled.  So a branch-only
+port is **EXACTLY FAITHFUL, not a narrowing** — and `relabelCoupledPartitionByDelta` drops out entirely,
+because the reference's own note says a single-branch realign changes no node length (`δ ≡ 0`) and the
+re-key is the identity.  ⚠ Slice 2's note had listed that re-key as remaining work; it is not.
+
+**⬜ THE MOVER, now scoped to the line:**
+1. thread the §X3 **2-anchor box** through `align_branch_core` — ✔ MEASURED present already:
+   `align/kernels.rs:709-710` `align_nodes` takes `pins` AND a local-envelope box `[x1,y1,x2,y2]`, and
+   `align_branch_core` passes `None, None` for both.  Five movers share that helper, so the parameter
+   touches all five (each passing `None`, i.e. byte-identical).
+2. `align_branch_move_tkfdp`, mirroring `align_branch_move_cat`: prefix → core on
+   `ProposalSpace::decoupled_base` (⚠ TKF-DP declares `realignDecoupledFactors:
+   ['substitution-felsenstein', 'coupling-excess']`, so BOTH are stripped from the proposal) → target via
+   `SubFactor::TkfDp(rs, t_sub)`, which already exists.
+3. resolve the chosen span's two anchors to `(mPos, xPos)` on the `(u,v)` frame and fold
+   `log_env_rev − log_env_fwd = 0` under partition invariance — ⛔ to be PROVEN for the Rust
+   forward/reverse pair, not observed on seeds.
+4. dispatch in `state.rs`'s alignBranch block beside the cat/mixdom/summed-out arms; lift the refusal.
+5. a cross-tier parity gate — mandatory, this is a new capability.
+★ `alignBranch`'s prior delta is *provably exactly 0.0* (its own comment: no branch-length change), and the
+CRP prior cancels under `C' = C`, so the fold has no prior term at all — simpler than `cat_realign_fold`,
+which carries both.
+
+**⛔⛔ AND `cargo build` PASSED THREE TIMES WHILE `cargo test` FAILED.**  Adding one field to `TkfDpCfg` and
+one parameter to `check_owner_caps` broke **four `#[cfg(test)]` sites** (`slots.rs`, `engine/tests.rs`, two
+in `move_classes.rs`) that the non-test build never compiles.  ✔ This is [[verify-a-guard-compiles-with-tests]]
+hit again, on a signature change rather than on a new guard — and the tell was `cargo test` exiting **101
+with ZERO `test result` lines**, which reads like a short suite rather than a compile failure.  ⇒ *a green
+`cargo build` says nothing about the test profile*, and the row count is what distinguishes the two.

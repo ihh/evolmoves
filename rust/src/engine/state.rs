@@ -943,7 +943,11 @@ impl EngineState {
             if !owner_active(caps.tag, &owner_pres) {
                 continue;
             }
-            if let Err(msg) = check_owner_caps(caps, &mw) {
+            // ★ `--tkfdp-realign` lifts the align-BRANCH bar for the tkfdp row ONLY (the reference keeps
+            //   exactly `alignBranch` live, `run-analysis.ts:286`).  Read off the RESIDENT, so a chain that
+            //   did not ask for it is bit-identical.
+            let pinned_align_branch = tkfdp.as_ref().is_some_and(|rs| rs.cfg.pinned_realign);
+            if let Err(msg) = check_owner_caps(caps, &mw, pinned_align_branch) {
                 panic!("{msg}");
             }
             assert!(!caps.needs_trivial_mix || !mix_structurally_present, "{}", caps.mix_msg);

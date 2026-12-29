@@ -685,6 +685,8 @@ pub struct TkfDpPrior {
 /// `TkfDpResident`'s fixed configuration, including move WEIGHTS (a weight is not in the density).
 #[derive(Clone)]
 pub struct TkfDpCfg {
+    /// `--tkfdp-realign`: keep `alignBranch` live under the pinned-pair span (see `X5TkfDp::pinned_realign`).
+    pub pinned_realign: bool,
     pub leaf_names: Option<FxHashMap<Node, String>>,
     pub sigma_h: f64,
     pub alphaz_weight: f64,
@@ -791,6 +793,18 @@ pub(crate) struct X5TkfDp {
     pub(crate) subsample_fraction: f64,
     #[serde(default = "tkfdp_one")]
     pub(crate) alphaz_slice_width: f64,
+    /// ★ F2.5b "real S-1" PINNED-PAIR REALIGN — opt-in, the port of TS `opts.pinnedRealign`
+    /// (`run-analysis.ts:1075`, `columnCRPCap2Prior`'s `proposeRealignAnchors` registration).
+    ///
+    /// ⛔⛔ IT KEEPS **`alignBranch` ONLY** LIVE, and that is measured from the reference rather than
+    /// chosen: `run-analysis.ts:286-287` reads
+    /// `const keepAlignBranch = !!opts.tkfdpRealign;` and then filters the disable list with
+    /// `!(keepAlignBranch && k === 'alignBranch')`.  alignNode and alignSubtree stay disabled.
+    /// ⇒ a branch-only port is EXACTLY FAITHFUL, not a narrowing — and it is also why the
+    /// seqpos-shift re-key (`relabelCoupledPartitionByDelta`) is NOT needed: the reference's own note
+    /// says a single-branch realign changes no node length, so δ ≡ 0 and the re-key is the identity.
+    #[serde(default)]
+    pub(crate) pinned_realign: bool,
 }
 pub(crate) fn tkfdp_potts_sigma() -> f64 { 0.3 } // TS `opts.pottsSlideSigma ?? 0.3`
 pub(crate) fn tkfdp_subsample() -> f64 { 0.01 } // TS `ReassignConfig.subsampleFraction ?? 0.01`
@@ -801,7 +815,7 @@ pub(crate) fn build_tkfdp_resident(t: X5TkfDp) -> Option<TkfDpResident> {
              sampled: TkfDpSampled { partition: t.partition.into_iter().collect(), potts_slot: t.potts_slot, alpha_z: t.alpha_z },
              adapt: TkfDpAdapt { potts_sigma: t.potts_sigma, potts_win: (0, 0) },
              prior: TkfDpPrior { alphaz_shape: t.alphaz_shape, alphaz_rate: t.alphaz_rate },
-             cfg: TkfDpCfg { leaf_names: if t.leaf_names.is_empty() { None } else { Some(t.leaf_names.into_iter().collect()) }, sigma_h: t.sigma_h, alphaz_weight: t.alphaz_weight, w_reassign: t.w_reassign, w_potts: t.w_potts, w_alphaz: t.w_alphaz, subsample_fraction: t.subsample_fraction, alphaz_slice_width: t.alphaz_slice_width },
+             cfg: TkfDpCfg { pinned_realign: t.pinned_realign, leaf_names: if t.leaf_names.is_empty() { None } else { Some(t.leaf_names.into_iter().collect()) }, sigma_h: t.sigma_h, alphaz_weight: t.alphaz_weight, w_reassign: t.w_reassign, w_potts: t.w_potts, w_alphaz: t.w_alphaz, subsample_fraction: t.subsample_fraction, alphaz_slice_width: t.alphaz_slice_width },
          })
 }
 

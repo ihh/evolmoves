@@ -770,7 +770,7 @@ mod slot_census {
             sampled: crate::engine::TkfDpSampled { partition: Default::default(), potts_slot: vec![0.0; 4], alpha_z: 1.0 },
             adapt: crate::engine::TkfDpAdapt { potts_sigma: 0.3, potts_win: (0, 0) },
             prior: crate::engine::TkfDpPrior { alphaz_shape: 1.0, alphaz_rate: 1.0 },
-            cfg: crate::engine::TkfDpCfg { leaf_names: None, sigma_h: 1.0, alphaz_weight: 1.0, w_reassign: 1.0, w_potts: 1.0, w_alphaz: 1.0, subsample_fraction: 1.0, alphaz_slice_width: 1.0 },
+            cfg: crate::engine::TkfDpCfg { pinned_realign: false, leaf_names: None, sigma_h: 1.0, alphaz_weight: 1.0, w_reassign: 1.0, w_potts: 1.0, w_alphaz: 1.0, subsample_fraction: 1.0, alphaz_slice_width: 1.0 },
         }
     }
     fn raser() -> RaserModel {
