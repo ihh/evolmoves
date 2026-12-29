@@ -3304,3 +3304,65 @@ it needs no tempered rung.
 **⬜ WHAT WOULD LIFT I-32:** a fix to #78.  The day it lands, the `native-cli-summed-out-claimants` cell
 requiring the reference to RUN the composition still passes, so the leg that dates the narrowing is the
 cross-tier trace comparison — re-run the 6-cut sweep then, and the refusal comes off deliberately.
+
+### I-33. `calibrate-weights` on a codon model — TWO root-causes refuted by measurement, and the second was this register's own (opened 2026-12-28)
+
+**`mcmc -m <codon.json>` IS PORTED (the refusal is LIFTED); `calibrate-weights` is NOT, for a reason nobody
+has established yet.**
+
+★★ **THE STANDALONE FIXED-CODON-Q CHAIN WAS NEVER MISSING.**  The `mcmc` refusal read *"a codon model
+(-m <codon.json>) requires a codon substitution factor … the standalone fixed-codon-Q native path is not yet
+ported"*.  ✔ MEASURED with the guard lifted: **byte-identical cross-tier on the TRACE and `-o` across 13 of
+13 cuts** — 4 seeds, 200 iterations, × `--gamma 4` / `--invariable` / `--sample-indel` / `--time-tree`, two
+realign-heavy cuts (`--weight-align` 4 and 8, 4–5 distinct alignment lengths so the alignment genuinely
+moves), `--sample-gy-omega`, and the modelless control.
+⇒ **nothing was missing but the predicate.**  The A3 exemption already ran a fixed-codon-Q chain for the
+MODELLESS path (`build_modelless_params` synthesizes a real GY94 M0 Q) and the codon loader already resolves
+a file to the same `(alphabet, q_row_major, pi)` triple the chain consumes.  The guard stood in front of
+working code.  **Refusal lifted; gate `ts/__tests__/native-cli-codon-chain.test.ts` (10 cells).**
+
+⛔⛔ **BUT `calibrate-weights` STILL DIVERGES, SO ITS ROOT-CAUSING WAS WRONG — for the SECOND time.**
+```text
+  2026-12-22  blamed the codon INGEST        -> refuted by porting `init` (byte-identical)
+  2026-12-22  blamed the fixed-codon-Q chain -> refuted here (13/13 byte-identical)
+```
+✔ With BOTH guards lifted: native **4.7 / 0.838 / 37.0 % / frozen 33 %** against the reference's
+**7.8 / 0.733 / 33.3 % / 0 %** (seed 1, grid 1, 60 iterations).  The chain agrees; the PILOT does not.
+
+**★★ AND THE CONTROLS NOW POINT AT THE REFERENCE, which is why this is not simply "a native bug".**
+```text
+  PROTEIN  modelless        native 6.2 / 0.730 / 37.0   reference 6.2 / 0.730 / 37.0    AGREE
+  PROTEIN  -m lg.json       native 7.8 / 0.733 / 33.3   reference 7.8 / 0.733 / 33.3    AGREE
+                            ^ and those two DIFFER, so the reference DOES honour -m on protein
+  CODON    -m ecm-rest      reference 7.8 / 0.733 / 33.3
+  CODON    -m lg.json       reference 7.8 / 0.733 / 33.3   <- a MISMATCHED protein model
+  CODON    --alphabet codon reference 7.8 / 0.733 / 33.3   <- no model at all
+```
+⇒ on a CODON input the reference returns the same statistics for a codon model, a mismatched protein model
+and no model, while the native's numbers MOVE with the model and it reports 33 % frozen chains the reference
+never reports.
+
+⚠⚠ **STATED AS A READING, NOT A MEASUREMENT.**  "The reference ignores `-m` on codon input" is what three
+probes are CONSISTENT with; the mechanism is not localised, and the 4-taxon fixture makes coincidence cheap
+(three unrooted topologies in total, so topoESS/esjd/accept% can collide).  The reference IS seed-sensitive
+(7.8 / 5.9 / 6.8 at seeds 1 / 7 / 42), so it is not inert.
+⛔ **Do NOT lift on this reading.**  If the native turns out to be the better tier the disposition becomes
+`ReferenceDefect`, and that needs the mechanism — not three agreeing numbers.
+
+**⬜ NEXT STEPS, in order of information per unit effort:**
+1. Re-run the three codon probes on a **larger fixture** (≥ 6 taxa), where identical statistics across three
+   different models would no longer be attributable to a 3-topology space.
+2. If they still coincide, read `calibrate-weights`' own model path in `ts/` and establish whether a codon
+   `-m` reaches the pilot at all.  That is the mechanism; file an issue if it does not.
+3. Only then decide `Port` vs `ReferenceDefect`.
+
+**★ A NEGATIVE RESULT WORTH NOT RE-DERIVING: do NOT build a "jest needle vs live refusal" census.**  Changing
+a refusal message broke pinned needles TWICE in one session (the β pin in a sibling suite, then three
+`--sample-indel` pins), so a census over the pins looks attractive.  ✔ MEASURED: of **279** `.toContain`
+literals in `native-cli-*` suites only **11** carry a refusal idiom, and **none of the needles that actually
+broke today is among them** — `'MixDom owns the indel factor'`, `'IS funded work under D-C'` and
+`'a summed-out-aware indel-slide arm is deferred-by-name'` are ordinary prose fragments, indistinguishable
+from the other 268.  ⇒ an idiom-keyed census would be inert on exactly the class it was built for — the
+[[inherited-tolerance-cannot-fail]] shape.  **The working instrument already exists: the 5-way sharded
+`native-cli` tier, which now completes in ~35 min.**  The discipline is to grep for the pins a message change
+touches and run those suites BEFORE pushing; the tier is the backstop, not the plan.

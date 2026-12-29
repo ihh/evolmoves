@@ -76,11 +76,20 @@ pub(crate) fn run(cmd: Cmd) {
     //    refuses.  ⇒ refuse it HERE too, pointing at the real blocker, rather than ship a measured
     //    divergence.  When the standalone codon chain is ported this guard goes with it.
     if alphabet.iter().any(|t| t.chars().count() != 1) {
-        eprintln!("Error: calibrate-weights on a codon model runs the STANDALONE fixed-codon-Q chain, which \
-is not ported (`mcmc -m <codon.json>` refuses it by name too, and calibrate-weights has no \
---sample-* flag with which to supply a codon substitution factor). MEASURED: lifting this gives \
-topology trace-ESS 6.9 against the reference's 9.4 on the same fixture. The codon INGEST itself IS \
-ported — `evolmoves init -i <codon.fa> -m <codon.json>` is byte-identical to the reference.");
+        eprintln!("Error: calibrate-weights on a codon model reports topology statistics this binary \
+cannot yet reconcile with the reference, and the ROOT CAUSE IS NOT THE ONE THIS MESSAGE USED TO GIVE. \
+It said the standalone fixed-codon-Q chain was unported and pointed at `mcmc -m <codon.json>`; that \
+refusal is LIFTED (2026-12-28) because the chain is BYTE-IDENTICAL cross-tier on 13 of 13 cuts, trace \
+and -o. MEASURED with both guards lifted: the mcmc chain agrees while calibrate-weights still differs \
+(native topoESS 4.7 / esjd 0.838 / accept 37.0%% / frozen 33%% against the reference's 7.8 / 0.733 / \
+33.3%% / 0%% at seed 1, grid 1, 60 iterations), so the divergence is in the PILOT, not the chain. \
+The CONTROLS localise it further and point AWAY from this binary: on a PROTEIN fixture the two tiers \
+agree exactly (6.2 / 0.730 / 37.0%% modelless, 7.8 / 0.733 / 33.3%% with -m lg.json, and those two \
+DIFFER, so the reference does honour -m there) — while on a CODON input the reference returns the \
+SAME statistics for -m ecm-rest.json, for a MISMATCHED -m lg.json and for no -m at all, i.e. it \
+appears not to honour the codon model. Refused rather than shipping a comparison whose reference leg \
+is not yet understood; see port-debt I-33. The codon INGEST and the codon mcmc CHAIN are both ported \
+and byte-identical.");
         exit(1);
     }
     let a = pi.len();

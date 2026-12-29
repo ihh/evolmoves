@@ -273,10 +273,15 @@ const ready = fs.existsSync(NATIVE);
   //    override, the reference's override-ownership check never fires, and the reference runs it.
   //    (The full both-tier matrix, with the reference leg asserted, is
   //    `native-cli-summed-out-claimants.test.ts`; these cells are the message pins.)
-  const COMPOSITIONS: Array<[string, string[], 'port' | 'mirror', string?]> = [
+  // ★★ A THIRD KIND, `defect`, ADDED 2026-12-28.  `--sample-indel` is no longer a PORT member: its
+  //    port half SHIPPED (the indel-slide arm routes through `chain_target`) and what remains is a
+  //    REFERENCE cache defect (GitHub #78).  ⛔ It needed its own kind rather than a re-pointed needle,
+  //    because the `port` branch asserts *"IS funded work under D-C"* — which would be asserting that a
+  //    reference defect is this port's work.
+  const COMPOSITIONS: Array<[string, string[], 'port' | 'mirror' | 'defect', string?]> = [
     ['--gamma', ['--gamma', '4'], 'port'],
     ['--invariable', ['--invariable'], 'port'],
-    ['--sample-indel', ['--sample-indel'], 'port'],
+    ['--sample-indel', ['--sample-indel'], 'defect'],
     ['--sample-cat', ['--sample-cat'], 'mirror'],
     ['--sample-raser', ['--sample-raser'], 'mirror'],
     ['--sample-cmixture', ['--sample-cmixture'], 'port', LG_C10],
@@ -289,7 +294,15 @@ const ready = fs.existsSync(NATIVE);
       expect(r.stderr ?? '').not.toContain('panicked at');   // was exit 101 for gamma/indel/raser
       expect(r.status).toBe(1);                              // clean die(), never a panic
       expect(r.stderr).toContain(`--summed-out-msa × ${label} is refused by name`);
-      if (kind === 'port') {
+      if (kind === 'defect') {
+        // ★ a REFERENCE defect: it must name the measured mechanism and the upstream issue, and must
+        //   claim NEITHER funded work NOR a mirror — the reference RUNS this composition, it just runs
+        //   it against a stale-cached target.
+        expect(r.stderr).toContain('scores P(align|seqs) at');
+        expect(r.stderr).toContain('GitHub #78');
+        expect(r.stderr).not.toContain('IS funded work under D-C');
+        expect(r.stderr).not.toContain('so this is a MIRROR');
+      } else if (kind === 'port') {
         expect(r.stderr).toContain('Deferred-by-name');
         expect(r.stderr).toContain('IS funded work under D-C');
         // ⛔ and it must NOT claim the reference refuses too — that would send a reader to a mirror
@@ -779,10 +792,17 @@ const SWEEP_CELLS: SweepCell[] = [
   const CASES: Array<[string, () => string[], string]> = [
     // `owns_indel` — the capability bit that had NO mirror at all, while its structural sibling
     // `--summed-out-msa --sample-indel` exited 1 only because someone hand-wrote that one pairing.
+    // ★★ RE-BASELINED 2026-12-28, STRICTLY STRONGER.  `owns_indel` was doing double duty and was SPLIT:
+    //    it still means *"this owner computes the indel factor"* (a structural mirror of the TypeScript
+    //    registry, so it cannot be flipped), while base-RATE sampling moved to
+    //    `composes_with_indel_rate_sampling`.  ⇒ these two now trip the NEW message, which says WHY
+    //    (`mixdom_target` never reads λ/μ/r) and records that the REFERENCE RUNS the composition —
+    //    ✔ MEASURED, protein fixture, exit 0, `indelRSlide 1/1`.  The old needle named the bit; this one
+    //    names the mechanism and the measurement, which is what a reader needs to act.
     ['--mixdom × --sample-indel', () => ['--input', prot, '-m', LG, '--mixdom', '--sample-indel'],
-      'MixDom owns the indel factor'],
+      'never reads the base indel rates'],
     ['--sample-mixdom × --sample-indel', () => ['--input', prot, '-m', LG, '--sample-mixdom', '--sample-indel'],
-      'MixDom owns the indel factor'],
+      'never reads the base indel rates'],
     // `composes_with_extended_leaf_obs`, reached by the IUPAC producer (the gaps-as-missing producer is
     // a SEPARATE bit, pinned in native-cli-electric-monk-mixture).  The two bits are separate because
     // merging them narrowed a passing config: `native-cli-tkfdp`'s `*` internal-node placeholder rows

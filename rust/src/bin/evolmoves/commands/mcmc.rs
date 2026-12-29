@@ -1736,18 +1736,24 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
              degenerate into a symmetric nniAlign under another move's name. (The TKF-DP variant of the \
              SAME move is a separate deferral — see --weight-tkfdp-topology.)".into());
     }
-    // A codon model FILE needs a codon substitution factor — the native CLI has no fixed-codon-Q path for
-    // a `-m <codon.json>` yet.  (--partition / --sample-cat / --sample-cmixture are ANY-alphabet owners ⇒
-    // satisfy codon-factor too.)
-    // A3: the MODELLESS codon path (`--alphabet codon`, no `-m` FILE) is EXEMPT — `build_modelless_params`
-    // synthesizes a real fixed GY94 M0 Q (ω=0.4, κ=2, uniform π; the TS `autoPickProposalModel('codon')`
-    // default), so a plain fixed-codon-Q chain is well defined and runs exactly as the TS CLI's modelless
-    // codon run does.
-    let modelless_codon = alphabet_spec.is_some() && !std::path::Path::new(&model).is_file();
-    if is_codon && !modelless_codon && gy94_wire.is_none() && mutsel_wire.is_none() && !sample_site_omega && !mss_on && !branch_omega_on && !bso_on && !partition_on && !sample_cat && !sample_cmixture {
-        die("a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega, \
-                     --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega, --branch-site-omega, --partition, --sample-cat or --sample-cmixture); the standalone fixed-codon-Q native path is not yet ported".into());
-    }
+    // ★★★ **`-m <codon.json>` WITH NO CODON OWNER IS PORTED (2026-12-28) — the refusal that stood here
+    //   claimed *"the standalone fixed-codon-Q native path is not yet ported"*, which was MEASURABLY FALSE.**
+    //   ✔ With the guard lifted the chain is BYTE-IDENTICAL to the reference on the per-iteration TRACE
+    //   *and* `-o` across 13 of 13 cuts — 4 seeds, 200 iterations, × `--gamma 4` / `--invariable` /
+    //   `--sample-indel` / `--time-tree` / two realign-heavy cuts (`--weight-align` 4 and 8, where the
+    //   alignment genuinely moves: 4-5 distinct alignment lengths) / `--sample-gy-omega` / the modelless
+    //   control.
+    //   ★ WHY THERE WAS NOTHING TO PORT: the A3 exemption below already ran a fixed-codon-Q chain for the
+    //   MODELLESS path (`build_modelless_params` synthesizes a real GY94 M0 Q), and the codon model loader
+    //   already resolves a file to the same `(alphabet, q_row_major, pi)` triple the chain consumes.  The
+    //   "standalone fixed-codon-Q path" was not missing — only this guard stood in front of it.
+    //   ⚠ `--partition` / `--sample-cat` / `--sample-cmixture` are ANY-alphabet owners, so they satisfied
+    //   the old predicate too; nothing about those arms changes.
+    //   ⛔ THE `calibrate-weights` SIBLING IS **NOT** LIFTED WITH IT, and that is the measured part: its own
+    //   guard cited THIS refusal as the root cause (*"`mcmc -m <codon.json>` refuses it by name too … the
+    //   standalone fixed-codon-Q chain is a separate, pre-existing gap"*).  ✔ With BOTH guards lifted the
+    //   mcmc chain is byte-identical while `calibrate-weights` still diverges, so the root-causing was
+    //   wrong and the two are different blockers — see port-debt I-33.
     // §A2 Electric-Monk gaps-as-missing: the folded rate MIXTURE (+Γ/+I/+I+Γ, incl. on --gtr) is
     // SUPPORTED — the gaps-as-missing obs-table is C·A-expanded (run.rs `obs_expansion_table_csr_mixture`),
     // so the wildcard lights every base state in every rate class (T2.7).  Whether a substitution OWNER

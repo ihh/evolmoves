@@ -835,15 +835,15 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 371;
-        pub(crate) const STATED_ROWS: usize = 319;
+        pub(crate) const STATED_SITES: usize = 370;
+        pub(crate) const STATED_ROWS: usize = 318;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 10] = [
         (C::Port, 10),
         (C::ReferenceDefect, 5),
         (C::MirroredRefusal, 42),
         (C::CompositionGuard, 9),
         (C::DroppedBecause, 6),
-        (C::Precondition, 62),
+        (C::Precondition, 61),
         (C::ArgumentValidation, 65),
         (C::ErrorPropagation, 83),
         (C::NativeOnlyTooling, 33),
@@ -2154,17 +2154,6 @@ pub(crate) mod register {
                 table reports `tkfdpTopology` while a different move produced the trajectory is the worse \
                 failure. ⚠ The TKF-DP variant of the SAME move stays a Port row of its own: it additionally \
                 needs `repair_bookkeeping`/`annealed_repair`, ✔ MEASURED absent."),
-        },
-        Row {
-            file: "commands/mcmc.rs",
-            message: "a codon model (-m <codon.json>) requires a codon substitution factor (--sample-gy-omega, \
-                --sample-mutsel, --sample-site-omega, --sample-mutsel-sites, --branch-omega, --branch-site-omega, \
-                --partition, --sample-cat or --sample-cmixture); the standalone fixed-codon-Q native path is not yet \
-                ported",
-            cls: C::Precondition,
-            w6b: None,
-            size: None,
-            why: None,
         },
         Row {
             file: "commands/mcmc.rs",
@@ -3742,24 +3731,11 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/calibrate_weights.rs",
-            message: "Error: calibrate-weights on a codon model runs the STANDALONE fixed-codon-Q chain, which is not \
-                ported (`mcmc -m <codon.json>` refuses it by name too, and calibrate-weights has no --sample-* flag \
-                with which to supply a codon substitution factor). MEASURED: lifting this gives topology trace-ESS \
-                6.9 against the reference's 9.4 on the same fixture. The codon INGEST itself IS ported — `evolmoves \
-                init -i <codon.fa> -m <codon.json>` is byte-identical to the reference.",
+            message: "Error: calibrate-weights on a codon model reports topology statistics this binary cannot yet reconcile with the reference, and the ROOT CAUSE IS NOT THE ONE THIS MESSAGE USED TO GIVE. It said the standalone fixed-codon-Q chain was unported and pointed at `mcmc -m <codon.json>`; that refusal is LIFTED (2026-12-28) because the chain is BYTE-IDENTICAL cross-tier on 13 of 13 cuts, trace and -o. MEASURED with both guards lifted: the mcmc chain agrees while calibrate-weights still differs (native topoESS 4.7 / esjd 0.838 / accept 37.0%% / frozen 33%% against the reference's 7.8 / 0.733 / 33.3%% / 0%% at seed 1, grid 1, 60 iterations), so the divergence is in the PILOT, not the chain. The CONTROLS localise it further and point AWAY from this binary: on a PROTEIN fixture the two tiers agree exactly (6.2 / 0.730 / 37.0%% modelless, 7.8 / 0.733 / 33.3%% with -m lg.json, and those two DIFFER, so the reference does honour -m there) \u{2014} while on a CODON input the reference returns the SAME statistics for -m ecm-rest.json, for a MISMATCHED -m lg.json and for no -m at all, i.e. it appears not to honour the codon model. Refused rather than shipping a comparison whose reference leg is not yet understood; see port-debt I-33. The codon INGEST and the codon mcmc CHAIN are both ported and byte-identical.",
             cls: C::Port,
-            w6b: Some("W6.B RE-POINTED 2026-12-22 — its stated blocker was DISPROVED by porting it.  The row was sized \
-                S *on the condition that `init` lands first*, both carrying the identical multi-char guard over one \
-                BioNJ warm start.  ✔ `init` landed and is byte-identical on codon input, so the INGEST half was \
-                right — but lifting THIS guard measurably diverged, and the control (protein agrees on every \
-                statistic) localises it to the STANDALONE FIXED-CODON-Q CHAIN, which `mcmc` already refuses by its \
-                own guard.  ⇒ this row now DEPENDS on that chain, not on the ingest, and it closes when that does."),
+            w6b: Some("W6.B RE-POINTED TWICE. 2026-12-22 its stated blocker was disproved by porting `init`; \u{2605} 2026-12-28 its REPLACEMENT blocker was disproved the same way \u{2014} it blamed the standalone fixed-codon-Q chain, and that chain is now MEASURED byte-identical on 13 of 13 cross-tier cuts. \u{26a0} So this row has now had TWO root-causes refuted by measurement, which is itself the finding: both were inferred from a CONTROL (protein agrees) rather than from the mechanism, and a control localises WHERE a divergence is not, never WHAT it is."),
             size: Some(PortSize::M),
-            why: Some("✔ MEASURED 2026-12-22 (fixture ts/__tests__/__data__/codon-x4.stk, -m ecm-rest.json, 60 \
-                iterations, grid 1): with the guard lifted the reference reports topoESS=9.4 esjd=1.686 \
-                accept=64.7% and the native 6.9 / 0.959 / 35.3%.  ⚠ The CONTROL is what makes this a codon \
-                finding rather than a calibrate-weights one: the same comparison on a protein fixture agrees on \
-                every statistic.  Refused rather than shipping a measured divergence."),
+            why: Some("\u{26d4}\u{26d4} TWO ROOT-CAUSES REFUTED BY MEASUREMENT, and the second was this register's own. \u{2714} 2026-12-28, with BOTH guards lifted: the `mcmc -m ecm-rest.json` chain is BYTE-IDENTICAL cross-tier on 13 of 13 cuts (4 seeds, 200 iterations, \u{d7} --gamma/--invariable/--sample-indel/--time-tree, two realign-heavy cuts where the alignment genuinely moves, --sample-gy-omega, and the modelless control) \u{2014} so *\"the standalone fixed-codon-Q chain is not ported\"* is FALSE and that guard is lifted. calibrate-weights STILL diverges: native 4.7 / 0.838 / 37.0%% / frozen 33%% against 7.8 / 0.733 / 33.3%% / 0%%. \u{21d2} the divergence is in the PILOT. \u{2605}\u{2605} AND THE CONTROLS NOW POINT AT THE REFERENCE. On PROTEIN the tiers agree exactly, and `-m lg.json` (7.8) DIFFERS from modelless (6.2), so the reference honours `-m` there. On CODON the reference returns the SAME statistics for `-m ecm-rest.json`, for a MISMATCHED `-m lg.json` and for NO `-m` \u{2014} it appears not to honour the codon model at all, while the native does (its numbers move with the model, and it reports 33%% FROZEN chains the reference never reports). \u{26a0} STATED AS A READING, NOT A MEASUREMENT: that the reference ignores `-m` on codon input is what three probes are CONSISTENT with; the mechanism is not localised and the 4-taxon fixture makes coincidence cheap (only three unrooted topologies). \u{26d4} Do NOT lift on this reading \u{2014} if the native is the better tier the disposition becomes ReferenceDefect, and that needs the mechanism, not three agreeing numbers. Port-debt I-33 carries the next steps.")
         },
         Row {
             file: "commands/calibrate_weights.rs",
