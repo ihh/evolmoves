@@ -28,10 +28,15 @@
  *     prior differences read off family 0, valid because `r_0 ≡ 1`).  Counting any per family targets
  *     `prior^F` — a different stationary law, not a slower chain.
  *
- * ⚠ **STILL REFUSED, and the predicate is on the VALUE not `is_some()`:** `--shared-topology-beta > 0`
- * (the data-guided pick, which owes a pooled importance ratio this port does not compute — honouring
- * it without that term would be a silently biased sampler) and `--shared-topology-mtm > 1` (a
- * different proposal).  Passing the reference's own defaults EXPLICITLY must still run.
+ * ⚠ **STILL REFUSED, and the predicate is on the VALUE not `is_some()`:** `--shared-topology-mtm > 1`,
+ * a different proposal (an outer-level multiple-try move).  Passing the reference's own defaults
+ * EXPLICITLY must still run.
+ *
+ * ★★ **`--shared-topology-beta` IS NO LONGER REFUSED — it SHIPPED on 2026-12-28**, and the pin that
+ * used to stand here is replaced by a parity cell rather than deleted.  The retired wording claimed it
+ * *"owes a pooled importance ratio this port does not compute"*; re-measured, the ratio was already
+ * assembled in two other movers and the port was a hoist plus a loop.  ⛔ The refusal cell above now
+ * additionally asserts the retired wording is ABSENT, so a message that re-named the flag would go red.
  */
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
@@ -149,14 +154,53 @@ const tally = (s: string) => /moves: (\d+)\/(\d+)/.exec(s)?.[0] ?? 'NO-TALLY';
     }
   });
 
-  test('--shared-topology-beta > 0 and --shared-topology-mtm > 1 are REFUSED BY NAME', () => {
-    for (const extra of [['--shared-topology-beta', '0.5'], ['--shared-topology-mtm', '3']]) {
-      const o = path.join(dir, `ref-${extra[1]}.sto`);
-      const r = runN([...argv('d0', ['d1'], 'dna', '1', '10', '2', o), ...extra]);
-      expect(r.status).toBe(1);
-      expect(r.stderr).toMatch(/--shared-topology-beta|--shared-topology-mtm/);
-      // ⛔ The message must NOT claim the MOVE is unported — it is; only these two halves are.
-      expect(r.stderr).toMatch(/--shared-topology-moves ITSELF is supported/);
+  test('--shared-topology-mtm > 1 is REFUSED BY NAME, and the RETIRED beta wording is gone', () => {
+    const o = path.join(dir, 'ref-mtm3.sto');
+    const r = runN([...argv('d0', ['d1'], 'dna', '1', '10', '2', o), '--shared-topology-mtm', '3']);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/--shared-topology-mtm/);
+    // ⛔ The message must NOT claim the MOVE is unported — it is; only this half is.  ⚠ And it must
+    //    name β as WORKING, not merely stay silent about it: β shipped on 2026-12-28 and a user
+    //    reading this refusal must not conclude the data-guided pick is unavailable too.
+    expect(r.stderr).toMatch(/--shared-topology-moves and --shared-topology-beta ARE supported/);
+    // ⛔⛔ AND the RETIRED blocker wording must be gone.  The row used to read that β *"owes the
+    //    pooled importance ratio, which this port does not compute"*; it now computes it, and the
+    //    message says so positively.  Keying on the flag NAME would be wrong here — the message names
+    //    β on purpose — so this keys on the retired CLAIM instead.
+    expect(r.stderr).not.toMatch(/does not compute/);
+  }, 1_800_000);
+
+  // ★★ `--shared-topology-beta` SHIPPED.  This cell replaces the refusal pin that stood here, and
+  //    is strictly STRONGER than the exit-1 it replaces: the flag must RUN, agree with the reference
+  //    BYTE-FOR-BYTE on every family, agree on the acceptance TALLY, and — the leg a parity check
+  //    alone cannot supply — actually CHANGE the answer relative to β = 0.
+  test('--shared-topology-beta > 0 RUNS, matches the reference, and is not silently ignored', () => {
+    const zero = path.join(dir, 'beta-zero.sto');
+    expect(runN([...argv('d0', ['d1'], 'dna', '1', '10', '2', zero),
+      '--shared-topology-beta', '0']).status).toBe(0);
+    const base = fs.readFileSync(path.join(dir, 'beta-zero.fam0.sto'), 'utf8');
+
+    for (const b of ['0.5', '0.2']) {
+      const nOut = path.join(dir, `beta-n-${b}.sto`);
+      const tOut = path.join(dir, `beta-t-${b}.sto`);
+      const n = runN([...argv('d0', ['d1'], 'dna', '1', '10', '2', nOut), '--shared-topology-beta', b]);
+      const t = runT([...argv('d0', ['d1'], 'dna', '1', '10', '2', tOut), '--shared-topology-beta', b]);
+      expect([`beta=${b} native`, n.status]).toEqual([`beta=${b} native`, 0]);
+      expect([`beta=${b} reference`, t.status]).toEqual([`beta=${b} reference`, 0]);
+      const nf = famFiles(nOut);
+      const tf = famFiles(tOut);
+      expect(nf.length).toBe(2);
+      expect(tf.length).toBe(2);
+      for (let f = 0; f < nf.length; f++) {
+        expect([`beta=${b} fam${f}`, fs.readFileSync(nf[f], 'utf8')])
+          .toEqual([`beta=${b} fam${f}`, fs.readFileSync(tf[f], 'utf8')]);
+      }
+      expect([`beta=${b} tally`, tally(n.stderr)]).toEqual([`beta=${b} tally`, tally(t.stderr)]);
+      expect(tally(n.stderr)).not.toBe('NO-TALLY');
+      // ⛔ THE NON-VACUITY LEG.  A port that parsed β and ignored it would reproduce the UNIFORM
+      //    run and pass every assertion above, because the reference at β = 0 is that same run.
+      expect([`beta=${b} vs zero`, fs.readFileSync(nf[0], 'utf8') === base])
+        .toEqual([`beta=${b} vs zero`, false]);
     }
   }, 1_800_000);
 
