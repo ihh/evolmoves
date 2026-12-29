@@ -3708,3 +3708,37 @@ capability difference however narrow.  ★ The fix is small and named — a per-
 rescale, i.e. a true port of `denseRateMatrixFromJSON` rather than of `loadModel`.  Not taken here because
 it re-opens a byte-gated shipped path for an input that does not yet exist; the guard costs nothing until
 one does.
+
+### ⬜ I-41. `calibrate-weights -m <profile-mixture>` splits in TWO, and the representative port covers only the WARM-START half (opened 2026-12-29)
+
+Taken as the next row because I-38's close-out called it *"the nearest of the three"* dense-only consumers.
+✔ **Re-measured against the reference's source before acting, and the sizing moved.**
+
+- **⛔ THE PILOT CHAINS SCORE WITH THE REAL BLOCKY MIXTURE, NOT THE REPRESENTATIVE.**
+  `ts/calibrate-weights.ts:166` sets `config.params = f.params` — the full `TKF92Params`, whose `sub` is the
+  blocky matrix as loaded.  The representative appears at exactly ONE place, `subMatrixAndEqm` (`:224`),
+  and its consumer is the **BioNJ distance step** inside `referenceFixture`.  ⇒ porting
+  `getRepresentativeDense` (done, I-38) supplies the warm start and **nothing else**; the chains still need
+  a real per-class owner.  ⚠ Do not read I-38's lift as bringing this row close — that was the inference
+  worth checking, and checking it took one grep.
+- **★ MEASURED DISTANCE ON THE RUST SIDE: `CalibFixture` is a FLAT TUPLE.** `analysis/calibrate_weights.rs:30`
+  carries `{ data, q_flat, q_rows, pi, lambda, mu, r }` with no substitution-owner slot, and
+  `reference_fixture` / `simulate_fixture` / `calibrate` each take the same seven loose values positionally.
+  ⇒ giving the pilot chains a `CMixtureResident` is a **rethread of the loose-tuple-vs-space shape the B3
+  proposal-space seam already fixed once in the engine** (`SubSpace` replacing a loose 4-tuple), not a
+  one-line addition.  **M**, and it is the same work whichever owner is being added, so a future
+  `--sample-cat` fixture would reuse it.
+- **⛔⛔ AND THE `--simulate` HALF HAS A DIFFERENT, HARDER BLOCKER.**  `simulateFixture` calls
+  `SimulateHistory(…, params, …)` with the blocky generator, and the native's `simulate_history_capped`
+  takes ONE dense `q_row_major`.  Resolving that by assembling the `(C·A)²` exponential is forbidden by name
+  ([[blocky-matrix-stay-sparse]]) — the SAME blocker `posterior-predictive`'s mixture traces carry, so the
+  two should be sized and done together rather than separately.
+- **⇒ THE ROW IS NOW TWO ROWS' WORTH OF WORK:** `--input` fixtures (M, a rethread; the warm-start half is
+  already in) and `--simulate` fixtures (blocked with `posterior-predictive` on a sparse per-class
+  simulator).  ⚠ Neither is started here, deliberately: the rethread touches a shipped byte-gated path and
+  belongs in its own increment with its own A/B.
+- **★ ONE THING WORTH NOT RE-DERIVING when it is taken:** the 2026-12-28 finding that
+  `calibrate-weights` on a CODON model still diverges cross-tier (port-debt I-33) is about this same PILOT,
+  on a different model family.  Whoever rethreads `CalibFixture` should re-run I-33's probes afterwards —
+  if the codon divergence is also a pilot-vs-chain seam, one change closes both, and if it is not, the
+  rethread will have ruled it out cheaply.
