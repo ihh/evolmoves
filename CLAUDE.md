@@ -169,7 +169,7 @@ ported and the seven drops as well.  `portableAndOwed` is the queue figure, and 
 literals.
 
 ★★★ **WHERE THE PORT STANDS — MEASURED 2026-12-27 from the three CHECKED registers, not estimated.**
-**W6.B capability parity: 10 `C::Port` rows + 4 `C::ReferenceDefect`** (★ 11 → 10 on 2026-12-28: `--shared-topology-mtm K` PORTED, which also closes the whole `--shared-topology-*` family) (★ 18 → 15 on 2026-12-28: the multi-chain ASDSF stop — `--auto`/`--chains`/`--asdsf`, THREE rows and ONE capability — became a DECLARED DROP by owner decision, recorded as an owner exception in `DECLARED_DROPS`; and the row had gone 17 → 18 the day before for the `posterior-predictive` narrowing)**.  W12: 145 of 220 (9 declared drops).  W5: 80 of 114 (7
+**W6.B capability parity: 10 `C::Port` rows + 5 `C::ReferenceDefect`** (★ 11 → 10 on 2026-12-28: `--shared-topology-mtm K` PORTED, which also closes the whole `--shared-topology-*` family) (★ 18 → 15 on 2026-12-28: the multi-chain ASDSF stop — `--auto`/`--chains`/`--asdsf`, THREE rows and ONE capability — became a DECLARED DROP by owner decision, recorded as an owner exception in `DECLARED_DROPS`; and the row had gone 17 → 18 the day before for the `posterior-predictive` narrowing)**.  W12: 145 of 220 (9 declared drops).  W5: 80 of 114 (7
 drops).**  ≈ **70 % by suite count** once drops are removed (225 of 318) — and that figure FLATTERS it,
 because the mechanical middle is what is done.  ⛔⛔ **THE 10 CAPABILITY ROWS GATE BOTH BURN-DOWNS.**  ★★ **CORRECTED 2026-12-28, and the figure this file carried was wrong in BOTH directions:** it said *"5 are [S] and must NOT be lifted"*, and re-measuring each row's own evidence says **FOUR**, not five — `--families --gtr ×` a mixture is explicitly *"A CAPABILITY THE REFERENCE HAS, so it is a Port row under D-C"*, blocked on upstream GitHub **#73**, not a defect we must never match.  The four are now `C::ReferenceDefect`, a class added under an explicit OWNER EXCEPTION to D-C and kept CONDITIONAL by `every_reference_defect_row_names_what_would_lift_it`.  ⇒ the genuine funded remainder is **TEN**, one of which waits on a REFERENCE fix rather than on this binary.  ★★ **AND THE TEN ARE NOT TEN INDEPENDENT ITEMS — MEASURED 2026-12-28 (port-debt I-31): FIVE of them cite TKF-DP machinery, and three of those are ONE FUNCTION WITH TWO BRANCHES** (`repairBookkeeping`'s relabel branch is *"the path the S-1 pinned realign and reattachMTM use"*, which is what `--tkfdp-realign` wants; its born-only branch is what `--weight-tkfdp-topology` wants; `--tkfdp-anneal-rungs` IS the annealed variant's `nRungs`).  ⇒ the queue is nearer **six capabilities** than ten, and the TKF-DP repair is the single largest lever.  ⛔⛔ **AND IT IS THE ONE SIZING MEASURED AS UNDERSTATED**: the row claimed *"one repair hook plus its DB gate, L → M"*; the dependency surface is ~**606 lines** of DB-critical cluster code of which the port has about **20**, so it is re-sized **M → L**.  ★ The discriminator against the three OVERSTATED rows before it is concrete and worth reusing: those were **assemblies of primitives that already existed**; this needs **primitives that do not exist**.  Ask *"does the port already have the pieces?"*, never *"is the register pessimistic?"*  ⚠ Do not re-derive "≈5 terminal" from this paragraph's history: the register's own class counts are the authority.  And
 both queues are nearly empty behind them:** W5's `portableAndOwed` is **ZERO** (every one of its 27 owed
@@ -371,6 +371,71 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ★★★ `--summed-out-msa × --sample-indel` — THE PORT HALF SHIPPED AND THE BLOCKER MOVED: a reference cache whose key omits a dependency (2026-12-28)
+Taken as the next `C::Port` row after the MTM port, re-measured first.  The row's stated blocker was
+ACCURATE and is now FIXED — and parity still does not follow, because the reference's target is
+stale-cached.  **`C::Port` stays 10; `C::ReferenceDefect` 4 → 5.  GitHub #78 filed.**
+- **★ THE STATED BLOCKER WAS AN ASSEMBLY, as the last three rows were.**  It read *"the engine's
+  indel-slide arm scores via `engine_likelihood`, not `summed_out_ell`, so `new_ll − cur_ll` would mix two
+  targets"*.  ✔ `chain_target` already dispatches summed-out/mixdom/base AND already takes `lambda`/`mu`/`r`
+  as explicit parameters, so routing the arm through it with the PROPOSED rates is the whole change.
+  ⚠ **And the GTR arm fifteen lines below already carried the identical fix, with a comment NAMING this
+  refusal** (*"the exact shape the --summed-out-msa x --sample-indel refusal describes by name"*): the
+  sibling was repaired while this one stayed refused, and nobody connected them.
+- **⛔⛔ PARITY DID NOT FOLLOW, AND THAT IS THE RESULT.**  With the arm fixed the composition RUNS at exit 0
+  and **diverges on the per-iteration TRACE in 6 of 6 cross-tier cuts, with `-o` IDENTICAL in every one** —
+  the `-o`-is-blind trap, which is why the gate reads the trace.
+- **✔ LOCALISED BY THE ACCEPTANCE TABLE, not guessed.**
+```text
+  alignBranch 4/5   alignNode 2/7   alignSubtree 7/10   branchSlide 12/12   treeScale 5/6   <- IDENTICAL
+  term operators    native 17/20                        reference 12/20                     <- NOT
+```
+  Same proposals, different accept ratio — and the first differing trace row moves `log_likelihood` by **one
+  ULP** with `alignment_length` and the tree unchanged.  ⇒ not a proposal or rng-phase divergence: the tiers
+  disagree about the TARGET.  ★ That pairing is the reusable half: *identical structural counts + divergent
+  term-op counts = a target disagreement reachable only by the parameter those ops move.*
+- **★★ THE MECHANISM IS A REFERENCE CACHE WHOSE KEY OMITS A DEPENDENCY — two layers, each sufficient.**
+```text
+  ts/ancestral-target.ts:139   cacheFor(p) keys the cache MAP on `p.sub` IDENTITY.  An indel slide changes
+                               `p.indel` and leaves `p.sub` the same object => the cache is REUSED.
+  ts/alignment-auxiliary.ts    AlignmentAuxiliaryForwardCache FREEZES `this.params` in its constructor and
+    :143 :185 :194             keys entries on `(neutral, t, x, y)` -- NO params at all.
+```
+  ⇒ the reference scores `P(align|seqs)` at the **initial** λ/μ/r for the whole run, so its target does not
+  depend on the parameter it is sampling and the move accepts on the prior alone.  `logServiceA` is part of
+  the TARGET, not a proposal density, so this moves the stationary law.  The
+  [[alignment-blind-column-cache-class]] shape, one layer up.
+- **⇒ REFUSED BY NAME rather than matched** — the `--beta-power × --summed-out-msa` precedent: reproducing a
+  stale-cache target would mean sampling a law the reference does not intend.  ⛔ But the **target-aware arm
+  is KEPT**: ✔ MEASURED byte-neutral across **12 of 12** `--sample-indel` configurations (20–87 distinct logL
+  each, so the arm ran) plus the 44-config shared-tree sweep — every output, stdout, stderr and exit code.
+- **★★ THE CAPABILITY BIT WAS SPLIT BEFORE THE LIFT, not during it.**  `owns_indel` was doing double duty
+  (*"this owner computes the indel factor"* AND *"therefore refuse `--sample-indel`"*) and **cannot** be
+  flipped: `owner_caps_match_plugin_registry` asserts it equals the TypeScript registry's value, and
+  `cli/manifest_builder.rs` reads it to declare factor ownership.  The composition question moved to its own
+  `composes_with_indel_rate_sampling` with a `CAPABILITY_MIRRORS` row.  ★ That is the `owns_both_factors`
+  lesson applied IN ADVANCE rather than after a census quietly emptied.
+- **⚠⚠ AND MY OWN ASSERTION ABOUT MIXDOM WAS WRONG, refuted by measuring it.**  I reasoned that MixDom's
+  per-domain TKF91 could not take a base-rate slide; ✔ the reference RUNS `--mixdom --sample-indel` (protein
+  fixture, exit 0, `indelRSlide 1/1`).  What is true is narrower: `mixdom_target` takes `md.sampled.params`
+  and never reads λ/μ/r at all, so a MixDom indel slide would score `new_ll == cur_ll`.  ⇒ refused by name
+  with THAT reason, as a real gap needing its own increment — not with mine.
+- **⛔ AND THE D-9 CENSUS CAUGHT A REFUSAL CONTRADICTING ITSELF.**  This file's marker count fell 39 → 38 when
+  the reason stopped being a deferral; explaining the drop found that the shared template still appended
+  *"IS funded work under D-C"* to what is now a REFERENCE DEFECT — a refusal whose last clause denied its own
+  first clause.  ⇒ pulled out of the templated loop into its own `die()`, which is why `STATED_SITES` moved
+  370 → 371 and `STATED_ROWS` 318 → 319 deliberately.
+- **⚠ A NOT-TO-CONTAIN GUARD ON THE RETIRED WORDING IS UNUSABLE, and the suite already said so.**  This
+  estate's refusals QUOTE what they retire, so such a guard fires on the correction itself.  The new cell's
+  needles are POSITIVE and name the measured mechanism plus the issue number.
+- **GATES:** cargo **1054 passed / 0 failed / 73 ignored across 33 binaries** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates **0** · typecheck **0** ·
+  `native-cli-summed-out-claimants` **16/16** · the register census 11/11 (`C::ReferenceDefect` 4 → 5) · the
+  D-9 deferral census after its literals moved · the 6-cut cross-tier sweep, the 12-config and 44-config
+  byte-neutrality A/Bs above.  ⛔ **ENGINE SOURCE MOVED** (`engine/state.rs`, `engine/move_classes.rs`) ⇒ wasm
+  rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit, chained with `&&`; `test:wasm-tier`
+  verified **4 of 7** mcmc cells, 0 failures.
 
 ### ★★★ `--shared-topology-mtm K` PORTED — the THIRD consecutive row whose "new machinery" was an assembly, and the gate its own spec named was too weak (2026-12-28)
 Written up hours earlier as port-debt **I-28** with a step-by-step transcription and an explicit
@@ -1266,38 +1331,6 @@ The measurement below sized this at M-to-L and said step 2 was the hard part.  �
   census (`port` 18 → 17, `composition-guard` 8 → 9, and it REFUSED the re-classed row until its
   `size` was dropped), and — the one worth recording — `engine_likelihood_sites_read_the_resident_indel_factor`,
   which caught `chain_target` naming its parameter `indel` instead of the resident spelling.
-
-### ★★ `--trait-ctmc` × A BOTH-FACTOR OWNER — the dropped factor MEASURED, and the fix is bigger than "fold a term" (2026-12-27)
-The W6.B row carried its mechanism as an explicit HYPOTHESIS (*"consistent with, not proven; the exact
-decomposition is what the port owes"*).  ✔ Measured.  Port-debt **I-21**.
-- **★★ THE PROOF NEEDED NO TRAIT-PARAMETER BOOKKEEPING, which is why it was cheap.**  At the INITIAL
-  state, both guards lifted, reading trace row 1:
-```text
-                                   native            reference          offset
-  --mixdom --trait-ctmc        -168.80799329002153  -171.58795593319385  -2.77996264317232
-  --summed-out-msa --trait-ctmc -198.58575408715032 -201.36571673032265  -2.77996264317233
-```
-  **TWO COMPLETELY DIFFERENT OWNER TARGETS DIFFER FROM THEIR REFERENCES BY THE SAME CONSTANT TO
-  1e-14** — which can only be a shared ADDITIVE factor neither carries; no per-owner arithmetic error
-  produces the same number in two unrelated target functions.  ✔ Corroborated by magnitude: a
-  `--trait-ctmc`-only run gives `trait = -2.72771` at its OWN parameter draw, and the ~0.05 gap is a
-  DIFFERENT DRAW (the owner's rng consumption shifts the trait seeding).  ⚠ Stated as what it is —
-  the cross-owner identity is the proof, the trait-only run is corroboration.
-- **⛔ THE SECOND HALF IS CONFIRMED BY READING:** the trait term-op arms (104-107) compute `new_ll` via
-  `engine_likelihood` — the additive sum — and write `*cur_ll = new_ll` on accept, so even a correctly
-  folded owner target would be CLOBBERED by the first accepted trait move.
-- **⬜ AND THE SIZING CHANGED, which is the useful half for whoever takes it.**  Folding the term into
-  `summed_out_target` / `mixdom_target` is now cheap (both became single dispatch points earlier the
-  same day).  ⛔ What makes it M-to-L is step 2: the trait arms need a CURRENT-TARGET dispatch, and
-  **`recompute_cur_ll` cannot serve because it is ALSO `engine_likelihood`** — which is exactly why
-  `run.rs` carries explicit per-owner re-scores today.  Step 3 is threading `trait_ref` through the two
-  realign folds, whose literal `None` is sound ONLY while this refusal stands.
-- **⚠ THE FIX WAS NOT ATTEMPTED IN THE SAME SESSION, deliberately and not silently.**  A wrong-target
-  regression in a both-factor owner is the silent-wrong-answer class this estate spends most of its
-  gate budget on, and it needs its own cross-tier verification on three owners.  Both perturbed guards
-  were restored **byte-exact** (`sha256sum -c` OK on each) and `git status` verified clean before
-  anything shipped — the measurement is what ships here, and it converts a hypothesis into a fact that
-  the next increment starts from.
 
 ---
 

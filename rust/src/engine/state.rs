@@ -947,7 +947,14 @@ impl EngineState {
                 panic!("{msg}");
             }
             assert!(!caps.needs_trivial_mix || !mix_structurally_present, "{}", caps.mix_msg);
-            assert!(!caps.owns_indel || (!indel_off && mixfrag.is_none() && indel.is_none()), "{}", caps.indel_msg);
+            // ⛔ SPLIT 2026-12-28 to mirror `owner_caps_refusal`'s split: REPLACING the indel factor
+            //   (`indel_off` / `mixfrag`) is incompatible with owning it; SAMPLING its base rates is a
+            //   separate question, answered per owner by `composes_with_indel_rate_sampling`.
+            assert!(!caps.owns_indel || (!indel_off && mixfrag.is_none()), "{}", caps.indel_msg);
+            assert!(
+                caps.composes_with_indel_rate_sampling || indel.is_none(),
+                "{}", caps.indel_rate_msg
+            );
             assert!(caps.allows_mode2 || mode2.is_none(), "{}", caps.mode2_msg);
             // The §A5 trait factor is additive INSIDE `engine_likelihood`; the two both-factor owners
             // carry their own target instead, so a trait chain there would silently lose the trait term
@@ -3407,7 +3414,26 @@ impl EngineState {
                 //   owners.  \u{2714} MEASURED: routing through it moved `--sample-cat --time-tree`.  What the target
                 //   space supplies here is `(q, pi, mix)` and the table, which is the whole point.
                 let ts = ctx.spaces.target();
-                let new_ll = engine_likelihood(history, &sub_owner.sub_factor(ts.q(), ts.pi(), ts.mix()), &new_indel, ts.table(), trait_model.as_ref());
+                // ★★★ `chain_target`, NOT `engine_likelihood` — and the PROPOSED rates, not the resident ones.
+                //   This is what lifts `--summed-out-msa × --sample-indel`.  Under a both-factor owner the
+                //   chain's `cur_ll` IS that owner's target, so scoring `new_ll` with `engine_likelihood`
+                //   made `new_ll - cur_ll` a difference of TWO DIFFERENT TARGETS — the #86/#90D
+                //   WRONG-FACTOR class, and the refusal that stood here described exactly this shape.
+                //   ★ The GTR arm below already carries the identical fix, and its comment NAMES this
+                //   refusal (*"the exact shape the --summed-out-msa x --sample-indel refusal describes by
+                //   name"*): the sibling was repaired while this one stayed refused and nobody connected
+                //   them.  `chain_target` takes `lambda`/`mu`/`r` as explicit parameters and routes them to
+                //   `summed_out_target`, so passing `nlam`/`nmu`/`nr` is the whole port — an ASSEMBLY of
+                //   machinery that already existed, which is why the row's M sizing was overstated.
+                //   ⛔ `new_indel` still carries the proposed rates for the `engine_likelihood` fall-through,
+                //   so a NON-owner chain is byte-identical: the same function, the same arguments.
+                //   ⚠ MixDom is NOT reached here — `composes_with_indel_rate_sampling: false` refuses it
+                //   upstream, because `mixdom_target` cannot see these rates at all.
+                let new_ll = chain_target(
+                    history, summed_out.as_ref(), mixdom_term.as_ref(), sub_owner,
+                    ts.q(), ts.pi(), ts.mix(), &new_indel, ts.table(), nlam, nmu, nr,
+                    trait_model.as_ref(),
+                );
                 // Fold the (constant-across-this-move) Mode-2 terms onto the param subtotal so the delta
                 // matches TS's full flat `sumPrior(new) − sumPrior(cur)` (combined `--time-tree --sample-indel`).
                 // No-op (returns the engine_prior value) in Mode-1 ⇒ §A0/Mode-1 arms bit-identical.

@@ -835,11 +835,11 @@ pub(crate) mod register {
     /// ⛔ Deliberately NOT computed from [`ROWS`] at load: a derived constant always agrees with
     /// itself, so a row reclassified out of a bucket would move the number with no diff and no
     /// failure.  A literal is what makes the move visible in review.
-        pub(crate) const STATED_SITES: usize = 370;
-        pub(crate) const STATED_ROWS: usize = 318;
+        pub(crate) const STATED_SITES: usize = 371;
+        pub(crate) const STATED_ROWS: usize = 319;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 10] = [
         (C::Port, 10),
-        (C::ReferenceDefect, 4),
+        (C::ReferenceDefect, 5),
         (C::MirroredRefusal, 42),
         (C::CompositionGuard, 9),
         (C::DroppedBecause, 6),
@@ -3007,6 +3007,14 @@ pub(crate) mod register {
         },
         Row {
             file: "commands/mcmc.rs",
+            message: "--summed-out-msa × --sample-indel is refused by name: {SUMMED_OUT_INDEL_WHY}",
+            cls: C::ReferenceDefect,
+            w6b: Some("W6.B table row — `--summed-out-msa × OWNER`, the `--sample-indel` member. ★ PULLED OUT of the templated loop 2026-12-28: it is the one member that is NEITHER a mirror NOR funded work, and the template appended *\"IS funded work under D-C\"* to a reference defect."),
+            size: None,
+            why: Some("★★ A REFERENCE DEFECT, NOT A PORT TASK (GitHub #78, filed 2026-12-28), and the port task it USED to be was done first. ✔ The stated blocker — *\"the engine's indel-slide arm scores via `engine_likelihood`, not `summed_out_ell`, so new_ll − cur_ll would mix two targets\"* — was ACCURATE and is FIXED: the arm now routes through `chain_target`, which hands λ/μ/r to `summed_out_target`. ⛔ With it fixed the composition RUNS natively at exit 0 and STILL diverges on the per-iteration TRACE in 6 of 6 cross-tier cuts, `-o` IDENTICAL in all six. ✔ LOCALISED: the five structural move counts agree EXACTLY (alignBranch 4/5, alignNode 2/7, alignSubtree 7/10, branchSlide 12/12, treeScale 5/6) while TERM-OP accepts do not — native 17/20 against the reference's 12/20, the SAME proposals with a different accept ratio — and the first differing row moves the logL by ONE ULP with the alignment length and tree unchanged. ★★ MECHANISM: a reference cache whose key omits a dependency. `withAncestralSeqs` keys its auxiliary cache on `p.sub` IDENTITY (ts/ancestral-target.ts:139) and `AlignmentAuxiliaryForwardCache` FREEZES `this.params` at construction while keying entries on `(neutral, t, x, y)` with NO params at all (ts/alignment-auxiliary.ts:143,185,194); an indel slide changes `p.indel` and not `p.sub`, so the reference scores P(align|seqs) at the INITIAL rates for the whole run and its TARGET never responds to the rates it samples. ⛔ WHAT WOULD LIFT IT: a fix to GitHub #78 — include the indel params in the cache identity (key `cacheFor` on the whole `params`, or add λ/μ/r to `forwardCacheKey` and stop freezing `this.params`). The day that lands, the `native-cli-summed-out-claimants` cell pinning the reference's divergence goes red and this narrowing is lifted DELIBERATELY rather than forgotten. ⚠ The native's target-aware arm is KEPT — ✔ MEASURED byte-neutral across 12 `--sample-indel` configurations (20-87 distinct logL each) plus the 44-config shared-tree sweep."),
+        },
+        Row {
+            file: "commands/mcmc.rs",
             message: "--summed-out-msa × {flag} is refused by name: {why}. Deferred-by-name. ⛔ Unlike its mirrored siblings this one IS funded work under D-C: the REFERENCE RUNS it (MEASURED 2026-12-26, exit 0), so this binary is the narrower tier here. {SUB_CLAIMANT_FIX}",
             cls: C::Port,
             w6b: Some("W6.B table row — the summed-out ancestral overlay composed with a claimant. ★★ RE-MEASURED \
@@ -3035,7 +3043,7 @@ pub(crate) mod register {
                 density (the engine's `needs_trivial_mix` row); `--sample-indel` needs a summed-out-aware \
                 indel-slide arm (the #86/#90D wrong-factor class). \u{26a0} The W6.A-2 template still holds for \
                 all four \u{2014} its two defects were both in the SCORING \u{2014} but it is now FOUR scoring questions, \
-                not sixteen."),
+                not sixteen. \u{2605}\u{2605}\u{2605} AND THE FOURTH GAP, `--sample-indel`, IS A REFERENCE DEFECT RATHER THAN A PORT TASK (GitHub #78, filed 2026-12-28). \u{2714} Its stated blocker was ACCURATE and was FIXED: the indel-slide arm now routes through `chain_target`, which hands \u{3bb}/\u{3bc}/r to `summed_out_target`. \u{26d4} The composition then RUNS natively and STILL diverges on the per-iteration TRACE in 6 of 6 cross-tier cuts, with `-o` IDENTICAL in every one. LOCALISED rather than guessed: all five structural move counts agree EXACTLY cross-tier (alignBranch 4/5, alignNode 2/7, alignSubtree 7/10, branchSlide 12/12, treeScale 5/6) while TERM-OP accepts do not \u{2014} native 17/20 against the reference's 12/20, i.e. the SAME proposals with a different accept ratio \u{2014} and the first differing trace row moves the logL by ONE ULP with the alignment length and tree UNCHANGED. MECHANISM: `withAncestralSeqs` keys its auxiliary cache on `p.sub` IDENTITY (ts/ancestral-target.ts:139) and `AlignmentAuxiliaryForwardCache` FREEZES `this.params` at construction while keying entries on `(neutral, t, x, y)` with NO params at all (ts/alignment-auxiliary.ts:143,185,194) \u{2014} an indel slide changes `p.indel` and not `p.sub`, so the reference scores P(align|seqs) at the INITIAL rates for the whole run and its TARGET never responds to the rates it is sampling. \u{21d2} matching it means reproducing a stale-cache target, i.e. sampling a law the reference does not intend \u{2014} the `--beta-power \u{d7} --summed-out-msa` precedent. Refused by name; the target-aware arm is KEPT because it is correct and byte-neutral for every reachable config. \u{26a0} So this row's remaining gaps are THREE, not four, and all three are the SAME question: `--gamma` / `--invariable` / `--sample-cmixture` are the single-class-v1 mixture ancestral density."),
         },
         Row {
             file: "commands/mcmc.rs",

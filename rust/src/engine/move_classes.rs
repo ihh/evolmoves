@@ -151,6 +151,26 @@ pub(crate) struct OwnerCaps {
     pub(crate) needs_trivial_mix: bool,
     /// The owner also owns the indel factor ⇒ `--electric-monk` / `--mixfrag` / `--sample-indel` refused.
     pub(crate) owns_indel: bool,
+    /// ★★ Whether BASE indel-rate sampling (`--sample-indel`, i.e. `indel_prior_h > 0`) composes with
+    /// this owner.  **Split out of `owns_indel` on 2026-12-28, and the split is the point.**
+    ///
+    /// ⛔ `owns_indel` is a STRUCTURAL MIRROR of the TypeScript plugin registry —
+    /// `owner_caps_match_plugin_registry` asserts `c.owns_indel == d.owns_indel` against it, and
+    /// `cli/manifest_builder.rs` reads it to declare factor ownership — so it CANNOT be flipped to lift a
+    /// composition.  It was doing double duty: *"this owner computes the indel factor"* AND *"therefore
+    /// refuse `--sample-indel`".  That is the `composes_with_trait` / `owns_both_factors` shape this
+    /// estate has already paid for once, where lifting a capability silently re-scoped two censuses.
+    ///
+    /// ✔ THE VALUE IS DERIVED FROM WHAT THE OWNER'S TARGET CAN SEE, not from what the reference does.
+    /// `chain_target` hands `lambda`/`mu`/`r` to `summed_out_target`, so a summed-out chain's target
+    /// MOVES when the rates move ⇒ `true`.  `mixdom_target` takes `md.sampled.params` and never reads
+    /// the base rates at all (mixdom.rs's own note: they are *"the DECOUPLED base that shapes the realign
+    /// PROPOSAL densities"*), so a MixDom indel slide would score `new_ll == cur_ll` and accept on the
+    /// prior alone — a silently wrong sampler ⇒ `false`, refused BY NAME.
+    /// ⚠ The reference RUNS both (✔ MEASURED 2026-12-28: `--mixdom --sample-indel` on a protein fixture
+    /// exits 0 with `indelRSlide 1/1`), so the MixDom half is a REAL gap, not a mirror — it is simply a
+    /// different increment, because its rates would have to reach the ordered forward.
+    pub(crate) composes_with_indel_rate_sampling: bool,
     /// The owner owns the substitution factor (drives the mutual-exclusion census).
     pub(crate) owns_substitution: bool,
     /// Mode-2 (dated time-tree) at all — not just dated topology.
@@ -297,6 +317,8 @@ pub(crate) struct OwnerCaps {
     pub(crate) mix_msg: &'static str,
     /// The indel-ownership refusal message (`owns_indel` rows only).
     pub(crate) indel_msg: &'static str,
+    /// The base-indel-rate-sampling refusal message (`composes_with_indel_rate_sampling: false` rows).
+    pub(crate) indel_rate_msg: &'static str,
     /// The Mode-2 refusal message (`!allows_mode2` rows only).
     pub(crate) mode2_msg: &'static str,
     /// The trait-CTMC refusal message (`!composes_with_trait` rows only).
@@ -320,6 +342,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_topology: TopoSet::NONE,
         needs_trivial_mix: true,
         owns_indel: false,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -332,6 +355,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: "engine: RASER per-site ν is FIXED-alignment (column-keyed z-map) — align/topology moves not wired. Use treeScale/branchSlide + siteNu.reassignGibbs/weightGibbs.",
         mix_msg: "engine: RASER per-site ν owns the substitution factor — sub.mix must be trivial (the m rate classes are the compound rate-class axis, not a folded +Γ)",
+        indel_rate_msg: NO_MSG,
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -348,6 +372,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_topology: TopoSet::NONE,
         needs_trivial_mix: true,
         owns_indel: false,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -360,6 +385,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: "engine: branch-site-ω moving-align supports alignBranch + alignNode only; alignSubtree (gapped-codon rewind) + topology (re-keys the topology-keyed fg_set) are not wired — deferred-by-name (rust-port-branch-site-omega.md).",
         mix_msg: "engine: branch-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the 4 site-classes, not +Γ)",
+        indel_rate_msg: NO_MSG,
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -375,6 +401,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_topology: TopoSet::NONE,
         needs_trivial_mix: true,
         owns_indel: false,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -387,6 +414,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: "engine: branch-site-ω × align/topology moves not wired without --branch-site-omega-moving (column-keyed z + topology-keyed fg_set) — deferred-by-name (rust-port-branch-site-omega.md). Use treeScale/branchSlide + the reassign/weight Gibbs + ω0/ω2 slides.",
         mix_msg: "engine: branch-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the 4 site-classes, not +Γ)",
+        indel_rate_msg: NO_MSG,
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -402,6 +430,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_topology: TopoSet::NONE,
         needs_trivial_mix: true,
         owns_indel: false,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -414,6 +443,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: "engine: branch-ω × topology moves (pruneGraft/reattachMtm/nni/SPRA/slideNode + Mode-2 dated-topology) not wired — they re-key the topology-keyed foreground set — deferred-by-name (rust-port-branch-omega.md). align moves + treeScale/branchSlide + the ω-class slides ARE supported.",
         mix_msg: "engine: branch-ω owns the substitution factor — sub.mix must be trivial (the classes are per-branch ω's, not +Γ)",
+        indel_rate_msg: NO_MSG,
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -428,6 +458,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_topology: TopoSet::NONE,
         needs_trivial_mix: true,
         owns_indel: false,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -440,6 +471,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: "engine: codon-site-ω is FIXED-alignment — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + siteOmega.reassignGibbs/weightGibbs.",
         mix_msg: "engine: codon-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the per-column ω-grid, not +Γ)",
+        indel_rate_msg: NO_MSG,
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -478,6 +510,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_topology: TopoSet::ALL,
         needs_trivial_mix: true,
         owns_indel: false,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -490,6 +523,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: NO_MSG,
         mix_msg: "engine: RASER owns the substitution factor — sub.mix must be trivial (the m rate classes are IN the compound; a +Γ sub-mixture would double-count)",
+        indel_rate_msg: NO_MSG,
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -529,6 +563,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         },
         needs_trivial_mix: true,
         owns_indel: false,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -541,6 +576,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: "engine: MutSel × Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm — the dated-mover Class-E owner-prior fold) is not yet wired — deferred-by-name (T2.9). MutSel × pruneGraft/nni/nniAlign/SPRA/slideNode/slideNodeAlign + align moves + reattachMtm/batchReattach ARE dispatched (reattachMtm has a known native-vs-TS K=4-MTM divergence under investigation).",
         mix_msg: "engine: MutSel owns the substitution factor — sub.mix must be trivial (a folded +Γ/+I mixture; the MutSel likelihood is single-class — TS mutSelPrior's subOverride discards params.sub, so the engine loudly rejects the incoherent config TS silently single-classes)",
+        indel_rate_msg: NO_MSG,
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -555,6 +591,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_topology: TopoSet::NONE,
         needs_trivial_mix: true,
         owns_indel: false,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -567,6 +604,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: "engine: MutSel-sites is FIXED-alignment (per-column z-map) — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + siteMutsel.reassignGibbs/weightGibbs/fitnessSlide.",
         mix_msg: "engine: MutSel-sites owns the substitution factor — sub.mix must be trivial (the mixture is the per-column fitness-profile classes, not +Γ)",
+        indel_rate_msg: NO_MSG,
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -582,6 +620,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_topology: TopoSet::NONE,
         needs_trivial_mix: true,
         owns_indel: false,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -594,6 +633,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: false,
         msg: "engine: CAT TOPOLOGY moves (pruneGraft/reattachMtm/nni/SPRA/slideNode + Mode-2 dated-topology) are not yet wired (deferred-by-name). alignBranch/alignNode/alignSubtree ARE wired via the moving-alignment column repair. Use treeScale/branchSlide/alignBranch/alignNode/alignSubtree + cat.reassignGibbs/alphaZSlice/profileSlide (+ CAT-GTR rhoSlide).",
         mix_msg: "engine: CAT owns the substitution factor — sub.mix must be trivial (the mixture is the per-column DP profile classes, not +Γ)",
+        indel_rate_msg: NO_MSG,
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -608,6 +648,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_topology: TopoSet::NONE,
         needs_trivial_mix: true,
         owns_indel: false,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -620,6 +661,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: "engine: partitions are FIXED-alignment (per-column labels) — align/topology moves (incl. Mode-2 dated-topology) are not supported. Use treeScale/branchSlide + partition.rateSlide (+ unlinked-gtr freq/exch slides).",
         mix_msg: "engine: partitions own the substitution factor — sub.mix must be trivial (the per-column dispatch is the model, not a folded +Γ)",
+        indel_rate_msg: NO_MSG,
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -650,6 +692,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         },
         needs_trivial_mix: true,
         owns_indel: false,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -662,6 +705,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: "engine: C-mixture × Mode-2 dated-topology (timeValidSlide / timeValidSlideMtm) is not gated — deferred-by-name. C-mixture × align moves + every Mode-1 topology mover (reattachMtm/pruneGraft/nni/nniAlign/SPRA/slideNode/batchReattach) + treeScale/branchSlide + mixWeightGibbs/mixProfileGibbs/mixExchGibbs ARE supported.",
         mix_msg: "engine: C-mixture owns the substitution factor — sub.mix must be trivial (the profile mixture IS the model, not a folded +Γ)",
+        indel_rate_msg: NO_MSG,
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -677,6 +721,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_topology: TopoSet::NONE,
         needs_trivial_mix: true,
         owns_indel: true,
+        composes_with_indel_rate_sampling: false,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -689,6 +734,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: "engine: MixDom is FIXED-TOPOLOGY v1 — topology moves (pruneGraft/reattachMtm/nni/nniAlign + Mode-2 dated-topology) are not wired (a topology change needs the full ψ reconcile over created/destroyed branches). Use treeScale/branchSlide + alignBranch + resampleOrdering.",
         mix_msg: "engine: MixDom owns both likelihood factors and carries its own per-domain mixture — sub.mix must be trivial (no folded +Γ/+I).",
+        indel_rate_msg: "engine: MixDom scores its target through the ordered per-domain forward, which never reads the base indel rates \u{3bb}/\u{3bc}/r \u{2014} they are the DECOUPLED base that shapes the realign PROPOSAL densities only. Sampling them would leave new_ll == cur_ll, so every move would accept on the prior alone: a silently wrong sampler rather than a slower one. \u{2714} MEASURED 2026-12-28: the REFERENCE RUNS this composition (protein fixture, exit 0, indelRSlide 1/1), so this is a REAL capability gap and not a mirror \u{2014} it needs the proposed rates threaded into the ordered forward, which is its own increment. Run --sample-indel without --mixdom.",
         indel_msg: "engine: MixDom owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible (the per-domain TKF91 indel is in the ordered forward).",
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -704,6 +750,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_topology: TopoSet::NONE,
         needs_trivial_mix: true,
         owns_indel: true,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: false,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -725,6 +772,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: "engine: CO-3 summed-out-MSA topology is deferred-by-name (the reconcile is align-only). Use treeScale/branchSlide + alignBranch/alignNode/alignSubtree + resampleAncestral.",
         mix_msg: "engine: summed-out-MSA is single-class v1 — sub.mix must be trivial (a mixture ancestral density is deferred-by-name).",
+        indel_rate_msg: NO_MSG,
         indel_msg: "engine: summed-out-MSA owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible.",
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -760,6 +808,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_topology: TopoSet::NONE,
         needs_trivial_mix: true,
         owns_indel: false,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -807,6 +856,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: "engine: TKF-DP is FIXED-alignment / FIXED-topology in the engine — align/topology moves (incl. Mode-2 dated-topology) are not wired, and the base align arm would score the FOLDED substitution factor while the carried target is the TkfDp factor. Deferred-by-name: TS keeps only the --tkfdp-realign PINNED-PAIR realign live, which is a distinct kernel (not ported). Use treeScale/branchSlide + tkfdp.reassignGibbs/pottsSlide/alphaZ.",
         mix_msg: "engine: TKF-DP owns the substitution factor — sub.mix must be trivial (the cap-2 site classes ARE the mixture; a folded +Γ/+I does not terminate)",
+        indel_rate_msg: NO_MSG,
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -822,6 +872,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_topology: TopoSet::ALL,
         needs_trivial_mix: true,
         owns_indel: false,
+        composes_with_indel_rate_sampling: true,
         owns_substitution: true,
         allows_mode2: true,
         allows_slice_branch: false,
@@ -834,6 +885,7 @@ pub(crate) const OWNER_CAPS: [OwnerCaps; 15] = [
         allows_local_envelope: true,
         msg: NO_MSG,
         mix_msg: "engine: GY94 owns the substitution factor — sub.mix must be trivial (the CLI refuses --sample-gy-omega × +Γ/+I; a folded mixture would double-score the GY94 Q)",
+        indel_rate_msg: NO_MSG,
         indel_msg: NO_MSG,
         mode2_msg: NO_MSG,
         trait_msg: NO_MSG,
@@ -1068,7 +1120,12 @@ pub fn owner_caps_refusal(cfg: &NativeRunConfig) -> Option<&'static str> {
     //                        `run.rs`'s own `indel.is_some()` condition).
     //   allows_mode2       — `mode2_json` non-empty ⇒ a dated chain.
     let mix_structurally_present = cfg.has_gamma || cfg.has_invariable;
-    let indel_claimed = cfg.indel_off || cfg.mixfrag.is_some() || cfg.indel_prior_h > 0.0;
+    // ⛔⛔ SPLIT 2026-12-28.  This was ONE predicate covering three different things, and the third
+    //    was the only reason `--summed-out-msa × --sample-indel` was refused.  `indel_off` and `mixfrag`
+    //    REPLACE the indel factor, so an owner that computes it cannot also honour them; base-RATE
+    //    sampling merely MOVES λ/μ/r, which a target reading those rates can follow.
+    let indel_replaced = cfg.indel_off || cfg.mixfrag.is_some();
+    let indel_rates_sampled = cfg.indel_prior_h > 0.0;
     let dated = m2.is_some();
     let trait_present = !cfg.trait_json.is_empty();
     OWNER_CAPS.iter().filter(|c| owner_active(c.tag, &p)).find_map(|c| {
@@ -1078,8 +1135,11 @@ pub fn owner_caps_refusal(cfg: &NativeRunConfig) -> Option<&'static str> {
         if c.needs_trivial_mix && mix_structurally_present {
             return Some(c.mix_msg);
         }
-        if c.owns_indel && indel_claimed {
+        if c.owns_indel && indel_replaced {
             return Some(c.indel_msg);
+        }
+        if !c.composes_with_indel_rate_sampling && indel_rates_sampled {
+            return Some(c.indel_rate_msg);
         }
         if !c.allows_mode2 && dated {
             return Some(c.mode2_msg);
@@ -1111,6 +1171,7 @@ const CAPABILITY_MIRRORS: &[(&str, &str)] = &[
     ("allows_mode2", "owner_caps_refusal"),
     ("allows_local_envelope", "owner_caps_refusal"),
     ("composes_with_trait", "trait_uncomposed_owner"),
+    ("composes_with_indel_rate_sampling", "owner_caps_refusal"),
 ];
 
 #[cfg(test)]

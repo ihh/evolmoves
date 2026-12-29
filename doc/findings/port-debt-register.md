@@ -3215,3 +3215,67 @@ one-day ports):
 **⬜ RECOMMENDED ORDER when it is taken:** the RELABEL branch first (`reassignBookkeeping`, `logHR 0`) — it
 unblocks `--tkfdp-realign` alone, needs none of the ladder machinery, and gives the repair hook a shipped
 call path before any DB-critical arithmetic lands.
+
+### I-32. `--summed-out-msa × --sample-indel` — the port half is DONE; the blocker is now a REFERENCE CACHE (GitHub #78, opened 2026-12-28)
+
+**Taken as the next `C::Port` row after `--shared-topology-mtm`, re-measured first as the discipline requires.**
+
+★ **THE STATED BLOCKER WAS ACCURATE AND IS FIXED.**  It read *"λ/μ/r ARE live in the summed-out target
+(`summed_out_aux_total`), but the engine's indel-slide arm scores via `engine_likelihood`, not
+`summed_out_ell`, so `new_ll − cur_ll` would mix two targets"*.  ✔ True — and an ASSEMBLY, as the last three
+rows were: `chain_target` already dispatches summed-out/mixdom/base and already takes `lambda`/`mu`/`r` as
+explicit parameters, so routing the arm through it with the PROPOSED rates is the whole change.
+⚠ And the GTR arm fifteen lines below already carried the identical fix, with a comment NAMING this refusal
+(*"the exact shape the --summed-out-msa x --sample-indel refusal describes by name"*): the sibling was
+repaired while this one stayed refused, and nobody connected them.
+
+⛔⛔ **BUT PARITY DOES NOT FOLLOW, AND THAT IS THE RESULT.**  With the arm fixed the composition RUNS at
+exit 0 and **diverges on the per-iteration trace in 6 of 6 cross-tier cuts, with `-o` IDENTICAL in every
+one** — the `-o`-is-blind trap, which is why the gate reads the trace.
+
+**✔ LOCALISED RATHER THAN GUESSED, and the discriminator is the acceptance table:**
+```text
+  alignBranch 4/5   alignNode 2/7   alignSubtree 7/10   branchSlide 12/12   treeScale 5/6   <- IDENTICAL
+  term operators    native 17/20                        reference 12/20                     <- NOT
+```
+Same proposals, different accept ratio; and the first differing trace row moves `log_likelihood` by **one
+ULP** with `alignment_length` and the tree unchanged — the same state scored differently.  ⇒ not a proposal
+or rng-phase divergence: the two tiers disagree about the TARGET.
+
+**★★ THE MECHANISM IS A REFERENCE CACHE WHOSE KEY OMITS A DEPENDENCY.**  Two layers, each sufficient:
+```text
+  ts/ancestral-target.ts:139    cacheFor(p) keys the cache MAP on `p.sub` IDENTITY.  An indel slide
+                                changes `p.indel` and leaves `p.sub` the same object => cache reused.
+  ts/alignment-auxiliary.ts     AlignmentAuxiliaryForwardCache FREEZES `this.params` in its constructor
+    :143, :185, :194            and keys entries on `(neutral, t, x, y)` -- NO params at all.
+```
+⇒ the reference scores `P(align|seqs)` at the **initial** λ/μ/r for the whole run, so its target does not
+depend on the parameter it is sampling and the move is accepted on the prior alone.  `logServiceA` is part
+of the TARGET, not a proposal density, so this changes the stationary law.
+⚠ It is the [[alignment-blind-column-cache-class]] shape — a cache signature that omits a dependency — one
+layer up.
+
+**⇒ DISPOSITION: refused by name, re-classed `C::Port` → `C::ReferenceDefect`, filed as GitHub #78.**
+Matching it would mean reproducing a stale-cache target, i.e. sampling a law the reference does not intend —
+the `--beta-power × --summed-out-msa` and `--final-target × --weight-slice-branch` precedent.
+⛔ **The native's target-aware arm is KEPT**, because it is correct and ✔ MEASURED byte-neutral: 12 of 12
+`--sample-indel` configurations (20–87 distinct logL each, so the arm ran) plus the 44-config shared-tree
+sweep, all identical to the pre-change binary on every output, stdout, stderr and exit code.
+
+**★ AND THE CAPABILITY BIT WAS SPLIT BEFORE THE LIFT, not during it.**  `owns_indel` was doing double duty —
+*"this owner computes the indel factor"* AND *"therefore refuse `--sample-indel`"* — and it **cannot** be
+flipped: `owner_caps_match_plugin_registry` asserts it equals the TypeScript registry's value and
+`cli/manifest_builder.rs` reads it to declare factor ownership.  So the composition question moved to its own
+`composes_with_indel_rate_sampling`, with a `CAPABILITY_MIRRORS` row so the CLI mirror cannot drift from the
+engine assert.  That is the `owns_both_factors` lesson applied in advance rather than after a census emptied.
+
+**⚠ AND THE MIXDOM HALF IS A SEPARATE, REAL GAP — measured, not assumed.**  I asserted MixDom could not take
+a base-rate slide; ✔ the reference RUNS `--mixdom --sample-indel` (protein fixture, exit 0, `indelRSlide
+1/1`), so the assertion was wrong.  What is true is narrower: `mixdom_target` takes `md.sampled.params` and
+never reads λ/μ/r (mixdom.rs's own note calls them *"the DECOUPLED base that shapes the realign PROPOSAL
+densities"*), so a MixDom indel slide would score `new_ll == cur_ll` and accept on the prior alone.  ⇒ refused
+by name with that reason, and threading the proposed rates into the ordered forward is its own increment.
+
+**⬜ WHAT WOULD LIFT I-32:** a fix to #78.  The day it lands, the `native-cli-summed-out-claimants` cell
+requiring the reference to RUN the composition still passes, so the leg that dates the narrowing is the
+cross-tier trace comparison — re-run the 6-cut sweep then, and the refusal comes off deliberately.

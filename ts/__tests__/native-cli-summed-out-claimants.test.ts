@@ -143,9 +143,48 @@ const TS_COLLISION = 'overrides registered by multiple terms';
         needle: 'a mixture ancestral density is deferred-by-name' },
       { tag: '--invariable', input: 'prot', model: LG, flags: ['--invariable'],
         needle: 'a mixture ancestral density is deferred-by-name' },
-      { tag: '--sample-indel', input: 'prot', model: LG, flags: ['--sample-indel'],
-        needle: 'a summed-out-aware indel-slide arm is deferred-by-name' },
     ];
+
+    // ★★★ `--sample-indel` LEFT THE `PORT` LIST ON 2026-12-28 — it is a REFERENCE DEFECT (GitHub #78),
+    //    and the port task it used to be was DONE first.  Its old needle
+    //    (*"a summed-out-aware indel-slide arm is deferred-by-name"*) is RETIRED: the arm now routes
+    //    through `chain_target`, which hands λ/μ/r to `summed_out_target`.
+    //    ⛔ It gets its OWN cell rather than a `PORT` entry because the shared template appends
+    //    *"IS funded work under D-C"*, which is false for a defect — a refusal contradicting itself in
+    //    its own last clause.
+    //    ⚠ A not-to-contain guard on the retired wording is UNUSABLE here, for the reason the block
+    //    above already records: this estate's refusals QUOTE what they retire, so such a guard fires on
+    //    the correction itself.  The needles below are POSITIVE and name the measured mechanism.
+    test('--summed-out-msa × --sample-indel: a REFERENCE DEFECT (#78), with the port half already done', () => {
+      const c: Cell = { tag: '--sample-indel', input: 'prot', model: LG, flags: ['--sample-indel'] };
+
+      // (1) ⛔ THE CELL THAT GOES RED THE DAY #78 IS FIXED.  The reference must still RUN the
+      //     composition; when its cache stops being stale this stays green, so the leg that actually
+      //     dates the narrowing is (3) — kept together so the pair is read as one.
+      const t = ref(c, p('soi-t.sto'), true);
+      expect(t.status).toBe(0);
+      expect(fs.readFileSync(p('soi-t.sto'), 'utf-8').length).toBeGreaterThan(0);
+
+      // (2) the native refuses BY NAME, on the MEASURED mechanism, and NOT as funded work.
+      const n = native(c, p('soi-n.sto'), true);
+      expect(n.status).toBe(1);
+      expect(n.stderr).not.toContain('panicked at');
+      expect(n.stderr).toContain('--summed-out-msa × --sample-indel is refused by name');
+      expect(n.stderr).toContain('scores P(align|seqs) at');
+      expect(n.stderr).toContain('GitHub #78');
+      // ⛔ the template's funded-work sentence must NOT reach this message.
+      expect(n.stderr).not.toContain('IS funded work under D-C');
+      expect(n.stderr).not.toContain('so this is a MIRROR');
+
+      // (3) ★ THE NON-VACUITY CONTROL, and the leg that makes the refusal's claim checkable: each half
+      //     ALONE must run natively.  Without it a future tightening that broke `--sample-indel`
+      //     outright would still satisfy (2).
+      const alone: Cell = { tag: 'indel-alone', input: 'prot', model: LG, flags: ['--sample-indel'] };
+      const bare: Cell = { tag: 'bare', input: 'prot', model: LG, flags: [] };
+      expect(native(bare, p('soi-bare.sto'), true).status).toBe(0);
+      expect(native(alone, p('soi-alone.sto'), false).status).toBe(0);
+    }, 600_000);
+
 
     for (const c of PORT) {
       test(`--summed-out-msa × ${c.tag}: the REFERENCE runs it — a declared capability gap`, () => {

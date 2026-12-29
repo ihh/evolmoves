@@ -109,7 +109,7 @@ const STATED_PER_FILE: &[(&str, usize)] = &[
     ("bin/evolmoves/args.rs", 6),
     ("bin/evolmoves/commands/calibrate_weights.rs", 1),
     ("bin/evolmoves/commands/init.rs", 1),
-    ("bin/evolmoves/commands/mcmc.rs", 39),
+    ("bin/evolmoves/commands/mcmc.rs", 38),
     ("bin/evolmoves/model.rs", 4),
     ("bin/evolmoves/replica.rs", 1),
     ("cli/launch.rs", 1),
@@ -133,7 +133,7 @@ const STATED_PER_FILE: &[(&str, usize)] = &[
 
 /// ⛔ Likewise hand-written: the TOTAL and the FILE COUNT.  `doc/findings/port-debt-register.md`
 /// quotes these, so a change here is a change the register owes.
-const STATED_TOTAL: usize = 99;
+const STATED_TOTAL: usize = 98;
 const STATED_FILES: usize = 23;
 
 /// The shortest deferral block that still states a reason, measured: 29 characters.  A bare marker
