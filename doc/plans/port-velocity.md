@@ -215,6 +215,16 @@ the cheapest probe, named below — was run with its guard lifted: the native RU
 `-170.70011779664418`) with the **alignment length identical**.  That is the carried-likelihood signature
 at the initial state — the tiers disagree about the TARGET before any move — which is what a single folded
 generator standing in for per-class `(Q_c, π_c)` looks like.
+★★★ **AND A SECOND PROBE RE-SIZED IT DOWNWARD THE SAME DAY (I-35).**  Running the nearest SUPPORTED sibling
+— `-m lg-c10.json --sample-cmixture` — it is **byte-identical cross-tier**, and its trace row 1
+(`-170.70011779664418`) is **exactly** the reference's no-owner value.  ⇒ the native already scores a profile
+mixture per-class, byte-correctly; the no-owner path just does not reach it, and the stated blocker names the
+wrong carrier (`MixtureCfg` vs the `CMixtureResident` the owner path actually uses).  **Re-sized M →
+plausibly S-to-M: wiring, not machinery.**
+★ That makes **three** "the machinery exists, the wiring doesn't" findings in one day.  ⇒ the question worth
+asking first is *"does another code path already do this correctly?"*, and the cheapest way to ask is to run
+the nearest supported sibling and compare its numbers against the reference's unsupported-path numbers.
+
 ⚠ It CORROBORATES the cluster without establishing it: I-23's `--summed-out-msa × --sample-cmixture` gap is
 **85.10 nat** on a different call path, and neither has been traced to a common site.  One row measured, four
 still read off their own prose.

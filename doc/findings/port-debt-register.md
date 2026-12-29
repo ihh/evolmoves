@@ -3417,3 +3417,46 @@ run.  ⛔ Do not read this row as having audited the class.
 each probe is a two-tier run, most need a fixture and a model, and the 2-of-8 hit rate on the *self-
 contradicting* subset says nothing about the base rate in the other 199.  Worth doing as a batch with the
 fixture corpus, not as a rider.
+
+### I-35. `-m <profile-mixture>.json` with no owner — the per-class machinery EXISTS and is byte-correct; what is missing is the WIRING (opened 2026-12-28)
+
+**Follows I-34's re-class and the 39-nat measurement.  This re-sizes the row from "new machinery" to
+"route the loaded mixture into a path that already works".**
+
+★★★ **THE DECISIVE PAIR, MEASURED IN ONE SITTING.**
+```text
+  -m lg-c10.json --sample-cmixture   native == reference, BYTE-IDENTICAL (trace + -o)
+                                     trace row 1 = -170.70011779664418 on BOTH tiers
+  -m lg-c10.json (no owner)          reference row 1 = -170.70011779664418   <- the SAME value
+                                     native    row 1 = -209.76954030980625   <- 39.07 nat adrift
+```
+⇒ the native **already scores a profile mixture per-class, byte-correctly** — the owner path proves it — and
+the no-owner path simply does not reach that scoring.  ⛔ The row's stated blocker, *"the align/topology
+proposal emission needs per-class (Q_c, pi_c), which `MixtureCfg` cannot carry"*, **names the wrong
+carrier**: the owner path does not use `MixtureCfg` for this, it uses `CMixtureResident`
+(`engine/submodels/config.rs:2086`), which carries exactly the per-class state the claim says is
+uncarryable.
+
+**✔ AND THE REFERENCE'S NO-OWNER SEMANTICS ARE PINNED, not assumed.**  Its no-owner and owner runs agree at
+trace rows 1–2 and diverge from row 3 (`-129.86033057631445` vs `-129.86033069051717`), i.e. **the no-owner
+run scores the FIXED initial mixture per-class and installs no resampling movers**.  That is the behaviour
+the port owes: per-class scoring with the mixture held fixed — *not* a second mixture implementation.
+
+**⇒ RE-SIZED: `M` → plausibly `S-to-M`.**  The work is to install the per-class scoring resident from a
+loaded `mixture` array **without** the owner's movers or its prior, and the pieces (`CMixtureResident`,
+`cmixture_log_sub_h`, `cmixture_log_prior`) are all present and byte-verified.
+⚠ **SIZE NOT CONFIRMED** — the probe measured the DIVERGENCE, not the fix.  The open question is whether a
+resident can be installed with its move weights zeroed without re-phasing the rng, which is precisely the
+trap the `--shared-topology-mtm` K=1 reduction turned on.  Measure that before committing to a size.
+
+**★ THE THIRD "THE MACHINERY EXISTS, THE WIRING DOESN'T" FINDING OF THE DAY**, after `--shared-topology-beta`
+(the pooled ratio was already assembled twice) and `-m <codon.json>` (the chain ran; only the guard stood in
+front of it).  ⇒ the question that keeps paying is **"does another code path already do this correctly?"**,
+and the cheapest way to ask it is to run the nearest SUPPORTED sibling and compare its numbers to the
+reference's unsupported-path numbers.  Here that single comparison converted a stated blocker into a wiring
+task and localised it to a named struct.
+
+**⬜ NEXT:** install the resident from the loaded mixture with zero move weights, then re-run the 13-cut
+style sweep.  ⛔ The gate must include a cell proving the mixture stays FIXED (the reference's rows 1–2 /
+row 3 split above is the oracle), or a port that silently installed the movers would pass a parity check at
+row 1 and diverge later exactly as the owner run does.
