@@ -2379,7 +2379,7 @@ pub(crate) mod register {
                 its whole skeleton is now reusable (propose_nni_point, the standalone PGA ratio, the branch-length \
                 Jacobian, cat_repair_accept_fold's prior/accept fold); what is NOT shared is the REPAIR, and that \
                 is the only part this row still owes."),
-            size: Some(PortSize::M),
+            size: Some(PortSize::L),
             why: Some("★ WHAT IS LEFT IS THE REPAIR, NOT THE MOVE. The CAT half shipped 2026-12-20 as \
                 `engine/topology/moves.rs::tkfdp_topology_move_cat` (MT = 118), byte-identical to the reference on \
                 6 configurations. Its repair hook is `cat_column_changing_repair`; the TKF-DP one is \

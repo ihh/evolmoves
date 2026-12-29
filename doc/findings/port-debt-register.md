@@ -3133,3 +3133,85 @@ which is the shape the help census already has.  ⇒ the honest version is: exte
 `no_help_string_claims_a_flag_is_unavailable_unless_a_refusal_names_it` to read BOTH channels, so a
 narrowing claim in either one has to be justified by a live refusal.  That is a small, well-scoped
 increment and the better of the two.
+
+### I-31. The TKF-DP repair cluster — FIVE of the ten remaining `C::Port` rows, and the one sizing I have measured as UNDERSTATED (opened 2026-12-28)
+
+**Measured while choosing the next row after `--shared-topology-mtm`.**
+
+★★ **THE REMAINING QUEUE IS NOT TEN INDEPENDENT ITEMS.**  ✔ Of the 10 `C::Port` rows, **five cite TKF-DP
+machinery**, and the registers already say three of them are one capability (*"the three are one engine
+capability, so they should be sized as one item rather than three"*):
+```text
+  --weight-tkfdp-topology   needs repair_bookkeeping + annealed_repair          \
+  --tkfdp-anneal-rungs      IS annealedRepairBookkeeping's nRungs                > ONE hook, two branches
+  --tkfdp-realign           needs the RELABEL branch of the SAME function       /
+  --s-coup / --ladder-coup  needs a resident TKF-DP coupling term (different dependency)
+  --replica x --sample-tkfdp  needs TKF-DP latent carried across swap blocks    (different again)
+```
+★ The first three are genuinely ONE function with two branches: `repairBookkeeping`'s own doc says
+*"absent/empty ⇒ a key-preserving relabel only (`reassignBookkeeping`, `logHR 0`), **the path the S-1
+pinned realign and reattachMTM use**"* — so `--tkfdp-realign` wants the CHEAP branch of the hook
+`--weight-tkfdp-topology` wants the expensive branch of.  One dispatch site:
+`ts/cluster/column-crp.ts:312-313`, `annealRungs > 0 ? annealed : plain`.
+
+⛔⛔ **AND THE SIZE IS UNDERSTATED — the FIRST row I have measured in that direction.**  The
+`--weight-tkfdp-topology` row reads *"the remaining work is one repair hook plus its DB gate, which is why
+the size drops L → M"*.  ✔ MEASURED, the dependency surface is ~**606 lines** of DB-critical cluster code
+and the Rust has about **20** of it:
+```text
+  seatColumn                 140   ABSENT      reassignBookkeeping         73   ABSENT
+  annealedRepairBookkeeping   99   ABSENT      reduceToCred                48   ABSENT
+  repairBookkeeping           47   ABSENT      apexCredDraw                41   ABSENT
+  couplingBetaLadder          38   ABSENT      freeAndWeighColumn          38   ABSENT
+  clusterFactorDecomposition  36   ABSENT      sigmaDeltaW                 16   ABSENT
+  blockSizesFromSlot          15   PRESENT (block_sizes_from_block_id)
+  crpLogDensity                5   PRESENT (crp_cap2_log_density)
+  buildReseatContext           5   ABSENT      treesEqual                   5   ABSENT
+```
+⇒ **re-size M → L.**  The row's claim that "the shape to copy is settled" is true; its claim that only a
+hook remains is not.
+
+★★ **WHY THIS ONE WENT THE OTHER WAY, which is the generalisable part.**  Three consecutive rows
+(`--shared-topology-beta`, `--shared-topology-mtm`, and `--final-target × --gamma` before them) were
+measured OVERSTATED, and a prior was forming that the registers systematically overstate.  ⛔ That prior is
+**not a law, and applying it here would have sized this row DOWN**.  The discriminator is concrete: the
+three overstated rows were **ASSEMBLIES of primitives that already existed** (`score_edge`,
+`pick_proportional_log`, the selection ratio, all present and byte-verified); this row needs **primitives
+that do not exist at all**.  ⇒ the question to ask when sizing is not *"is the register pessimistic?"* but
+*"does the port already have the pieces?"* — which is [[size-a-port-row-from-the-reference-producer]]
+pointed at the DEPENDENCIES rather than at the producer.
+
+⚠ **AND A NAME-BASED ABSENCE SEARCH NEARLY GOT THIS WRONG IN BOTH DIRECTIONS.**  `grep "fn reassign_bookkeeping"`
+etc. returned 8 of 8 ABSENT — but `--sample-tkfdp` ships, so the port must name things differently, and it
+does: `tkfdp_reassign_sweep`, `cap2_crp.rs`'s `sample_crp_cap2` / `crp_cap2_log_density` / `cap2_key`.
+⇒ the first search was the `multifamily-mixfrag-sharing` failure mode (the grep HOLDS while the inference
+is STALE).  ✔ Re-run as SEVEN CONCEPT probes (`c_red`, `f_coup`/`coup_excess`, `factor_decomposition`,
+`sigma_delta`, `reseat`/`seat_col`, `beta_ladder`, `to_reassign`) — all seven return **zero**, which is what
+makes the absence a measurement rather than a failed name lookup.
+
+**★ THE GATE IS ALREADY SPECIFIED, in `ts/unit-census.ts:1393`, and it is the valuable half:**
+*"`annealedRepairBookkeeping(…, nRungs: 0)` must be BIT-IDENTICAL to `repairBookkeeping(…)` in both `logHR`
+and the partition slot, at T_coup=1 AND T_coup=5 — an `Exact`-bound assertion with no chosen tolerance"*.
+⇒ the n=0 reduction proves the annealed construction is a strict generalisation rather than a second
+implementation — the same shape as the K=1 reduction the MTM port just pinned.
+⛔ **NOT droppable**: the standing dynfield exemption covers **cap>2 `--sample-dynfield` only**; this is
+cap-2 Potts TKF-DP, which IS in the port.
+
+**⛔⛔ FOUR TRAPS, TRANSCRIBED FROM THE REFERENCE WHILE IT WAS OPEN** (the artifact that made I-27 and I-28
+one-day ports):
+1. **The tree-equality guard is NOT a shortcut.**  Born-only returns early only when created ∪ destroyed is
+   empty **AND `treesEqual`**.  An NNI reproducing the same columns still shifts every coupled pair's
+   `pPmarg`, so the coupling correction over the FULL partition must still apply.  Dropping the tree guard
+   silently skips it.
+2. **`logR` REPLACES the closed-form correction for nRungs > 0; adding both DOUBLE-COUNTS the coupling.**
+   The reference states the measured consequence: *"the proven n>0 over-pairing bias: exact-oracle TV 0.044,
+   high-coupling pair states 8/0 over-visited"*.
+3. **The down-pass cooling order is Neal-exact and the obvious variant is DB-BROKEN.**  Apply the kernel at
+   the CURRENT (hotter) rung FIRST, THEN reweight to the cooler one, reading AFTER the kernel.  The
+   read-first variant measured **TV 0.017 against this variant's 0.0004**.
+4. **A decline is `logHR = −∞` with a STRUCTURALLY VALID partition still returned** (outside-only), because
+   the patch is discarded by `acceptAlignProposal` — not an early bail with no patch.
+
+**⬜ RECOMMENDED ORDER when it is taken:** the RELABEL branch first (`reassignBookkeeping`, `logHR 0`) — it
+unblocks `--tkfdp-realign` alone, needs none of the ladder machinery, and gives the repair hook a shipped
+call path before any DB-critical arithmetic lands.
