@@ -253,7 +253,7 @@ still reads *"execute feature-parity tranches T1–T4 then retire TS"* — the S
 `#148`/`#165`/`#170`/`#174` are likewise pre-plan labels. **Every one of them is re-pointed in the plan's
 §7.4**; read a task only through that table, and take the next increment from §6.
 
-The MCMC kernel is validated and all three test tiers are green — **497 suites / 5615 tests** (✔ tier-1 FULLY RE-MEASURED 2026-12-28: **373 / 3300 / 0 failures / 284.9 s** — exactly +1 suite / +12 tests over the 372 / 3288 measured 2026-12-26, which is `cited-absences.test.ts` and its twelve cells, the arithmetic even; the other two FULLY RE-MEASURED 2026-12-26: native-cli **123 / 1290** (⚠ ARITHMETIC: the FULL measurement was **122 / 1284** on 2026-12-26; +1 suite / +6 tests is `native-cli-summed-out-tempered`, measured on its own — re-measure the tier rather than adding to this again), backstop **1 / 1025**; the 452/5131 this line carried was stale by 43 suites because the native-cli tier had grown **86 → 122** since its last measurement and the headline was never moved) (the SUM of the three tiers below — ✔ every one of the three FULLY MEASURED, so this total is exact rather than the ±a-few it carried while the native-cli tier's figure was inherited arithmetic), measured as three
+The MCMC kernel is validated and all three test tiers are green — **497 suites / 5615 tests** (✔ tier-1 FULLY RE-MEASURED 2026-12-29: **374 / 3304 / 0 failures / 281.9 s** (exactly +1 suite / +4 tests over the 373 / 3300 of 2026-12-28, which is `calibrate-weights-data-blindness` and its four cells — the arithmetic even; ★ it was re-measured UNDER FULL PARALLELISM, where it takes 49 s against 18 s alone, because a suite that only passes in isolation is a liability) — exactly +1 suite / +12 tests over the 372 / 3288 measured 2026-12-26, which is `cited-absences.test.ts` and its twelve cells, the arithmetic even; the other two FULLY RE-MEASURED 2026-12-26: native-cli **123 / 1290** (⚠ ARITHMETIC: the FULL measurement was **122 / 1284** on 2026-12-26; +1 suite / +6 tests is `native-cli-summed-out-tempered`, measured on its own — re-measure the tier rather than adding to this again), backstop **1 / 1025**; the 452/5131 this line carried was stale by 43 suites because the native-cli tier had grown **86 → 122** since its last measurement and the headline was never moved) (the SUM of the three tiers below — ✔ every one of the three FULLY MEASURED, so this total is exact rather than the ±a-few it carried while the native-cli tier's figure was inherited arithmetic), measured as three
 separately-run tiers.  ⛔ **"The fast suite" is NOT `npm test`**: `package.json`'s `test` script is a bare `jest`, so a **bare
 `npm test` runs EVERYTHING** — the config's `testPathIgnorePatterns` excludes only `_stat_`/`_ultrastat_`/webgpu/web/env-dependent,
 NOT the ~93-min `engine-logsub-parity` backstop or the native-cli suites, and both time out under full jest parallelism (the CO-10
@@ -371,6 +371,70 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ⛔⛔⛔ `calibrate-weights` REPORTS THE SAME ANSWER FOR ANY DATA WITH THE SAME TAXON COUNT — on BOTH tiers (2026-12-29)
+Found by executing **one step of a port-debt row** (I-33: *"re-run the three codon probes on a ≥6-taxon
+fixture"*).  That step is answered — and the answer is a **shared defect** far larger than the codon
+question it came from.  **GitHub #79**, port-debt I-42.
+- **✔ THE STEP ITSELF, ANSWERED.**  On a purpose-built 6-taxon / 12-codon stop-free fixture — **105**
+  unrooted topologies against the old fixture's 3 — the reference STILL returns byte-identical statistics
+  for a codon model, a MISMATCHED protein model, and no model at all.  ⇒ the *"a 3-topology space makes
+  coincidence cheap"* caveat I-33 attached to its own reading is **eliminated**.
+- **⛔⛔ AND THE REAL FINDING: `topoESS` / `esjd` / `accept%` / `frozen%` ARE A PURE FUNCTION OF THE TAXON
+  COUNT.**  The alignment content, the sequence length, the input tree AND the alphabet are all ignored,
+  identically on both tiers:
+```text
+  6x12 conserved protein         4.1 / 1.076 / 48.1% / 0%      native == reference
+  6x24 divergent, long branches  4.1 / 1.076 / 48.1% / 0%      native == reference
+  6x18 random protein            4.1 / 1.076 / 48.1% / 0%      native == reference
+  6x300, THREE STRONG CLADES     4.1 / 1.076 / 48.1% / 0%      native == reference   <- the control
+  6x36 NUCLEOTIDES (codon file)  4.1 / 1.076 / 48.1% / 0%      (native refuses codon)
+  n=4 7.8/0.733/33.3   n=5 4.3/1.560/51.9   n=6 4.1/1.076/48.1   n=7 4.3/2.684/40.7   n=8 4.2/3.003/51.9
+```
+- **★★ THE STRONG-SIGNAL CUT IS WHY THIS IS A FINDING AND NOT A READING.**  A 6×300 alignment built as three
+  near-identical clades — where the likelihood MUST overwhelmingly prefer one topology — returns *exactly*
+  the same four numbers as 6×18 random noise.  Without it, *"weak data, so everything accepts"* is the
+  obvious counter-explanation and the whole thing stays a suspicion.  ⇒ **when a statistic looks inert,
+  the decisive probe is not more inputs of the same strength but ONE input the statistic cannot ignore.**
+- **★ AND THE ARITHMETIC IS WHAT TURNED "SIMILAR" INTO "IDENTICAL BY CONSTRUCTION".**  Every acceptance
+  ratio is out of exactly **27** topology proposals (60 iterations × 3 reps at the default pilot mix), and
+  the ACCEPTED count varies with `n` alone — so at fixed `n` the same 27 proposals accept the same number
+  of times whatever the data is.  Reading the ratios as percentages hides that; reading them as fractions
+  shows it.
+- **✔ LOCALISED TO THE PILOT, NOT THE CHAIN — and that CONTROL is load-bearing.**  The ordinary chain with
+  the pilot's exact move mix on the 6×300 fixture gives a data-dependent trajectory (12 distinct logL,
+  first `logL = -6344.87002127831`).  Without that cut the evidence is equally consistent with *"the engine
+  ignores data"*, which is false and would send the next reader to the wrong half of the codebase.
+  ★ A corroborating oddity with the same cause: `calibrate-weights` ACCEPTS an input whose `#=GF NH` tree
+  `mcmc` REJECTS (`no branch length for edge (2,4)`) — the pilot BioNJs its own tree and never reads the
+  input's.
+- **⛔⛔ WHY NO GATE COULD HAVE CAUGHT IT, which is the transferable part.**  Every cross-tier gate here is
+  DIFFERENTIAL, and the two tiers agree **exactly** — a differential comparison is blind to a shared defect
+  by construction ([[absolute-oracle-tier-catches-shared-defects]]).  No quantity of cross-tier work finds
+  this.  It took asking **what the number MEANS**, which is a question no parity gate expresses.
+  ⇒ the new suite is deliberately an **ABSOLUTE** check, and it is the first in this estate aimed at a
+  CLI-reported statistic rather than at a kernel value.
+- **★ IT PINS THE DEFECT, so fixing #79 turns it RED on purpose** — the declared-narrowing discipline
+  applied to a shared defect.  ⛔ Its own doc says what to do then: INVERT the assertions (different data ⇒
+  different statistics), never loosen them.  And it pins the VALUE as well as the equality, because
+  equality-between-inputs alone would still pass if both inputs began returning some new shared number.
+- **⚠ WHAT IS NOT ESTABLISHED, said plainly.**  The mechanism is localised only to *"the pilot, not the
+  chain"*; `referenceFixture` DOES encode the rows and build `h0` by BioNJ from them, so the data reaches
+  the fixture and the untraced part is why the accept decisions then ignore it.  ⛔ And I-33's separate
+  CODON divergence was **not re-measured** — the native still refuses a codon `-m`.  What IS new is that on
+  PROTEIN the two tiers agree exactly (4 of 4 fixtures), which **re-frames** I-33's *"the native's numbers
+  move with the model"* rather than confirming it.
+- **⇒ DISPOSITION MOVED, NOT RESOLVED:** the codon refusal is still a `Port` row, but its premise changed —
+  the statistic it would have to reproduce is one that does not depend on the data on either tier.  Decide
+  after #79.  ⚠ This is the `FAITHFUL-NOT-OPTIMAL` shape one step worse: not *faithful but suboptimal* but
+  **faithful to something that does not do what its own help text says**.
+- **GATES:** NEW `calibrate-weights-data-blindness` **4/4** · **the FULL tier-1 suite re-measured 374
+  suites / 3304 tests / 0 failures / 281.9 s**, exactly +1 suite / +4 tests over 373 / 3300 — ★ measured
+  UNDER FULL PARALLELISM (49 s there against 18 s alone), because a suite that passes only in isolation is
+  a liability · `unit-census` + `test-tier-partition` + `cited-paths` + `cited-absences` +
+  `stat-successor-register` **41/41** after the census literals moved (`rows` 348 → 349, `tooling-or-io`
+  92 → 93) · typecheck 0.  ⛔ **`ts/` + two fixtures + doc ONLY** ⇒ no cargo run, no wasm rebuild and no
+  backstop are owed — a property of the change surface, not a skipped step.
 
 ### ★★★ `init -m <profile-mixture>` PORTED — the reference SUMMARISES the mixture, and the obvious fixture was vacuous (2026-12-29)
 Opened as port-debt **I-38** hours earlier and closed the same day.  The blocker was an assembly whose
@@ -1246,88 +1310,11 @@ MEASURED to be contained, and the two branches nobody had verified were verified
   ⚠ `native-cli` is budgeted 240 min and was measured at **70.5 min on this box** — a 2-core CI runner
   is slower, so that ceiling is not generous.
 
-### ★★★ FIVE UNMERGED BUG FIXES PORTED — a dead branch was holding five LIVE native defects, every one a silent wrong answer (2026-12-28)
-A branch survey found `fix/open-issues-2026-09`: 13 bug fixes from 2026-09-01/02, **never merged to
-`main` or to this branch**.  20 agents triaged all 13 against BOTH tiers with an adversarial verifier on
-every still-missing claim (one, `iupac`, was correctly REFUTED — it IS present).  ⛔ **NOTHING was
-cherry-picked**: the TS halves are present or superseded.  **Five were live defects in the SHIPPING
-RUST ENGINE**, and the branch's value was telling us they exist.
-- **⛔⛔ ALL FIVE ARE THE SAME CLASS: a plausible answer with EXIT 0.**
-```text
-  beastdates    io/beast_xml.rs:376 called `js_parse_float` (a JS-parseFloat emulation taking the
-                leading numeric PREFIX) => ISO date `2011-05-03` became the integer year `2011`,
-                silently corrupting tip ages, clock calibration and the dated-tree prior.
-                ★ A CORRECT `parse_sampling_date` sat UNUSED in the same crate (io/decimal_year.rs:169),
-                and the TS counterpart DOCUMENTS the opposite contract: "THROWS (never truncates)".
-  pathalias     the mcmc CLI opened every sink without comparing paths => `--trace <the -i input>`
-                exited 0 having OVERWRITTEN the only copy of the input alignment with TSV.
-  scoremsa      score_msa checked residue COUNT but not IDENTITY (its own comment said "counts",
-                the TS says "sequences") => two alignments of ENTIRELY DIFFERENT residues whose
-                lengths matched scored a PERFECT SPS/TCS of 1.0000 (GitHub #47).
-  postpred      posterior-predictive passed ONE `-m` model for every replicate => a chain that
-                sampled indel rates or GTR reported from the WRONG predictive distribution (#46).
-  output-resume both trace writers used `fs::write`, which TRUNCATES => `--resume --trace <same file>`
-                DESTROYED the records of the run being continued.
-```
-- **★★ THE BEAST GAP WAS FIVE SUB-GAPS, not one.**  Rust had NO `parse_beast_date` at all: no calendar
-  parsing, no `units` rescaling, no `direction="backwards"` negation, no forward/backward MIXING guard,
-  and it SWALLOWED a NaN where the reference throws.  ⛔ Every expected value in the new gate is the
-  TYPESCRIPT's own output, captured by running `parseBeastDate` — never re-derived from the Rust, which
-  would be circular.  `2011-05-03` → **2011.3342465753424**, where the old native said **2011**.
-- **★ THE PERTURBATION TAUGHT SOMETHING THE TESTS ALONE DID NOT.**  Reverting ONE call site back to
-  `js_parse_float` turned the two END-TO-END tests red while the DIRECT unit test still passed — because
-  a correct function reached through a reverted call site is still a correct function.  ⇒ a function gate
-  proves the arithmetic; only an end-to-end gate proves the WIRING.  Both halves are in the suite.
-- **⛔⛔ AND MY OWN HAND-WRITTEN HEADER WAS WRONG, which the compiler could never have caught.**
-  Splitting the trace header out of the body, I typed `nn_accept\tnn_total` where the real columns are
-  `alignment_distance\twall_clock_ms`.  It compiled; it would have silently changed the header of every
-  trace file this project writes.  ✔ Caught by diffing my literal against `git show HEAD:` rather than
-  trusting it.  *A string you retyped is a string you have not verified.*
-- **⛔ A SECOND SELF-INFLICTED ONE, found only by MEASURING: the header vanished entirely.**  My first
-  patch script aborted on a bad anchor BEFORE routing the write sites, so a later script removed both
-  header pushes while the sites still called `fs::write` with a header-less body.  **`cargo build` was
-  clean and the output was broken** — found by running the binary and counting header lines, not by
-  reading the diff.
-- **★★ `postpred` IS PORTED FOR WHAT THE SIMULATOR CAN REPRESENT, AND THE REST IS A DECLARED NARROWING
-  (`port` 17 → 18, the honest direction).**  `indel.rates`, `indel.multiplier` and the `gtr.*` pair fold
-  exactly; `mix.*` folds into a BLOCKY (C·A)² matrix and `rates.*` into a +Γ/+I RATE MIXTURE, and
-  `simulate_history_capped` takes ONE dense `q_row_major` — with the dense assembly forbidden outright by
-  [[blocky-matrix-stay-sparse]].  ✔ MEASURED that such a trace is REACHABLE: the native's own writer
-  emits `rates.gammaAlpha`/`gammaK`/`invariantFraction`, and `SIMULABLE_FACTOR_PLUGINS` declares
-  `c-mixture` simulable, so it is NOT tagged `param.unsimulable`.  ⇒ those traces are now REFUSED BY
-  NAME, which is strictly better than the silent `-m` substitution it replaces.
-- **★ PER-SAMPLE PARAMS RIDE ON `PpSample`, NOT IN A PARALLEL ARRAY** — a parallel vector could fall out
-  of step and simulate replicate i under replicate j's parameters, a variant of the very bug being fixed.
-  Here that is unrepresentable, and the compiler proved the change reached its ONLY construction site.
-- **★ THE REFERENCE'S OWN GATE DESIGN, run and passed:** strip ONLY the `#=GF param.` lines from an
-  otherwise identical trace — same histories — and the result MUST differ.  ✔ Both runs exit 0 and the
-  TSVs differ; inert wiring would have been byte-identical.
-- **⚠ TWO INVALID PROBES CAUGHT BY THEIR OWN GUARD.**  A PP comparison where BOTH sides exited 1 reported
-  "IDENTICAL" from `cmp` on two error files (wrong model fixture), and a TS oracle run "PRESERVED" the
-  trace only because it CRASHED first on an unrelated pre-existing CIGAR defect.  ⇒ both harnesses now
-  assert exit-0-and-non-empty before comparing, and the resume oracle was read from the FIX'S OWN DIFF
-  rather than from a run that never happened.
-- **⬜ NAMED, NOT DONE:** the resumed trace's ITERATION NUMBERING still restarts (`(i+1)*thinning` from 1).
-  The append half is unambiguous from the fix's own comment; the numbering half I could NOT establish
-  because every TS oracle run on this fixture crashed, and guessing it would be exactly the "refusal
-  written from a doc comment" error this file recorded six days ago.  Port-debt row, not a guess.
-- **GATES:** cargo **1052 passed / 0 failed / 73 ignored across 32 binaries** (1024 at HEAD; +27 new
-  cells — 7 beast-date, 7 path-collision, 5 residue-identity, 8 sample-params) · `golden verify` exit 0
-  `KNOWN DEFECT=3 OK=41` **unmoved** · both clippy seam-gates 0 · typecheck 0 · jest **128/128** across the
-  five TS-side suites · a **16-config byte-neutrality A/B** against the HEAD binary on the trace, `-o`,
-  stdout, stderr AND exit code: **PASS=13 FAIL=0 BAD=3** (the three BAD are identical on BOTH binaries —
-  invalid probes, reported as BAD rather than compared as missing files).  ⛔ **ENGINE SOURCE MOVED** ⇒
-  wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit, `test:wasm-tier` reproducing
-  **4 of 4** FROZEN trajectory digests.  ★ The ~93-min backstop is NOT owed, as a property of the surface
-  rather than a skipped step: nothing here touches the MCMC chain's float path — the importer, the
-  scorer and `posterior_predictive` are all pre/post-processing — which the 13-config A/B measures
-  directly.
-
 ---
 
 ## ⛔ THE LANDMARK ARCHIVE LIVES IN `doc/archive/landmarks.md` — GREP IT BEFORE RE-OPENING ANYTHING
 
-The **241 older landmarks** that used to sit here live in **`doc/archive/landmarks.md`** — 234 moved on
+The **242 older landmarks** that used to sit here live in **`doc/archive/landmarks.md`** — 234 moved on
 2026-12-27 and **five more graduated on 2026-12-28** (the 2026-12-26 batch), because five landmarks were
 added that day and this file had drifted back to **17**.  Only the newest 12 remain above.
 

@@ -307,10 +307,10 @@ export const TRUNCATED_PROSE_UNRECOVERABLE: readonly string[] = [
 
 export const STATED_COUNTS = {
   /** Every candidate suite on disk (the test asserts set equality with the filesystem separately). */
-  rows: 348,
+  rows: 349, // +1 on 2026-12-29: calibrate-weights-data-blindness (GitHub #79 / I-42)
   byPopulation: {
     'kernel-plugin-unit': 220,
-    'tooling-or-io': 92,
+    'tooling-or-io': 93,
     'wasm-parity': 24,
     'golden-or-fixture': 8,
     other: 3,
@@ -4167,6 +4167,17 @@ export const UNIT_CENSUS: readonly UnitCensusRow[] = [
     destination: 'STAYS IN JEST (tier-1) until W5+W12 complete, then DROPPED-BECAUSE the registers it guards no longer exist. \u26d4 Must NOT travel to the attic with the kernel \u2014 same disposition as its two siblings `unit-census.test.ts` (D13) and `stat-successor-register.test.ts` (D12): it guards the REGISTERS, not the kernel, so it has to keep running while the burn-down runs. \u2605 Its own first run reported ITSELF missing from the census, exactly as `unit-census.test.ts`\'s row records happening to it \u2014 the self-inclusion property working twice.',
     size: 'XS',
     blockers: 'W5+W12 completion retires it. \u2605 Its `claimed` literals are the NON-VACUITY floor: a census that finds zero absence claims passes trivially, and an extractor that quietly stops recognising the registers\' idiom is exactly how that happens.',
+    ported: 'no',
+  },
+  {
+    suite: 'calibrate-weights-data-blindness.test.ts',
+    population: 'tooling-or-io',
+    subject: 'The `calibrate-weights` CLI\'s reported topology statistics (topoESS / esjd / accept%% / frozen%%) over four unrelated inputs — GitHub #79, port-debt I-42. An ABSOLUTE check on what the number MEANS, deliberately not a differential one: both tiers agree exactly, so every cross-tier gate is blind to this by construction.',
+    assertKinds: ['other', 'refusal-or-validation'],
+    rustCounterpart: 'n/a-not-kernel',
+    destination: 'STAYS IN JEST (tier-1) until GitHub #79 is fixed, then INVERTED rather than deleted: the blindness assertions become their opposite (different data ⇒ different statistics). ⛔ It pins a DEFECT, so a green run means the defect persists — do NOT "fix" a failure here by loosening it. ★ Its subject is the CLI surface of both tiers, not a kernel, so it has no Rust counterpart to port to; a cargo version would have to spawn `npx tsx` to compare against the reference, which is the one thing the post-retirement harness may not do.',
+    size: 'XS',
+    blockers: 'nothing — but note what the suite does NOT establish: the mechanism is localised only to "the pilot, not the chain" (the CONTROL cell measures the ordinary chain IS data-sensitive on the same fixture). Tracing why the pilot\'s accept decisions are insensitive is GitHub #79\'s work, not this suite\'s.',
     ported: 'no',
   },
   {

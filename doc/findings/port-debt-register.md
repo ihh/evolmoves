@@ -3393,8 +3393,11 @@ probes are CONSISTENT with; the mechanism is not localised, and the 4-taxon fixt
 `ReferenceDefect`, and that needs the mechanism — not three agreeing numbers.
 
 **⬜ NEXT STEPS, in order of information per unit effort:**
-1. Re-run the three codon probes on a **larger fixture** (≥ 6 taxa), where identical statistics across three
-   different models would no longer be attributable to a 3-topology space.
+1. ✅ **DONE 2026-12-29 — and it found a bigger, SHARED defect; see I-42 and GitHub #79.**  Re-run the three
+   codon probes on a **larger fixture** (≥ 6 taxa), where identical statistics across three
+   different models would no longer be attributable to a 3-topology space.  ✔ They STILL coincide at 6 taxa
+   (105 unrooted topologies), so that explanation is eliminated — and the statistics turn out to depend on
+   the TAXON COUNT ALONE, on BOTH tiers, which re-frames steps 2 and 3 below.
 2. If they still coincide, read `calibrate-weights`' own model path in `ts/` and establish whether a codon
    `-m` reaches the pilot at all.  That is the mechanism; file an issue if it does not.
 3. Only then decide `Port` vs `ReferenceDefect`.
@@ -3785,3 +3788,57 @@ Taken as the next row because I-38's close-out called it *"the nearest of the th
   on a different model family.  Whoever rethreads `CalibFixture` should re-run I-33's probes afterwards —
   if the codon divergence is also a pilot-vs-chain seam, one change closes both, and if it is not, the
   rethread will have ruled it out cheaply.
+
+### ⛔⛔ I-42. `calibrate-weights`' topology statistics depend ONLY on the taxon count — on BOTH tiers (GitHub #79, opened 2026-12-29)
+
+**Found by executing I-33's step 1 (*"re-run the three codon probes on a ≥6-taxon fixture"*).  Step 1 is
+ANSWERED — and the answer turned out to be a much larger, SHARED defect than the codon question it came
+from.**
+
+**✔ I-33 STEP 1, ANSWERED.** On a purpose-built 6-taxon / 12-codon stop-free fixture (105 unrooted
+topologies, up to 5 distinct codons per site), the reference STILL returns byte-identical statistics for a
+codon model, a MISMATCHED protein model, and no model at all — at both grid points.  ⇒ the *"a 3-topology
+space makes coincidence cheap"* explanation I-33 flagged is **eliminated**.
+
+**⛔⛔ AND THE REAL FINDING IS BIGGER: the statistics are a PURE FUNCTION OF THE TAXON COUNT.**  Same flags
+throughout (`-m lg.json --grid 1 --iterations 60 --seed 1`):
+
+```text
+  6x12 conserved protein         topoESS=4.1  esjd=1.076  accept=48.1%  frozen=0%   native == reference
+  6x24 divergent, long branches  topoESS=4.1  esjd=1.076  accept=48.1%  frozen=0%   native == reference
+  6x18 random protein            topoESS=4.1  esjd=1.076  accept=48.1%  frozen=0%   native == reference
+  6x300, THREE STRONG CLADES     topoESS=4.1  esjd=1.076  accept=48.1%  frozen=0%   native == reference
+  6x36 NUCLEOTIDES (codon file)  topoESS=4.1  esjd=1.076  accept=48.1%  frozen=0%   (native refuses codon)
+  ---- and it DOES track n ----
+  n=4 7.8/0.733/33.3   n=5 4.3/1.560/51.9   n=6 4.1/1.076/48.1   n=7 4.3/2.684/40.7   n=8 4.2/3.003/51.9
+```
+
+- **★ THE STRONG-SIGNAL CASE IS THE CONTROL THAT RULES OUT SATURATION**, and it is the whole reason this is
+  a finding rather than a reading.  A 6×300 alignment built as three near-identical clades — where the
+  likelihood MUST overwhelmingly prefer one topology — returns *exactly* the same four numbers as 6×18
+  random noise.  Without that cut, "weak data, so everything accepts" would be the obvious counter-reading.
+- **★ EVERY ACCEPTANCE RATIO IS OUT OF EXACTLY 27 PROPOSALS** (60 iterations × 3 reps at the default pilot
+  mix), and the ACCEPTED count varies with `n` alone ⇒ at fixed `n` the same 27 proposals accept the same
+  number of times whatever the data is.  That arithmetic is what turns "the numbers look similar" into "the
+  accept decision is data-independent".
+- **✔ LOCALISED TO THE PILOT, NOT THE CHAIN.**  Running the ORDINARY chain with the pilot's exact move mix
+  on the 6×300 fixture gives a data-dependent trajectory — 12 distinct logL, first
+  `logL = -6344.87002127831`.  So the engine reads the data and the pilot's statistic does not.
+  ★ A corroborating oddity with the same cause: `calibrate-weights` ACCEPTS an input whose `#=GF NH` tree
+  `mcmc` REJECTS (`no branch length for edge (2,4)`), because the pilot BioNJs its own tree and never reads
+  the input's.
+- **⛔ WHY NO GATE CAUGHT IT, and it is structural rather than an oversight:** every cross-tier gate here is
+  DIFFERENTIAL and both tiers agree **exactly** — a differential comparison is blind to a shared defect by
+  construction ([[absolute-oracle-tier-catches-shared-defects]]).  No amount of cross-tier work would have
+  found this; it took asking what the number MEANS.
+- **⚠ WHAT IS NOT ESTABLISHED.**  The mechanism is localised only to *"the pilot, not the chain"*.
+  `referenceFixture` DOES encode the rows and build `h0` via BioNJ from them, so the data reaches the
+  fixture; why the accept decisions are then insensitive to it is untraced.  ⛔ And the separate CODON
+  divergence I-33 records was **not re-measured** here, because the native still refuses a codon `-m` — what
+  IS newly established is that on PROTEIN the two tiers agree exactly (4 of 4 fixtures), which re-frames
+  I-33's *"the native's numbers move with the model"* observation rather than confirming it.
+- **⇒ DISPOSITION:** `calibrate-weights`' codon refusal is still a `Port` row, but its PREMISE has moved: the
+  statistic it would have to reproduce is one that does not depend on the data on either tier.  ⬜ Porting it
+  faithfully would mean reproducing that.  Decide after #79, not before — and note this is exactly the
+  `FAITHFUL-NOT-OPTIMAL` register's shape, one step worse: not "faithful but suboptimal" but *faithful to
+  something that does not do what its own help text says*.
