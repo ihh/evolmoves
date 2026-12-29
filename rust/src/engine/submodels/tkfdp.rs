@@ -892,6 +892,123 @@ fn tkfdp_column_keys(h: &History, leaf_names: Option<&FxHashMap<Node, String>>) 
 /// ⛔ It becomes observable the moment a realign can create columns, because the sweep would then
 /// consume the flagged set — so `--tkfdp-realign` owes this question an answer, and sorted is the side
 /// the project's own canonical-enumeration rule is on.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// ★★★ I-31 SLICE 2 — PINNED-PAIR REALIGN ANCHOR SELECTION.
+//
+// Port of TS `ts/cluster/pinned-realign.ts`'s selector, specified by the **"Pinned-pair realign"**
+// paragraph of `\secref{tkfdp-column-changing}`: realign ONLY a span bounded by two coevolved columns
+// that are MATCHES on the realigned region, so *"every column strictly inside the span is a singleton,
+// and the realignment — which never moves the pins — maps singletons to singletons"*, hence
+// `C' = C`, no unpair, no repair, no key redrawn, no cap-2 decline.
+//
+// ⛔⛔ **WHAT THIS SLICE DOES NOT DO, said plainly: it is not wired, and the remaining piece is the
+// larger one.**  ✔ MEASURED 2026-12-29: the ENV-COORD PLUMBING the pinned span would feed already
+// exists — `align/moves.rs:1522 uniform_admissible_log_env_coords_prob(msa, nodeset, env_coords)` takes
+// exactly this `[colL, colR]` shape and the movers already fold `log_env_rev − log_env_fwd` — but there
+// is **NO TKF-DP ARM**: `MoveCtx.sub_owner` *"forces `tkfdp` to `None` when the ctx is built"*
+// (`moves.rs:451`), because tkfdp *"declares no move restrictions at all, so routing it here would
+// change which factor a `--sample-tkfdp` realign scores"*.  ⇒ wiring needs a `tkfdp_realign_fold`
+// analogous to `cat_realign_fold` plus a `tkfdp_arm: Option<&mut TkfDpResident>` threaded through the
+// align movers — a DB-bearing change to byte-gated movers, which is its own increment.
+// ★ That correction matters: an hour earlier I read *"179 lines and the Rust seam exists"* and
+// concluded the wiring was small.  The PLUMBING exists; the OWNER ARM does not.  The
+// "does the port already have the pieces?" question has to be asked of the ARM, not just the socket.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+
+/// A chosen pinned-realign span: the two match-pin column INDICES bounding a singleton-only interior,
+/// the log-probability of having selected it (uniform over the region's realignable spans), and the
+/// span count.  Indices into the MSA the selector was given, so the caller resolves them to columns.
+// ⚠ SAME DELIBERATE `dead_code` ALLOW AS THE RELABEL BRANCH ABOVE, same retirement: the consumer is
+// the `tkfdp_realign_fold` + `tkfdp_arm` wiring named in this slice's header.  These are REFERENCE-PINNED
+// (every cell below is a port of `ts/__tests__/pinned-realign.test.ts`), i.e. verified code awaiting a
+// call site — not speculative API.  Port-debt I-31 tracks it.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PinnedRealignSpan {
+    pub(crate) anchors: [usize; 2],
+    pub(crate) log_prob: f64,
+    pub(crate) n_spans: usize,
+}
+
+/// Is `col` a PIN for `region` — present at EVERY node of the realigned region?  Only such a column
+/// supplies a two-sided coordinate on every pairwise alignment the realign touches.
+#[allow(dead_code)]
+fn tkfdp_is_pin_for_region(col: &[(Node, usize)], region: &FxHashSet<Node>) -> bool {
+    region.iter().all(|n| col.iter().any(|&(c, _)| c == *n))
+}
+
+/// Does `col` TOUCH `region`?  A coupled column that touches but does not pin is a WALL: it bounds the
+/// realignable spans without anchoring them, because moving it would change a paired column.
+#[allow(dead_code)]
+fn tkfdp_touches_region(col: &[(Node, usize)], region: &FxHashSet<Node>) -> bool {
+    region.iter().any(|n| col.iter().any(|&(c, _)| c == *n))
+}
+
+/// Enumerate the realignable spans for a realign of `region`: the interior between two ADJACENT coupled
+/// columns (in MSA order) that are BOTH pins.  Returns `[left_idx, right_idx]` pairs.
+///
+/// ⚠ **ADJACENCY IS WHAT MAKES A WALL BLOCK AUTOMATICALLY** and is the whole reason the partition is
+/// invariant: ordering the region's COUPLED columns by MSA position and taking adjacent pin pairs means
+/// a coupled indel column between two matches makes them non-adjacent, so no span ever spans a wall.
+/// A span therefore contains no coupled column in its interior ⇒ every interior column is a singleton.
+///
+/// ⛔ `msa` and `col_keys` are PARALLEL and must be in BuildMSA order — the reference's
+/// `ClusterContext.msa` / `colHash` pair.  Order is the selector's only notion of adjacency, so a
+/// caller that sorted either would silently change which spans exist.
+#[allow(dead_code)]
+pub(crate) fn tkfdp_pinned_realign_spans(
+    msa: &[Vec<(Node, usize)>],
+    col_keys: &[String],
+    partition: &FxHashMap<String, String>,
+    region: &FxHashSet<Node>,
+) -> Vec<[usize; 2]> {
+    assert_eq!(msa.len(), col_keys.len(), "msa and col_keys must be parallel");
+    // Coupled columns TOUCHING the region, in MSA order, tagged pin vs wall.
+    let coupled: Vec<(usize, bool)> = msa
+        .iter()
+        .enumerate()
+        .filter(|(i, col)| {
+            tkfdp_touches_region(col, region)
+                && partition.get(&col_keys[*i]).map(|cid| cid != &col_keys[*i]).unwrap_or(false)
+        })
+        .map(|(i, col)| (i, tkfdp_is_pin_for_region(col, region)))
+        .collect();
+    let mut spans = Vec::new();
+    for w in coupled.windows(2) {
+        if w[0].1 && w[1].1 {
+            spans.push([w[0].0, w[1].0]);
+        }
+    }
+    spans
+}
+
+/// Select one pinned-realign span uniformly, or `None` if the region has fewer than two adjacent coupled
+/// pins.  ⛔ The draw is the reference's exactly: `min(n-1, floor(u * n))`, so a `u` of exactly 1.0
+/// clamps to the last span rather than indexing out of range.
+///
+/// ★ **THE SELECTION IS SYMMETRIC UNDER THE MOVE, and that is the detailed-balance content** rather
+/// than an optimisation: the partition is invariant across a pinned realign, hence so are the
+/// coupled-column set and each one's pin status, hence `n_spans` — so `log_prob` is the same forward and
+/// reverse and the anchor-choice term cancels exactly.  ⚠ It is RETURNED anyway, not dropped: the
+/// cancellation is a property of this move, and a caller that later folds a different anchor policy
+/// needs the term to be visible rather than assumed away.
+#[allow(dead_code)]
+pub(crate) fn tkfdp_select_pinned_realign_span(
+    msa: &[Vec<(Node, usize)>],
+    col_keys: &[String],
+    partition: &FxHashMap<String, String>,
+    region: &FxHashSet<Node>,
+    u: f64,
+) -> Option<PinnedRealignSpan> {
+    let spans = tkfdp_pinned_realign_spans(msa, col_keys, partition, region);
+    if spans.is_empty() {
+        return None;
+    }
+    let n = spans.len();
+    let pick = ((u * n as f64).floor() as usize).min(n - 1);
+    Some(PinnedRealignSpan { anchors: spans[pick], log_prob: -(n as f64).dln(), n_spans: n })
+}
+
 #[allow(dead_code)]
 pub(crate) fn tkfdp_reassign_bookkeeping(
     proposed: &History,
@@ -2582,5 +2699,122 @@ mod reassign_bookkeeping_tests {
         let k = *other.iter().next().expect("a branch");
         other.remove(&k);
         assert!(!tkfdp_trees_equal(&h.tree, &other), "a different branch-key SET is a different tree");
+    }
+}
+
+#[cfg(test)]
+mod pinned_realign_span_tests {
+    //! ★★ EVERY CELL IS A PORT OF `ts/__tests__/pinned-realign.test.ts`'s "pinned-realign span
+    //! selection" describe, including its MOCK-CONTEXT construction — the reference builds the selector's
+    //! input as a bare ordered column list plus per-column hashes, which is exactly what the Rust
+    //! selector takes, so the two tiers are given the SAME input and the expected values are the
+    //! reference's.
+    //!
+    //! ⛔ The reference's own helper couples each listed column to an OFF-REGION partner (`ext{i}`), so
+    //! the only thing the selector can see is `cid != hash`.  Reproduced rather than simplified: coupling
+    //! two listed columns to EACH OTHER would also make them adjacent pins and would pass a selector that
+    //! ignored the wall rule entirely.
+    use super::*;
+
+    const U: Node = 1;
+    const V: Node = 2;
+    const EXT: Node = 9;
+
+    /// A column present at the given nodes (positions are irrelevant to the selector).
+    fn col(nodes: &[Node]) -> Vec<(Node, usize)> {
+        nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect()
+    }
+    fn keys(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("h{i}")).collect()
+    }
+    /// Couple each listed column index to an off-region partner, as the reference's helper does.
+    fn coupling(idxs: &[usize]) -> FxHashMap<String, String> {
+        let mut p = FxHashMap::default();
+        for (i, &ix) in idxs.iter().enumerate() {
+            let h = format!("h{ix}");
+            let partner = format!("ext{i}");
+            p.insert(h.clone(), tkfdp_block_cluster_id(&[h, partner]));
+        }
+        p
+    }
+    fn region() -> FxHashSet<Node> {
+        [U, V].into_iter().collect()
+    }
+
+    #[test]
+    fn no_coupled_columns_on_the_region_means_no_realignable_span() {
+        let msa = vec![col(&[U, V]), col(&[U]), col(&[U, V])];
+        let k = keys(msa.len());
+        let empty = FxHashMap::default();
+        assert!(tkfdp_pinned_realign_spans(&msa, &k, &empty, &region()).is_empty());
+        assert!(tkfdp_select_pinned_realign_span(&msa, &k, &empty, &region(), 0.5).is_none());
+    }
+
+    #[test]
+    fn one_coupled_column_means_no_span_two_adjacent_pins_are_needed() {
+        let msa = vec![col(&[U, V]), col(&[U]), col(&[U, V])];
+        let k = keys(msa.len());
+        assert!(tkfdp_pinned_realign_spans(&msa, &k, &coupling(&[0]), &region()).is_empty());
+    }
+
+    #[test]
+    fn two_adjacent_coupled_matches_give_exactly_one_span() {
+        // c0, c3 matched; c1, c2 are singleton indels in the interior.
+        let msa = vec![col(&[U, V]), col(&[U]), col(&[V]), col(&[U, V])];
+        let k = keys(msa.len());
+        let p = coupling(&[0, 3]);
+        assert_eq!(tkfdp_pinned_realign_spans(&msa, &k, &p, &region()), vec![[0usize, 3usize]]);
+        let sel = tkfdp_select_pinned_realign_span(&msa, &k, &p, &region(), 0.5).expect("a span");
+        assert_eq!(sel.anchors, [0, 3]);
+        assert_eq!(sel.n_spans, 1);
+        assert!(sel.log_prob.abs() < 1e-12, "-log(1) = 0, got {}", sel.log_prob);
+    }
+
+    #[test]
+    fn three_adjacent_coupled_matches_give_two_spans_with_a_uniform_log_prob() {
+        let msa = vec![col(&[U, V]), col(&[U]), col(&[U, V]), col(&[V]), col(&[U, V])];
+        let k = keys(msa.len());
+        let p = coupling(&[0, 2, 4]);
+        assert_eq!(tkfdp_pinned_realign_spans(&msa, &k, &p, &region()), vec![[0, 2], [2, 4]]);
+        let sel = tkfdp_select_pinned_realign_span(&msa, &k, &p, &region(), 0.5).expect("a span");
+        assert!((sel.log_prob - -(2.0f64).ln()).abs() < 1e-12, "got {}", sel.log_prob);
+        assert_eq!(sel.n_spans, 2);
+    }
+
+    #[test]
+    fn a_coupled_indel_wall_between_two_matches_blocks_the_span() {
+        // c0 match, c1 coupled-indel (present only at U) = WALL, c2 match.  c0 and c2 are not ADJACENT
+        // coupled columns, so no span crosses the wall.  ⛔ This is the cell that separates a correct
+        // selector from one that merely filters for pins: drop the wall from `coupled` and c0/c2 become
+        // adjacent, yielding a span that would realign across a paired column.
+        let msa = vec![col(&[U, V]), col(&[U]), col(&[U, V])];
+        let k = keys(msa.len());
+        assert!(tkfdp_pinned_realign_spans(&msa, &k, &coupling(&[0, 1, 2]), &region()).is_empty());
+    }
+
+    #[test]
+    fn off_region_coupled_columns_are_ignored_entirely() {
+        // c1 is coupled but present only at EXT ⇒ neither pin nor wall, so c0 and c2 stay adjacent.
+        let msa = vec![col(&[U, V]), col(&[EXT]), col(&[U, V])];
+        let k = keys(msa.len());
+        assert_eq!(
+            tkfdp_pinned_realign_spans(&msa, &k, &coupling(&[0, 1, 2]), &region()),
+            vec![[0usize, 2usize]]
+        );
+    }
+
+    /// ⛔ THE CLAMP, which the reference writes as `min(spans.length - 1, floor(rng() * spans.length))`.
+    /// A `u` of exactly 1.0 must select the LAST span, not index out of range — and `u = 0` the first.
+    /// Not in the reference's suite; added because an off-by-one here picks a different envelope on a
+    /// measure-zero draw, which no byte gate on ordinary seeds would ever reach.
+    #[test]
+    fn the_uniform_pick_clamps_at_both_ends_of_the_span_list() {
+        let msa = vec![col(&[U, V]), col(&[U]), col(&[U, V]), col(&[V]), col(&[U, V])];
+        let k = keys(msa.len());
+        let p = coupling(&[0, 2, 4]);
+        let first = tkfdp_select_pinned_realign_span(&msa, &k, &p, &region(), 0.0).expect("a span");
+        let last = tkfdp_select_pinned_realign_span(&msa, &k, &p, &region(), 1.0).expect("a span");
+        assert_eq!(first.anchors, [0, 2]);
+        assert_eq!(last.anchors, [2, 4], "u = 1.0 must clamp to the last span");
     }
 }

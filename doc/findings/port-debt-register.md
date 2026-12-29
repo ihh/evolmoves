@@ -3997,3 +3997,58 @@ obligation, the env-proposal Hastings that `\secref{tkfdp-column-changing}` argu
 ("pins preserved + partition (hence nSpans) invariant"), and that cancellation must be PROVEN rather than
 observed ([[reason-dont-experiment-for-db]]).  ⇒ its own increment, with its own byte-neutrality A/B on
 the realign movers it touches.
+
+### ◐ I-31 — SLICE 2 SHIPPED 2026-12-29 (the pinned-span selector), and it CORRECTS my own sizing of slice 2 from an hour earlier
+
+**✔ SHIPPED:** `tkfdp_pinned_realign_spans`, `tkfdp_select_pinned_realign_span`, the two predicates
+(`is_pin_for_region` / `touches_region`) and the `PinnedRealignSpan` struct — the anchor selection of
+`\secref{tkfdp-column-changing}`'s **"Pinned-pair realign"** paragraph.  ★ All **seven** cells are ports of
+`ts/__tests__/pinned-realign.test.ts`'s own describe, **including its mock-context construction**: the
+reference builds the selector's input as a bare ordered column list plus per-column hashes, which is
+exactly the Rust selector's signature, so both tiers are handed the SAME input and the expected values are
+the reference's.  (Plus one cell the reference does not have — the `min(n−1, floor(u·n))` clamp at `u = 0`
+and `u = 1.0`, because an off-by-one there picks a different envelope on a measure-zero draw that no byte
+gate on ordinary seeds would reach.)
+
+**✔ PROVEN TO BITE on the cell that discriminates:** removing the WALL rule — so a coupled indel column no
+longer separates two matches — turns `a_coupled_indel_wall_between_two_matches_blocks_the_span` RED and
+nothing else.  That is the cell separating a correct selector from one that merely filters for pins, and a
+selector without it would realign *across a paired column*.  Source restored byte-exact (`sha256sum -c` OK).
+
+**⛔⛔ AND IT CORRECTS WHAT I WROTE ABOUT SLICE 2 AN HOUR EARLIER.**  Slice 1's note said the next slice was
+*"179 lines / 7 functions, and the Rust side it plugs into — `pin_cols` → `split_and_align` — already
+exists"*.  ✔ The PLUMBING half is true and better than stated: `align/moves.rs:1522`
+`uniform_admissible_log_env_coords_prob(msa, nodeset, env_coords)` takes exactly this `[colL, colR]` shape,
+and the movers already fold `log_env_rev − log_env_fwd` per owner arm.  ⛔ **The OWNER ARM does not exist**:
+`MoveCtx.sub_owner` *"forces `tkfdp` to `None` when the ctx is built"* (`moves.rs:451`) because tkfdp
+*"declares no move restrictions at all, so routing it here would change which factor a `--sample-tkfdp`
+realign scores"*.  There is a `cat_arm`, an `so_arm` and an `md_arm`, each with its own
+`*_realign_fold`; there is **no `tkfdp_arm`**.
+★★ **THE GENERALISABLE FORM, and it is the second time this session the same question was asked at the
+wrong altitude:** *"does the port already have the pieces?"* must be asked of the **ARM**, not just of the
+**SOCKET**.  A seam that accepts the right SHAPE is not the same as a consumer that knows what to do with
+it.  (The first time was I-41, where `getRepresentativeDense` landing made `calibrate-weights` look near
+and the pilot turned out to score with the blocky mixture.)
+
+**⬜ WHAT REMAINS FOR `--tkfdp-realign`, now named precisely rather than estimated:**
+1. a **`tkfdp_realign_fold`**, the analogue of `cat_realign_fold` (`moves.rs:926`) — the DB-bearing part;
+2. a **`tkfdp_arm: Option<&mut TkfDpResident>`** threaded through `align_branch` / `align_node` /
+   `align_subtree`, mirroring `cat_arm`, which also means revisiting why `MoveCtx` zeroes `tkfdp`;
+3. feeding the selected span as `box_cols` and folding the PINNED env-coord density (`−log n_spans`) in
+   place of `uniform_admissible_log_env_coords_prob` — ⚠ at the **bit-load-bearing add position** the
+   existing arms document (`rewind_hr = log_proposal_ratio` FIRST, then the env term, then the target);
+4. `relabelCoupledPartitionByDelta` — the seqpos-shift re-key for LENGTH-CHANGING realigns.
+   ★ Not needed for `alignBranch`, where the reference's own note says `δ ≡ 0` makes it the identity, so a
+   branch-only first cut would skip it;
+5. slice 1's `tkfdp_reassign_bookkeeping` as the post-move hook.
+⇒ **(1)+(2) are the increment**; (3) is mechanical once they exist; (4) is optional for a branch-only cut.
+⛔ The DB obligation is NOT discharged by the selector being symmetric: the spec argues the anchor term
+cancels *because* `n_spans` is invariant, and that invariance has to be **proven for the Rust movers'
+forward/reverse pair**, not observed on seeds ([[reason-dont-experiment-for-db]]).
+
+**⚠ TWO SLICES OF REFERENCE-PINNED PRIMITIVES WITH NO CALLER, and I am naming that rather than letting it
+accumulate.**  Nothing user-visible has changed in either: all three TKF-DP refusals still stand.  The case
+for shipping them separately is that each is verified against the reference's own oracle and the remaining
+work is now a single-purpose, DB-bearing change to byte-gated movers instead of a change entangled with
+four unported primitives.  ⛔ The case against is real too: a third such slice without wiring would be
+avoidance, so **the next increment on this row must be (1)+(2) or nothing.**
