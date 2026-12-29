@@ -209,6 +209,16 @@ model rows (re-classed Port 2026-12-28, I-34), `--summed-out-msa × --gamma/--in
 `posterior-predictive` mixture traces, and `--families --gtr ×` a mixture.  Each says, in its own words,
 that some machinery takes a single `(q, pi)` where a mixture needs per-class generators, and that assembling
 the blocky matrix densely is barred by [[blocky-matrix-stay-sparse]].
+✔ **ONE OF THE FIVE IS NOW MEASURED (2026-12-28), and it HOLDS.**  The re-classed `-m <mixture>.json` row —
+the cheapest probe, named below — was run with its guard lifted: the native RUNS at exit 0 and diverges at
+**trace row 1, the initial state, by 39.07 nat** (native `-209.76954030980625` against the reference's
+`-170.70011779664418`) with the **alignment length identical**.  That is the carried-likelihood signature
+at the initial state — the tiers disagree about the TARGET before any move — which is what a single folded
+generator standing in for per-class `(Q_c, π_c)` looks like.
+⚠ It CORROBORATES the cluster without establishing it: I-23's `--summed-out-msa × --sample-cmixture` gap is
+**85.10 nat** on a different call path, and neither has been traced to a common site.  One row measured, four
+still read off their own prose.
+
 ⛔ **DO NOT PLAN FROM THIS PARAGRAPH.**  It is assembled from what the rows SAY, and on 2026-12-28 alone four
 stated reasons were refuted by measurement: the β blocker (overstated), the MTM blocker (overstated), the
 codon blocker (the guard stood in front of working code), and the `calibrate-weights` blocker (refuted for
