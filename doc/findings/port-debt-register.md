@@ -4225,3 +4225,25 @@ flags whose refusals genuinely disappeared.  ⚠ It needs the PREVIOUS commit's 
 previous binary, so it is a cheap `git show HEAD:… | extract` rather than a second build.  That is a real
 design; it is not built here because the session's remaining budget is better spent elsewhere and the grep
 costs three seconds.
+
+### ✅ I-31 — the `--tkfdp-realign` CROSS-TIER GATE landed 2026-12-29, and the small fixture is what made it possible
+
+**The port shipped with an honest gap named in its own commit: the native was pinned to propose-and-accept
+and to match the reference's SCOPE, but no run compared TRAJECTORIES with TypeScript.**  Closed.
+
+✔ **6 of 6 cross-tier cuts BYTE-IDENTICAL on the per-iteration TRACE *and* `-o`** — three seeds, two
+`--weight-align` settings, a 120-iteration cut, a `--weight-tkfdp-potts` cut, and — the discriminating one —
+a cut with the reassign sweep OFF, so the partition is FROZEN and a bookkeeping divergence would have
+nowhere to hide.  23–96 distinct logL per cut, so every chain genuinely moves.
+
+**★★ THE FIXTURE IS THE WHOLE REASON THIS WAS AFFORDABLE, and the numbers are worth keeping.**  The
+reference runs this argv in **2.0 s** on `dna-c2.json` (a 2-class DNA mixture, 8-state blocky).  The same
+comparison on `lg-c10` is the one this register records as unaffordable — ~15–60 s PER ITERATION on BOTH
+tiers, which is why `--sample-tkfdp` had no cross-tier gate of any kind before today.
+⇒ **a capability can be untestable purely because of its fixture**, and the fix is a smaller fixture rather
+than a faster gate.  ⬜ The other TKF-DP cuts this register calls unaffordable (`--rate4site ×
+--sample-tkfdp`, the `--replica × --sample-tkfdp` carry) should be revisited on `dna-c2.json`.
+
+⚠ What the gate still does NOT cover: `--weight-tkfdp-topology` and `--tkfdp-anneal-rungs` remain refused,
+so no cut exercises the born-only repair or the ladder — those are the surviving halves of I-31.
+

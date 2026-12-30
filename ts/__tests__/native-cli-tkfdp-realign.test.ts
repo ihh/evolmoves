@@ -79,6 +79,44 @@ const ready = [NATIVE, IN, C2].every((f) => fs.existsSync(f));
     expect(rows.alignBranch?.prop ?? 0).toBeGreaterThan(0);
   });
 
+  // ★★ CROSS-TIER PARITY — the gate this capability shipped WITHOUT, added once the small fixture made it
+  //    affordable.  ✔ The reference runs this argv in **2.0 s** on `dna-c2.json`; the same comparison on
+  //    `lg-c10` is the one the register records as unaffordable (~15–60 s PER ITERATION on both tiers).
+  // ⚠ The TRACE is the load-bearing half: a realign scored wrongly can still write a plausible alignment,
+  //    and this estate has measured `-o` blind to a 51-of-60-row trace divergence.  Both are compared.
+  const XT: Array<[string, string[]]> = [
+    ['s3-w3',   ['--weight-tkfdp-reassign', '4', '--weight-align', '3', '--seed', '3',  '--iterations', '40']],
+    ['s7-w3',   ['--weight-tkfdp-reassign', '4', '--weight-align', '3', '--seed', '7',  '--iterations', '40']],
+    ['s11-w8',  ['--weight-tkfdp-reassign', '4', '--weight-align', '8', '--seed', '11', '--iterations', '40']],
+    ['s3-long', ['--weight-tkfdp-reassign', '4', '--weight-align', '3', '--seed', '3',  '--iterations', '120']],
+    ['potts',   ['--weight-tkfdp-reassign', '4', '--weight-align', '3', '--weight-tkfdp-potts', '2', '--seed', '5', '--iterations', '60']],
+    // ⛔ The partition FROZEN (no reassign sweep): the pinned realign must still agree when the only live
+    //    mover touching the partition is off, which is the cut where a bookkeeping divergence would show.
+    ['noreass', ['--weight-align', '3', '--seed', '3', '--iterations', '40']],
+  ];
+  for (const [tag, extra] of XT) {
+    test(`${tag}: native == TS byte-for-byte on the per-iteration trace AND -o`, () => {
+      const argv = (p: string) => ['mcmc', '--input', IN, '-m', C2, '--sample-tkfdp', '--tkfdp-realign',
+        '--tkfdp-reassign-subsample', '1', ...extra,
+        '-o', path.join(dir, `${p}-${tag}.sto`), '--trace', path.join(dir, `${p}-${tag}.tsv`), '--thinning', '1'];
+      const n = spawnSync(NATIVE, ['mcmc', '--reproducible', ...argv('n').slice(1)],
+        { encoding: 'utf8', timeout: 1_700_000, cwd: REPO });
+      const t = spawnSync('npx', ['tsx', path.join(REPO, 'ts', 'cli', 'evolmoves.ts'), ...argv('t')],
+        { encoding: 'utf8', timeout: 1_700_000, cwd: REPO });
+      // ⛔ exit-0-and-non-empty BEFORE comparing: `cmp` on two MISSING files reports them equal.
+      expect([tag, n.status]).toEqual([tag, 0]);
+      expect([tag, t.status]).toEqual([tag, 0]);
+      const nt = fs.readFileSync(path.join(dir, `n-${tag}.tsv`));
+      expect(nt.length).toBeGreaterThan(0);
+      // NON-VACUITY: the chain must MOVE, or two inert traces would compare equal.
+      const logls = new Set(nt.toString('utf8').trim().split('\n').slice(1).map((l) => l.split('\t')[1]));
+      expect(logls.size).toBeGreaterThan(10);
+      expect(nt.equals(fs.readFileSync(path.join(dir, `t-${tag}.tsv`)))).toBe(true);
+      expect(fs.readFileSync(path.join(dir, `n-${tag}.sto`))
+        .equals(fs.readFileSync(path.join(dir, `t-${tag}.sto`)))).toBe(true);
+    });
+  }
+
   test('the refusal is gone from the help text too, not just from the binary', () => {
     const h = spawnSync(NATIVE, ['mcmc', '--help'], { encoding: 'utf8', cwd: REPO });
     expect(h.status).toBe(0);
