@@ -4247,3 +4247,46 @@ than a faster gate.  ⬜ The other TKF-DP cuts this register calls unaffordable 
 ⚠ What the gate still does NOT cover: `--weight-tkfdp-topology` and `--tkfdp-anneal-rungs` remain refused,
 so no cut exercises the born-only repair or the ladder — those are the surviving halves of I-31.
 
+### ★★★ I-46. THREE BLOCKERS IN ONE DAY WERE FIXTURE ARTIFACTS, NOT ENGINE GAPS (2026-12-29)
+
+A pattern worth naming, because it changes what *"re-measure the row"* should mean.  Three rows that read
+as blocked on missing machinery were blocked on **the fixture somebody happened to try**:
+
+```text
+  --tkfdp-realign              "184 proposals / 0 accepts"      the fixture had NO ANCESTRAL ROWS, so `touch`
+                                                                was 0 and no pin could exist.  A DEAD sampler
+                                                                that an exit-0 gate would have certified.
+  --rate4site x --sample-tkfdp "both tiers exceed 900 s on      `dna-c2.json` runs BOTH tiers in ~2 s; the
+                                every fixture tried"            sidecars then DISAGREE => a funded Port row
+                                                                where a parity cell was expected.
+  --s-coup / --ladder-coup     "measured UNOBSERVABLE at        on `dna-c2.json` the chain is NOT saturated
+                                every cut -- the chain is       (pottsSlide 21/23, not 4/4) and --s-coup moves
+                                SATURATED at 100% acceptance"   both the trace and -o.  NOT an rng phase shift:
+                                                                0.7 and 2.0 differ FROM EACH OTHER.
+```
+
+**★★ THE COMMON MECHANISM: all three blockers were statements about a MEASUREMENT, and every measurement
+carries its fixture as an unstated premise.**  *"Both tiers exceed 900 s"* means *on a 200-state mixture*.
+*"The chain is saturated"* means *on a 4-taxon fixture with these weights*.  Neither sentence says so, and
+once written down the premise is invisible — so the row reads as a fact about the FEATURE.
+
+**⇒ THE PRACTICAL CHANGE: when re-measuring a row, the first question is now *"what fixture was this
+measured on, and can the claim survive a different one?"*, not *"is the stated blocker still true?"*.**
+The second question re-runs the same measurement and gets the same answer.
+
+**★ WHY `dna-c2.json` KEEPS WINNING, stated so it is reused rather than rediscovered:** it is a 2-class DNA
+mixture (8 states) where the shipped mixtures are 200-state protein ones.  That is a ~600× reduction in peel
+cost, which is what converts *"~15–60 s per iteration"* into *"2 s per run"*.  It cost twenty lines of
+generated JSON.  ⬜ Every remaining row whose blocker cites COST or SATURATION should be re-probed on it.
+
+⚠ **WHAT THIS DOES NOT CLAIM.**  It does not say the three rows are now unblocked — `--rate4site ×
+--sample-tkfdp` became MORE work, not less, and `--s-coup` is still a funded M.  What changed is that all
+three became **gateable**, which is the precondition for porting them at all.  ✅ **AND THE FOURTH SUSPICION WAS CHECKED AND IS REFUTED — worth keeping, because the refutation is a
+methodological point.**  `--tkfdp-sigma-h`'s ACCEPTANCE TABLE is identical at σ = 1, 8 and 30 (pottsSlide
+21/23, reassignColumns 23/23), which reads exactly like the `--branch-omega` vacuity class.  ✔ It is NOT
+inert: the per-iteration TRACES differ between all three (51 / 53 / 53 distinct logL).
+⇒ **an acceptance table is a COARSE readout, and identical counts do not imply identical behaviour** — the
+same NUMBER of accepts can land at different points in the chain.  ⚠ I nearly recorded this as a finding on
+the strength of the table alone; writing it down as *unverified* is what forced the check.  Any future
+vacuity claim built on an acceptance table owes a trajectory comparison before it is believed.
+
