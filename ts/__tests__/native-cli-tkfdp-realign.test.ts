@@ -117,6 +117,25 @@ const ready = [NATIVE, IN, C2].every((f) => fs.existsSync(f));
     });
   }
 
+  // ★★ THE SIBLING THIS FIXTURE ALSO SETTLED, pinned here because the fixture lives with this suite.
+  //    `--rate4site × --sample-tkfdp` sat UNMEASURED for days with its row saying *"it needs a fixture on
+  //    which both tiers complete within budget … if the sidecars agree it simply becomes a parity cell"*.
+  //    ✔ On THIS fixture both tiers finish in ~2 s — and the sidecars DISAGREE: the reference reports four
+  //    distinct per-site rates (0.521..0.549) while the native reports the Γ-grid mean 1.000000 everywhere.
+  //    ⚠ Two of the three sidecars are byte-identical, so only the MEAN is wrong.
+  // ⛔ This cell pins the REFUSAL, so the day the mean is fixed it goes red deliberately.
+  test('--rate4site x --sample-tkfdp is refused by name, on a MEASURED gap rather than a budget', () => {
+    const r = spawnSync(NATIVE, ['mcmc', '--reproducible', '--input', IN, '-m', C2,
+      '--sample-tkfdp', '--rate4site', '--seed', '3', '--iterations', '8',
+      '-o', path.join(dir, 'r4s.sto')], { encoding: 'utf8', timeout: 900_000, cwd: REPO });
+    expect(r.status).toBe(1);
+    expect(r.stderr).not.toContain('panicked at');
+    expect(r.stderr).toContain('--rate4site with --sample-tkfdp');
+    // The reason must name the MEASUREMENT, not the old budget excuse.
+    expect(r.stderr).toContain('1.000000 at EVERY site');
+    expect(r.stderr).toContain('IS funded work under D-C');
+  });
+
   test('the refusal is gone from the help text too, not just from the binary', () => {
     const h = spawnSync(NATIVE, ['mcmc', '--help'], { encoding: 'utf8', cwd: REPO });
     expect(h.status).toBe(0);

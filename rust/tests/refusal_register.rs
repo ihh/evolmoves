@@ -849,10 +849,10 @@ pub(crate) mod register {
         // because "sites - rows" is the only place a duplicated message shows up at all.
         // ★★ 2026-12-29c, `--tkfdp-realign` PORTED (I-31): 377 -> 376 sites, 324 -> 323 rows, and
         // `C::Port` 14 -> 13 — the queue going DOWN for the first time in several increments.
-        pub(crate) const STATED_SITES: usize = 376;
-        pub(crate) const STATED_ROWS: usize = 323;
+        pub(crate) const STATED_SITES: usize = 377;
+        pub(crate) const STATED_ROWS: usize = 324;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 10] = [
-        (C::Port, 13),
+        (C::Port, 14),
         (C::ReferenceDefect, 5),
         (C::MirroredRefusal, 43),
         (C::CompositionGuard, 9),
@@ -2061,6 +2061,16 @@ pub(crate) mod register {
             w6b: None,
             size: None,
             why: None,
+        },
+        // ★★★ SPLIT OUT of the `--rate4site × OWNER` row on 2026-12-29: no longer UNMEASURED, and the
+        //   measurement inverted the expectation — see `why`.
+        Row {
+            file: "commands/mcmc.rs",
+            message: "--rate4site with --sample-tkfdp is refused by name: ✔ MEASURED 2026-12-29 on a fixture where BOTH tiers complete in ~2 s (a 2-class DNA mixture, 40 iterations — the budget problem that kept this UNMEASURED is solved, not the gap). The REFERENCE reports INFORMATIVE per-site rates (4 distinct values, 0.521..0.549) while this binary reports the Γ-grid mean 1.000000 at EVERY site, i.e. the PRIOR. ⚠ Two of the three sidecars (-lo/-hi) are BYTE-IDENTICAL, so only the MEAN is wrong and an exit-code check would pass. Deferred-by-name. ⛔ Unlike its four siblings in the shared refusal below, this one is NOT a shared reference property: the reference is the informative tier, so this IS funded work under D-C. Use --rate4site without --sample-tkfdp.",
+            cls: C::Port,
+            w6b: Some("★★ A NEW W6.B ENTRY, and it is a row the register PREDICTED the shape of but got the SIGN of wrong. The `--rate4site × OWNER` row recorded `--sample-tkfdp` as kept on MISSING EVIDENCE — *'it needs a FIXTURE on which both tiers complete within budget … build one, and if the sidecars agree it simply becomes a parity cell'*. ✔ The fixture was built (`dna-c2.json`, for the `--tkfdp-realign` gate) and both tiers now finish in ~2 s, so the budget half is solved — but the sidecars DISAGREE and the native is the uninformative tier. ⇒ a parity cell was the expected outcome and a funded Port row is the measured one. Size S-to-M: the `-lo`/`-hi` sidecars already agree byte-for-byte, so the machinery is present and only the MEAN is wrong."),
+            size: Some(PortSize::S),
+            why: Some("✔ MEASURED 2026-12-29 on `dna-c2.json` (a 2-class DNA mixture, 8-state blocky — built for the `--tkfdp-realign` cross-tier gate), 40 iterations, BOTH TIERS UNDER 2.1 s:\n        reference  rate_mean = 0.521141 / 0.525113 / 0.543059 / 0.548597   INFORMATIVE (4 distinct)\n        native     rate_mean = 1.000000 at EVERY site                      the Γ-grid mean = the PRIOR\n★★ THIS INVERTS WHAT THE SHARED ROW EXPECTED. Its four other members report a FLAT 1.0 on BOTH tiers, which is why they are a `ReferenceDefect` — a shared property of the reference's design. `--sample-tkfdp` was grouped with them on the assumption that it behaved the same and merely could not be measured. It does not: the reference is informative here, so refusing NARROWS a capability the reference has. ⚠⚠ AND TWO OF THE THREE SIDECARS ARE BYTE-IDENTICAL (`-lo`, `-hi`), so ONLY THE MEAN IS WRONG — an exit-code, file-existence or two-of-three check would have called this composition fine. The discriminating instrument is the MEAN's distinct-value count, not the files' presence. ★ WHAT UNBLOCKED IT WAS A FIXTURE, NOT A TECHNIQUE: the same comparison on `lg-c10` exceeds 900 s on both tiers (~15–60 s per iteration), which is why this sat unmeasured for days. An 8-state blocky instead of a 200-state one cost twenty lines of generated JSON. ⬜ The register's other 'unaffordable' TKF-DP cuts — the `--replica × --sample-tkfdp` carry above all — should be re-probed on it. ⚠ The inline comment this split replaces read *'--sample-tkfdp — kept, and it is MIRRORED anyway: both tiers refuse it without a profile-mixture model'*, which is true of the PRECONDITION and says nothing about the composition WITH a model — the question the row was actually about."),
         },
         Row {
             file: "commands/mcmc.rs",

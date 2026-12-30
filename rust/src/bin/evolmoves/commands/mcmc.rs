@@ -1736,8 +1736,23 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     //        first), so it is kept refused rather than lifted on an untested assumption.
     //      * --sample-tkfdp — kept, and it is MIRRORED anyway: both tiers refuse it without a
     //        profile-mixture model.
+    // ★★★ `--sample-tkfdp` IS SPLIT OUT, because it is no longer UNMEASURED and the measurement INVERTED
+    //    the row's expectation.  The shared refusal below says the four per-column owners report a FLAT 1.0
+    //    on BOTH tiers — a shared property of the reference design, not a port gap — and recorded
+    //    `--sample-tkfdp` as kept only because no fixture let both tiers finish.
+    // ✔ MEASURED 2026-12-29 on `dna-c2.json` (the 2-class DNA mixture built for the `--tkfdp-realign` gate,
+    //    8-state blocky), 40 iterations, both tiers under 2.1 s:
+    //        reference  rate_mean = 0.521141 / 0.525113 / 0.543059 / 0.548597  (INFORMATIVE, 4 distinct)
+    //        native     rate_mean = 1.000000 at EVERY site                     (the Γ-grid mean = the PRIOR)
+    //    ⚠ And 2 of the 3 sidecars (`-lo`, `-hi`) are BYTE-IDENTICAL, so only the mean is wrong — which is
+    //    why an exit-code or file-existence check would have called this composition fine.
+    // ⇒ the REFERENCE is informative here and the native is not: a real native gap, counted as a `Port`
+    //    row rather than hidden inside a `ReferenceDefect` template.
+    if rate4site && sample_tkfdp {
+        die("--rate4site with --sample-tkfdp is refused by name: ✔ MEASURED 2026-12-29 on a fixture where BOTH tiers complete in ~2 s (a 2-class DNA mixture, 40 iterations — the budget problem that kept this UNMEASURED is solved, not the gap). The REFERENCE reports INFORMATIVE per-site rates (4 distinct values, 0.521..0.549) while this binary reports the Γ-grid mean 1.000000 at EVERY site, i.e. the PRIOR. ⚠ Two of the three sidecars (-lo/-hi) are BYTE-IDENTICAL, so only the MEAN is wrong and an exit-code check would pass. Deferred-by-name. ⛔ Unlike its four siblings in the shared refusal below, this one is NOT a shared reference property: the reference is the informative tier, so this IS funded work under D-C. Use --rate4site without --sample-tkfdp.".into());
+    }
     if rate4site && (sample_site_omega || mss_on || bso_on
-        || sample_cmixture || sample_tkfdp) {
+        || sample_cmixture) {
         die("--rate4site with --sample-site-omega / --sample-mutsel-sites / --branch-site-omega / \
                      --sample-cmixture is deferred-by-name, and the reason is NOT a cross-tier \
                      divergence: ✔ RE-MEASURED 2026-12-24 on a DISCRIMINATING codon fixture (50 sites, \

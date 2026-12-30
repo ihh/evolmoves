@@ -351,7 +351,7 @@ cargo test --features cli --manifest-path rust/Cargo.toml --lib <census_name>   
 ⛔ The register's SELF-SCRAPE guard moved with it and was RE-POINTED rather than deleted: the file still
 opens with `#[cfg(test)]`, so it is still the degenerate case the production-only cut must yield NOTHING
 for.  Deleting it as "no longer applicable" would have cost that cut its only real-world degenerate case.
- ✔ FULLY re-measured 2026-12-29 after the `init` representative-Q port: **1058 passed / 0 failed / 73 ignored** across **33** binaries (1054 on 2026-12-28 after the MTM port) (⚠ the same day's earlier records read 1052 across 32 and 1053 across 33; the 33rd binary is the moved refusal register. Re-measure, never add — that is why this line keeps being wrong by one) (the five-bug port added 27 cells to the 1024 measured 2026-12-27) (⚠ the headline literal **959** that stood here was stale by 65; re-measure, never add) (⚠ the **959 / 70** this line carried was a 2026-12-20 figure, stale by 63 tests — the per-increment landmarks had moved past it and the headline never followed; re-measure, never add) across 32 binaries — 950 (I11) → 952 (the `--families` F-4/F-5 commits) → 959 here (+2 pooled-stats, +1 flux determinism, +4 branch-length-bin), the arithmetic even; the one new `#[ignore]`d cell takes the stat lane 69 → 70.  ★ And the full cargo STAT tier is **70 passed / 0 failed**, re-run because the flux harness's pair SELECTION changed and that reaches all 23 of its call sites.  Earlier measurement, after I11: **950 passed / 0 failed / 69 ignored** across 32 binaries — 933 (I8c) → 941 (I10's refusal census, +8) → 944 (I9's shared source census, +3) → 950 (I11's global-state census +4 and BranchKey canonicality +2) — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ✔ **the `--features "cli gpu"` figure is MEASURED (2026-12-21): 1008 passed / 0 failed / 75 ignored**,
+ ✔ FULLY re-measured 2026-12-29 after the `--tkfdp-realign` port: **1069 passed / 0 failed / 73 ignored** across **33** binaries (1058 after the `init` representative-Q port the same day) (1054 on 2026-12-28 after the MTM port) (⚠ the same day's earlier records read 1052 across 32 and 1053 across 33; the 33rd binary is the moved refusal register. Re-measure, never add — that is why this line keeps being wrong by one) (the five-bug port added 27 cells to the 1024 measured 2026-12-27) (⚠ the headline literal **959** that stood here was stale by 65; re-measure, never add) (⚠ the **959 / 70** this line carried was a 2026-12-20 figure, stale by 63 tests — the per-increment landmarks had moved past it and the headline never followed; re-measure, never add) across 32 binaries — 950 (I11) → 952 (the `--families` F-4/F-5 commits) → 959 here (+2 pooled-stats, +1 flux determinism, +4 branch-length-bin), the arithmetic even; the one new `#[ignore]`d cell takes the stat lane 69 → 70.  ★ And the full cargo STAT tier is **70 passed / 0 failed**, re-run because the flux harness's pair SELECTION changed and that reaches all 23 of its call sites.  Earlier measurement, after I11: **950 passed / 0 failed / 69 ignored** across 32 binaries — 933 (I8c) → 941 (I10's refusal census, +8) → 944 (I9's shared source census, +3) → 950 (I11's global-state census +4 and BranchKey canonicality +2) — +4 over I8a's 929, the Mode-2 slide census. ⚠ The figure this line carried was **923, stale by SIX** — the I6b landmark had already measured **926** and this headline was never moved; +3 on top of that is the phase-4 prior-fold guards, which is the whole of I8a's addition. The realign branch-pick increment had taken it 917 → 923 (+6 `BranchPick`); I7d took it 914 → 917; I7c 911 → 914 across 32 binaries (+3 = the inverse-coverage census, the capture/restore round trip, the configuration-slot refusal); I7b itself was UNCHANGED at 911, +1 coverage census −1 retired self-disposing declaration, the arithmetic even; +22 over the 889 recorded 2026-12-17 (4 spec-population census + 3 `kernel_accept` + 5 `taxon_names` + 2 slot-vocabulary + 4 slot/trace scrapers + 1 `manifest_role` wire pin + 2 cap-guard + 1 engine-walk superset); ⛔ use `--no-fail-fast` — a plain run ABORTS at the first failing binary and reads like a short suite; (the W12 burn-down had taken it 376 → 820, i.e. doubled the estate); ✔ **the `--features "cli gpu"` figure is MEASURED (2026-12-21): 1008 passed / 0 failed / 75 ignored**,
 against `cli`'s 994 / 0 / 73 ⇒ **exactly +14 tests and +2 ignored**.  ★ The old note called the figure
 "STALE AND SELF-CONTRADICTORY" — it read "362" against a then-current 359 (+3) while the same sentence
 said "the extra 14"; the **"extra 14" half was RIGHT**.  The gpu tier is GREEN (0 failures).
@@ -371,6 +371,89 @@ changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtu
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ★★★ `--tkfdp-realign` PORTED — three bugs found by MEASUREMENT, and the fixture it needed then settled a row that had sat unmeasured for days (2026-12-29)
+The largest remaining `C::Port` row, taken on owner instruction (*"I-31 may indeed be L, but I want you to
+do it"*).  The TKF-DP **pinned-pair realign**: `alignBranch` restricted to a §X3 box around a pinned column
+pair.  ✔ **6 of 6 cross-tier cuts BYTE-IDENTICAL on the per-iteration TRACE *and* `-o`.**
+- **⛔⛔ THE SIZING WAS RE-MEASURED AS UNDERSTATED AND THAT HELD — the first row in a while where it did.**
+  The register said *"one repair hook plus its DB gate, L → M"*; the dependency surface is ~606 lines of
+  DB-critical cluster code of which the port had ~20.  ★ The discriminator against the three OVERSTATED rows
+  before it is the one worth reusing: those were **assemblies of primitives that already existed**; this
+  needed **primitives that did not**.  Ask *"does the port already have the pieces?"*, never *"is the
+  register pessimistic?"*
+- **⛔⛔ THREE BUGS, EVERY ONE FOUND BY RUNNING IT RATHER THAN BY READING IT.**
+```text
+  (1) DEAD SAMPLER      184 proposals / 0 accepts -- the fixture had NO ancestral rows, so `touch` was 0
+                        and no pin could exist.  A green "it runs" cell would have certified nothing.
+  (2) FORWARD GUIDE     panic: `band_env` needs a guide whenever a §X3 box is given, and the DEFAULT
+                        `band_width` is Infinity, so the guide was never built.
+  (3) REVERSE GUIDE     the IDENTICAL panic at the IDENTICAL line, after fixing only the forward side --
+                        `log_align_nodes_prob` needs the box too, not just `align_nodes`.
+```
+  ★ (3) is the reusable one: **a symmetric pair of calls needs the fix applied symmetrically**, and fixing
+  the forward arm makes the reverse arm's failure look like a NEW bug rather than the same one.
+- **★★ THE DEAD SAMPLER IS WHY [[check-the-move-actually-fired]] IS IN MEMORY, AND IT FIRED AGAIN HERE.**
+  The gate asserts `alignBranch` PROPOSES **and ACCEPTS** (21/24 accepted), and that without the flag it is
+  **BARRED** — so the opt-in is proved to be what enables it.  ⚠ An exit-0 check would have passed at every
+  stage of this port, including while the mover did nothing at all.
+- **★ THE SCOPE IS ASSERTED, NOT ASSUMED:** the flag keeps `alignBranch` ALONE live and leaves
+  `alignNode`/`alignSubtree` barred, matching the reference.  That needed `check_owner_caps` to take a
+  `pinned_align_branch` flag lifting the align-**branch** bar for the `tkfdp` row only — a narrower change
+  than relaxing the row, which would have let the other two through silently.
+- **⛔ AND THE HAND-WRITTEN-FACTOR GUARD FIRED ON THE NEW ARM, correctly.**  `RESIDENT_FOLDED_ALLOWED_FNS`
+  was RENAMED `RESIDENT_FACTOR_ALLOWED_FNS` rather than just extended, because its other four entries are
+  decoupled-**base** folds and this one is not — adding a member that contradicts the constant's own name is
+  how a guard stops meaning anything.
+- **★★★ THE GATE WAS MISSING WHEN THE PORT SHIPPED, AND I SAID SO RATHER THAN DISCOVERING IT LATER.**  The
+  port's own commit named the gap: pinned to propose-and-accept and to SCOPE, with **no cross-tier
+  trajectory comparison**.  Closed the same day — three seeds, two `--weight-align` settings, a
+  120-iteration cut, a `--weight-tkfdp-potts` cut, and the discriminating one, a cut with the reassign
+  sweep **OFF** so the partition is FROZEN and a bookkeeping divergence has nowhere to hide.  23–96 distinct
+  logL per cut.
+- **★★★ AND THE FIXTURE IS THE TRANSFERABLE RESULT — it settled a SECOND row within the hour.**
+  `--rate4site × --sample-tkfdp` had sat UNMEASURED for days with its row saying *"it needs a FIXTURE on
+  which both tiers complete within budget (both exceed 900 s on every fixture tried) … build one, and if the
+  sidecars agree it simply becomes a parity cell."*  ✔ On `dna-c2.json` both tiers finish in **~2 s**.
+```text
+  reference  rate_mean = 0.521141 / 0.525113 / 0.543059 / 0.548597   INFORMATIVE (4 distinct)
+  native     rate_mean = 1.000000 at EVERY site                      the Γ-grid mean = the PRIOR
+```
+  ⇒ **a parity cell was the expected outcome and a funded `Port` row is the measured one.**  The reference is
+  the informative tier, so refusing NARROWS a capability it has — split out of the shared `ReferenceDefect`
+  template into its own row (`C::Port` 13 → 14) rather than left hiding inside four siblings that genuinely
+  ARE a shared reference property.
+- **⚠⚠ AND TWO OF THE THREE SIDECARS ARE BYTE-IDENTICAL, which is the trap.**  Only the MEAN is wrong, so an
+  exit-code, file-existence or two-of-three check calls this composition fine.  The discriminating instrument
+  is the mean's **distinct-value count**.
+- **★★ THE GENERAL LESSON: A CAPABILITY CAN BE UNTESTABLE PURELY BECAUSE OF ITS FIXTURE, AND THE FIX IS A
+  SMALLER FIXTURE RATHER THAN A FASTER GATE.**  The same comparison on `lg-c10` is ~15–60 s PER ITERATION on
+  both tiers; an 8-state blocky instead of a 200-state one cost twenty lines of generated JSON and turned two
+  "unaffordable" rows into two-second runs.  ⬜ The register's other unaffordable TKF-DP cuts — the
+  `--replica × --sample-tkfdp` carry above all — should be re-probed on it.
+- **⛔ A STALE PIN WENT RED IN CI, THE THIRD THIS SESSION, WITH THE FIX ALREADY WRITTEN DOWN.**
+  `native-cli-tkfdp.test.ts` pinned the lifted refusal; shard 1/5 failed.  Re-baselined strictly stronger.
+  ★ **Three guard designs for this class have now been MEASURED AND REFUSED** — over `.toContain` needles
+  (inert on its own class), over test NAMES (101 names say "refused" and name a flag, dominated by permanent
+  combination refusals, so it would fire on CORRECT tests), and a pre-push register diff I WROTE and then
+  DELETED (it flagged `--sample-tkfdp` across 22 suites, because the removed row's own message names it in
+  prose).  **The common cause: *"which flag does this refusal refuse?"* is not recoverable from the text** —
+  a message names the flag it refuses, the flags it suggests instead, AND the owner it composes badly with,
+  in one sentence.  ⬜ A fourth attempt should diff the BINARY's refusal SET (`git show HEAD:<register>`),
+  not the text.  ✔ This increment ran the grep and found no stale pins among 124 cells.
+- **⛔ AND THE GATE'S OWN NEEDLE CAUGHT A USER-FACING FORMATTING DEFECT I WOULD HAVE SHIPPED.**  A Rust `\`
+  string continuation keeps the trailing spaces before the backslash, so the refusal read
+  *"1.000000 at EVERY              site"*.  The neighbouring refusals have **zero** multi-space runs, so mine
+  was the outlier; rewritten as one line.  ★ A needle asserting the MESSAGE rather than the exit code is what
+  found it.
+- **GATES:** cargo **1069 passed / 0 failed / 73 ignored across 33 binaries** · `golden verify` exit 0
+  `KNOWN DEFECT=3 OK=42` **unmoved** · both clippy seam-gates **0** · typecheck **0** · NEW
+  `native-cli-tkfdp-realign` **11/11** (4 capability + 6 cross-tier + the rate4site pin) ·
+  `native-cli-tkfdp` **10/10** after the re-baseline · the six `rate4site`-naming suites **124/124** · the
+  register lane **12/12** (`STATED_SITES` 377, `STATED_ROWS` 324, `C::Port` 14) · the D-9 deferral census
+  (`mcmc.rs` 38 → 39, `STATED_TOTAL` 99) · the 6-cut cross-tier sweep and the sidecar measurement above.
+  ⛔ **ENGINE SOURCE MOVED** (`engine/align/moves.rs`, `engine/state.rs`, `engine/move_classes.rs`,
+  `engine/submodels/tkfdp.rs`) ⇒ wasm rebuilt + `WASM-PROVENANCE.json` regenerated in the SAME commit.
 
 ### ⛔⛔⛔ `calibrate-weights` REPORTS THE SAME ANSWER FOR ANY DATA WITH THE SAME TAXON COUNT — on BOTH tiers (2026-12-29)
 Found by executing **one step of a port-debt row** (I-33: *"re-run the three codon probes on a ≥6-taxon
@@ -1246,77 +1329,19 @@ failed in **60 seconds**.  Not a code failure: `sh: 1: wasm-pack: not found`, **
   edit to that file is gated by a Rust test.  `yaml.safe_load` OK, 8 jobs.  typecheck 0.  ⛔ **NO
   `rust/src` CHANGE** ⇒ no wasm rebuild and no backstop are owed — a property of the change surface.
 
-### ★★ NINE BRANCHES ARCHIVED AND DELETED, AND THE RUST PORT IS ON `main` — 1,115 commits of it (2026-12-28)
-Twelve remote branches went to **three**.  Nothing was deleted without first being either TAGGED or
-MEASURED to be contained, and the two branches nobody had verified were verified here.
-- **★ THE THREE THAT REMAIN, and why each stays:** `main` (now the port), `rust-port-p0-kernel-gaps`
-  (the working branch), and ⛔ **`evolbrew` — a LIVE CI/deploy target** (`ci.yml` and the deploy
-  workflow both name it in `push.branches`), so deleting it would break deployment, not tidy it.
-- **★ THE MERGE WAS A FAST-FORWARD, measured not assumed.**  `git merge-base --is-ancestor
-  origin/main origin/rust-port-p0-kernel-gaps` ⇒ **main had ZERO unique commits** against 1,115 the
-  other way.  ⇒ no merge commit, no conflict resolution, and nothing on `main` could be lost, because
-  there was nothing on `main` that was not already here.  ⚠ `main`'s last commit was 2026-10-21: it
-  had been 1,115 commits stale for ten weeks.
-- **⛔ THREE BRANCHES NEEDED NO TAG — they were already contained.**  `sweep/owner-composition-2026-10-28`,
-  `fix/issue-54-interface-sweep` and `fix/issue-54-engine` each have **0 commits** not reachable from
-  the port branch (`git rev-list --count <port>..<branch>`).  A tag would have been noise; deletion is
-  a no-op on content.
-- **★ SIX TAGS, each VERIFIED byte-identical to the tip it replaces** (`git rev-parse <tag>^{commit}`
-  vs `git rev-parse origin/<branch>`, 6 of 6 OK) **and verified present on origin** before any
-  deletion — the step that makes this reversible:
-```text
-  archive/nn-kernel-wontfix-2026-07          nn-kernel                      103 unique, 11,827 ins, 84 ts/ files
-  archive/open-issues-2026-09                fix/open-issues-2026-09         13 unique — FULLY MINED, see below
-  archive/muscle-competitive-plan-2026-09    claude/muscle-competitive-plan   1 unique, plan doc only
-  archive/wip-tranche0-ungated-2026-11       wip/tranche-0-partial-ungated    1 unique, "DO NOT MERGE"
-  archive/wip-t01-trait-fold-ungated-2026-11 wip/t01-trait-fold-ungated       1 unique, SUPERSEDED (below)
-  archive/perf-bmtr-amortization-2026-07     perf/bmtr-deferred-amortization  1 unique, 9.6x UNPORTED (I-26)
-```
-- **★★ `nn-kernel` IS ARCHIVED ON ITS OWN AUTHORITY, which is the cheapest kind of disposition.**
-  Its own last commit says *"F2.11 neural-guided proposals → wontfix (code parked on nn-kernel)"* —
-  the branch is the parking lot the decision names, so archiving it executes a decision already taken
-  rather than making a new one.  103 commits, and not one line of it is `rust/`.
-- **★★ `wip/t01-trait-fold-ungated` IS SUPERSEDED, AND ITS OWN DIAGNOSIS IS WHY.**  It died on a
-  weekly limit with the gate never run, leaving a note that the prescribed mechanism was incomplete:
-  *"changing `full_prior_from_param`'s signature does NOT sweep in 77 inline (E+bl) folds, and the 6
-  existing trait arms must DROP trait from `pp_no_bl` or they double-count."*  ✔ Both halves are now
-  fixed, and fixed BETTER: `full_prior_from_param` today takes a **`PriorTerms` struct** rather than a
-  wider signature (`timetree/dispatch.rs:1041`), and that file's own comment records the retired shape
-  — *"callers passed a pre-folded `pp_no_bl: f64` scalar, so each arm re-spelled the fold"*.  The trait
-  slot's fold POSITION is documented at `engine/target.rs:1039` (*"Folded AFTER the branch-length
-  slot"*) and PINNED by a guard at `:1382-1391` plus a census at `:1837-1844`.  ⇒ W6.A-9 closed it; the
-  WIP branch is a worse draft of shipped work.
-- **⛔⛔ `perf/bmtr-deferred-amortization` IS THE ONE WITH REAL VALUE LEFT IN IT, and it is recorded
-  rather than merged** — port-debt **I-26**.  A 9.6×-per-move, bit-exact, DB-validated amortization of
-  the BMTR deferred move that is **in NEITHER tier**, and the native reproduces the UNAMORTIZED shape
-  (`deferred_targets` runs `deferred_weight_prep` TWICE per candidate, each building the whole MSA and
-  peeling every column).  ⚠ **A grep for the supporting primitive reads as "present" and is the wrong
-  question**: `contentKeyedWholeTreePeel` landed independently and is live in seven TS files, but the
-  per-move SHARING (`makeDeferredShared`) matches nothing anywhere.  ★ And `moves.rs`'s own comment
-  already names a FREE bit-identical half — `tgt_home` is the same for every candidate in a direction
-  and is *"recomputed per candidate anyway, as TS does"* — so half the win needs no faithfulness
-  argument at all.  Not merged because all 14 of its files are `ts/`/`webgpu/`/WGSL, i.e. the tier
-  being retired; the ALGORITHM is what was kept.
-- **★ AND ITS COMMIT MESSAGE CARRIES TWO NEGATIVE RESULTS worth not re-deriving**: raising the BMTR
-  trial-set size N does **not** raise acceptance or topology-change rate (the g-fold MTM Hastings
-  cancels the extra tries), and the default **carried** external beats uniform on final logL **4/4
-  seeds (+400..+1100 nats)** — even though a frozen-alignment sweep made uniform look ~2.8× better on
-  RF jumps, which is exactly the kind of sweep result that would otherwise get re-run and re-believed.
-- **⚠ CI NOW RUNS FOR THE FIRST TIME IN WEEKS, and that is a consequence of the merge rather than a
-  separate event.**  `ci.yml`'s `push` trigger is scoped to `[main, evolbrew]`, so the port branch
-  generated NO CI for its whole life; pushing to `main` fires `rust` / `wasm-tier` /
-  `rebaseline-guard` / `tier1` / `native-cli` at once.  ✔ The repo is now **PUBLIC**, so
-  GitHub-hosted minutes are free and the billing block that had every run failing at 7 s is gone.
-  ⚠ `native-cli` is budgeted 240 min and was measured at **70.5 min on this box** — a 2-core CI runner
-  is slower, so that ceiling is not generous.
-
 ---
 
 ## ⛔ THE LANDMARK ARCHIVE LIVES IN `doc/archive/landmarks.md` — GREP IT BEFORE RE-OPENING ANYTHING
 
-The **242 older landmarks** that used to sit here live in **`doc/archive/landmarks.md`** — 234 moved on
-2026-12-27 and **five more graduated on 2026-12-28** (the 2026-12-26 batch), because five landmarks were
-added that day and this file had drifted back to **17**.  Only the newest 12 remain above.
+The older landmarks that used to sit here live in **`doc/archive/landmarks.md`** — 234 moved on 2026-12-27,
+**five graduated on 2026-12-28** (the 2026-12-26 batch), and **one on 2026-12-29** (the nine-branch archival),
+each paying for a landmark added the same day.
+⚠ **THE ARCHIVE'S SIZE IS NOT A CHECKED NUMBER, and the figure this line used to carry ("242 older
+landmarks") was not derivable from the file by any grep.**  Measured 2026-12-29: `grep -c '^### '` gives
+**248** and the dated-title form `'^### .*\(20..-..-..\)'` gives **197** — neither is 242, because titles
+are free prose and some entries carry sub-headings.  ⇒ quote a count here only if you just measured it, and
+say WHICH grep produced it.  This is the hand-maintained-list drift class the same file warns about, and it
+bit the D-9 deferral total the same week (prose said 109 while the checked literal had moved to 104).  Only the newest 12 remain above.
 
 ⚠ **GRADUATING IS PART OF ADDING.**  The newest-twelve rule is not self-enforcing: adding a landmark
 without moving one out is how this file grew to 401k tokens in the first place.  After the 2026-12-28

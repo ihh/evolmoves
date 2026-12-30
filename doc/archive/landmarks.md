@@ -15342,3 +15342,67 @@ RUST ENGINE**, and the branch's value was telling us they exist.
   rather than a skipped step: nothing here touches the MCMC chain's float path — the importer, the
   scorer and `posterior_predictive` are all pre/post-processing — which the 13-config A/B measures
   directly.
+
+### ★★ NINE BRANCHES ARCHIVED AND DELETED, AND THE RUST PORT IS ON `main` — 1,115 commits of it (2026-12-28)
+Twelve remote branches went to **three**.  Nothing was deleted without first being either TAGGED or
+MEASURED to be contained, and the two branches nobody had verified were verified here.
+- **★ THE THREE THAT REMAIN, and why each stays:** `main` (now the port), `rust-port-p0-kernel-gaps`
+  (the working branch), and ⛔ **`evolbrew` — a LIVE CI/deploy target** (`ci.yml` and the deploy
+  workflow both name it in `push.branches`), so deleting it would break deployment, not tidy it.
+- **★ THE MERGE WAS A FAST-FORWARD, measured not assumed.**  `git merge-base --is-ancestor
+  origin/main origin/rust-port-p0-kernel-gaps` ⇒ **main had ZERO unique commits** against 1,115 the
+  other way.  ⇒ no merge commit, no conflict resolution, and nothing on `main` could be lost, because
+  there was nothing on `main` that was not already here.  ⚠ `main`'s last commit was 2026-10-21: it
+  had been 1,115 commits stale for ten weeks.
+- **⛔ THREE BRANCHES NEEDED NO TAG — they were already contained.**  `sweep/owner-composition-2026-10-28`,
+  `fix/issue-54-interface-sweep` and `fix/issue-54-engine` each have **0 commits** not reachable from
+  the port branch (`git rev-list --count <port>..<branch>`).  A tag would have been noise; deletion is
+  a no-op on content.
+- **★ SIX TAGS, each VERIFIED byte-identical to the tip it replaces** (`git rev-parse <tag>^{commit}`
+  vs `git rev-parse origin/<branch>`, 6 of 6 OK) **and verified present on origin** before any
+  deletion — the step that makes this reversible:
+```text
+  archive/nn-kernel-wontfix-2026-07          nn-kernel                      103 unique, 11,827 ins, 84 ts/ files
+  archive/open-issues-2026-09                fix/open-issues-2026-09         13 unique — FULLY MINED, see below
+  archive/muscle-competitive-plan-2026-09    claude/muscle-competitive-plan   1 unique, plan doc only
+  archive/wip-tranche0-ungated-2026-11       wip/tranche-0-partial-ungated    1 unique, "DO NOT MERGE"
+  archive/wip-t01-trait-fold-ungated-2026-11 wip/t01-trait-fold-ungated       1 unique, SUPERSEDED (below)
+  archive/perf-bmtr-amortization-2026-07     perf/bmtr-deferred-amortization  1 unique, 9.6x UNPORTED (I-26)
+```
+- **★★ `nn-kernel` IS ARCHIVED ON ITS OWN AUTHORITY, which is the cheapest kind of disposition.**
+  Its own last commit says *"F2.11 neural-guided proposals → wontfix (code parked on nn-kernel)"* —
+  the branch is the parking lot the decision names, so archiving it executes a decision already taken
+  rather than making a new one.  103 commits, and not one line of it is `rust/`.
+- **★★ `wip/t01-trait-fold-ungated` IS SUPERSEDED, AND ITS OWN DIAGNOSIS IS WHY.**  It died on a
+  weekly limit with the gate never run, leaving a note that the prescribed mechanism was incomplete:
+  *"changing `full_prior_from_param`'s signature does NOT sweep in 77 inline (E+bl) folds, and the 6
+  existing trait arms must DROP trait from `pp_no_bl` or they double-count."*  ✔ Both halves are now
+  fixed, and fixed BETTER: `full_prior_from_param` today takes a **`PriorTerms` struct** rather than a
+  wider signature (`timetree/dispatch.rs:1041`), and that file's own comment records the retired shape
+  — *"callers passed a pre-folded `pp_no_bl: f64` scalar, so each arm re-spelled the fold"*.  The trait
+  slot's fold POSITION is documented at `engine/target.rs:1039` (*"Folded AFTER the branch-length
+  slot"*) and PINNED by a guard at `:1382-1391` plus a census at `:1837-1844`.  ⇒ W6.A-9 closed it; the
+  WIP branch is a worse draft of shipped work.
+- **⛔⛔ `perf/bmtr-deferred-amortization` IS THE ONE WITH REAL VALUE LEFT IN IT, and it is recorded
+  rather than merged** — port-debt **I-26**.  A 9.6×-per-move, bit-exact, DB-validated amortization of
+  the BMTR deferred move that is **in NEITHER tier**, and the native reproduces the UNAMORTIZED shape
+  (`deferred_targets` runs `deferred_weight_prep` TWICE per candidate, each building the whole MSA and
+  peeling every column).  ⚠ **A grep for the supporting primitive reads as "present" and is the wrong
+  question**: `contentKeyedWholeTreePeel` landed independently and is live in seven TS files, but the
+  per-move SHARING (`makeDeferredShared`) matches nothing anywhere.  ★ And `moves.rs`'s own comment
+  already names a FREE bit-identical half — `tgt_home` is the same for every candidate in a direction
+  and is *"recomputed per candidate anyway, as TS does"* — so half the win needs no faithfulness
+  argument at all.  Not merged because all 14 of its files are `ts/`/`webgpu/`/WGSL, i.e. the tier
+  being retired; the ALGORITHM is what was kept.
+- **★ AND ITS COMMIT MESSAGE CARRIES TWO NEGATIVE RESULTS worth not re-deriving**: raising the BMTR
+  trial-set size N does **not** raise acceptance or topology-change rate (the g-fold MTM Hastings
+  cancels the extra tries), and the default **carried** external beats uniform on final logL **4/4
+  seeds (+400..+1100 nats)** — even though a frozen-alignment sweep made uniform look ~2.8× better on
+  RF jumps, which is exactly the kind of sweep result that would otherwise get re-run and re-believed.
+- **⚠ CI NOW RUNS FOR THE FIRST TIME IN WEEKS, and that is a consequence of the merge rather than a
+  separate event.**  `ci.yml`'s `push` trigger is scoped to `[main, evolbrew]`, so the port branch
+  generated NO CI for its whole life; pushing to `main` fires `rust` / `wasm-tier` /
+  `rebaseline-guard` / `tier1` / `native-cli` at once.  ✔ The repo is now **PUBLIC**, so
+  GitHub-hosted minutes are free and the billing block that had every run failing at 7 s is gone.
+  ⚠ `native-cli` is budgeted 240 min and was measured at **70.5 min on this box** — a 2-core CI runner
+  is slower, so that ceiling is not generous.
