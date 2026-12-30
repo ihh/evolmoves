@@ -101,10 +101,18 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(MODEL);
     });
   }
 
-  // Deferred-by-name hooks: refused (exit 1) — cap-2 is FIXED alignment+topology; the realign/topology/anneal
-  // co-sampling hooks are not ported.
+  // Deferred-by-name hooks: refused (exit 1) — cap-2 is FIXED topology; the TOPOLOGY and ANNEAL co-sampling
+  // hooks are not ported.
+  // ★★ `--tkfdp-realign` WAS THE FIRST ROW OF THIS TABLE AND IS NOW PORTED (2026-12-29, port-debt I-31).
+  //    It is NOT deleted silently: the cell below replaces it and asserts the OPPOSITE, so the lift is
+  //    visible here as well as in the suite that owns the parity claim
+  //    (`native-cli-tkfdp-realign.test.ts`).
+  // ⛔⛔ AND THIS SUITE IS WHY CI WENT RED ON THE PORT — the THIRD stale-pin incident of the session, with
+  //    the fix already written down after the first: *grep `ts/__tests__/` for the flag before pushing*.
+  //    The register census, the help census and the deferral census ALL passed; none of them reads a jest
+  //    needle, and a measured negative result (2026-12-28) says an idiom-keyed census over those needles
+  //    would be inert on exactly this class.  The working instrument is the grep plus this tier.
   const REFUSE: Array<{ tag: string; flags: string[]; needle: string }> = [
-    { tag: '--tkfdp-realign', flags: ['--sample-tkfdp', '--tkfdp-realign'], needle: 'tkfdp-realign' },
     { tag: '--weight-tkfdp-topology', flags: ['--sample-tkfdp', '--weight-tkfdp-topology', '1'], needle: 'weight-tkfdp-topology' },
     { tag: '--tkfdp-anneal-rungs', flags: ['--sample-tkfdp', '--tkfdp-anneal-rungs', '2'], needle: 'anneal-rungs' },
   ];
@@ -115,6 +123,21 @@ const ready = fs.existsSync(NATIVE) && fs.existsSync(MODEL);
       expect((res.stderr ?? '').toLowerCase()).toContain(r.needle);
     });
   }
+
+  // ★ RE-BASELINED STRICTLY STRONGER, never loosened: the flag now RUNS, and the cell asserts that plus
+  //   the absence of the retired wording — not merely `status !== 1`.
+  test('--tkfdp-realign: PORTED — runs, and the deferred-by-name wording is gone', () => {
+    const out = path.join(dir, 'tkfdp-realign-ported.sto');
+    const res = runNative(['--input', stoIn, '-m', MODEL, '--seed', '42', '--iterations', '4',
+      '-o', out, '--sample-tkfdp', '--tkfdp-realign']);
+    expect(res.stderr ?? '').not.toContain('panicked at');
+    expect((res.stderr ?? '').toLowerCase()).not.toContain('deferred-by-name');
+    expect(res.status).toBe(0);
+    expect(fs.readFileSync(out, 'utf-8')).toContain('# STOCKHOLM 1.0');
+    // ⚠ The acceptance claim (alignBranch proposes AND accepts) belongs to
+    //   `native-cli-tkfdp-realign.test.ts`, which uses a fixture carrying ANCESTRAL sequences — without
+    //   them no column spans both ends of a branch, so no pin exists and the move can only reject.
+  });
 
   test('--sample-tkfdp without a profile-mixture model is refused (exit 1)', () => {
     const res = runNative(['--input', stoIn, '--alphabet', 'protein', '--seed', '42', '--iterations', '10', '--sample-tkfdp', '-o', path.join(dir, 'refuse-nomodel.sto')]);
