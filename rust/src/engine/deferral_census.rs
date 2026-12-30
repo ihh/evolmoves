@@ -115,7 +115,8 @@ const STATED_PER_FILE: &[(&str, usize)] = &[
     // ported; the function survives for the two dense-only consumers and still defers for them).
     // ★ The TOTAL is unchanged at 98 — one deferral moved file rather than appearing or vanishing — which
     // is exactly the move a total-only census would have been blind to.
-    ("bin/evolmoves/commands/mcmc.rs", 39),
+    // 39 -> 38 on 2026-12-29: `--tkfdp-realign` PORTED (I-31), so its deferral marker is gone.
+    ("bin/evolmoves/commands/mcmc.rs", 38),
     // 2026-12-29b: model.rs 3 -> 4, the unit-rate guard at the shared per-class loader.  ⚠ It is a
     // DEFERRAL and not a precondition: the reference ACCEPTS a non-unit-rate mixture class, and this
     // binary refuses it only because its per-class loader applies the #163 rescale the reference's blocky
@@ -143,7 +144,7 @@ const STATED_PER_FILE: &[(&str, usize)] = &[
 
 /// ⛔ Likewise hand-written: the TOTAL and the FILE COUNT.  `doc/findings/port-debt-register.md`
 /// quotes these, so a change here is a change the register owes.
-const STATED_TOTAL: usize = 99; // 98 -> 99 on 2026-12-29: the per-class unit-rate guard (model.rs)
+const STATED_TOTAL: usize = 98; // 98 -> 99 (the per-class unit-rate guard) -> 98 (--tkfdp-realign ported)
 const STATED_FILES: usize = 23;
 
 /// The shortest deferral block that still states a reason, measured: 29 characters.  A bare marker

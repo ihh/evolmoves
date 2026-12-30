@@ -847,10 +847,12 @@ pub(crate) mod register {
         // for THREE rows — the mixture branch's indel-field error path reuses `init.rs`'s existing
         // `Error: {e}` message, so that row gained a second site without a new key.  ★ Worth noting
         // because "sites - rows" is the only place a duplicated message shows up at all.
-        pub(crate) const STATED_SITES: usize = 377;
-        pub(crate) const STATED_ROWS: usize = 324;
+        // ★★ 2026-12-29c, `--tkfdp-realign` PORTED (I-31): 377 -> 376 sites, 324 -> 323 rows, and
+        // `C::Port` 14 -> 13 — the queue going DOWN for the first time in several increments.
+        pub(crate) const STATED_SITES: usize = 376;
+        pub(crate) const STATED_ROWS: usize = 323;
     pub(crate) const STATED_BY_CLASS: [(RefusalClass, usize); 10] = [
-        (C::Port, 14),
+        (C::Port, 13),
         (C::ReferenceDefect, 5),
         (C::MirroredRefusal, 43),
         (C::CompositionGuard, 9),
@@ -2351,19 +2353,6 @@ pub(crate) mod register {
             w6b: None,
             size: None,
             why: None,
-        },
-        Row {
-            file: "commands/mcmc.rs",
-            message: "--tkfdp-realign (S-1 pinned-pair realign co-sampling) is not ported to the native binary \
-                (deferred-by-name); --sample-tkfdp is cap-2 FIXED-alignment",
-            cls: C::Port,
-            w6b: Some("W6.B SIZED L (2026-12-06 measurement pass) — the S-1 pinned-pair realign co-sampling kernel — a \
-                distinct realign path, not a flag. MEASURED gap (needs a profile-mixture model to reach)."),
-            size: Some(PortSize::L),
-            why: Some("`--tkfdp-realign` (S-1 pinned-pair realign co-sampling) — the TKF-DP co-sampling family. ⚠ The \
-                table's `--weight-cat-topology` row says \"+ TKF-DP co-sampling\", so :1255 is ARGUABLY covered \
-                there; :1252 and :1258 are not, and the three are one engine capability, so they should be sized as \
-                one item rather than three."),
         },
         Row {
             file: "commands/mcmc.rs",
@@ -5196,7 +5185,7 @@ fn die(msg: String) -> ! { eprintln!(\"{msg}\"); exit(1) }
         //   original idiom could reach.  ⇒ the census's blind spot was bigger than its catch.
         let stated: BTreeSet<String> = [
             "allow-ts-fallback", "asdsf", "auto", "chains", "ladder-coup", "reattach-attach",
-            "rung-concurrency", "s-coup", "tkfdp-anneal-rungs", "tkfdp-realign", "trace-dashboard",
+            "rung-concurrency", "s-coup", "tkfdp-anneal-rungs", "trace-dashboard",
             "weight-tkfdp-topology",
         ]
         .iter()

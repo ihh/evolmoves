@@ -3201,6 +3201,17 @@ impl EngineState {
             if let Some(rs) = branch_site_omega.as_mut() {
                 return align_branch_move_branchsite(history, cur_ll, &mut child, rs, &ctx, mode2.as_ref());
             }
+            // ★ I-31: TKF-DP cap-2 PINNED-PAIR realign (`--tkfdp-realign`).  Reachable ONLY with the opt-in —
+            //   a plain `--sample-tkfdp` chain still has `alignBranch` barred by `check_owner_caps`, so this
+            //   arm cannot be entered without the flag and every pre-existing tkfdp run is byte-identical.
+            //   ⚠ `&*rs`: the arm takes the resident by SHARED reference because the pinned realign mutates
+            //   NO partition state — `C' = C` is the whole point — unlike the CAT/branch-site arms, which fire
+            //   a repair and need `&mut`.  Taking it mutably would make that invariant invisible.
+            if let Some(rs) = tkfdp.as_ref() {
+                if rs.cfg.pinned_realign {
+                    return align_branch_move_tkfdp(history, cur_ll, &mut child, rs, &ctx);
+                }
+            }
             return align_branch_move(history, cur_ll, &mut child, &ctx);
         }
         acc_w += *w_align_node;
@@ -5862,8 +5873,24 @@ mod factor_source_guards {
     /// owner dispatch would score the OWNER factor and break the live §A2-CAT / §A0-MixDom gates.
     /// This is the `align/moves.rs` half of CLAUDE.md's "5 of 28 `SubFactor::Folded` literals must stay
     /// folded"; the fifth was `recompute_cur_ll_folded`, since collapsed into `recompute_cur_ll`.
-    const RESIDENT_FOLDED_ALLOWED_FNS: &[&str] =
-        &["mixdom_realign_fold", "summed_out_realign_fold", "cat_realign_fold", "branch_site_realign_fold"];
+    // ★★ RENAMED 2026-12-29 from `RESIDENT_FOLDED_ALLOWED_FNS`, because a new entry made the old name
+    //    FALSE.  The first four are decoupled-BASE folds; `align_branch_move_tkfdp` is not — it hand-writes
+    //    the owner's OWN resident factor.  Keeping the old name and adding it anyway would have been a
+    //    comment lying about the code, which this estate treats as a defect in its own right.
+    // ⛔ `align_branch_move_tkfdp` (I-31): the TKF-DP pinned-pair realign scores its accept with
+    //    `SubFactor::TkfDp(rs, t_sub)` over the UNPATCHED resident — correct, because a pinned realign
+    //    leaves the partition invariant (`C' = C`), so there is no patched state to score.  It cannot
+    //    dispatch through `MoveCtx::target_likelihood()` because `MoveCtx.sub_owner` forces `tkfdp` to
+    //    `None` (`align/moves.rs:451`).
+    // ⬜ THE PRINCIPLED FIX, named and NOT taken: let `MoveCtx` carry `tkfdp`, which deletes this
+    //    hand-spelling.  ⚠ Not taken here because `sub_factor()` is read by every realign/topology/
+    //    branch-length `cur_ll` refresh, so carrying it would change what a SHIPPED `--sample-tkfdp` run
+    //    scores — a byte-neutrality question on a gated path that deserves its own increment and its own
+    //    A/B, not a rider on this one.
+    const RESIDENT_FACTOR_ALLOWED_FNS: &[&str] = &[
+        "mixdom_realign_fold", "summed_out_realign_fold", "cat_realign_fold", "branch_site_realign_fold",
+        "align_branch_move_tkfdp",
+    ];
 
     /// Every `engine_likelihood(` call's SUBSTITUTION factor is either an owner DISPATCH, a factor built
     /// from a PROPOSED parameter, or an allow-listed decoupled base — never a hand-written re-spelling of
@@ -5913,7 +5940,7 @@ mod factor_source_guards {
                 }
                 // What is left is the RESIDENT folded spelling (`base_fac` / an inline
                 // `SubFactor::Folded { q, pi, mix: sub.mix }`): allowed only in the named folds.
-                !RESIDENT_FOLDED_ALLOWED_FNS.contains(&c.in_fn.as_str())
+                !RESIDENT_FACTOR_ALLOWED_FNS.contains(&c.in_fn.as_str())
             })
             .map(Call::site)
             .collect();
@@ -5922,7 +5949,7 @@ mod factor_source_guards {
             "an engine_likelihood call hand-writes the RESIDENT substitution factor instead of dispatching \
              through `MoveCtx::target_likelihood()` / `SubOwnerRef::sub_factor()` — with an owner resident \
              this scores the BASE generator and corrupts `cur_ll` (the #86 class).  If the site genuinely \
-             needs the DECOUPLED BASE, add its fn to RESIDENT_FOLDED_ALLOWED_FNS with that reason:\n{}",
+             needs the DECOUPLED BASE, add its fn to RESIDENT_FACTOR_ALLOWED_FNS with that reason (as does a site that needs the owner's OWN resident factor and cannot reach it through the ctx):\n{}",
             bad.join("\n")
         );
     }

@@ -2270,9 +2270,12 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // scope; the cap>2 dynfield is a separate, deliberately-unported model) ⇒ refuse them by name.
     let _ = tkfdp_pair_cache_max; // RAM-only memo ceiling (correctness-neutral); not an engine field.
     let tkfdp_json: Option<String> = if sample_tkfdp {
-        if tkfdp_realign {
-            die("--tkfdp-realign (S-1 pinned-pair realign co-sampling) is not ported to the native binary (deferred-by-name); --sample-tkfdp is cap-2 FIXED-alignment".into());
-        }
+        // ★★ `--tkfdp-realign` IS PORTED (I-31, 2026-12-29) — the refusal that stood here is LIFTED.
+        //    It keeps **`alignBranch` ALONE** live, which is measured from the reference rather than chosen:
+        //    `run-analysis.ts:286-287` reads `const keepAlignBranch = !!opts.tkfdpRealign;` and filters the
+        //    disable list with `!(keepAlignBranch && k === 'alignBranch')`.  alignNode / alignSubtree stay
+        //    barred by the `tkfdp` OWNER_CAPS row, so asking for either is still a named refusal.
+        //    ⇒ the native's scope here is EXACTLY the reference's, not a narrowing of it.
         if weight_tkfdp_topology > 0.0 {
             die("--weight-tkfdp-topology: the TKF-DP half of the tkfdpTopology move is not ported to the \
                  native binary (deferred-by-name); --sample-tkfdp is FIXED-topology. ★ Its CAT sibling IS \
@@ -2324,6 +2327,8 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
             "cmixture_json": cmixture_json,
             "partition": serde_json::Value::Array(Vec::new()),
             "potts_slot": potts_slot,
+            // ★ I-31: the pinned-pair realign opt-in rides on the wire (port of TS `opts.pinnedRealign`).
+            "pinned_realign": tkfdp_realign,
             "alpha_z": tkfdp_alphaz,
             "sigma_h": tkfdp_sigma_h,
             "subsample_fraction": tkfdp_reassign_subsample,
@@ -3607,7 +3612,25 @@ it removes/reinserts exactly, so it cannot sample the posterior correctly. Leave
     // stays OFF (the pre-existing gapped-codon AlignSubtree rewind crash; engine guard in engine/state.rs `EngineState` setup,
     // admits moving ⇒ alignBranch+alignNode only).  Topology stays fixed (fixed_topology includes bso_on).
     let bs_moving = bso_on && branch_site_omega_moving;
-    let (eff_align_branch, eff_align_node, eff_align_subtree) = if bs_moving {
+    // ★★ I-31: TKF-DP cap-2 PINNED-PAIR realign keeps **`alignBranch` ALONE** live, and the asymmetry with
+    //    `bs_moving` just below (which keeps alignBranch AND alignNode) is MEASURED from the reference
+    //    rather than chosen: `run-analysis.ts:286-287` is
+    //        const keepAlignBranch = !!opts.tkfdpRealign;
+    //        ... tkfdpDisabled.filter((k) => !(keepAlignBranch && k === 'alignBranch') && ...)
+    //    i.e. exactly ONE move comes off the disable list.  ⇒ the native's scope is the reference's.
+    // ⚠⚠ IT MUST SIT BEFORE THE `fixed_alignment` ARM, and the first version of this wiring did not:
+    //    `--sample-tkfdp` sets `fixed_alignment`, so that arm zeroed the weight first and the engine arm —
+    //    though reachable — never saw a nonzero alignBranch.  ✔ MEASURED: a `--tkfdp-realign` run printed
+    //    "the active owner disables the realigning moves" and was indistinguishable from one without the
+    //    flag.  A capability can be fully wired in the engine and still inert because the CLI zeroed its
+    //    weight upstream.
+    let tkfdp_pinned_realign = sample_tkfdp && tkfdp_realign;
+    let (eff_align_branch, eff_align_node, eff_align_subtree) = if tkfdp_pinned_realign {
+        if (weight_node > 0.0 || weight_align > 0.0) && !quiet {
+            eprintln!("note: --tkfdp-realign keeps alignBranch live (the pinned-pair span); alignNode/alignSubtree stay disabled, as on the reference");
+        }
+        (c_align * weight_branch, 0.0, 0.0)
+    } else if bs_moving {
         (c_align * weight_branch, c_align * weight_node, 0.0)
     } else if fixed_alignment {
         if weight_branch > 0.0 || weight_node > 0.0 || weight_align > 0.0 {

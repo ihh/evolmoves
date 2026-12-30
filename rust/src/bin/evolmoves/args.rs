@@ -918,7 +918,10 @@ pub(crate) enum Cmd {
         /// With --sample-tkfdp: DP-6b annealed column-changing repair rungs (EXPERIMENTAL; not ported — refused if >0).
         #[arg(long = "tkfdp-anneal-rungs", default_value_t = 0)]
         tkfdp_anneal_rungs: i64,
-        /// With --sample-tkfdp: S-1 pinned-pair realign co-sampling (not ported — refused).
+        /// With --sample-tkfdp: co-sample the alignment on one branch at a time, realigning only the
+        /// stretch between two coevolved columns that are aligned at both ends of that branch (so the
+        /// coevolution pairing is preserved exactly). Keeps branch realignment live; node and subtree
+        /// realignment stay off.
         #[arg(long = "tkfdp-realign", default_value_t = false)]
         tkfdp_realign: bool,
         /// With --sample-tkfdp: TKF-DP topology co-sampling weight (not ported — refused if >0).

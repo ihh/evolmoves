@@ -870,6 +870,28 @@ pub(crate) fn tkfdp_trees_equal(a: &crate::tree::Tree, b: &crate::tree::Tree) ->
 /// constraint: two columns with identical RESIDUE content but different homology have DIFFERENT coord
 /// keys, so diffing by `columnDataHash` (the FNV residue digest used only for the `pPmarg` cache) would
 /// conflate duplicate-content columns and misclassify created/destroyed/persisting.
+/// A history's MSA **and** its parallel column coord-keys, in BuildMSA order — the pair the pinned-span
+/// selector consumes (the reference's `ClusterContext.msa` / `colHash`).
+///
+/// ⛔ ONE derivation, TWO consumers: returning both from one call is what keeps the MSA and the keys in
+/// step.  Deriving them separately would be two `build_msa` calls whose orders are only ACCIDENTALLY equal,
+/// and the selector's entire notion of adjacency is that order.
+pub(crate) fn tkfdp_msa_and_column_keys(
+    h: &History,
+    leaf_names: Option<&FxHashMap<Node, String>>,
+) -> (Vec<Vec<(Node, usize)>>, Vec<String>) {
+    if h.tree.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = crate::tree::postorder_from_dir(&dir, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, leaf_names);
+    let keys: Vec<String> = msa.iter().map(|col| column_coords_key(col, &canon)).collect();
+    (msa, keys)
+}
+
 #[allow(dead_code)]
 fn tkfdp_column_keys(h: &History, leaf_names: Option<&FxHashMap<Node, String>>) -> Vec<String> {
     if h.tree.is_empty() {

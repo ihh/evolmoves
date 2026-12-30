@@ -346,10 +346,13 @@ pub(crate) struct AlignBranchPrefix {
     pub(crate) guide_fwd: Option<Vec<[usize; 2]>>,
     pub(crate) log_fwd: f64,
 }
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn align_branch_prefix(
     history: &History, child: &mut MersenneTwister,
     lambda: f64, mu: f64, r_frag: f64, t_indel: f64,
     proposal_seq_cap: f64, band_width: f64, branch_pick: BranchPick,
+    // `true` ⇒ build the guide even at `band_width = Infinity`, because a §X3 box will be supplied.
+    want_guide: bool,
 ) -> Option<AlignBranchPrefix> {
     let branches = canonical_sorted_branches(history);
     if branches.is_empty() {
@@ -379,7 +382,15 @@ pub(crate) fn align_branch_prefix(
     }
     // Split at the (u,v) edge → u-side profile source (hm) + v-side (hx).  §X1 DEG band center: fwd = the
     // pre-delete (u,v) pairwise (u→v).
-    let guide_fwd = if band_width.is_finite() { Some(oriented_pairs(history, bk, u)) } else { None };
+    // ⛔⛔ BUILT WHEN BANDING **OR** PINNING, not only when banding — `band_env` panics
+    //    ("local-envelope realign forward requires a guide pair (band center)") if a §X3 box arrives
+    //    without one, and the default `band_width` is INFINITY.  ✔ MEASURED: the first version of the
+    //    TKF-DP pinned arm exited 101 there.  `regraft.rs` already documents the same contract for its
+    //    pin path — *"the guide MSA + relay are needed for the per-frame pin resolution even at
+    //    band_width=Infinity"* — so this mirrors an existing precedent rather than inventing one.
+    // ★ BYTE-NEUTRAL for every pre-existing caller: `want_guide` is `band_width.is_finite()` unless a box
+    //    is passed, and only the TKF-DP arm passes one.
+    let guide_fwd = if band_width.is_finite() || want_guide { Some(oriented_pairs(history, bk, u)) } else { None };
     let (hm, hx, ell) = delete_branch(history, u, v);
     Some(AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd })
 }
@@ -548,14 +559,26 @@ pub(crate) fn align_branch_core(
     // ★ B3 step 3 — the PROPOSAL peel space (was `scorer_q`/`scorer_pi`/`mix`/`prop_table`).
     prop: ProposalSpace,
     lambda: f64, mu: f64, r_frag: f64, band_width: f64,
+    // ★★ §X3 LOCAL-ENVELOPE 2-ANCHOR BOX — added 2026-12-29 for the TKF-DP pinned-pair realign.
+    // `None` for every pre-existing caller ⇒ byte-identical (`band_env` falls through to §X2/§X1).
+    // ⛔⛔ IT IS PASSED TO **BOTH** THE FORWARD SAMPLER AND THE REVERSE DENSITY, and that is the detailed-
+    //    balance firewall rather than symmetry for its own sake: an envelope that confines the forward
+    //    draw but not the reverse density scores the reverse under a LARGER support, which is the
+    //    minimal-envelope defect this estate already paid for once (`§X2` reverse-pin class, fixed in
+    //    `regraft.rs` after a 23x acceptance inflation).
+    box_coords: Option<[usize; 4]>,
     child: &mut MersenneTwister,
 ) -> AlignBranchCore {
     // Forward AlignNodes: sample the new m–x path phi_mx (SMIDE traceback draws); proposal density at the
     // BASE generator (scorer_q) = TS's params.sub.
-    let (phi_mx, log_h1, _marg) = align_nodes(hm, u, hx, v, ell, prop.sub(), lambda, mu, r_frag, None, guide_fwd, band_width, None, None, &mut || child.random());
+    let (phi_mx, log_h1, _marg) = align_nodes(hm, u, hx, v, ell, prop.sub(), lambda, mu, r_frag, None, guide_fwd, band_width, None, box_coords, &mut || child.random());
     // Reverse AlignNodes density of the OLD sampled path psi_uv (no draws).
-    let guide_rev = if band_width.is_finite() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
-    let log_h2 = log_align_nodes_prob(hm, u, hx, v, ell, psi_uv, prop.sub(), lambda, mu, r_frag, None, guide_rev.as_deref(), band_width, None, None);
+    // ⛔ SAME CONTRACT ON THE REVERSE SIDE, and missing it is why the first fix did not take: `band_env`
+    //    is called by BOTH `align_nodes` (fwd) and `log_align_nodes_prob` (rev), so a §X3 box needs a guide
+    //    on both or the reverse density panics identically.  ✔ MEASURED — patching only the forward guide
+    //    left the exact same panic at `kernels.rs:569`.
+    let guide_rev = if band_width.is_finite() || box_coords.is_some() { Some(state_path_to_pair_align(&phi_mx)) } else { None };
+    let log_h2 = log_align_nodes_prob(hm, u, hx, v, ell, psi_uv, prop.sub(), lambda, mu, r_frag, None, guide_rev.as_deref(), band_width, None, box_coords);
     // Install: clone + replace the (u,v) pairwise with phi_mx (anc=u=lo → desc=v=hi = canonical).
     let mut h_prime = history.clone();
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
@@ -592,7 +615,7 @@ pub(crate) fn align_branch_move(
     // `None` ⇒ reject (empty tree / over-length) with no further draws — the per-move fork makes it
     // rng-invariant (see `align_branch_prefix`).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
-        match align_branch_prefix(history, child, lambda, mu, r_frag, sub.mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick) {
+        match align_branch_prefix(history, child, lambda, mu, r_frag, sub.mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick, false) {
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
@@ -600,7 +623,7 @@ pub(crate) fn align_branch_move(
     // Base scores the PROPOSAL at scorer_q/prop_table (TS's params.sub).
     let AlignBranchCore { log_h1, log_h2, log_rev, h_prime } =
         align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
-            spaces.proposal(), lambda, mu, r_frag, band_width, child);
+            spaces.proposal(), lambda, mu, r_frag, band_width, None, child);
     // CO-2: branch-ω scores the TARGET via the per-branch SubFactor::BranchOmega (q==scorer_q==base here, so
     // the PROPOSAL already used the base; only the target is per-branch); no owner ⇒ the plain Folded base
     // fold.  Cluster A: both arms are `ctx.sub_factor()` — branch-ω is the only owner the align guards let
@@ -767,7 +790,7 @@ pub(crate) fn align_branch_move_mixdom(
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
-        match align_branch_prefix(history, child, lambda, mu, r_frag, mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick) {
+        match align_branch_prefix(history, child, lambda, mu, r_frag, mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick, false) {
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
@@ -776,7 +799,7 @@ pub(crate) fn align_branch_move_mixdom(
         align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
             // ⛔ INTENTIONAL: the DECOUPLED BASE is the TARGET space's generator (this arm runs with the
             // owner RESIDENT and scores the realign on the base fold) — NOT `spaces.proposal()`.
-            ProposalSpace::decoupled_base(spaces.target()), lambda, mu, r_frag, band_width, child);
+            ProposalSpace::decoupled_base(spaces.target()), lambda, mu, r_frag, band_width, None, child);
     // ── reconcile ψ + the telescoped ordered-target fold (the withIndelOrdering `onHistoryProposed`).  The
     //    shared `mixdom_realign_fold` reconciles over ALL branches in CANONICAL order (a single-branch
     //    realign ⇒ exactly one non-carried branch (u,v) ⇒ reduces bit-for-bit to the former inline), then
@@ -891,7 +914,7 @@ pub(crate) fn align_branch_move_summed_out(
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
-        match align_branch_prefix(history, child, lambda, mu, r_frag, mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick) {
+        match align_branch_prefix(history, child, lambda, mu, r_frag, mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick, false) {
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
@@ -900,7 +923,7 @@ pub(crate) fn align_branch_move_summed_out(
         align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
             // ⛔ INTENTIONAL: the DECOUPLED BASE is the TARGET space's generator (this arm runs with the
             // owner RESIDENT and scores the realign on the base fold) — NOT `spaces.proposal()`.
-            ProposalSpace::decoupled_base(spaces.target()), lambda, mu, r_frag, band_width, child);
+            ProposalSpace::decoupled_base(spaces.target()), lambda, mu, r_frag, band_width, None, child);
     let (log_hr, accepted) = summed_out_realign_fold(
         history, cur_ll, so, child, h_prime, log_h2 - log_h1,
         log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
@@ -1014,7 +1037,7 @@ pub(crate) fn align_branch_move_cat(
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
-        match align_branch_prefix(history, child, lambda, mu, r_frag, sub_snap.mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick) {
+        match align_branch_prefix(history, child, lambda, mu, r_frag, sub_snap.mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick, false) {
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
@@ -1023,11 +1046,120 @@ pub(crate) fn align_branch_move_cat(
         align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
             // ⛔ INTENTIONAL: the DECOUPLED BASE is the TARGET space's generator (this arm runs with the
             // owner RESIDENT and scores the realign on the base fold) — NOT `spaces.proposal()`.
-            ProposalSpace::decoupled_base(spaces.target()), lambda, mu, r_frag, band_width, child);
+            ProposalSpace::decoupled_base(spaces.target()), lambda, mu, r_frag, band_width, None, child);
     let (log_hr, accepted) = cat_realign_fold(
         history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
         q, pi, bl_prior_rate, sub_snap, mode2, caps, table, indel_factor, trait_ref, prior_terms,
     );
+    (MT_ALIGN_BRANCH, log_hr, accepted)
+}
+
+/// ★★★ TKF-DP cap-2 **PINNED-PAIR REALIGN** — `alignBranch` under `--tkfdp-realign` (I-31, F2.5b "real
+/// S-1", `\secref{tkfdp-column-changing}`'s "Pinned-pair realign" paragraph).
+///
+/// The composite `unpair → realign → repair` collapses to a single ordinary alignment move when the
+/// realigned span is bounded by two coevolved columns that are MATCHES on the branch: every interior
+/// column is then a singleton, the realign maps singletons to singletons, and `C' = C` — *"no key is
+/// redrawn, so the cap-2 cap is never tested and no draw is declined"*.
+///
+/// ⛔⛔ **WHY THERE IS NO PRIOR TERM AT ALL**, where `cat_realign_fold` carries two:
+///   * `alignBranch` changes one branch's pairwise alignment and **never a branch length**, so
+///     `realign_prior_delta` is provably EXACTLY `0.0` (the base mover's own comment says so);
+///   * the CRP partition prior cancels because `C' = C` — the spec's *"why the prior cancels"* paragraph,
+///     and here it is the trivial case of it rather than the projectivity argument.
+/// ⇒ the fold is the ordinary realign accept with the CLUSTER-AWARE likelihood as the target.
+///
+/// ⚠ **THE PROPOSAL IS SCORED DECOUPLED, AND BOTH FACTORS ARE STRIPPED.**  TS declares
+/// `realignDecoupledFactors: ['substitution-felsenstein', 'coupling-excess']` (`column-crp.ts:317`) — not
+/// just the substitution one as CAT does — so the proposal runs on `ProposalSpace::decoupled_base` and the
+/// coupling never enters the proposal density, only the accept.
+///
+/// ★ **THE ANCHOR TERM CANCELS, AND IT IS COMPUTED RATHER THAN ASSUMED.**  Both directions select
+/// uniformly over the region's realignable spans, and the partition is invariant across the move — hence
+/// the coupled-column set, each column's pin/wall status, and therefore `n_spans` are invariant.  The fold
+/// below forms `log_env_rev − log_env_fwd` explicitly from two independent counts instead of writing `0.0`:
+/// if they ever differ, the Hastings ratio is wrong and this shows it, whereas a hardcoded zero would hide
+/// it.  ⚠ `align_branch` cannot change a node's LENGTH (δ ≡ 0), so the reverse count is taken on the same
+/// column keys — which is exactly why the reference's seqpos-shift re-key is the identity here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn align_branch_move_tkfdp(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, rs: &TkfDpResident,
+    ctx: &MoveCtx,
+) -> (u8, f64, bool) {
+    let MoveCtx { lambda, mu, r_frag, sub: sub_snap, caps, spaces, indel_factor, band_width, trait_ref, .. } = *ctx;
+    let table = spaces.target().table();
+    const MT_ALIGN_BRANCH: u8 = 5;
+    let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
+        match align_branch_prefix(history, child, lambda, mu, r_frag, sub_snap.mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick, /* want_guide: a §X3 box follows */ true) {
+            Some(p) => p,
+            None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
+        };
+
+    // ── the pinned span, over the CURRENT MSA ──────────────────────────────────────────────────────
+    let region: FxHashSet<Node> = [u, v].into_iter().collect();
+    let (msa0, keys0) = crate::engine::submodels::tkfdp_msa_and_column_keys(history, rs.cfg.leaf_names.as_ref());
+    // ⛔ ONE rng draw, taken unconditionally so the stream does not depend on whether a span exists — the
+    //    phase hazard this estate has measured repeatedly (a conditional draw re-phases every later move).
+    let u_pick = child.random();
+    let span = crate::engine::submodels::tkfdp_select_pinned_realign_span(
+        &msa0, &keys0, &rs.sampled.partition, &region, u_pick,
+    );
+    let Some(span) = span else {
+        // No realignable span on this branch ⇒ the move is a no-op REJECT.  ⚠ It must not fall through to
+        // a full-envelope realign: that would move a coupled column, which is the one thing the pinned
+        // form exists to prevent (the reference returns `null` and `alignBranch` becomes a no-op).
+        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
+    };
+    // §X3 box, in the `(u, v)` frame.  Both anchors are PINS, so each resolves at BOTH nodes by
+    // construction; the `+1` bridges 0-based seqpos → the 1-based DP MATCH cell, exactly as
+    // `triad.rs`'s resolver does.  ⚠ No `aligned_pos` indirection is needed here (unlike the graft frame,
+    // whose midpoint `m` is a NEW node): `u` and `v` both exist in this MSA.
+    let resolve = |ix: usize| -> Option<[usize; 2]> {
+        let col = &msa0[ix];
+        Some([
+            col_get(col, u)? + 1,
+            col_get(col, v)? + 1,
+        ])
+    };
+    let (Some(c1), Some(c2)) = (resolve(span.anchors[0]), resolve(span.anchors[1])) else {
+        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
+    };
+    let box_coords = Some([c1[0], c1[1], c2[0], c2[1]]);
+
+    // ── the realign, proposal-scored on the DECOUPLED BASE ─────────────────────────────────────────
+    let AlignBranchCore { log_h1, log_h2, log_rev, h_prime } =
+        align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
+            ProposalSpace::decoupled_base(spaces.target()), lambda, mu, r_frag, band_width, box_coords, child);
+
+    // ── the anchor-selection Hastings, FORMED rather than assumed zero ─────────────────────────────
+    let (msa1, keys1) = crate::engine::submodels::tkfdp_msa_and_column_keys(&h_prime, rs.cfg.leaf_names.as_ref());
+    let n_rev = crate::engine::submodels::tkfdp_pinned_realign_spans(&msa1, &keys1, &rs.sampled.partition, &region).len();
+    let log_env_fwd = -(span.n_spans as f64).dln();
+    let log_env_rev = if n_rev > 0 { -(n_rev as f64).dln() } else { f64::NEG_INFINITY };
+
+    // ── the target: the CLUSTER-AWARE likelihood, at both states ───────────────────────────────────
+    // ⛔ `ctx.target_likelihood` is NOT usable here: `MoveCtx.sub_owner` forces `tkfdp` to `None`, so it
+    //    would return the DECOUPLED BASE — correct for the proposal and wrong for the accept.
+    let tkfdp_fac = SubFactor::TkfDp(rs, sub_snap.mix.t_sub);
+    let new_ll = engine_likelihood(&h_prime, &tkfdp_fac, indel_factor, table, trait_ref);
+
+    // The base mover's grouping, with the env term folded FIRST — the add position the sibling arms
+    // document as bit-load-bearing.
+    let mut log_hr = (log_h2 - log_h1) + (log_env_rev - log_env_fwd) + (((log_rev - log_fwd) + new_ll) - *cur_ll);
+    if !log_h1.is_finite() || !log_fwd.is_finite() {
+        log_hr = f64::NEG_INFINITY;
+    }
+    // ★ The base mover's tail verbatim, including `realign_prior_delta` — which is EXACTLY 0.0 here (no
+    //   branch-length change) and is kept for the same reason the base keeps it: a uniform realign shape.
+    //   ⚠ It is the TREE/branch-length prior, NOT the CRP partition prior; the latter cancels under C' = C.
+    log_hr += realign_prior_delta(&h_prime, history, ctx.bl_prior_rate, ctx.prior_terms);
+    let accept_draw = child.random().dln();
+    // Post-accept length-cap flip (the runner's respectsLengthCap); the draw is consumed regardless.
+    let accepted = kernel_accept(accept_draw, log_hr, &h_prime, &caps);
+    if accepted {
+        *history = h_prime;
+        *cur_ll = new_ll;
+    }
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
 
@@ -1167,7 +1299,7 @@ pub(crate) fn align_branch_move_branchsite(
     const MT_ALIGN_BRANCH: u8 = 5;
     // INC-O1 item 8: shared forward prefix (branch pick → SamplePaths → over-length guard → delete).
     let AlignBranchPrefix { bk, u, v, psi_uv, hm, hx, ell, guide_fwd, log_fwd } =
-        match align_branch_prefix(history, child, lambda, mu, r_frag, sub_snap.mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick) {
+        match align_branch_prefix(history, child, lambda, mu, r_frag, sub_snap.mix.t_indel, caps.proposal_seq_cap, band_width, ctx.branch_pick, false) {
             Some(p) => p,
             None => return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false),
         };
@@ -1176,7 +1308,7 @@ pub(crate) fn align_branch_move_branchsite(
         align_branch_core(history, &hm, u, &hx, v, ell, &psi_uv, bk, guide_fwd.as_deref(),
             // ⛔ INTENTIONAL: the DECOUPLED BASE is the TARGET space's generator (this arm runs with the
             // owner RESIDENT and scores the realign on the base fold) — NOT `spaces.proposal()`.
-            ProposalSpace::decoupled_base(spaces.target()), lambda, mu, r_frag, band_width, child);
+            ProposalSpace::decoupled_base(spaces.target()), lambda, mu, r_frag, band_width, None, child);
     let (log_hr, accepted) = branch_site_realign_fold(
         history, cur_ll, rs, child, h_prime, log_h2 - log_h1, log_h1.is_finite() && log_fwd.is_finite(), log_fwd, log_rev,
         q, pi, bl_prior_rate, sub_snap, mode2, caps, table, indel_factor, trait_ref, prior_terms,

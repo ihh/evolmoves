@@ -577,7 +577,7 @@ down — but it is surprising while the doc promises less than the code does, so
 ⛔⛔ **THIS ROW'S OWN NUMBER WAS STALE BY 2.4× — the register failing in the way it warns about, inside
 the sentence proposing the fix.**  It said **54**.  ✔ MEASURED at the time: **123 blocks across 23 files** (127 when D-9 was written; `--adapt-ladder` ported 2026-12-21, the coupled `--sample-mixdom` refusal LIFTED 2026-12-22) (174 raw
 line matches, of which 42 sit in test modules and 5 are continuation lines of a block already counted).  ⚠ **Those figures are HISTORICAL and this prose is NOT the authority** — the live count is the census's own
-`STATED_TOTAL` (`rust/src/engine/deferral_census.rs`), **99 as of 2026-12-29** (⚠ THE SAME DRIFT, AGAIN, AND IN A SENTENCE THAT WARNS ABOUT IT — this prose read **101 as of 2026-12-28**, and before that **109 as of 2026-12-26** when the literal had already moved 109 → 107 → 104 → 101 → 98. ★ It is the strongest argument for the row's own proposal: nothing checks a number written in prose, so the only durable fix is to stop quoting one. **Read `STATED_TOTAL` itself; this sentence is not the authority and has now been wrong twice.**), which its test re-derives
+`STATED_TOTAL` (`rust/src/engine/deferral_census.rs`), **98 as of 2026-12-29** (⚠ THE SAME DRIFT, AGAIN, AND IN A SENTENCE THAT WARNS ABOUT IT — this prose read **101 as of 2026-12-28**, and before that **109 as of 2026-12-26** when the literal had already moved 109 → 107 → 104 → 101 → 98. ★ It is the strongest argument for the row's own proposal: nothing checks a number written in prose, so the only durable fix is to stop quoting one. **Read `STATED_TOTAL` itself; this sentence is not the authority and has now been wrong twice.**), which its test re-derives
 exactly; read it there rather than from this paragraph, which is hand-maintained and has already been stale once.
 
 ★ **The unit is a BLOCK and the key is a per-file COUNT, both on evidence.**  ✔ Keyed by LINE the
@@ -4141,3 +4141,48 @@ in `move_classes.rs`) that the non-test build never compiles.  ✔ This is [[ver
 hit again, on a signature change rather than on a new guard — and the tell was `cargo test` exiting **101
 with ZERO `test result` lines**, which reads like a short suite rather than a compile failure.  ⇒ *a green
 `cargo build` says nothing about the test profile*, and the row count is what distinguishes the two.
+
+### ✅ I-31 — `--tkfdp-realign` PORTED 2026-12-29: `C::Port` 14 → 13, the first DECREASE in several increments
+
+**(1)+(2) landed.** `align_branch_move_tkfdp` + the arm dispatch + the CLI wiring + the lifted refusal.
+✔ **MEASURED: `alignBranch 21 accepted / 24 proposed`** under `--sample-tkfdp --tkfdp-realign`, and **no
+`alignBranch` row at all** without the flag.  Gated by `ts/__tests__/native-cli-tkfdp-realign.test.ts` (4
+cells), byte-neutral across **10 of 10** A/B configurations against a HEAD-built baseline.
+
+**⛔⛔ THREE REAL BUGS, EACH FOUND BY MEASUREMENT AND NONE BY READING.**
+1. **A DEAD SAMPLER: 184 proposals, 0 accepts.**  Instrumenting showed 14–19 coupled pairs but `spans = 0`
+   always, then `touch = 0` — the realigned region's nodes appeared in NO column.  Root cause: the fixture's
+   history carried **no ancestral sequences**, so `build_msa` made every residue its own single-node column
+   and a PIN (present at BOTH branch ends) was impossible.  ★ The SAME fixture shape that bit slice 1's
+   first test.  ⇒ *a fixture without ancestral rows cannot express any move that needs a two-sided column.*
+2. **The FORWARD guide.**  `band_env` panics (`"local-envelope realign forward requires a guide pair"`) if a
+   §X3 box arrives without a guide, and the default `band_width` is INFINITY.  `regraft.rs` already
+   documented the contract — *"built when banding OR pinning"* — and `align_branch_core` honoured only the
+   banding half.
+3. **The REVERSE guide, which is why fix 2 did not take.**  `band_env` is called by BOTH `align_nodes` and
+   `log_align_nodes_prob`.  Patching only the forward side left the IDENTICAL panic at the IDENTICAL line.
+   ⇒ *a one-sided fix to a two-sided contract reproduces the original symptom exactly*, which reads as "the
+   fix didn't work" rather than "the fix was half-applied".
+
+**★ A NEW FIXTURE THAT UNBLOCKS MORE THAN THIS ROW: `ts/__tests__/__data__/dna-c2.json`** — a 2-class DNA
+mixture (an 8-state blocky against lg-c10's 200), plus `dna-anc4.stk` (a 4-taxon DNA Stockholm WITH
+ancestral rows).  TKF-DP costs ~15–60 s per iteration on lg-c10 on both tiers, which is why this capability
+had no affordable gate; 800 iterations on the small pair run in minutes.  ⬜ The cross-tier TKF-DP cuts the
+register records as unaffordable should be revisited on it.
+
+**⛔ AND A GUARD CAUGHT MY HAND-WRITTEN FACTOR — the one built after the nine-hand-spellings increment.**
+`engine_likelihood_sites_do_not_hardcode_the_resident_sub_factor` flagged
+`SubFactor::TkfDp(rs, t_sub)` in the new arm.  ⚠ It is CORRECT there (a pinned realign leaves the partition
+invariant, so there is no patched state to score) and it cannot dispatch through
+`MoveCtx::target_likelihood()` because `MoveCtx` forces `tkfdp` to `None`.  ⇒ declared as an exception —
+and the constant was **RENAMED** `RESIDENT_FOLDED_ALLOWED_FNS` → `RESIDENT_FACTOR_ALLOWED_FNS`, because the
+first four entries are decoupled-BASE folds and this one is not: keeping the old name while adding it would
+have been a comment lying about the code.
+⬜ **THE PRINCIPLED FIX, NAMED AND NOT TAKEN:** let `MoveCtx` carry `tkfdp`, which deletes the hand-spelling.
+Not taken because `sub_factor()` is read by every realign/topology/branch-length `cur_ll` refresh, so
+carrying it changes what a SHIPPED `--sample-tkfdp` run scores — its own increment, its own A/B.
+
+**⬜ STILL OPEN ON THIS ROW:** `--weight-tkfdp-topology` (the born-only repair: `repair_bookkeeping` +
+`reduce_to_cred` + `apex_cred_draw` + `seat_column`, all still absent) and `--tkfdp-anneal-rungs` (the
+ladder).  ⚠ Slice 1's `tkfdp_reassign_bookkeeping` is STILL uncalled: the pinned realign needs no post-move
+relabel precisely because `C' = C`.  It is the born-only repair that will consume it.
