@@ -4186,3 +4186,42 @@ carrying it changes what a SHIPPED `--sample-tkfdp` run scores — its own incre
 `reduce_to_cred` + `apex_cred_draw` + `seat_column`, all still absent) and `--tkfdp-anneal-rungs` (the
 ladder).  ⚠ Slice 1's `tkfdp_reassign_bookkeeping` is STILL uncalled: the pinned realign needs no post-move
 relabel precisely because `C' = C`.  It is the born-only repair that will consume it.
+
+### ⛔ I-45. A THIRD stale-pin incident, and a THIRD guard design measured and refused (opened 2026-12-29)
+
+**CI went red on the `--tkfdp-realign` port: `native-cli-tkfdp.test.ts` pinned
+`--tkfdp-realign refused (exit 1, deferred-by-name)`.**  Re-baselined strictly stronger (the cell now
+asserts it RUNS, writes a Stockholm, and that the retired wording is GONE).  ⚠ Local gates were all green:
+the register census, the help census and the deferral census ALL passed, because **none of them reads a jest
+assertion**.
+
+**⛔⛔ THE POINTED PART: the fix was already written down, in this increment's own commit message.**  The
+codon-chain landmark states it — *a commit that lifts a refusal owes the tier that pins it; grep
+`ts/__tests__/` for the flag before pushing* — and I had just re-typed that sentiment while committing the
+port.  Knowing the rule, and having it in the buffer, did not produce the grep.  Three occurrences now.
+
+**✔ A THIRD GUARD DESIGN, MEASURED AND REFUSED — recorded so nobody proposes it a fourth time.**
+```text
+  2026-12-28  census over `.toContain` NEEDLES      REFUSED: of 279 literals only 11 carry a refusal
+                                                    idiom, and NONE of the needles that broke was among
+                                                    them — inert on exactly its own class.
+  2026-12-29  census over TEST NAMES                REFUSED: 101 names say "refused" AND name a flag, but
+                                                    they are dominated by PERMANENT refusals of
+                                                    COMBINATIONS (`--families with --replica`, `--trace
+                                                    equal to the input`).  Demanding a live refusal row
+                                                    for each would fire on correct tests.
+  2026-12-29  pre-push diff of the REGISTER         REFUSED, and this one was WRITTEN and then DELETED:
+                                                    it flagged `--sample-tkfdp` across 22 suites, because
+                                                    the removed row's own message says "--sample-tkfdp is
+                                                    cap-2 FIXED-alignment" in prose.
+```
+★★ **THE COMMON CAUSE, which is why a fourth attempt should look elsewhere: *"which flag does this refusal
+refuse?"* is not recoverable from the text.**  A refusal message names the flag it refuses AND the flags it
+suggests instead AND the owner it composes badly with, in one sentence, and no lexical rule separates them.
+⇒ every text-keyed design either misses the real cases or fires on correct ones.
+⬜ **WHERE A FOURTH ATTEMPT COULD WORK, named not taken:** compare the *binary's* refusal SET before and
+after — `extract_refusals()` already derives it, so a check could diff the old and new sets and report the
+flags whose refusals genuinely disappeared.  ⚠ It needs the PREVIOUS commit's register source, not the
+previous binary, so it is a cheap `git show HEAD:… | extract` rather than a second build.  That is a real
+design; it is not built here because the session's remaining budget is better spent elsewhere and the grep
+costs three seconds.
